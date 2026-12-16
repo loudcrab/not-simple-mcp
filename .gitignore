@@ -1,0 +1,8 @@
+node_modules/
+mcp-server/dist/
+.stitch/
+*.zip
+.env*
+*.log
+.DS_Store
+Thumbs.db

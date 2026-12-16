@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Not Simple MCP — Studio & Settings</title>
+    <link rel="stylesheet" href="shared/design-system.css" />
+    <style>
+      body {
+        min-height: 100vh;
+        background: var(--bg-canvas);
+      }
+      .studio-topbar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: rgba(9, 9, 11, 0.92);
+        backdrop-filter: blur(8px);
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .studio-topbar-inner {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 12px 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .studio-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .studio-brand img {
+        width: 28px;
+        height: 28px;
+      }
+      .studio-brand h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+      .studio-brand span {
+        font-size: 11px;
+        color: var(--ink-muted);
+      }
+      .studio-top-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .studio-shell {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 24px;
+        display: grid;
+        grid-template-columns: 224px 1fr;
+        gap: 24px;
+        align-items: start;
+      }
+      .studio-rail {
+        position: sticky;
+        top: 74px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .rail-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        text-align: left;
+        padding: 9px 12px;
+        border-radius: var(--radius-md);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--ink-secondary);
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 0.14s ease, color 0.14s ease;
+      }
+      .rail-item:hover {
+        background: var(--bg-inset);
+        color: var(--ink-primary);
+      }
+      .rail-item.active {
+        background: var(--bg-surface-elevated);
+        border-color: var(--border-strong);
+        color: var(--ink-primary);
+        font-weight: 600;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      }
+      .studio-main {
+        min-width: 0;
+        max-width: 780px;
+      }
+      .panel {
+        display: none;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .panel.active {
+        display: flex;
+      }
+      .studio-card {
+        background: var(--bg-surface-elevated);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-lg);
+        padding: 18px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.25);
+      }
+      .widget-showcase {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 9px;
+        margin-top: 12px;
+      }
+      .widget-tile {
+        background: #0d0e13;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-md);
+        padding: 10px 12px;
+      }
+      .widget-tile-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--ink-primary);
+        margin-bottom: 3px;
+      }
+      .widget-tile-desc {
+        font-size: 11px;
+        color: var(--ink-secondary);
+        line-height: 1.35;
+      }
+      .studio-card h2 {
+        margin: 0 0 12px;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink-primary);
+        letter-spacing: -0.01em;
+      }
+      .preset-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+      .preset-card {
+        text-align: left;
+        background: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-md);
+        padding: 12px;
+        cursor: pointer;
+        color: var(--ink-primary);
+        transition: border-color 0.14s ease, background-color 0.14s ease;
+      }
+      .preset-card:hover {
+        background: var(--bg-hover);
+      }
+      .preset-card.active {
+        border-color: var(--accent);
+        background: rgba(59, 130, 246, 0.1);
+      }
+      .preset-card-title {
+        font-size: 13px;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .preset-card-desc {
+        font-size: 11.5px;
+        color: var(--ink-secondary);
+        line-height: 1.4;
+      }
+      .grid2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .sound-vol-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 10px 0 14px;
+      }
+      .tone-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+        margin: 8px 0 14px;
+      }
+      .tone-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 11px;
+        border-radius: var(--radius-md);
+        background: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        cursor: pointer;
+        color: var(--ink-primary);
+        font-size: 12.5px;
+        font-weight: 500;
+      }
+      .tone-card.active {
+        border-color: var(--accent);
+        background: rgba(59, 130, 246, 0.12);
+      }
+      .preview-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border-subtle);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px 10px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      th {
+        color: var(--ink-muted);
+        text-transform: uppercase;
+        font-size: 10.5px;
+        letter-spacing: 0.05em;
+      }
+      .saved-toast {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        background: #f4f4f5;
+        color: #09090b;
+        padding: 9px 16px;
+        border-radius: var(--radius-md);
+        font-size: 12.5px;
+        font-weight: 600;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+        display: none;
+        z-index: 50;
+      }
+      @media (max-width: 780px) {
+        .studio-shell {
+          grid-template-columns: 1fr;
+        }
+        .studio-rail {
+          position: static;
+          flex-direction: row;
+          overflow-x: auto;
+        }
+        .preset-grid,
+        .grid2,
+        .tone-grid,
+        .widget-showcase {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="studio-topbar">
+      <div class="studio-topbar-inner">
+        <div class="studio-brand">
+          <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="NSM" />
+          <div>
+            <h1 data-i18n="app_name">Not Simple MCP</h1>
+            <span data-i18n="opt_title">Settings</span>
+          </div>
+        </div>
+        <div class="studio-top-actions">
+          <div class="nsm-segmented" data-i18n-title="lang_toggle_title">
+            <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
+            <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
+          </div>
+          <button id="btn-save-all" type="button" class="nsm-btn primary" data-i18n="opt_save_all">Save Settings</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="studio-shell">
+      <aside class="studio-rail">
+        <button type="button" class="rail-item active" data-tab="security">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span data-i18n="opt_nav_security">Security</span>
+        </button>
+        <button type="button" class="rail-item" data-tab="ui-sounds">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          <span data-i18n="opt_nav_ui_sounds">In-Tab UI & Sound</span>
+        </button>
+        <button type="button" class="rail-item" data-tab="userscripts">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span data-i18n="opt_nav_userscripts">Userscripts</span>
+        </button>
+        <button type="button" class="rail-item" data-tab="lifecycle">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span data-i18n="opt_nav_lifecycle">Tab Groups</span>
+        </button>
+        <button type="button" class="rail-item" data-tab="bridge">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span data-i18n="opt_nav_bridge">Local Bridge</span>
+        </button>
+        <button type="button" class="rail-item" data-tab="audit">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span data-i18n="opt_nav_audit">Audit Log</span>
+        </button>
+      </aside>
+
+      <main class="studio-main">
+        <!-- 1. SECURITY -->
+        <div id="tab-security" class="panel active">
+          <section class="studio-card">
+            <h2 data-i18n="opt_sec_level_title">Security Enforcement Preset</h2>
+            <div class="preset-grid" id="sec-preset-cards">
+              <button type="button" class="preset-card" data-preset="smart_guard">
+                <div class="preset-card-title" data-i18n="preset_smart_guard">Smart Guard</div>
+                <div class="preset-card-desc" data-i18n="opt_preset_smart_desc">Balanced confirmations for sensitive ops.</div>
+              </button>
+              <button type="button" class="preset-card" data-preset="strict_ask">
+                <div class="preset-card-title" data-i18n="preset_strict_ask">Strict Ask</div>
+                <div class="preset-card-desc" data-i18n="opt_preset_strict_desc">Confirm every navigation & action.</div>
+              </button>
+              <button type="button" class="preset-card" data-preset="autopilot">
+                <div class="preset-card-title" data-i18n="preset_autopilot">Autopilot</div>
+                <div class="preset-card-desc" data-i18n="opt_preset_auto_desc">Blocklist & schemes only.</div>
+              </button>
+            </div>
+          </section>
+
+          <section class="studio-card">
+            <h2 data-i18n="opt_granular_title">Granular Action Confirmations (Smart Guard)</h2>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_protect_sensitive">Protect sensitive sites</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-protectSensitiveSites" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_dangerous">Confirm dangerous clicks</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmDangerousClicks" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_js">Confirm arbitrary JS execution</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmJsExecution" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_upload">Confirm file uploads</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmFileUpload" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_net_body">Confirm reading response bodies</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmNetworkBody" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_net_mock">Confirm network mocking</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmNetworkMock" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_storage">Confirm storage access</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmStorageAccess" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_workspace">Confirm workspace reads</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmWorkspaceRead" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_adopt">Confirm adopting user tabs</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmAdoptTab" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_new_domain">Confirm new domains</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmNewDomains" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_domain_trans">Confirm unexpected cross-domain redirects during actions</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-confirmDomainTransition" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_allow_file_urls">Allow local file:// URLs</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-allowFileUrls" /><span class="nsm-switch-track"></span></label>
+            </div>
+          </section>
+
+          <div class="grid2">
+            <section class="studio-card">
+              <h2 data-i18n="opt_allowlist_title">Allowed Domains</h2>
+              <textarea id="sec-allowlist" class="nsm-textarea" rows="6"></textarea>
+            </section>
+            <section class="studio-card">
+              <h2 data-i18n="opt_blocklist_title">Blocked Domains</h2>
+              <textarea id="sec-blocklist" class="nsm-textarea" rows="6"></textarea>
+            </section>
+          </div>
+        </div>
+
+        <!-- 2. INTERACTIVE UI & SOUND STUDIO -->
+        <div id="tab-ui-sounds" class="panel">
+          <section class="studio-card">
+            <h2 data-i18n="opt_tab_ui_card_title">Interactive In-Tab UI Overlays (Opt-In)</h2>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label">
+                <span class="nsm-switch-title" data-i18n="opt_enable_tab_ui">Enable interactive UI cards inside pages</span>
+                <span class="nsm-switch-desc" data-i18n="opt_tab_ui_note">Off by default. Allowed on any non-blocklisted domain.</span>
+              </div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-enableInteractiveTabUi" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <p style="margin: 10px 0 0; font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_tab_ui_widgets_label">
+              4 built-in Shadow DOM widgets:
+            </p>
+            <div class="widget-showcase">
+              <div class="widget-tile">
+                <div class="widget-tile-title">
+                  <svg class="nsm-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="13" y2="14"/></svg>
+                  <span data-i18n="widget_ask_title">Choice & Form Card</span>
+                </div>
+                <div class="widget-tile-desc" data-i18n="widget_ask_desc">Buttons, radios, checkboxes & inputs</div>
+              </div>
+              <div class="widget-tile">
+                <div class="widget-tile-title">
+                  <svg class="nsm-ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+                  <span data-i18n="widget_handoff_title">Human Handoff</span>
+                </div>
+                <div class="widget-tile-desc" data-i18n="widget_handoff_desc">Non-blocking pause bar for manual steps</div>
+              </div>
+              <div class="widget-tile">
+                <div class="widget-tile-title">
+                  <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+                  <span data-i18n="widget_mock_title">QA Mock Switcher</span>
+                </div>
+                <div class="widget-tile-desc" data-i18n="widget_mock_desc">Floating network_intercept presets</div>
+              </div>
+              <div class="widget-tile">
+                <div class="widget-tile-title">
+                  <svg class="nsm-ico" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  <span data-i18n="widget_prog_title">Progress & Controls</span>
+                </div>
+                <div class="widget-tile-desc" data-i18n="widget_prog_desc">Step tracker with Pause, Skip & Stop</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="studio-card">
+            <h2 data-i18n="opt_sound_studio_title">Sound Notifications</h2>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label">
+                <span class="nsm-switch-title" data-i18n="opt_sound_enabled">Enable sound alerts</span>
+              </div>
+              <label class="nsm-switch"><input type="checkbox" id="snd-enabled" /><span class="nsm-switch-track"></span></label>
+            </div>
+
+            <div style="margin-top: 12px">
+              <div style="display: flex; justify-content: space-between; font-size: 12px">
+                <span data-i18n="opt_sound_volume">Volume</span>
+                <span id="snd-volume-label" class="nsm-mono">65%</span>
+              </div>
+              <div class="sound-vol-row">
+                <input id="snd-volume" class="nsm-range" type="range" min="0" max="100" step="5" value="65" />
+              </div>
+            </div>
+
+            <div class="nsm-eyebrow" style="margin-top: 6px" data-i18n="opt_sound_tone">Notification Sound</div>
+            <div class="tone-grid" id="snd-tone-grid">
+              <button type="button" class="tone-card" data-tone="chime">
+                <span data-i18n="tone_chime">Chime</span>
+                <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </button>
+              <button type="button" class="tone-card" data-tone="bell">
+                <span data-i18n="tone_bell">Crystal Bell</span>
+                <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              </button>
+              <button type="button" class="tone-card" data-tone="pulse">
+                <span data-i18n="tone_pulse">Soft Pulse</span>
+                <svg class="nsm-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              </button>
+              <button type="button" class="tone-card" data-tone="ping">
+                <span data-i18n="tone_ping">Ping</span>
+                <svg class="nsm-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/></svg>
+              </button>
+              <button type="button" class="tone-card" data-tone="arcade">
+                <span data-i18n="tone_arcade">Arcade</span>
+                <svg class="nsm-ico" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4"/><path d="M8 10v4"/><circle cx="15" cy="13" r="1"/><circle cx="18" cy="11" r="1"/></svg>
+              </button>
+            </div>
+
+            <div class="nsm-eyebrow" style="margin: 10px 0 4px" data-i18n="opt_sound_events">Trigger Events</div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_sound_on_action">User action required</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="snd-onActionRequired" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_sound_on_complete">Task completed</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="snd-onComplete" /><span class="nsm-switch-track"></span></label>
+            </div>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_sound_on_error">Error or stop</span></div>
+              <label class="nsm-switch"><input type="checkbox" id="snd-onError" /><span class="nsm-switch-track"></span></label>
+            </div>
+
+            <div class="preview-row">
+              <button id="btn-prev-action" type="button" class="nsm-btn accent" data-i18n="opt_test_action_sound">Preview: Action Required</button>
+              <button id="btn-prev-complete" type="button" class="nsm-btn" data-i18n="opt_test_complete_sound">Preview: Complete</button>
+              <button id="btn-prev-error" type="button" class="nsm-btn danger" data-i18n="opt_test_error_sound">Preview: Error / Stop</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- 2b. PERSISTENT QA & AUTOMATION USERSCRIPTS (.USER.JS) -->
+        <div id="tab-userscripts" class="panel">
+          <section class="studio-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px">
+              <h2 style="margin: 0" data-i18n="opt_us_title">Userscripts &amp; Persistent Site Mods</h2>
+              <div style="display: flex; gap: 6px">
+                <label class="nsm-btn sm" style="cursor: pointer">
+                  <span data-i18n="opt_us_import_btn">Import .user.js</span>
+                  <input id="us-import-file" type="file" accept=".js,.txt" style="display: none" />
+                </label>
+                <button id="us-new-btn" type="button" class="nsm-btn accent sm" data-i18n="opt_us_new_btn">+ New Script</button>
+              </div>
+            </div>
+            <div id="us-api-banner" style="font-size: 12px; padding: 9px 12px; border-radius: 8px; margin-bottom: 12px"></div>
+            <div id="us-list"></div>
+          </section>
+
+          <section class="studio-card">
+            <h2 data-i18n="opt_us_editor_title">Script &amp; Site Mod Editor</h2>
+            <input id="us-edit-id" type="hidden" value="" />
+            <div class="grid2" style="margin-bottom: 10px">
+              <div>
+                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_name_label">Script Name</label>
+                <input id="us-edit-name" class="nsm-input" type="text" placeholder="Auto-dismiss cookie banner" style="margin-top: 5px" />
+              </div>
+              <div>
+                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_matches_label">URL Match Patterns</label>
+                <input id="us-edit-matches" class="nsm-input nsm-mono" type="text" value="*://*.example.com/*" style="margin-top: 5px" />
+              </div>
+            </div>
+            <div class="grid2" style="margin-bottom: 10px">
+              <div>
+                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_runat_label">Run At</label>
+                <select id="us-edit-runat" class="nsm-select" style="margin-top: 5px">
+                  <option value="document_idle">document-idle (default)</option>
+                  <option value="document_start">document-start (early)</option>
+                  <option value="document_end">document-end (DOM ready)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_world_label">Execution World</label>
+                <select id="us-edit-world" class="nsm-select" style="margin-top: 5px">
+                  <option value="USER_SCRIPT">USER_SCRIPT (Isolated + full GM_* API)</option>
+                  <option value="MAIN">MAIN (Direct page window access)</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-bottom: 10px">
+              <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_js_label">JavaScript</label>
+              <textarea id="us-edit-js" class="nsm-textarea nsm-mono" rows="10" style="margin-top: 5px"></textarea>
+            </div>
+            <div style="margin-bottom: 12px">
+              <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_css_label">Persistent Custom CSS</label>
+              <textarea id="us-edit-css" class="nsm-textarea nsm-mono" rows="4" placeholder="/* e.g. .cookie-banner { display: none !important; } */" style="margin-top: 5px"></textarea>
+            </div>
+            <div style="display: flex; gap: 8px">
+              <button id="us-save-btn" type="button" class="nsm-btn primary" data-i18n="opt_us_save_btn">Save Userscript</button>
+              <button id="us-export-btn" type="button" class="nsm-btn" data-i18n="opt_us_export_btn">Export .user.js</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- 3. LIFECYCLE -->
+        <div id="tab-lifecycle" class="panel">
+          <section class="studio-card">
+            <h2 data-i18n="opt_life_title">Default Tab Group Lifecycle Policy</h2>
+            <select id="life-default" class="nsm-select">
+              <option value="auto" data-i18n="life_auto">Auto</option>
+              <option value="ephemeral" data-i18n="life_ephemeral">Ephemeral</option>
+              <option value="keep" data-i18n="life_keep">Keep</option>
+            </select>
+            <div style="margin-top: 12px">
+              <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_life_timeout">Auto-cleanup idle timeout (minutes)</label>
+              <input id="life-timeout" class="nsm-input nsm-mono" type="number" min="1" max="120" value="10" style="margin-top: 6px" />
+            </div>
+            <div style="margin-top: 12px">
+              <div class="nsm-switch-row">
+                <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_life_close_disc">Close auto groups on disconnect</span></div>
+                <label class="nsm-switch"><input type="checkbox" id="life-close-disconnect" /><span class="nsm-switch-track"></span></label>
+              </div>
+              <div class="nsm-switch-row">
+                <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_life_isolated">Default isolated windows</span></div>
+                <label class="nsm-switch"><input type="checkbox" id="life-isolated-win" /><span class="nsm-switch-track"></span></label>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 4. BRIDGE -->
+        <div id="tab-bridge" class="panel">
+          <section class="studio-card">
+            <h2 data-i18n="opt_bridge_title">Local MCP Hub Connection</h2>
+            <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_bridge_url_label">WebSocket Endpoint</label>
+            <input id="opt-bridge-url" class="nsm-input nsm-mono" type="text" value="ws://127.0.0.1:18991/extension" style="margin: 6px 0 12px" />
+            <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_bridge_token_label">Local Pairing Token</label>
+            <input id="opt-bridge-token" class="nsm-input nsm-mono" type="text" data-i18n-placeholder="opt_bridge_token_placeholder" placeholder="Leave blank or click Auto-Pair Local Hub" style="margin-top: 6px" />
+            <div style="margin-top: 14px; display: flex; gap: 8px">
+              <button id="opt-pair-btn" type="button" class="nsm-btn accent" data-i18n="opt_pair_full">Auto-Pair with Local Hub (:18991)</button>
+              <button id="opt-reconnect-btn" type="button" class="nsm-btn" data-i18n="reconnect_btn">Reconnect</button>
+            </div>
+          </section>
+
+          <section class="studio-card">
+            <h2 data-i18n="opt_mgmt_perm_title">Unpacked Extension Dev Reload (Optional)</h2>
+            <p style="margin: 0 0 12px; font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_mgmt_perm_desc">
+              Grant optional chrome.management access so agents can list &amp; reload local unpacked extensions.
+            </p>
+            <button id="opt-grant-mgmt-btn" type="button" class="nsm-btn" data-i18n="opt_mgmt_perm_btn">Enable Dev Extension Management</button>
+          </section>
+        </div>
+
+        <!-- 5. AUDIT -->
+        <div id="tab-audit" class="panel">
+          <section class="studio-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px">
+              <h2 style="margin: 0" data-i18n="opt_nav_audit">Audit Log</h2>
+              <div style="display: flex; gap: 8px">
+                <button id="opt-export-audit" type="button" class="nsm-btn sm" data-i18n="export_json_btn">Export JSON</button>
+                <button id="opt-clear-audit" type="button" class="nsm-btn sm" data-i18n="clear_btn">Clear</button>
+              </div>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="th_time">Time</th>
+                  <th data-i18n="th_agent">Agent</th>
+                  <th data-i18n="th_tool">Tool</th>
+                  <th data-i18n="th_domain">Domain</th>
+                  <th data-i18n="th_risk">Risk</th>
+                  <th data-i18n="th_status">Status</th>
+                </tr>
+              </thead>
+              <tbody id="opt-audit-rows"></tbody>
+            </table>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div id="saved-toast" class="saved-toast"></div>
+    <script src="shared/i18n.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

@@ -1,0 +1,668 @@
+// Not Simple MCP v2.1 — Opt-In Interactive In-Tab UI Overlay Orchestrator
+// Supports 4 closed Shadow DOM overlays per tab:
+// 1. 'ask' (declarative choices/forms for scenario branching)
+// 2. 'handoff' (Human Handoff non-blocking bar for manual login/2FA/verification)
+// 3. 'mock_switcher' (floating QA network_intercept preset dock)
+// 4. 'progress' (step tracker + Pause / Skip / Cancel controls)
+
+const DEFAULT_QA_MOCK_PRESETS = (urlPattern = '*api*') => [
+  {
+    id: 'empty_list',
+    label: 'Empty 200',
+    description: '200 OK with empty array/items payload',
+    routes: [
+      {
+        urlPattern,
+        routeAction: 'fulfill',
+        status: 200,
+        body: { items: [], data: [], results: [] },
+      },
+    ],
+  },
+  {
+    id: 'server_500',
+    label: 'HTTP 500',
+    description: 'Simulate backend internal server error',
+    routes: [
+      {
+        urlPattern,
+        routeAction: 'fulfill',
+        status: 500,
+        body: { error: 'Simulated 500 Internal Server Error (Not Simple MCP)' },
+      },
+    ],
+  },
+  {
+    id: 'slow_2s',
+    label: 'Slow 2.5s',
+    description: 'Delayed 200 response for skeleton/loading QA',
+    routes: [
+      {
+        urlPattern,
+        routeAction: 'fulfill',
+        status: 200,
+        delayMs: 2500,
+        body: { delayed: true, items: [] },
+      },
+    ],
+  },
+];
+
+const ALLOWED_FIELD_TYPES = new Set([
+  'buttons',
+  'radio',
+  'checkbox',
+  'select',
+  'text',
+  'textarea',
+  'number',
+]);
+
+export class TabUiOverlayManager {
+  constructor({ tabGroupManager, cdpManager, playOffscreenSound } = {}) {
+    this.tabGroupManager = tabGroupManager || null;
+    this.cdp = cdpManager || null;
+    this.playOffscreenSound = playOffscreenSound || (() => {});
+
+    /** @type {Map<string, { requestId: string, tabId: number, sessionId: string, kind: string, resolve: Function, timer: any }>} */
+    this.pendingPrompts = new Map();
+    /** @type {Map<number, { ask?: object, handoff?: object, mockSwitcher?: object, progress?: object }>} */
+    this.persistentOverlays = new Map();
+    /** @type {Map<number, { paused: boolean, skipRequested: boolean, cancelled: boolean, pauseWaiters: Array<Function> }>} */
+    this.tabControls = new Map();
+    /** @type {Map<number, { presets: Array<object>, activePresetId: string, autoReload: boolean, appliedRouteIds: Array<string>, blockingRequestId?: string, resolveOnSelect?: boolean }>} */
+    this.tabMockPresets = new Map();
+  }
+
+  getOrCreateOverlayState(tabId) {
+    let st = this.persistentOverlays.get(tabId);
+    if (!st) {
+      st = {};
+      this.persistentOverlays.set(tabId, st);
+    }
+    return st;
+  }
+
+  getOrCreateControlState(tabId) {
+    let ctrl = this.tabControls.get(tabId);
+    if (!ctrl) {
+      ctrl = { paused: false, skipRequested: false, cancelled: false, pauseWaiters: [] };
+      this.tabControls.set(tabId, ctrl);
+    }
+    return ctrl;
+  }
+
+  async sendToTab(tabId, payload) {
+    if (typeof chrome === 'undefined' || !chrome.tabs?.sendMessage) return;
+    try {
+      await chrome.tabs.sendMessage(tabId, payload);
+    } catch {
+      if (chrome.scripting?.executeScript) {
+        await chrome.scripting
+          .executeScript({
+            target: { tabId },
+            files: ['shared/i18n.js', 'content/cursor-motion.js', 'content/agent-visual-indicator.js'],
+          })
+          .catch(() => {});
+        await chrome.tabs.sendMessage(tabId, payload).catch(() => {});
+      }
+    }
+  }
+
+  async rehydrateTab(tabId) {
+    const state = this.persistentOverlays.get(tabId);
+    if (!state) return;
+    if (state.handoff) await this.sendToTab(tabId, state.handoff);
+    if (state.mockSwitcher) await this.sendToTab(tabId, state.mockSwitcher);
+    if (state.progress) await this.sendToTab(tabId, state.progress);
+    if (state.ask) await this.sendToTab(tabId, state.ask);
+  }
+
+  sanitizeFields(rawFields) {
+    if (!Array.isArray(rawFields)) return [];
+    return rawFields.slice(0, 20).map((f, idx) => {
+      const type = ALLOWED_FIELD_TYPES.has(f?.type) ? f.type : 'text';
+      const options = Array.isArray(f?.options)
+        ? f.options.slice(0, 40).map((opt) =>
+            typeof opt === 'object' && opt !== null
+              ? {
+                  value: String(opt.value ?? opt.label ?? ''),
+                  label: String(opt.label ?? opt.value ?? ''),
+                }
+              : { value: String(opt), label: String(opt) }
+          )
+        : [];
+      return {
+        id: String(f?.id || `field_${idx + 1}`),
+        type,
+        label: String(f?.label || f?.id || `Option ${idx + 1}`).slice(0, 200),
+        placeholder: f?.placeholder ? String(f.placeholder).slice(0, 160) : '',
+        defaultValue: f?.defaultValue !== undefined ? f.defaultValue : '',
+        required: Boolean(f?.required),
+        options,
+      };
+    });
+  }
+
+  normalizePresets(rawPresets, urlPattern) {
+    const custom = Array.isArray(rawPresets) && rawPresets.length > 0 ? rawPresets : DEFAULT_QA_MOCK_PRESETS(urlPattern);
+    const hasLive = custom.some((p) => p && p.id === '__live__');
+    const normalizedCustom = custom.slice(0, 15).map((p, idx) => ({
+      id: String(p?.id || `preset_${idx + 1}`),
+      label: String(p?.label || p?.id || `Preset ${idx + 1}`).slice(0, 40),
+      description: p?.description ? String(p.description).slice(0, 160) : '',
+      routes: Array.isArray(p?.routes) ? p.routes : [],
+    }));
+    if (hasLive) return normalizedCustom;
+    return [
+      {
+        id: '__live__',
+        label: 'Live (No Mock)',
+        description: 'Passthrough real network requests',
+        routes: [],
+      },
+      ...normalizedCustom,
+    ];
+  }
+
+  async focusTabIfRequested(session, tabId, focus = true) {
+    if (!focus || !this.tabGroupManager || !session?.sessionId) return;
+    await this.tabGroupManager
+      .manageSessionGroup(session.sessionId, {
+        action: 'present_result',
+        tabId,
+        focusWindow: true,
+      })
+      .catch(() => {});
+  }
+
+  async execute(session, tabId, args = {}) {
+    const action = args.action || 'ask';
+    if (action === 'ask') return this.handleAsk(session, tabId, args);
+    if (action === 'handoff') return this.handleHandoff(session, tabId, args);
+    if (action === 'mock_switcher') return this.handleMockSwitcher(session, tabId, args);
+    if (action === 'progress') return this.handleProgress(session, tabId, args);
+    if (action === 'get_state') return this.handleGetState(tabId);
+    if (action === 'dismiss') return this.dismiss(tabId, args.target || 'all');
+    throw new Error(`Unknown tab_ui_overlay action: ${action}`);
+  }
+
+  async handleAsk(session, tabId, args) {
+    const sessionId = session?.sessionId || 'default';
+    await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
+    if (this.tabGroupManager) {
+      await this.tabGroupManager.markWaitingForAck(sessionId).catch(() => {});
+    }
+    this.playOffscreenSound('action_required');
+
+    const requestId = `tabui_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const timeoutMs = Math.min(600, Math.max(10, Number(args.timeoutSec || 300))) * 1000;
+    const fields = this.sanitizeFields(args.fields);
+    if (fields.length === 0) {
+      fields.push({
+        id: 'choice',
+        type: 'buttons',
+        label: '',
+        options: [
+          { value: 'continue', label: args.submitLabel || 'Continue' },
+          { value: 'skip', label: 'Skip' },
+        ],
+      });
+    }
+
+    const payload = {
+      type: 'TAB_UI_SHOW_ASK',
+      requestId,
+      agentName: session?.agentName || session?.baseTitle || sessionId,
+      accentColor: session?.accentColor || '#3B82F6',
+      title: String(args.title || 'Agent Input Required').slice(0, 140),
+      description: args.description ? String(args.description).slice(0, 800) : '',
+      fields,
+      submitLabel: args.submitLabel ? String(args.submitLabel).slice(0, 40) : '',
+      cancelLabel: args.cancelLabel ? String(args.cancelLabel).slice(0, 40) : '',
+      position: ['center', 'top-right', 'bottom-right'].includes(args.position) ? args.position : 'center',
+    };
+
+    const st = this.getOrCreateOverlayState(tabId);
+    st.ask = payload;
+
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingPrompts.delete(requestId);
+        resolve({ status: 'timeout', values: {} });
+      }, timeoutMs);
+
+      this.pendingPrompts.set(requestId, {
+        requestId,
+        tabId,
+        sessionId,
+        kind: 'ask',
+        timer,
+        resolve: (resp) => {
+          clearTimeout(timer);
+          this.pendingPrompts.delete(requestId);
+          resolve(resp);
+        },
+      });
+
+      this.sendToTab(tabId, payload);
+    });
+
+    delete st.ask;
+    await this.sendToTab(tabId, { type: 'TAB_UI_DISMISS', target: 'ask' });
+    if (this.tabGroupManager) {
+      await this.tabGroupManager.markRunning(sessionId).catch(() => {});
+    }
+
+    return {
+      tabId,
+      action: 'ask',
+      status: result?.status || 'cancelled',
+      button: result?.button,
+      values: result?.values || {},
+    };
+  }
+
+  async handleHandoff(session, tabId, args) {
+    const sessionId = session?.sessionId || 'default';
+    await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
+    if (this.tabGroupManager) {
+      await this.tabGroupManager.markWaitingForAck(sessionId).catch(() => {});
+    }
+    this.playOffscreenSound('action_required');
+
+    const requestId = `handoff_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const timeoutMs = Math.min(600, Math.max(10, Number(args.timeoutSec || 300))) * 1000;
+
+    const payload = {
+      type: 'TAB_UI_SHOW_HANDOFF',
+      requestId,
+      agentName: session?.agentName || session?.baseTitle || sessionId,
+      accentColor: session?.accentColor || '#3B82F6',
+      title: String(args.title || '').slice(0, 140),
+      instructions: String(args.instructions || args.description || '').slice(0, 800),
+      continueLabel: args.continueLabel ? String(args.continueLabel).slice(0, 40) : '',
+      cancelLabel: args.cancelLabel ? String(args.cancelLabel).slice(0, 40) : '',
+    };
+
+    const st = this.getOrCreateOverlayState(tabId);
+    st.handoff = payload;
+
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingPrompts.delete(requestId);
+        resolve({ status: 'timeout' });
+      }, timeoutMs);
+
+      this.pendingPrompts.set(requestId, {
+        requestId,
+        tabId,
+        sessionId,
+        kind: 'handoff',
+        timer,
+        resolve: (resp) => {
+          clearTimeout(timer);
+          this.pendingPrompts.delete(requestId);
+          resolve(resp);
+        },
+      });
+
+      this.sendToTab(tabId, payload);
+    });
+
+    delete st.handoff;
+    await this.sendToTab(tabId, { type: 'TAB_UI_DISMISS', target: 'handoff' });
+    if (this.tabGroupManager) {
+      await this.tabGroupManager.markRunning(sessionId).catch(() => {});
+    }
+
+    const tab =
+      typeof chrome !== 'undefined' && chrome.tabs?.get
+        ? await chrome.tabs.get(tabId).catch(() => null)
+        : null;
+
+    return {
+      tabId,
+      action: 'handoff',
+      status: result?.status === 'submitted' || result?.status === 'continued' ? 'continued' : result?.status || 'cancelled',
+      url: tab?.url || '',
+      title: tab?.title || '',
+    };
+  }
+
+  async handleMockSwitcher(session, tabId, args) {
+    const sessionId = session?.sessionId || 'default';
+    const presets = this.normalizePresets(args.presets, args.urlPattern || '*api*');
+    const existing = this.tabMockPresets.get(tabId);
+
+    const mockState = {
+      presets,
+      activePresetId: existing?.activePresetId || '__live__',
+      autoReload: args.autoReload !== undefined ? Boolean(args.autoReload) : Boolean(existing?.autoReload),
+      appliedRouteIds: existing?.appliedRouteIds || [],
+      blockingRequestId: null,
+      resolveOnSelect: Boolean(args.resolveOnSelect),
+    };
+    this.tabMockPresets.set(tabId, mockState);
+
+    if (args.applyPresetId) {
+      await this.applyMockPreset(tabId, args.applyPresetId, false);
+    }
+
+    const blocking = Boolean(args.blocking);
+    const requestId = blocking ? `mock_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` : null;
+    if (blocking) {
+      mockState.blockingRequestId = requestId;
+      await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
+      if (this.tabGroupManager) {
+        await this.tabGroupManager.markWaitingForAck(sessionId).catch(() => {});
+      }
+      this.playOffscreenSound('action_required');
+    }
+
+    const payload = {
+      type: 'TAB_UI_SHOW_MOCK_SWITCHER',
+      requestId,
+      blocking,
+      agentName: session?.agentName || session?.baseTitle || sessionId,
+      accentColor: session?.accentColor || '#3B82F6',
+      title: args.title ? String(args.title).slice(0, 80) : '',
+      presets: presets.map(({ id, label, description, routes }) => ({
+        id,
+        label,
+        description,
+        routeCount: routes.length,
+      })),
+      activePresetId: mockState.activePresetId,
+      autoReload: mockState.autoReload,
+      activeRoutesCount: mockState.appliedRouteIds.length,
+    };
+
+    const st = this.getOrCreateOverlayState(tabId);
+    st.mockSwitcher = payload;
+
+    if (!blocking) {
+      await this.sendToTab(tabId, payload);
+      return {
+        tabId,
+        action: 'mock_switcher',
+        status: 'shown',
+        activePresetId: mockState.activePresetId,
+        presetsCount: presets.length,
+        activeRoutes: this.cdp ? this.cdp.listNetworkRoutes(tabId) : [],
+      };
+    }
+
+    const timeoutMs = Math.min(600, Math.max(10, Number(args.timeoutSec || 300))) * 1000;
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingPrompts.delete(requestId);
+        resolve({ status: 'timeout' });
+      }, timeoutMs);
+
+      this.pendingPrompts.set(requestId, {
+        requestId,
+        tabId,
+        sessionId,
+        kind: 'mock_switcher',
+        timer,
+        resolve: (resp) => {
+          clearTimeout(timer);
+          this.pendingPrompts.delete(requestId);
+          resolve(resp);
+        },
+      });
+
+      this.sendToTab(tabId, payload);
+    });
+
+    mockState.blockingRequestId = null;
+    st.mockSwitcher.blocking = false;
+    st.mockSwitcher.requestId = null;
+    await this.sendToTab(tabId, st.mockSwitcher);
+
+    if (this.tabGroupManager) {
+      await this.tabGroupManager.markRunning(sessionId).catch(() => {});
+    }
+
+    return {
+      tabId,
+      action: 'mock_switcher',
+      status: result?.status === 'submitted' ? 'continued' : result?.status || 'continued',
+      activePresetId: mockState.activePresetId,
+      activeRoutes: this.cdp ? this.cdp.listNetworkRoutes(tabId) : [],
+    };
+  }
+
+  async applyMockPreset(tabId, presetId, autoReload = false) {
+    const mockState = this.tabMockPresets.get(tabId);
+    if (!mockState) return { ok: false, error: 'No mock switcher configured on this tab' };
+
+    const target = mockState.presets.find((p) => p.id === presetId) || mockState.presets[0];
+    if (!target) return { ok: false, error: `Preset '${presetId}' not found` };
+
+    if (this.cdp) {
+      for (const routeId of mockState.appliedRouteIds) {
+        await this.cdp.removeNetworkRoute(tabId, routeId).catch(() => {});
+      }
+      mockState.appliedRouteIds = [];
+      for (const r of target.routes || []) {
+        const added = await this.cdp.addNetworkRoute(tabId, r);
+        if (added?.routeId) mockState.appliedRouteIds.push(added.routeId);
+      }
+    }
+
+    mockState.activePresetId = target.id;
+    mockState.autoReload = Boolean(autoReload);
+
+    const st = this.getOrCreateOverlayState(tabId);
+    if (st.mockSwitcher) {
+      st.mockSwitcher.activePresetId = mockState.activePresetId;
+      st.mockSwitcher.autoReload = mockState.autoReload;
+      st.mockSwitcher.activeRoutesCount = mockState.appliedRouteIds.length;
+    }
+
+    await this.sendToTab(tabId, {
+      type: 'TAB_UI_SYNC_MOCK_SWITCHER',
+      activePresetId: mockState.activePresetId,
+      autoReload: mockState.autoReload,
+      activeRoutesCount: mockState.appliedRouteIds.length,
+    });
+
+    if (mockState.autoReload && typeof chrome !== 'undefined' && chrome.tabs?.reload) {
+      await chrome.tabs.reload(tabId).catch(() => {});
+    }
+
+    if (mockState.resolveOnSelect && mockState.blockingRequestId) {
+      this.handleTabResponse(mockState.blockingRequestId, {
+        status: 'submitted',
+        presetId: target.id,
+      });
+    }
+
+    return {
+      ok: true,
+      tabId,
+      activePresetId: mockState.activePresetId,
+      activeRoutesCount: mockState.appliedRouteIds.length,
+    };
+  }
+
+  async handleProgress(session, tabId, args) {
+    const ctrl = this.getOrCreateControlState(tabId);
+    const steps = Array.isArray(args.steps)
+      ? args.steps.slice(0, 12).map((s, idx) => ({
+          title: String(s?.title || s?.label || `Step ${idx + 1}`).slice(0, 100),
+          status: ['pending', 'in_progress', 'done', 'error', 'skipped'].includes(s?.status)
+            ? s.status
+            : 'pending',
+        }))
+      : [];
+
+    const payload = {
+      type: 'TAB_UI_SHOW_PROGRESS',
+      agentName: session?.agentName || session?.baseTitle || session?.sessionId || 'Agent',
+      accentColor: session?.accentColor || '#3B82F6',
+      title: String(args.title || '').slice(0, 100),
+      message: String(args.message || '').slice(0, 260),
+      steps,
+      allowPause: args.allowPause !== false,
+      allowSkip: args.allowSkip !== false,
+      allowCancel: args.allowCancel !== false,
+      paused: ctrl.paused,
+      cancelled: ctrl.cancelled,
+    };
+
+    const st = this.getOrCreateOverlayState(tabId);
+    st.progress = payload;
+    await this.sendToTab(tabId, payload);
+
+    if (args.waitWhilePaused !== false && ctrl.paused && !ctrl.cancelled) {
+      await new Promise((resolve) => {
+        ctrl.pauseWaiters.push(resolve);
+      });
+    }
+
+    const skipRequested = ctrl.skipRequested;
+    if (skipRequested) ctrl.skipRequested = false;
+
+    return {
+      tabId,
+      action: 'progress',
+      status: 'updated',
+      paused: ctrl.paused,
+      skipRequested,
+      cancelled: ctrl.cancelled,
+    };
+  }
+
+  handleProgressAction(tabId, action) {
+    const ctrl = this.getOrCreateControlState(tabId);
+    if (action === 'pause') {
+      ctrl.paused = true;
+    } else if (action === 'resume') {
+      ctrl.paused = false;
+      const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+      waiters.forEach((fn) => fn());
+    } else if (action === 'skip') {
+      ctrl.skipRequested = true;
+      if (ctrl.paused) {
+        ctrl.paused = false;
+        const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+        waiters.forEach((fn) => fn());
+      }
+    } else if (action === 'cancel') {
+      ctrl.cancelled = true;
+      ctrl.paused = false;
+      const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+      waiters.forEach((fn) => fn());
+    }
+
+    const st = this.persistentOverlays.get(tabId);
+    if (st?.progress) {
+      st.progress.paused = ctrl.paused;
+      st.progress.cancelled = ctrl.cancelled;
+      this.sendToTab(tabId, st.progress);
+    }
+
+    return { ok: true, paused: ctrl.paused, skipRequested: ctrl.skipRequested, cancelled: ctrl.cancelled };
+  }
+
+  handleGetState(tabId) {
+    const ctrl = this.tabControls.get(tabId) || { paused: false, skipRequested: false, cancelled: false };
+    const mockState = this.tabMockPresets.get(tabId);
+    return {
+      tabId,
+      controls: {
+        paused: ctrl.paused,
+        skipRequested: ctrl.skipRequested,
+        cancelled: ctrl.cancelled,
+      },
+      mockSwitcher: mockState
+        ? {
+            activePresetId: mockState.activePresetId,
+            autoReload: mockState.autoReload,
+            activeRoutes: this.cdp ? this.cdp.listNetworkRoutes(tabId) : [],
+          }
+        : null,
+    };
+  }
+
+  handleTabResponse(requestId, payload = {}) {
+    const pending = this.pendingPrompts.get(requestId);
+    if (!pending) return false;
+    pending.resolve(payload);
+    return true;
+  }
+
+  async dismiss(tabId, target = 'all') {
+    const st = this.persistentOverlays.get(tabId);
+    const targets = target === 'all' ? ['ask', 'handoff', 'mock_switcher', 'progress'] : [target];
+
+    if (st) {
+      for (const t of targets) {
+        if (t === 'mock_switcher') delete st.mockSwitcher;
+        else delete st[t];
+      }
+      if (!st.ask && !st.handoff && !st.mockSwitcher && !st.progress) {
+        this.persistentOverlays.delete(tabId);
+      }
+    }
+
+    for (const [reqId, p] of Array.from(this.pendingPrompts.entries())) {
+      if (p.tabId === tabId && (target === 'all' || p.kind === target)) {
+        p.resolve({ status: 'dismissed' });
+        this.pendingPrompts.delete(reqId);
+      }
+    }
+
+    if (targets.includes('progress')) {
+      const ctrl = this.tabControls.get(tabId);
+      if (ctrl) {
+        const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+        waiters.forEach((fn) => fn());
+        this.tabControls.delete(tabId);
+      }
+    }
+
+    await this.sendToTab(tabId, { type: 'TAB_UI_DISMISS', target });
+    return { tabId, dismissed: target };
+  }
+
+  async cancelAll(reason = 'cancelled') {
+    for (const p of Array.from(this.pendingPrompts.values())) {
+      p.resolve({ status: reason });
+    }
+    this.pendingPrompts.clear();
+
+    for (const ctrl of this.tabControls.values()) {
+      ctrl.cancelled = true;
+      ctrl.paused = false;
+      const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+      waiters.forEach((fn) => fn());
+    }
+    this.tabControls.clear();
+
+    for (const tabId of Array.from(this.persistentOverlays.keys())) {
+      await this.sendToTab(tabId, { type: 'TAB_UI_DISMISS', target: 'all' });
+    }
+    this.persistentOverlays.clear();
+  }
+
+  cleanupTab(tabId) {
+    for (const [reqId, p] of Array.from(this.pendingPrompts.entries())) {
+      if (p.tabId === tabId) {
+        p.resolve({ status: 'tab_closed' });
+        this.pendingPrompts.delete(reqId);
+      }
+    }
+    const ctrl = this.tabControls.get(tabId);
+    if (ctrl) {
+      const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+      waiters.forEach((fn) => fn());
+      this.tabControls.delete(tabId);
+    }
+    this.persistentOverlays.delete(tabId);
+    this.tabMockPresets.delete(tabId);
+  }
+}

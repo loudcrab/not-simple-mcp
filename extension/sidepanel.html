@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Not Simple MCP — Mission Control</title>
+    <link rel="stylesheet" href="shared/design-system.css" />
+    <style>
+      body {
+        padding: 12px;
+        background: var(--bg-canvas);
+      }
+      .sp-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--bg-canvas);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border-subtle);
+        margin-bottom: 10px;
+      }
+      .sp-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .sp-brand img {
+        width: 22px;
+        height: 22px;
+      }
+      .sp-brand h1 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+      .sp-actions {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .sp-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .sp-tab-tree {
+        margin-top: 7px;
+        padding-left: 10px;
+        border-left: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .sp-tab-line {
+        font-size: 11.5px;
+        color: var(--ink-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sp-audit-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      }
+      .sp-audit-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+      }
+      .sp-pill {
+        font-size: 10px;
+        font-weight: 600;
+        padding: 2px 6px;
+        border-radius: 999px;
+      }
+      .sp-pill.ok {
+        background: var(--ok-soft);
+        color: #6ee7b7;
+      }
+      .sp-pill.err {
+        background: var(--danger-soft);
+        color: #fca5a5;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="sp-header">
+      <div class="sp-brand">
+        <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="NSM" />
+        <h1 data-i18n="sp_title">Mission Control</h1>
+      </div>
+      <div class="sp-actions">
+        <div class="nsm-segmented" data-i18n-title="lang_toggle_title">
+          <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
+          <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
+        </div>
+        <button id="sp-options" type="button" class="nsm-btn sm" data-i18n="sp_options_btn">Settings</button>
+        <button id="sp-kill" type="button" class="nsm-btn danger sm" data-i18n="emergency_stop_btn">Stop All</button>
+      </div>
+    </header>
+
+    <div class="sp-stack">
+      <section class="nsm-card">
+        <div id="sp-status" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px"></div>
+        <div class="nsm-switch-row" style="padding: 6px 0">
+          <div class="nsm-switch-label">
+            <span class="nsm-switch-title" data-i18n="toggle_tab_ui_title">Interactive In-Tab UI</span>
+          </div>
+          <label class="nsm-switch">
+            <input id="chk-sp-tab-ui" type="checkbox" />
+            <span class="nsm-switch-track"></span>
+          </label>
+        </div>
+        <div class="nsm-switch-row" style="padding: 6px 0">
+          <div class="nsm-switch-label">
+            <span class="nsm-switch-title" data-i18n="toggle_sound_title">Sound Alerts</span>
+          </div>
+          <label class="nsm-switch">
+            <input id="chk-sp-sound" type="checkbox" />
+            <span class="nsm-switch-track"></span>
+          </label>
+        </div>
+        <div class="nsm-switch-row" style="padding: 6px 0">
+          <div class="nsm-switch-label">
+            <span class="nsm-switch-title" data-i18n="sp_trace_pill_toggle">Live Performance Trace Pill</span>
+          </div>
+          <label class="nsm-switch">
+            <input id="chk-sp-trace-pill" type="checkbox" />
+            <span class="nsm-switch-track"></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="nsm-card">
+        <div class="nsm-section-head">
+          <span class="nsm-eyebrow" data-i18n="sp_tools_title">Studio & Human Tools</span>
+          <span id="sp-browser-label" class="nsm-mono" style="font-size: 10.5px; color: #93c5fd"></span>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 6px">
+          <button id="sp-pick-el" type="button" class="nsm-btn sm" data-i18n="sp_pick_el_btn">Pick Element</button>
+          <button id="sp-pick-area" type="button" class="nsm-btn sm" data-i18n="sp_pick_area_btn">Capture Area</button>
+          <button id="sp-stickers" type="button" class="nsm-btn sm" data-i18n="sp_stickers_btn">Pin Notes</button>
+          <button id="sp-share-tab" type="button" class="nsm-btn sm" data-i18n="sp_share_tab_btn">Share Tab</button>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px">
+          <button id="sp-rec-toggle" type="button" class="nsm-btn accent sm" data-i18n="sp_rec_start_btn">Record Flow</button>
+          <button id="sp-export-trace" type="button" class="nsm-btn sm" data-i18n="sp_trace_export_btn">Export Trace JSONL</button>
+        </div>
+        <div id="sp-workflows" style="margin-top: 8px"></div>
+      </section>
+
+      <section class="nsm-card">
+        <div class="nsm-section-head">
+          <span class="nsm-eyebrow" data-i18n="sp_userscripts_title">Userscripts (Site Mods)</span>
+          <button id="sp-new-userscript" type="button" class="nsm-btn accent sm" data-i18n="sp_new_userscript_btn">+ Script</button>
+        </div>
+        <div id="sp-userscripts"></div>
+      </section>
+
+      <section class="nsm-card">
+        <div class="nsm-section-head">
+          <span class="nsm-eyebrow" data-i18n="approval_queue_title">Approval Queue</span>
+        </div>
+        <div id="sp-approvals"></div>
+      </section>
+
+      <section class="nsm-card">
+        <div class="nsm-section-head">
+          <span class="nsm-eyebrow" data-i18n="sessions_label">Agent Tab Groups</span>
+          <button id="sp-cleanup" type="button" class="nsm-btn sm" data-i18n="cleanup_btn">Clean Done</button>
+        </div>
+        <div id="sp-sessions"></div>
+      </section>
+
+      <section class="nsm-card">
+        <div class="nsm-section-head">
+          <span class="nsm-eyebrow" data-i18n="audit_title">Live Audit Log</span>
+          <button id="sp-clear-audit" type="button" class="nsm-btn sm" data-i18n="clear_btn">Clear</button>
+        </div>
+        <div id="sp-audit"></div>
+      </section>
+    </div>
+
+    <script src="shared/i18n.js"></script>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

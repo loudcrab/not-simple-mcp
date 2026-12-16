@@ -1,0 +1,75 @@
+---
+name: not-simple-mcp
+description: >-
+  Drive the user's real Google Chrome browser via Not Simple MCP v2.3 (47 tools, Stdio + Streamable HTTP /mcp): isolated multi-agent Tab Groups (auto/ephemeral/keep), persistent .user.js / GM_* QA & Automation Userscripts and Custom CSS/DOM rules (userscript_manager), React 16-19/Vue/Svelte Fiber source file:line + full CSS Cascade + F12 $0 inspector (inspect_element), multi-sticker visual feedback pins & animation freeze (page_annotate), non-breaking runtime CDP logpoints (set_logpoints), incremental DOM snapshot diffs (read_page diff:true), single-call batch form fill & ref-to-ref drag with occlusion hit-testing (form_input, computer), pre-hydration initScript + ignoreCache + W3C traceparent headers (navigate, network_intercept), V8 heap retainers + detached DOM + live instance counts (memory_diagnostics), transparent element PNG cutouts & WebM video screencasts (capture_page), actionable CWV Performance Insights & preserve-log reset (performance_audit, wipe_logs), Virtual WebAuthn passkey testing (configure_webauthn), Playwright .spec.ts codegen (workflow_recorder), user-shared tabs (request_user_tab), element/region picker (pick_from_page), Shadow DOM [ref_N] tree, WebMCP (execute_page_tool), multi-browser routing (browser_targets), turbo 11-engine search, and GIF recording. ALWAYS use this skill whenever any task involves using a browser, web search in browser, opening a URL, testing UI, creating site userscripts, auditing a page, or taking screenshots/videos/GIFs in Chrome.
+---
+
+# Not Simple MCP v2.3 — Real Chrome Browser Orchestrator (47 Tools)
+
+> **MANDATORY RULE**: Always automate **only the user's real running Google Chrome browser** via the **Not Simple MCP** extension.
+> **STRICTLY FORBIDDEN**: Never launch separate `chrome.exe` instances with temporary `--user-data-dir` profiles or headless browsers (Playwright, Puppeteer, Browserbase) instead of the user's real Chrome, unless the user explicitly asks for them.
+
+---
+
+## 1. Connection, Streamable HTTP `/mcp`, Multi-Browser Routing & CLI Doctor
+
+1. **Via the `not-simple-mcp` MCP Server** (Stdio `mcp-server/dist/index.js` or **Streamable HTTP** `http://127.0.0.1:18991/mcp`).
+2. **Via the portable CLI & Doctor** [`nsm-cli.mjs`](./scripts/nsm-cli.mjs) (auto-starts Hub on `127.0.0.1:18991`):
+   ```powershell
+   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs doctor
+   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs status
+   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs call web_search '{"query":"react 19 compiler","engine":"duckduckgo","openTopN":3}' --session research
+   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs call userscript_manager '{"action":"list"}'
+   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs call workflow_recorder '{"action":"export_playwright","name":"checkout"}' --save ./e2e/checkout.spec.ts
+   ```
+3. **Multi-Browser Routing (`browser_targets` & `--browser`)**:
+   - Connect multiple Chrome/Edge/Brave profiles simultaneously to `:18991` and route via `browser_targets` (`list` | `select` | `rename`) or `browserId`.
+
+---
+
+## 2. Parallel Agents, Tab Group Lifecycles & User-Shared Tabs
+
+- Give every concurrent agent a distinct `--session <id>` (`lifecycle`: `"ephemeral"` auto-closes temp tabs, `"keep"` pins with `📌`, `"auto"` marks `✅` and collapses idle groups).
+- Call **`request_user_tab`** (`{"hint":"Inspect open dashboard"}`) to request access to an already-open personal tab outside your Tab Group (`shared: true`, protected from auto-close).
+- Call **`update_plan`** (`{"domains":[...],"approach":"..."}`) upfront for multi-domain flows.
+
+---
+
+## 3. Core v2.3 Workflows (47 Tools)
+
+### A. Persistent `.user.js` / `GM_*` Automation & QA Userscripts (`userscript_manager`)
+Use **`userscript_manager`** whenever the user wants persistent site modifications, UI tweaks, custom themes/CSS, auto-fill/auto-click helpers, or reusable browser automations that run automatically on future visits:
+- **Actions**: `check_api`, `list` (pass `url` to filter scripts matching a page), `get`, `create`, `update`, `toggle` (instant ON/OFF, also toggleable by the user in Side Panel & Options Studio!), `delete`, `run_now` (immediate injection on `tabId`), `export_userjs` (exports standard `.user.js`, supports `savePath`).
+- **3 Combinable Mod Layers**:
+  1. **`js`**: Full JavaScript or `// ==UserScript==` source registered via MV3 `chrome.userScripts` (`runAt`: `"document_start" | "document_end" | "document_idle"`, `world`: `"USER_SCRIPT" | "MAIN"`) with built-in `GM_addStyle`, `GM_getValue`, `GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_xmlhttpRequest` (domain-guarded), `GM_notification`, and `GM_setClipboard`. *(Note: if `check_api` reports `userScriptsApiAvailable: false`, remind the user to enable **"Allow User Scripts"** in `chrome://extensions` → Not Simple MCP → Details).*
+  2. **`css`**: Persistent Custom CSS injected via `chrome.scripting.insertCSS` (works immediately even without `"Allow User Scripts"`).
+  3. **`rules`**: Declarative DOM/Storage mods (`hide`, `remove`, `click`, `fill`, `setText`, `setAttr`, `setStorage` with `persist: true` SPA `MutationObserver`).
+
+### B. React/Vue/Svelte Source Inspector, F12 `$0`, CSS Cascade & Visual Feedback Stickers
+- **`inspect_element`**:
+  - Returns **`framework`** metadata (`React` 16–19 Fiber `_debugSource` / `_debugOwner` `fileName:lineNumber:columnNumber`, component hierarchy, sanitized props & MobX observables; `Vue` 3/2 `__file`; `Svelte` `__svelte_meta`).
+  - Pass **`fromDevTools: true`** to inspect whichever element (`$0`) the user currently has selected in Chrome DevTools (`F12` → Elements).
+  - Returns **`cssCascade`** via CDP `CSS.getMatchedStylesForNode` (inline styles, matched selector rules, `[overloaded]` crossed-out properties, `@media`/`@layer`, and resolved `var(--token)` values).
+- **`page_annotate`**:
+  - **`start_stickers`** (`prompt`, `freezeAnimations`, `waitForDone`) launches interactive visual feedback mode so the user can pin multiple numbered notes onto UI elements; manage with `list_stickers`, `resolve_sticker`, `clear_stickers`.
+  - **`freeze_animations` / `unfreeze_animations`** pauses CSS animations, transitions, and videos for zero-flake visual regression checks.
+
+### C. Incremental DOM Diffs, Fast Batch Forms, Ref Drag & Occlusion Hit-Testing
+- **`read_page`**: Pierces open & closed Shadow DOM + `<slot>`. Pass **`diff: true`** after interactions to receive compact `added` / `removed` / `changed` `[ref_N]` deltas (~85% fewer tokens).
+- **`form_input`**: Fill single controls (`ref` or `selector`) OR an entire form in one call via **`fields: [{ ref, value }, ...]`** + **`submitRef` / `submitKey: "Enter"`** + **`includeSnapshot: "diff"`**.
+- **`computer`**: Supports **`start_ref` -> `ref`** drag-and-drop (`left_click_drag`), **`includeSnapshot`**, `noFocusWarning` on `type`, and automatic Shadow-piercing **occlusion hit-testing** (`occlusionWarning` when a modal, backdrop, or sticky header covers the click target).
+- **`navigate`**: Supports **`initScript`** (`Page.addScriptToEvaluateOnNewDocument` before app hydration), `clearInitScripts`, **`ignoreCache: true`** hard reload, and `relaxCoop: true`.
+
+### D. Runtime Logpoints, Preserve-Log, V8 Heap Retainers, CWV Insights, Video & WebAuthn
+- **`set_logpoints`**: Non-breaking runtime logpoints (`add`, `list`, `remove`, `clear`) via `Debugger.setBreakpointByUrl` (`urlPattern`, `lineNumber`, `expression`, `condition`) — outputs `[NSM Logpoint]` straight to `read_console_messages`.
+- **`wipe_logs`**: Reset console, network, dialog, and trace buffers before a clean repro and toggle **`preserveLog: true`** across multi-redirect OAuth/SSO flows.
+- **`network_intercept`**: Live CDP `Fetch` mocking (`add`/`mock`/`block`/`remove`/`clear`) + **`set_extra_headers`** with **`injectTraceparent: true`** (W3C `traceparent` backend correlation).
+- **`performance_audit`**: `action: "insights"` extracts LCP culprit & phase breakdown, CLS shifting nodes, Long Animation Frames / Long Tasks, render-blocking resources, and custom `performance.measure` spans.
+- **`memory_diagnostics`**: `count_instances` (`Runtime.queryObjects` by `constructorName`), `detached_dom`, and `heap_retainers` (V8 heap snapshot shortest GC retaining paths), alongside `snapshot` / `gc` / `diff`.
+- **`capture_page`**: `fullpage_screenshot`, `pdf`, **`element`** (`omitBackground: true` transparent PNG cutout + `isolateElement: true`), and **`screencast_start` / `screencast_stop`** (`.webm` video recording via `savePath`).
+- **`configure_webauthn`**: Virtual Authenticator (`enable`, `add_credential`, `list_credentials`, `clear_credentials`, `set_user_verified`, `disable`) for passkey/WebAuthn E2E tests.
+- **`workflow_recorder`**: Record/replay/schedule human macros AND export directly to `@playwright/test` TypeScript specs via **`action: "export_playwright"`** (`savePath: "./e2e/flow.spec.ts"`).
+- **`chrome_context`**: `list_all_tabs`, `search_history`, `search_bookmarks`, `add_bookmark`, `delete_bookmark`, `search_downloads`, plus **`list_extensions`** & **`reload_extension`** (zero-permission self-reload or optional `management` permission for other unpacked extensions).
+
+### E. Turbo Search, Extraction, Storage, Files, WebMCP & Tracing
+- **`web_search`** (11 engines + `openTopN`), **`parallel_extract`** & **`extract_markdown`** (with Service Worker `fetch()` fallback on non-scriptable pages like Chrome Web Store), **`semantic_tab_search`**, **`execute_page_tool`** (WebMCP), **`a11y_seo_audit`**, **`emulate_environment`**, **`resize_window`**, **`storage_manager`**, **`upload_image`**, **`file_upload`**, **`gif_creator`**, **`pick_from_page`**, **`tab_ui_overlay`**, **`browser_batch`**, and **`session_trace`** (`savePath` supported for zero-context disk writes).
