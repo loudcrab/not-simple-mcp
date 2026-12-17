@@ -650,6 +650,114 @@ async function testV22GuardFallbackAndTracing() {
     'Must allow normal navigation without secrets'
   );
 
+  // 1b. Verify SPA (React 16 document-bubble & React 18 root-bubble) login forms without method="post"
+  // are NOT blocked when onSubmit calls e.preventDefault(), while native GET forms leaking secrets ARE blocked.
+  const docCapture: Record<string, Function[]> = {};
+  const docBubble: Record<string, Function[]> = {};
+  const winBubble: Record<string, Function[]> = {};
+  const dispatchedEvents: string[] = [];
+  const domGuardCtx: any = {
+    location: { href: 'https://app.example.com/login', origin: 'https://app.example.com' },
+    URL,
+    CustomEvent: class {
+      type: string;
+      detail: any;
+      constructor(type: string, init?: any) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
+    FormData: class {
+      private entriesList: [string, string][];
+      constructor(form: any) {
+        this.entriesList = form._entries || [];
+      }
+      entries() {
+        return this.entriesList;
+      }
+    },
+    btoa: (s: string) => Buffer.from(s, 'utf-8').toString('base64'),
+    addEventListener: (type: string, fn: Function, capture?: boolean) => {
+      if (!capture) (winBubble[type] ||= []).push(fn);
+    },
+    dispatchEvent: (ev: any) => {
+      dispatchedEvents.push(ev.type);
+    },
+    document: {
+      addEventListener: (type: string, fn: Function, capture?: boolean) => {
+        const map = capture ? docCapture : docBubble;
+        (map[type] ||= []).push(fn);
+      },
+    },
+  };
+  domGuardCtx.window = domGuardCtx;
+  vm.createContext(domGuardCtx);
+  vm.runInContext(guardCode, domGuardCtx);
+
+  // Register React 16-style document bubble submit listener AFTER form-send-guard (document_start)
+  let reactSubmitCount = 0;
+  domGuardCtx.document.addEventListener(
+    'submit',
+    (ev: any) => {
+      reactSubmitCount += 1;
+      ev.preventDefault();
+    },
+    false
+  );
+
+  const makeMockForm = () => ({
+    _entries: [
+      ['email', 'user@example.com'],
+      ['password', 'SuperSecretPass123'],
+    ],
+    getAttribute: () => null, // SPA <form onSubmit={...}> with no method/action attributes
+    querySelectorAll: () => [
+      {
+        tagName: 'INPUT',
+        value: 'SuperSecretPass123',
+        getAttribute: (attr: string) => (attr === 'type' ? 'password' : attr === 'name' ? 'password' : null),
+      },
+    ],
+  });
+
+  const fireSubmit = (form: any) => {
+    let stopped = false;
+    const ev: any = {
+      target: form,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopImmediatePropagation() {
+        stopped = true;
+      },
+    };
+    for (const fn of docCapture.submit || []) {
+      if (stopped) break;
+      fn(ev);
+    }
+    for (const fn of docBubble.submit || []) {
+      if (stopped) break;
+      fn(ev);
+    }
+    for (const fn of winBubble.submit || []) {
+      if (stopped) break;
+      fn(ev);
+    }
+    return ev;
+  };
+
+  fireSubmit(makeMockForm());
+  assert.equal(reactSubmitCount, 1, 'React onSubmit must receive submit event on SPA login form');
+  assert.equal(domGuardCtx.__nsmSendGuard.stops, 0, 'Guard must NOT block SPA submit handled via preventDefault()');
+
+  // Remove React handler to simulate a raw native HTML <form> GET submission leaking password in query string
+  docBubble.submit = [];
+  const rawEv = fireSubmit(makeMockForm());
+  assert.equal(rawEv.defaultPrevented, true, 'Guard MUST prevent native GET form submission leaking password');
+  assert.equal(domGuardCtx.__nsmSendGuard.stops, 1, 'Guard must record 1 blocked native GET exfiltration');
+  assert.deepEqual(dispatchedEvents, ['nsm-exfiltration-blocked']);
+
   // 2. Verify Non-Scriptable HTML Parser & Chrome Web Store URL detection
   const resUrl = pathToFileURL(
     path.join(REPO_ROOT, 'extension', 'background', 'research-engine.js')

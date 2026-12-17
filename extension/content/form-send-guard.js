@@ -123,8 +123,31 @@
         form.querySelectorAll('input, textarea').forEach((inp) => {
           if (isSensitiveInput(inp) && inp.value) rememberSecret(inp.value);
         });
-        const action = form.getAttribute('action') || location.href;
-        const method = (form.getAttribute('method') || 'get').toLowerCase();
+      },
+      true
+    );
+
+    const submitBubbleTarget =
+      typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+        ? window
+        : document;
+    submitBubbleTarget.addEventListener(
+      'submit',
+      (e) => {
+        if (!e || e.defaultPrevented) return;
+        const form = e.target;
+        if (!form || !form.querySelectorAll) return;
+        const submitter = e.submitter;
+        const formAction =
+          submitter && typeof submitter.getAttribute === 'function'
+            ? submitter.getAttribute('formaction')
+            : null;
+        const formMethod =
+          submitter && typeof submitter.getAttribute === 'function'
+            ? submitter.getAttribute('formmethod')
+            : null;
+        const action = formAction || form.getAttribute('action') || location.href;
+        const method = (formMethod || form.getAttribute('method') || 'get').toLowerCase();
         if (method === 'get') {
           try {
             const u = new URL(action, location.href);
@@ -143,7 +166,7 @@
           } catch {}
         }
       },
-      true
+      false
     );
   }
 
