@@ -154,7 +154,6 @@ toolExecutor = new BrowserToolExecutor({
   userscriptManager,
   playOffscreenSound,
   ensureOffscreenDocument,
-  requestLlmFind: (payload) => (wsBridge ? wsBridge.requestLlmFind(payload) : Promise.resolve([])),
 });
 
 async function emergencyStopAll() {

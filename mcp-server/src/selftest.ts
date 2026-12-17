@@ -1085,9 +1085,13 @@ async function testCwsManifestAndBrandScrubGate() {
     ].join('|'),
     'i'
   );
+  const externalAiApi = /generativelanguage\.googleapis|api\.openai\.com|api\.anthropic\.com|GEMINI_API_KEY|LLM_FIND/;
   for (const f of walkDir(REPO_ROOT)) {
     if (!/\.(js|ts|mjs|json|md|html|css|ps1|cmd)$/i.test(f)) continue;
     const txt = fs.readFileSync(f, 'utf-8');
+    if (/\.(js|ts|mjs)$/i.test(f) && !f.endsWith('selftest.ts')) {
+      assert.equal(txt.match(externalAiApi)?.[0], undefined, `No LLM inside the extension or hub: ${path.relative(REPO_ROOT, f)}`);
+    }
     const match = txt.match(forbiddenRegex);
     assert.equal(
       match,

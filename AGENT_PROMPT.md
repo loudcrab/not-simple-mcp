@@ -51,8 +51,8 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 11. `navigate`: `{ tabId, url, force?, relaxCoop?, ignoreCache?, initScript?, clearInitScripts? }`
 12. `wait_for`: `{ tabId, selector?, state?: "visible"|"attached"|"hidden", text?, urlPattern?, networkIdle?, idleMs?, timeoutMs? }`
 13. `read_page`: `{ tabId, filter?: "all"|"interactive", depth?, max_chars?, ref_id?, boxes?, diff? }`
-14. `find`: `{ tabId, query, useLlmFallback? }`
-15. `smart_act`: `{ tabId, instruction, value?, useLlmFallback?, includeSnapshot?: "none"|"diff"|"interactive"|"all" }`
+14. `find`: `{ tabId, query }`
+15. `smart_act`: `{ tabId, instruction, value?, includeSnapshot?: "none"|"diff"|"interactive"|"all" }`
 16. `form_input`: `{ tabId, ref?, selector?, value?, fields?: [{ ref?, selector?, value }], submitKey?, submitRef?, includeSnapshot? }`
 17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
 18. `javascript_tool`: `{ tabId, text }`

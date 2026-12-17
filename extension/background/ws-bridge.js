@@ -19,7 +19,6 @@ export class WebSocketBridge {
     this.reconnectTimer = null;
     this.reconnectAttempt = 0;
     /** @type {Map<string, { resolve: Function, reject: Function }>} */
-    this.pendingBridgeRequests = new Map();
   }
 
   async start() {
@@ -201,15 +200,6 @@ export class WebSocketBridge {
       return;
     }
 
-    if (msg.type === 'LLM_FIND_RESPONSE') {
-      const pending = this.pendingBridgeRequests.get(msg.requestId);
-      if (pending) {
-        this.pendingBridgeRequests.delete(msg.requestId);
-        if (msg.error) pending.reject(new Error(msg.error));
-        else pending.resolve(msg.matches || []);
-      }
-      return;
-    }
 
     if (msg.type === 'TOOL_CALL') {
       const { requestId, sessionId = 'default', tool, arguments: toolArgs = {} } = msg;
@@ -243,33 +233,5 @@ export class WebSocketBridge {
         sessions,
       });
     }
-  }
-
-  requestLlmFind(payload) {
-    if (!this.connected) return Promise.resolve([]);
-    const requestId = `llmfind_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingBridgeRequests.delete(requestId);
-        resolve([]);
-      }, 12000);
-
-      this.pendingBridgeRequests.set(requestId, {
-        resolve: (val) => {
-          clearTimeout(timer);
-          resolve(val);
-        },
-        reject: (err) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      });
-
-      this.send({
-        type: 'LLM_FIND_REQUEST',
-        requestId,
-        ...payload,
-      });
-    });
   }
 }

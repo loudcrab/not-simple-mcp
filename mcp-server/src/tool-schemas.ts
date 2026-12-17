@@ -214,13 +214,12 @@ export const MCP_TOOLS: McpToolSchema[] = [
   },
   {
     name: 'find',
-    description: 'Find elements matching natural language or keywords using local fuzzy+role scoring and optional Gemini fallback.',
+    description: 'Find elements matching natural language or keywords using local fuzzy+role scoring. No match → call read_page and pick the ref.',
     inputSchema: {
       type: 'object',
       properties: {
         tabId: { type: 'number' },
         query: { type: 'string' },
-        useLlmFallback: { type: 'boolean' },
       },
       required: ['tabId', 'query'],
     },
@@ -234,7 +233,6 @@ export const MCP_TOOLS: McpToolSchema[] = [
         tabId: { type: 'number' },
         instruction: { type: 'string' },
         value: { type: ['string', 'boolean', 'number'] },
-        useLlmFallback: { type: 'boolean' },
         includeSnapshot: { type: 'string', enum: ['none', 'diff', 'interactive', 'all'] },
       },
       required: ['tabId', 'instruction'],

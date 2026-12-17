@@ -274,7 +274,6 @@ export class BrowserToolExecutor {
     userscriptManager,
     playOffscreenSound,
     ensureOffscreenDocument,
-    requestLlmFind,
   }) {
     this.tabGroupManager = tabGroupManager;
     this.cdp = cdpManager;
@@ -295,7 +294,6 @@ export class BrowserToolExecutor {
       });
     this.playOffscreenSound = playOffscreenSound || (() => {});
     this.ensureOffscreenDocument = ensureOffscreenDocument || (async () => {});
-    this.requestLlmFind = requestLlmFind || null;
 
     /** @type {Map<string, { dataUrl: string, base64: string, width: number, height: number, ts: number }>} */
     this.capturedImages = new Map();
@@ -1208,29 +1206,14 @@ export class BrowserToolExecutor {
       throw new Error(treeData?.error || 'Failed to read page for find');
     }
 
-    let matches = scoreFindItems(treeData.items || [], query);
-
-    if ((matches.length === 0 || args.useLlmFallback) && this.requestLlmFind) {
-      try {
-        const llmMatches = await this.requestLlmFind({
-          query,
-          pageContent: treeData.pageContent,
-          url: treeData.url,
-          title: treeData.title,
-        });
-        if (Array.isArray(llmMatches) && llmMatches.length > 0) {
-          matches = llmMatches;
-        }
-      } catch (e) {
-        console.warn('[Find LLM Fallback] failed:', e);
-      }
-    }
+    const matches = scoreFindItems(treeData.items || [], query);
 
     return {
       query,
       matchCount: matches.length,
       matches,
       viewport: treeData.viewport,
+      ...(matches.length === 0 ? { hint: 'No element matched. Call read_page and pick the ref yourself.' } : {}),
     };
   }
 
@@ -1242,10 +1225,7 @@ export class BrowserToolExecutor {
     const fillMatch = instruction.match(/^(?:fill|type|enter|input|введи|заполни)\s+(.+?)\s+(?:with|as|=|:)\s+(.+)$/i);
     const query = fillMatch ? fillMatch[1] : instruction.replace(/^(?:click|press|tap|hover|open|select|нажми|кликни)\s+/i, '');
 
-    const found = await this.handleFind(tabId, {
-      query,
-      useLlmFallback: Boolean(args.useLlmFallback),
-    });
+    const found = await this.handleFind(tabId, { query });
 
     if (!found.matches || found.matches.length === 0) {
       throw new Error(`smart_act could not find any element matching "${query}"`);

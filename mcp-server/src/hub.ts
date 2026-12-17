@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { runSemanticFindWithGemini } from './llm-fallback.js';
 import { MCP_TOOLS } from './tool-schemas.js';
 
 export const HUB_VERSION = '2.3.0';
@@ -629,23 +628,6 @@ export class NotSimpleMcpCoordinator {
               connectedAt: peerRecord.meta.connectedAt || new Date().toISOString(),
             };
             this.syncPrimaryExtensionAlias();
-            return;
-          }
-
-          if (msg.type === 'LLM_FIND_REQUEST') {
-            const matches = await runSemanticFindWithGemini({
-              query: msg.query,
-              pageContent: msg.pageContent,
-              url: msg.url,
-              title: msg.title,
-            });
-            ws.send(
-              JSON.stringify({
-                type: 'LLM_FIND_RESPONSE',
-                requestId: msg.requestId,
-                matches,
-              })
-            );
             return;
           }
 
