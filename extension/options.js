@@ -272,15 +272,9 @@ function renderUserscriptsStudio(state) {
   currentUserscripts = state.userscripts || [];
   const banner = document.getElementById('us-api-banner');
   if (banner) {
-    if (state.userScriptsApiAvailable) {
-      banner.style.cssText =
-        'font-size:12px;padding:9px 12px;border-radius:8px;margin-bottom:12px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.4);color:#6ee7b7;';
-      banner.textContent = `✓ ${t('opt_us_api_ok')}`;
-    } else {
-      banner.style.cssText =
-        'font-size:12px;padding:9px 12px;border-radius:8px;margin-bottom:12px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.4);color:#fcd34d;';
-      banner.textContent = `⚠️ ${t('opt_us_api_off')}`;
-    }
+    banner.className = `opt-banner ${state.userScriptsApiAvailable ? '' : 'warn'}`.trim();
+    banner.setAttribute('role', state.userScriptsApiAvailable ? 'status' : 'alert');
+    banner.textContent = state.userScriptsApiAvailable ? t('opt_us_api_ok') : t('opt_us_api_off');
   }
 
   const listEl = document.getElementById('us-list');
@@ -296,14 +290,19 @@ function renderUserscriptsStudio(state) {
 
   for (const s of currentUserscripts) {
     const row = document.createElement('div');
-    row.style.cssText =
-      'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,0.06);';
+    row.className = 'nsm-row';
 
     const left = document.createElement('div');
-    left.style.cssText = 'display:flex;align-items:center;gap:10px;min-width:0;';
+    left.className = 'opt-us-left';
+    const sw = document.createElement('label');
+    sw.className = 'nsm-switch';
     const chk = document.createElement('input');
     chk.type = 'checkbox';
     chk.checked = Boolean(s.enabled);
+    chk.setAttribute('aria-label', s.name);
+    const track = document.createElement('span');
+    track.className = 'nsm-switch-track';
+    sw.append(chk, track);
     chk.addEventListener('change', async () => {
       await chrome.runtime.sendMessage({
         type: 'UI_USERSCRIPT_ACTION',
@@ -313,23 +312,24 @@ function renderUserscriptsStudio(state) {
     });
 
     const meta = document.createElement('div');
+    meta.className = 'nsm-row-main';
     const title = document.createElement('div');
-    title.style.cssText = 'font-size:13px;font-weight:600;';
+    title.className = 'nsm-row-title';
     title.textContent = `${s.name} (v${s.version || '1.0.0'})`;
     const sub = document.createElement('div');
-    sub.className = 'nsm-mono';
-    sub.style.cssText = 'font-size:11px;color:#A1A1AA;';
-    sub.textContent = `${(s.matches || []).join(', ')} · ${s.runAt} · ${s.world}`;
+    sub.className = 'nsm-row-sub nsm-mono';
+    sub.textContent = (s.matches || []).join(', ');
+    sub.title = `${s.runAt}, ${s.world}`;
     meta.append(title, sub);
-    left.append(chk, meta);
+    left.append(sw, meta);
 
     const acts = document.createElement('div');
-    acts.style.cssText = 'display:flex;gap:6px;flex-shrink:0;';
+    acts.className = 'nsm-row-actions';
 
     const editB = document.createElement('button');
     editB.type = 'button';
     editB.className = 'nsm-btn sm';
-    editB.textContent = 'Edit';
+    editB.textContent = t('opt_us_edit_btn');
     editB.addEventListener('click', async () => {
       const res = await chrome.runtime.sendMessage({
         type: 'UI_USERSCRIPT_ACTION',

@@ -6,194 +6,90 @@
     <link rel="stylesheet" href="shared/design-system.css" />
     <style>
       body {
-        width: 392px;
-        padding: 12px;
-        background: var(--bg-canvas);
+        width: 400px;
       }
-      .p-header {
+      .p-status {
+        justify-content: space-between;
+      }
+      .p-status:hover {
+        background: transparent;
+      }
+      .p-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 8px;
-        padding-bottom: 10px;
-        border-bottom: 1px solid var(--border-subtle);
-        margin-bottom: 10px;
+        padding-right: 16px;
       }
-      .p-brand {
+      .p-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+            .p-settings {
+        padding: 0 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .p-switch-side {
         display: flex;
         align-items: center;
         gap: 8px;
-        min-width: 0;
       }
-      .p-brand img {
-        width: 22px;
-        height: 22px;
-        flex-shrink: 0;
-      }
-      .p-brand-title {
-        font-size: 13.5px;
-        font-weight: 700;
-        letter-spacing: -0.02em;
-        color: var(--ink-primary);
-      }
-      .p-version {
-        font-size: 10px;
-        color: var(--ink-muted);
-        background: var(--bg-inset);
-        border: 1px solid var(--border-subtle);
-        padding: 1px 6px;
-        border-radius: 999px;
-      }
-      .p-tools {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-      }
-      .p-telemetry {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        margin-bottom: 10px;
-      }
-      .p-stack {
+            .p-footer {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 12px;
+        padding: 12px 16px 16px;
       }
-      .p-sessions-list {
-        display: flex;
-        flex-direction: column;
-      }
-      .p-session-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 8px 8px 8px 10px;
-        margin: 0 -4px;
-        border-radius: 8px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-        transition: background-color 0.14s ease;
-      }
-      .p-session-row:hover {
-        background: rgba(255, 255, 255, 0.03);
-      }
-      .p-session-row:last-child {
-        border-bottom: none;
-      }
-      .p-session-meta {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        min-width: 0;
-        flex: 1;
-      }
-      .p-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        flex-shrink: 0;
-      }
-      .p-session-name {
-        font-size: 12px;
-        font-weight: 500;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .p-tag {
-        font-size: 10px;
-        font-weight: 600;
-        text-transform: uppercase;
-        padding: 1px 5px;
-        border-radius: 4px;
-        background: var(--bg-inset);
-        color: var(--ink-secondary);
-        border: 1px solid var(--border-subtle);
-        flex-shrink: 0;
-      }
-      .p-tag.keep {
-        background: var(--accent-soft);
-        border-color: var(--accent-border);
-        color: #93c5fd;
-      }
-      .p-tag.waiting {
-        background: var(--warn-soft);
-        border-color: var(--warn-border);
-        color: #fbbf24;
-      }
-      .p-session-actions {
-        display: flex;
-        gap: 4px;
-        flex-shrink: 0;
-      }
-      .p-btn-row {
-        display: flex;
-        gap: 6px;
-        margin-top: 9px;
-      }
-      .p-btn-row .nsm-btn {
-        flex: 1;
+      .p-hub-label {
+        color: var(--ink-2);
+        font-size: 13px;
       }
       .p-hub-row {
         display: flex;
-        gap: 6px;
-        align-items: center;
+        gap: 8px;
+        margin-top: 4px;
       }
       .p-hub-row .nsm-input {
-        height: 28px;
-        font-size: 11.5px;
-        padding: 0 8px;
+        font-size: 13px;
       }
-      .p-approval-btns {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 5px;
-        margin-top: 6px;
-      }
-      .p-sec-seg {
-        width: 100%;
-      }
-      .p-sec-seg .nsm-seg-item {
-        flex: 1;
-        text-align: center;
-        padding: 5px 6px;
+      .p-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: var(--ink-2);
+        font-size: 13px;
       }
     </style>
   </head>
   <body>
-    <header class="p-header">
-      <div class="p-brand">
-        <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="NSM" />
-        <span class="p-brand-title" data-i18n="app_name">Not Simple MCP</span>
-        <span id="popup-version" class="p-version nsm-mono">v2.3</span>
+    <header class="nsm-header">
+      <div class="nsm-header-title">
+        <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="" width="28" height="28" />
+        <span data-i18n="app_name">Not Simple MCP</span>
       </div>
-      <div class="p-tools">
-        <div class="nsm-segmented" data-i18n-title="lang_toggle_title" title="Switch Interface Language (EN / RU)">
-          <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
-          <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
-        </div>
-        <button id="btn-sound-mute" type="button" class="nsm-btn icon" data-i18n-title="sound_mute_title" title="Mute / Unmute Sound Alerts">
-          <svg id="ico-sound-on" class="nsm-ico" viewBox="0 0 24 24">
+      <div class="nsm-header-tools">
+        <button id="btn-sound-mute" type="button" class="nsm-btn icon" data-i18n-title="sound_mute_title" title="Mute sound alerts" aria-label="Sound">
+          <svg id="ico-sound-on" class="nsm-ico" viewBox="0 0 24 24" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
             <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
           </svg>
-          <svg id="ico-sound-off" class="nsm-ico" viewBox="0 0 24 24" style="display: none">
+          <svg id="ico-sound-off" class="nsm-ico" viewBox="0 0 24 24" style="display: none" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <line x1="23" y1="9" x2="17" y2="15"></line>
             <line x1="17" y1="9" x2="23" y2="15"></line>
           </svg>
         </button>
-        <button id="btn-sidepanel" type="button" class="nsm-btn icon" data-i18n-title="open_sidepanel_title" title="Open Side Panel">
-          <svg class="nsm-ico" viewBox="0 0 24 24">
+        <button id="btn-sidepanel" type="button" class="nsm-btn icon" data-i18n-title="open_sidepanel_title" title="Open side panel" aria-label="Side panel">
+          <svg class="nsm-ico" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2"></rect>
             <line x1="15" y1="3" x2="15" y2="21"></line>
           </svg>
         </button>
-        <button id="btn-options" type="button" class="nsm-btn icon" data-i18n-title="open_options_title" title="Open Options & Sound Studio">
-          <svg class="nsm-ico" viewBox="0 0 24 24">
+        <button id="btn-options" type="button" class="nsm-btn icon" data-i18n-title="open_options_title" title="Open settings" aria-label="Settings">
+          <svg class="nsm-ico" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
@@ -201,88 +97,90 @@
       </div>
     </header>
 
-    <div class="p-telemetry">
+    <nav class="nsm-tabs" id="perm-segmented" data-i18n-title="sec_mode_label" title="Security mode">
+      <button type="button" class="nsm-tab active" data-preset="smart_guard" data-i18n="preset_smart_guard">Smart guard</button>
+      <button type="button" class="nsm-tab" data-preset="strict_ask" data-i18n="preset_strict_ask">Strict ask</button>
+      <button type="button" class="nsm-tab" data-preset="autopilot" data-i18n="preset_autopilot">Autopilot</button>
+    </nav>
+
+    <div class="nsm-row p-status">
       <div id="bridge-badge" class="nsm-status-pill offline">
         <span class="nsm-status-dot"></span>
-        <span id="bridge-badge-text" data-i18n="bridge_waiting">Waiting for Hub (:18991)</span>
+        <span id="bridge-badge-text">Hub offline</span>
       </div>
-      <button id="btn-kill-all" type="button" class="nsm-btn danger sm" data-i18n-title="emergency_stop_title" title="Emergency Stop All Agents (Ctrl+Shift+X)">
-        <svg class="nsm-ico" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="9"></circle>
-          <rect x="9" y="9" width="6" height="6"></rect>
-        </svg>
-        <span data-i18n="emergency_stop_btn">Stop All</span>
+      <button id="btn-kill-all" type="button" class="nsm-btn danger sm" data-i18n-title="emergency_stop_title" title="Stop all agents (Ctrl+Shift+X)">
+        <span data-i18n="emergency_stop_btn">Stop all</span>
       </button>
     </div>
 
+    <section id="setup-card" class="nsm-setup" hidden>
+      <h2 class="nsm-setup-title" data-i18n="setup_title">Connect your agent</h2>
+      <p class="nsm-setup-text" data-i18n="setup_text">Copy this and send it to your AI agent. It sets everything up.</p>
+      <textarea id="setup-prompt" class="nsm-setup-prompt" readonly spellcheck="false" data-i18n-title="setup_title" aria-label="Setup prompt"></textarea>
+      <div class="nsm-setup-actions">
+        <button id="btn-copy-setup" type="button" class="nsm-btn accent" data-i18n="setup_copy">Copy</button>
+        <button id="btn-pair" type="button" class="nsm-btn" data-i18n="pair_btn">Pair with hub</button>
+      </div>
+    </section>
+
     <div id="approvals-container"></div>
 
-    <div class="p-stack">
-      <section class="nsm-card">
-        <div class="nsm-section-head">
-          <span class="nsm-eyebrow" data-i18n="sec_mode_label">Security Policy</span>
-        </div>
-        <div class="nsm-segmented p-sec-seg" id="perm-segmented">
-          <button type="button" class="nsm-seg-item active" data-preset="smart_guard" data-i18n="preset_smart_guard">Smart Guard</button>
-          <button type="button" class="nsm-seg-item" data-preset="strict_ask" data-i18n="preset_strict_ask">Strict Ask</button>
-          <button type="button" class="nsm-seg-item" data-preset="autopilot" data-i18n="preset_autopilot">Autopilot</button>
-        </div>
+    <div class="p-head">
+      <h2 class="nsm-section-title" data-i18n="sessions_label">Tab groups</h2>
+      <button id="btn-cleanup" type="button" class="nsm-btn sm" data-i18n-title="cleanup_title" data-i18n="cleanup_btn">Clear done</button>
+    </div>
+    <div id="sessions-list"></div>
+    <div class="p-actions">
+      <button id="btn-create-group" type="button" class="nsm-btn sm" data-i18n="new_group_btn">New group</button>
+      <button id="btn-test-cursor" type="button" class="nsm-btn sm" data-i18n="test_cursor_btn">Test cursor</button>
+      <button id="btn-userscripts" type="button" class="nsm-btn sm" data-i18n="popup_userscripts_btn">Scripts</button>
+    </div>
 
-        <div style="margin-top: 10px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 8px">
-          <div class="nsm-switch-row" style="padding: 5px 0">
-            <div class="nsm-switch-label">
-              <span class="nsm-switch-title" data-i18n="toggle_tab_ui_title">Interactive In-Tab UI</span>
-              <span class="nsm-switch-desc" data-i18n="toggle_tab_ui_desc">Choice cards, handoff bars & mock docks inside tabs</span>
-            </div>
-            <label class="nsm-switch">
-              <input id="chk-popup-tab-ui" type="checkbox" />
-              <span class="nsm-switch-track"></span>
-            </label>
-          </div>
-          <div class="nsm-switch-row" style="padding: 5px 0">
-            <div class="nsm-switch-label">
-              <span class="nsm-switch-title" data-i18n="toggle_sound_title">Sound Alerts</span>
-              <span class="nsm-switch-desc" data-i18n="toggle_sound_desc">Play chime when user input is needed</span>
-            </div>
-            <div style="display: flex; align-items: center; gap: 6px">
-              <button id="btn-test-sound" type="button" class="nsm-btn sm" data-i18n="test_sound_btn">Test</button>
-              <label class="nsm-switch">
-                <input id="chk-popup-sound" type="checkbox" />
-                <span class="nsm-switch-track"></span>
-              </label>
-            </div>
-          </div>
+    <div class="p-settings">
+      <div class="nsm-switch-row">
+        <label class="nsm-switch-label" for="chk-popup-tab-ui">
+          <span class="nsm-switch-title" data-i18n="toggle_tab_ui_title">Agent UI in tabs</span>
+          <span class="nsm-switch-desc" data-i18n="toggle_tab_ui_desc">Choice cards and handoff bars on pages</span>
+        </label>
+        <label class="nsm-switch">
+          <input id="chk-popup-tab-ui" type="checkbox" />
+          <span class="nsm-switch-track"></span>
+        </label>
+      </div>
+      <div class="nsm-switch-row">
+        <label class="nsm-switch-label" for="chk-popup-sound">
+          <span class="nsm-switch-title" data-i18n="toggle_sound_title">Sound alerts</span>
+          <span class="nsm-switch-desc" data-i18n="toggle_sound_desc">When an agent needs you</span>
+        </label>
+        <div class="p-switch-side">
+          <button id="btn-test-sound" type="button" class="nsm-btn sm" data-i18n="test_sound_btn">Play</button>
+          <label class="nsm-switch">
+            <input id="chk-popup-sound" type="checkbox" />
+            <span class="nsm-switch-track"></span>
+          </label>
         </div>
-      </section>
+      </div>
+    </div>
 
-      <section class="nsm-card">
-        <div class="nsm-section-head">
-          <span class="nsm-eyebrow" data-i18n="sessions_label">Agent Tab Groups</span>
-          <button id="btn-cleanup" type="button" class="nsm-btn sm" data-i18n-title="cleanup_title" data-i18n="cleanup_btn">Clean Done</button>
-        </div>
-        <div id="sessions-list" class="p-sessions-list">
-          <div class="nsm-empty" data-i18n="no_sessions">No active agent tab groups</div>
-        </div>
-        <div class="p-btn-row">
-          <button id="btn-create-group" type="button" class="nsm-btn primary" data-i18n="new_group_btn">New Group</button>
-          <button id="btn-test-cursor" type="button" class="nsm-btn" data-i18n="test_cursor_btn">Test Cursor</button>
-          <button id="btn-userscripts" type="button" class="nsm-btn" data-i18n="popup_userscripts_btn">Scripts</button>
-        </div>
-      </section>
-
-      <section class="nsm-card">
-        <div class="nsm-section-head">
-          <span class="nsm-eyebrow" data-i18n="hub_label">Local Hub (127.0.0.1:18991)</span>
-          <button id="btn-pair" type="button" class="nsm-btn sm" data-i18n="pair_btn">Auto-Pair</button>
-        </div>
+    <footer class="p-footer">
+      <div>
+        <label class="p-hub-label" for="bridge-url" data-i18n="hub_label">Hub address</label>
         <div class="p-hub-row">
           <input id="bridge-url" class="nsm-input nsm-mono" type="text" value="ws://127.0.0.1:18991/extension" />
           <button id="btn-reconnect" type="button" class="nsm-btn sm" data-i18n="reconnect_btn">Reconnect</button>
         </div>
-      </section>
-    </div>
+      </div>
+      <div class="p-meta">
+        <div class="nsm-segmented" data-i18n-title="lang_toggle_title" title="Interface language">
+          <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
+          <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
+        </div>
+        <span id="popup-version" class="nsm-mono">v2.3.0</span>
+      </div>
+    </footer>
 
     <script src="shared/i18n.js"></script>
+    <script src="shared/ui-parts.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

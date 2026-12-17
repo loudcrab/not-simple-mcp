@@ -183,12 +183,12 @@ function registerContextMenus() {
   chrome.contextMenus.removeAll(() => {
     void chrome.runtime.lastError;
     const items = [
-      { id: 'nsm-pick-element', title: '🎯 Pick Element for Not Simple MCP', contexts: ['page', 'selection'] },
-      { id: 'nsm-pick-region', title: '✂️ Capture Area Screenshot for Agent', contexts: ['page'] },
-      { id: 'nsm-start-stickers', title: '📌 Pin Visual Feedback Stickers', contexts: ['page'] },
-      { id: 'nsm-share-tab', title: '🔗 Share This Tab with Active Session', contexts: ['page', 'action'] },
-      { id: 'nsm-record-workflow', title: '⏺ Start / Stop Workflow Recording', contexts: ['page', 'action'] },
-      { id: 'nsm-emergency-stop', title: '🛑 Emergency Stop All Agents', contexts: ['page', 'action'] },
+      { id: 'nsm-pick-element', title: 'Pick an element for the agent', contexts: ['page', 'selection'] },
+      { id: 'nsm-pick-region', title: 'Capture an area for the agent', contexts: ['page'] },
+      { id: 'nsm-start-stickers', title: 'Pin feedback notes', contexts: ['page'] },
+      { id: 'nsm-share-tab', title: 'Share this tab with the agent', contexts: ['page', 'action'] },
+      { id: 'nsm-record-workflow', title: 'Start or stop recording', contexts: ['page', 'action'] },
+      { id: 'nsm-emergency-stop', title: 'Stop all agents', contexts: ['page', 'action'] },
     ];
     for (const item of items) {
       chrome.contextMenus.create(item, () => {

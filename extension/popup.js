@@ -1,14 +1,4 @@
-const COLOR_MAP = {
-  blue: '#3B82F6',
-  cyan: '#06B6D4',
-  purple: '#8B5CF6',
-  green: '#22A06B',
-  orange: '#D97706',
-  red: '#DC2626',
-  pink: '#EC4899',
-  grey: '#71717A',
-};
-
+const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
 const t = (key, vars) => (i18n ? i18n.t(key, vars) : key);
 
@@ -24,56 +14,16 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   if (tabs?.[0]?.id) cachedTabId = tabs[0].id;
 });
 
-function renderApprovals(approvals = []) {
-  const container = document.getElementById('approvals-container');
-  container.replaceChildren();
-  for (const app of approvals) {
-    const box = document.createElement('div');
-    box.className = `nsm-approval-card ${app.riskTier === 'sensitive' ? 'sensitive' : ''}`;
-
-    const title = document.createElement('div');
-    title.className = 'nsm-approval-title';
-    title.textContent = `${app.agentName} · ${app.toolName} (${app.domain})`;
-
-    const summary = document.createElement('div');
-    summary.style.fontSize = '11.5px';
-    summary.textContent = app.summary || '';
-
-    box.append(title, summary);
-
-    if (app.detailPreview) {
-      const pre = document.createElement('pre');
-      pre.className = 'nsm-approval-preview';
-      pre.textContent = app.detailPreview;
-      box.append(pre);
-    }
-
-    const btns = document.createElement('div');
-    btns.className = 'p-approval-btns';
-    const actions = [
-      ['allow_once', 'accent', t('allow_once')],
-      ['allow_session', '', t('allow_session')],
-      ['allow_domain', '', t('allow_domain')],
-      ['deny', 'danger', t('deny_btn')],
-    ];
-    for (const [dec, cls, label] of actions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `nsm-btn sm ${cls}`;
-      btn.textContent = label;
-      btn.addEventListener('click', async () => {
-        await chrome.runtime.sendMessage({
-          type: 'UI_RESOLVE_APPROVAL',
-          requestId: app.requestId,
-          decision: dec,
-        });
-        await refreshState();
-      });
-      btns.append(btn);
-    }
-    box.append(btns);
-    container.append(box);
-  }
+function buildSetupPrompt(state) {
+  const platform = navigator.userAgentData?.platform || navigator.platform || 'unknown OS';
+  return [
+    'Set up Not Simple MCP for yourself, so you can control my real Chrome browser.',
+    `The Chrome extension ${state.version} is installed on ${platform}. It waits for its local hub at ${state.bridgeUrl}.`,
+    '',
+    '1. Follow option 2 (manual setup) of https://github.com/loudcrab/not-simple-mcp/blob/main/INSTALL.md on this computer.',
+    '2. Add the not-simple-mcp server to your own MCP config. Back up the file first and keep every other entry in it.',
+    '3. Start the hub, call the tabs_context_mcp tool and show me the result.',
+  ].join('\n');
 }
 
 function updateSoundIcons(enabled) {
@@ -83,44 +33,6 @@ function updateSoundIcons(enabled) {
   if (icoOn) icoOn.style.display = enabled ? '' : 'none';
   if (icoOff) icoOff.style.display = enabled ? 'none' : '';
   if (muteBtn) muteBtn.classList.toggle('active', Boolean(enabled));
-}
-
-function createIconSvg(kind) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('class', 'nsm-ico');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  if (kind === 'pin') {
-    for (const d of [
-      'M12 17v5',
-      'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
-    ]) {
-      const p = document.createElementNS(NS, 'path');
-      p.setAttribute('d', d);
-      svg.appendChild(p);
-    }
-  } else if (kind === 'focus') {
-    const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z');
-    const c = document.createElementNS(NS, 'circle');
-    c.setAttribute('cx', '12');
-    c.setAttribute('cy', '12');
-    c.setAttribute('r', '3');
-    svg.append(p, c);
-  } else if (kind === 'close') {
-    for (const [x1, y1, x2, y2] of [
-      ['18', '6', '6', '18'],
-      ['6', '6', '18', '18'],
-    ]) {
-      const l = document.createElementNS(NS, 'line');
-      l.setAttribute('x1', x1);
-      l.setAttribute('y1', y1);
-      l.setAttribute('x2', x2);
-      l.setAttribute('y2', y2);
-      svg.appendChild(l);
-    }
-  }
-  return svg;
 }
 
 async function refreshState() {
@@ -139,14 +51,15 @@ async function refreshState() {
 
   const badge = document.getElementById('bridge-badge');
   const badgeText = document.getElementById('bridge-badge-text');
-  if (state.bridgeConnected) {
-    badge.className = 'nsm-status-pill online';
-    badgeText.textContent = state.hasToken
-      ? `${t('bridge_connected')} · ${t('bridge_token_ok')}`
-      : t('bridge_connected');
-  } else {
-    badge.className = 'nsm-status-pill offline';
-    badgeText.textContent = t('bridge_waiting');
+  badge.className = `nsm-status-pill ${state.bridgeConnected ? 'online' : 'offline'}`;
+  badgeText.textContent = state.bridgeConnected ? t('bridge_connected') : t('bridge_waiting');
+
+  const setupCard = document.getElementById('setup-card');
+  setupCard.hidden = Boolean(state.bridgeConnected);
+  if (!state.bridgeConnected) {
+    const prompt = document.getElementById('setup-prompt');
+    const next = buildSetupPrompt(state);
+    if (prompt.value !== next) prompt.value = next;
   }
 
   for (const seg of document.querySelectorAll('#perm-segmented [data-preset]')) {
@@ -168,79 +81,22 @@ async function refreshState() {
     urlInput.value = state.bridgeUrl;
   }
 
-  renderApprovals(state.pendingApprovals || []);
+  ui.renderApprovals(document.getElementById('approvals-container'), state.pendingApprovals || [], t, async (requestId, decision) => {
+    await chrome.runtime.sendMessage({ type: 'UI_RESOLVE_APPROVAL', requestId, decision });
+    await refreshState();
+  });
 
-  const listEl = document.getElementById('sessions-list');
   const sessions = state.sessions || [];
-  listEl.replaceChildren();
-  if (sessions.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'nsm-empty';
-    empty.textContent = t('no_sessions');
-    listEl.append(empty);
-  } else {
-    for (const s of sessions) {
-      const row = document.createElement('div');
-      row.className = 'p-session-row';
-
-      const meta = document.createElement('div');
-      meta.className = 'p-session-meta';
-
-      const dot = document.createElement('span');
-      dot.className = 'p-dot';
-      dot.style.background = COLOR_MAP[s.groupColor] || '#3B82F6';
-
-      const name = document.createElement('span');
-      name.className = 'p-session-name';
-      name.title = s.sessionId;
-      name.textContent = `${s.groupTitle} (${s.tabCount})`;
-
-      const tag = document.createElement('span');
-      const isKeep = s.lifecycle === 'keep';
-      const isWaiting = s.status === 'waiting';
-      tag.className = `p-tag ${isWaiting ? 'waiting' : isKeep ? 'keep' : ''}`;
-      tag.textContent = isWaiting ? 'WAIT' : s.lifecycle;
-
-      meta.append(dot, name, tag);
-
-      const acts = document.createElement('div');
-      acts.className = 'p-session-actions';
-
-      const pinBtn = document.createElement('button');
-      pinBtn.type = 'button';
-      pinBtn.className = `nsm-btn icon sm ${isKeep ? 'active' : ''}`;
-      pinBtn.title = isKeep ? t('unpin_title') : t('pin_title');
-      pinBtn.append(createIconSvg('pin'));
-      pinBtn.addEventListener('click', async () => {
-        await chrome.runtime.sendMessage({ type: 'UI_TOGGLE_PIN_SESSION', sessionId: s.sessionId });
-        await refreshState();
-      });
-
-      const focusBtn = document.createElement('button');
-      focusBtn.type = 'button';
-      focusBtn.className = 'nsm-btn icon sm';
-      focusBtn.title = t('focus_tab_title');
-      focusBtn.append(createIconSvg('focus'));
-      focusBtn.addEventListener('click', async () => {
-        await chrome.runtime.sendMessage({ type: 'UI_FOCUS_SESSION', sessionId: s.sessionId });
-        await refreshState();
-      });
-
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'nsm-btn icon danger sm';
-      closeBtn.title = t('close_group_title');
-      closeBtn.append(createIconSvg('close'));
-      closeBtn.addEventListener('click', async () => {
-        await chrome.runtime.sendMessage({ type: 'UI_CLOSE_SESSION_GROUP', sessionId: s.sessionId });
-        await refreshState();
-      });
-
-      acts.append(pinBtn, focusBtn, closeBtn);
-      row.append(meta, acts);
-      listEl.append(row);
-    }
-  }
+  document.getElementById('btn-cleanup').hidden = sessions.length === 0;
+  const act = (type) => async (sessionId) => {
+    await chrome.runtime.sendMessage({ type, sessionId });
+    await refreshState();
+  };
+  ui.renderSessions(document.getElementById('sessions-list'), sessions, t, i18n?.getLang?.(), {
+    onPin: act('UI_TOGGLE_PIN_SESSION'),
+    onFocus: act('UI_FOCUS_SESSION'),
+    onClose: act('UI_CLOSE_SESSION_GROUP'),
+  });
 }
 
 document.querySelectorAll('[data-lang-opt]').forEach((btn) => {
@@ -358,6 +214,15 @@ document.getElementById('btn-test-cursor').addEventListener('click', async () =>
       label: 'Cursor Test',
     })
     .catch(() => {});
+});
+
+document.getElementById('btn-copy-setup').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  await navigator.clipboard.writeText(document.getElementById('setup-prompt').value).catch(() => {});
+  btn.textContent = t('setup_copied');
+  setTimeout(() => {
+    btn.textContent = t('setup_copy');
+  }, 2000);
 });
 
 document.getElementById('btn-reconnect').addEventListener('click', async () => {

@@ -2,25 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Not Simple MCP — Studio & Settings</title>
+    <title>Not Simple MCP settings</title>
     <link rel="stylesheet" href="shared/design-system.css" />
     <style>
       body {
         min-height: 100vh;
-        background: var(--bg-canvas);
       }
       .studio-topbar {
         position: sticky;
         top: 0;
         z-index: 20;
-        background: rgba(9, 9, 11, 0.92);
-        backdrop-filter: blur(8px);
-        border-bottom: 1px solid var(--border-subtle);
+        background: var(--header-bg);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line);
       }
       .studio-topbar-inner {
-        max-width: 1080px;
+        max-width: 920px;
         margin: 0 auto;
-        padding: 12px 24px;
+        min-height: 53px;
+        padding: 0 16px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -29,225 +29,224 @@
       .studio-brand {
         display: flex;
         align-items: center;
-        gap: 10px;
-      }
-      .studio-brand img {
-        width: 28px;
-        height: 28px;
+        gap: 12px;
       }
       .studio-brand h1 {
         margin: 0;
-        font-size: 16px;
+        font-size: 20px;
+        line-height: 24px;
         font-weight: 700;
-        letter-spacing: -0.02em;
       }
       .studio-brand span {
-        font-size: 11px;
-        color: var(--ink-muted);
+        color: var(--ink-2);
+        font-size: 13px;
       }
       .studio-top-actions {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 12px;
       }
       .studio-shell {
-        max-width: 1080px;
+        max-width: 920px;
         margin: 0 auto;
-        padding: 24px;
         display: grid;
-        grid-template-columns: 224px 1fr;
-        gap: 24px;
+        grid-template-columns: 260px minmax(0, 1fr);
         align-items: start;
       }
       .studio-rail {
         position: sticky;
-        top: 74px;
+        top: 54px;
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        padding: 8px 0;
       }
       .rail-item {
         display: flex;
         align-items: center;
-        gap: 9px;
+        gap: 16px;
         width: 100%;
-        text-align: left;
-        padding: 9px 12px;
-        border-radius: var(--radius-md);
-        border: 1px solid transparent;
+        min-height: 52px;
+        padding: 0 16px;
+        border: none;
+        border-radius: var(--pill);
         background: transparent;
-        color: var(--ink-secondary);
-        font-family: inherit;
-        font-size: 13px;
-        font-weight: 500;
+        color: var(--ink);
+        font-size: 17px;
+        text-align: left;
         cursor: pointer;
-        transition: background-color 0.14s ease, color 0.14s ease;
+        transition: background-color 150ms ease-out;
       }
       .rail-item:hover {
-        background: var(--bg-inset);
-        color: var(--ink-primary);
+        background: var(--tint);
       }
       .rail-item.active {
-        background: var(--bg-surface-elevated);
-        border-color: var(--border-strong);
-        color: var(--ink-primary);
-        font-weight: 600;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        font-weight: 700;
+      }
+      .rail-item svg.nsm-ico {
+        width: 24px;
+        height: 24px;
+      }
+      .rail-item.active svg.nsm-ico {
+        stroke-width: 2.5;
       }
       .studio-main {
         min-width: 0;
-        max-width: 780px;
+        min-height: calc(100vh - 54px);
+        border-left: 1px solid var(--line);
+        border-right: 1px solid var(--line);
       }
       .panel {
         display: none;
         flex-direction: column;
-        gap: 16px;
       }
       .panel.active {
         display: flex;
       }
       .studio-card {
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-subtle);
-        border-radius: var(--radius-lg);
-        padding: 18px;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.25);
+        padding: 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .studio-card h2 {
+        margin: 0 0 12px;
+        font-size: 20px;
+        line-height: 24px;
+        font-weight: 700;
+      }
+      .opt-note {
+        margin: 12px 0 0;
+        color: var(--ink-2);
+        font-size: 13px;
       }
       .widget-showcase {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        gap: 9px;
+        gap: 12px;
         margin-top: 12px;
       }
       .widget-tile {
-        background: #0d0e13;
-        border: 1px solid var(--border-subtle);
-        border-radius: var(--radius-md);
-        padding: 10px 12px;
+        background: var(--surface);
+        border-radius: var(--radius);
+        padding: 12px;
       }
       .widget-tile-title {
         display: flex;
         align-items: center;
-        gap: 6px;
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--ink-primary);
-        margin-bottom: 3px;
-      }
-      .widget-tile-desc {
-        font-size: 11px;
-        color: var(--ink-secondary);
-        line-height: 1.35;
-      }
-      .studio-card h2 {
-        margin: 0 0 12px;
-        font-size: 14px;
-        font-weight: 600;
-        color: var(--ink-primary);
-        letter-spacing: -0.01em;
-      }
-      .preset-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 10px;
-      }
-      .preset-card {
-        text-align: left;
-        background: var(--bg-inset);
-        border: 1px solid var(--border-subtle);
-        border-radius: var(--radius-md);
-        padding: 12px;
-        cursor: pointer;
-        color: var(--ink-primary);
-        transition: border-color 0.14s ease, background-color 0.14s ease;
-      }
-      .preset-card:hover {
-        background: var(--bg-hover);
-      }
-      .preset-card.active {
-        border-color: var(--accent);
-        background: rgba(59, 130, 246, 0.1);
-      }
-      .preset-card-title {
-        font-size: 13px;
-        font-weight: 600;
+        gap: 8px;
+        font-weight: 700;
         margin-bottom: 4px;
       }
+      .widget-tile-desc {
+        font-size: 13px;
+        line-height: 16px;
+        color: var(--ink-2);
+      }
+      .preset-grid,
+      .tone-grid {
+        display: flex;
+        flex-direction: column;
+      }
+      .preset-card,
+      .tone-card {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        gap: 4px 16px;
+        width: 100%;
+        padding: 12px 0;
+        border: none;
+        border-bottom: 1px solid var(--line);
+        background: transparent;
+        color: var(--ink);
+        text-align: left;
+        cursor: pointer;
+      }
+      .preset-card:last-child,
+      .tone-card:last-child {
+        border-bottom: none;
+      }
+      .preset-card::after,
+      .tone-card::after {
+        content: '';
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 2px solid var(--line-strong);
+      }
+      .preset-card.active::after,
+      .tone-card.active::after {
+        border-color: var(--accent);
+        background: var(--accent);
+        box-shadow: inset 0 0 0 4px var(--bg);
+      }
+      .preset-card-title {
+        font-weight: 700;
+      }
       .preset-card-desc {
-        font-size: 11.5px;
-        color: var(--ink-secondary);
-        line-height: 1.4;
+        grid-column: 1;
+        font-size: 13px;
+        line-height: 16px;
+        color: var(--ink-2);
       }
       .grid2 {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .opt-banner {
+        margin-bottom: 12px;
+        padding: 12px 16px;
+        border-radius: var(--radius);
+        background: var(--surface);
+      }
+      .opt-banner.warn {
+        border: 1px solid var(--warn);
+      }
+      .opt-us-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex: 1;
+        min-width: 0;
       }
       .sound-vol-row {
         display: flex;
         align-items: center;
         gap: 12px;
-        margin: 10px 0 14px;
-      }
-      .tone-grid {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 8px;
-        margin: 8px 0 14px;
-      }
-      .tone-card {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 9px 11px;
-        border-radius: var(--radius-md);
-        background: var(--bg-inset);
-        border: 1px solid var(--border-subtle);
-        cursor: pointer;
-        color: var(--ink-primary);
-        font-size: 12.5px;
-        font-weight: 500;
-      }
-      .tone-card.active {
-        border-color: var(--accent);
-        background: rgba(59, 130, 246, 0.12);
+        margin: 12px 0 16px;
       }
       .preview-row {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
         margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px solid var(--border-subtle);
       }
       table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 12px;
       }
       th,
       td {
         text-align: left;
-        padding: 8px 10px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        padding: 12px 8px;
+        border-bottom: 1px solid var(--line);
       }
       th {
-        color: var(--ink-muted);
-        text-transform: uppercase;
-        font-size: 10.5px;
-        letter-spacing: 0.05em;
+        color: var(--ink-2);
+        font-size: 13px;
+        font-weight: 500;
       }
       .saved-toast {
         position: fixed;
-        bottom: 20px;
-        right: 20px;
-        background: #f4f4f5;
-        color: #09090b;
-        padding: 9px 16px;
-        border-radius: var(--radius-md);
-        font-size: 12.5px;
-        font-weight: 600;
-        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--accent);
+        color: #ffffff;
+        padding: 12px 16px;
+        border-radius: 4px;
+        font-weight: 500;
         display: none;
         z-index: 50;
       }
@@ -259,10 +258,15 @@
           position: static;
           flex-direction: row;
           overflow-x: auto;
+          border-bottom: 1px solid var(--line);
         }
-        .preset-grid,
-        .grid2,
-        .tone-grid,
+        .rail-item {
+          width: auto;
+          white-space: nowrap;
+        }
+        .studio-main {
+          border: none;
+        }
         .widget-showcase {
           grid-template-columns: 1fr;
         }
@@ -273,7 +277,7 @@
     <header class="studio-topbar">
       <div class="studio-topbar-inner">
         <div class="studio-brand">
-          <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="NSM" />
+          <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="" width="28" height="28" />
           <div>
             <h1 data-i18n="app_name">Not Simple MCP</h1>
             <span data-i18n="opt_title">Settings</span>
@@ -413,7 +417,7 @@
               </div>
               <label class="nsm-switch"><input type="checkbox" id="chk-enableInteractiveTabUi" /><span class="nsm-switch-track"></span></label>
             </div>
-            <p style="margin: 10px 0 0; font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_tab_ui_widgets_label">
+            <p class="opt-note" data-i18n="opt_tab_ui_widgets_label">
               4 built-in Shadow DOM widgets:
             </p>
             <div class="widget-showcase">
@@ -526,7 +530,7 @@
                 <button id="us-new-btn" type="button" class="nsm-btn accent sm" data-i18n="opt_us_new_btn">+ New Script</button>
               </div>
             </div>
-            <div id="us-api-banner" style="font-size: 12px; padding: 9px 12px; border-radius: 8px; margin-bottom: 12px"></div>
+            <div id="us-api-banner" class="opt-banner"></div>
             <div id="us-list"></div>
           </section>
 
@@ -535,17 +539,17 @@
             <input id="us-edit-id" type="hidden" value="" />
             <div class="grid2" style="margin-bottom: 10px">
               <div>
-                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_name_label">Script Name</label>
+                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_name_label">Script Name</label>
                 <input id="us-edit-name" class="nsm-input" type="text" placeholder="Auto-dismiss cookie banner" style="margin-top: 5px" />
               </div>
               <div>
-                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_matches_label">URL Match Patterns</label>
+                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_matches_label">URL Match Patterns</label>
                 <input id="us-edit-matches" class="nsm-input nsm-mono" type="text" value="*://*.example.com/*" style="margin-top: 5px" />
               </div>
             </div>
             <div class="grid2" style="margin-bottom: 10px">
               <div>
-                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_runat_label">Run At</label>
+                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_runat_label">Run At</label>
                 <select id="us-edit-runat" class="nsm-select" style="margin-top: 5px">
                   <option value="document_idle">document-idle (default)</option>
                   <option value="document_start">document-start (early)</option>
@@ -553,7 +557,7 @@
                 </select>
               </div>
               <div>
-                <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_world_label">Execution World</label>
+                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_world_label">Execution World</label>
                 <select id="us-edit-world" class="nsm-select" style="margin-top: 5px">
                   <option value="USER_SCRIPT">USER_SCRIPT (Isolated + full GM_* API)</option>
                   <option value="MAIN">MAIN (Direct page window access)</option>
@@ -561,11 +565,11 @@
               </div>
             </div>
             <div style="margin-bottom: 10px">
-              <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_js_label">JavaScript</label>
+              <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_js_label">JavaScript</label>
               <textarea id="us-edit-js" class="nsm-textarea nsm-mono" rows="10" style="margin-top: 5px"></textarea>
             </div>
             <div style="margin-bottom: 12px">
-              <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_us_css_label">Persistent Custom CSS</label>
+              <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_css_label">Persistent Custom CSS</label>
               <textarea id="us-edit-css" class="nsm-textarea nsm-mono" rows="4" placeholder="/* e.g. .cookie-banner { display: none !important; } */" style="margin-top: 5px"></textarea>
             </div>
             <div style="display: flex; gap: 8px">
@@ -585,7 +589,7 @@
               <option value="keep" data-i18n="life_keep">Keep</option>
             </select>
             <div style="margin-top: 12px">
-              <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_life_timeout">Auto-cleanup idle timeout (minutes)</label>
+              <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_life_timeout">Auto-cleanup idle timeout (minutes)</label>
               <input id="life-timeout" class="nsm-input nsm-mono" type="number" min="1" max="120" value="10" style="margin-top: 6px" />
             </div>
             <div style="margin-top: 12px">
@@ -605,9 +609,9 @@
         <div id="tab-bridge" class="panel">
           <section class="studio-card">
             <h2 data-i18n="opt_bridge_title">Local MCP Hub Connection</h2>
-            <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_bridge_url_label">WebSocket Endpoint</label>
+            <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_bridge_url_label">WebSocket Endpoint</label>
             <input id="opt-bridge-url" class="nsm-input nsm-mono" type="text" value="ws://127.0.0.1:18991/extension" style="margin: 6px 0 12px" />
-            <label style="font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_bridge_token_label">Local Pairing Token</label>
+            <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_bridge_token_label">Local Pairing Token</label>
             <input id="opt-bridge-token" class="nsm-input nsm-mono" type="text" data-i18n-placeholder="opt_bridge_token_placeholder" placeholder="Leave blank or click Auto-Pair Local Hub" style="margin-top: 6px" />
             <div style="margin-top: 14px; display: flex; gap: 8px">
               <button id="opt-pair-btn" type="button" class="nsm-btn accent" data-i18n="opt_pair_full">Auto-Pair with Local Hub (:18991)</button>
@@ -617,7 +621,7 @@
 
           <section class="studio-card">
             <h2 data-i18n="opt_mgmt_perm_title">Unpacked Extension Dev Reload (Optional)</h2>
-            <p style="margin: 0 0 12px; font-size: 12px; color: var(--ink-secondary)" data-i18n="opt_mgmt_perm_desc">
+            <p style="margin: 0 0 12px; font-size: 12px; color: var(--ink-2)" data-i18n="opt_mgmt_perm_desc">
               Grant optional chrome.management access so agents can list &amp; reload local unpacked extensions.
             </p>
             <button id="opt-grant-mgmt-btn" type="button" class="nsm-btn" data-i18n="opt_mgmt_perm_btn">Enable Dev Extension Management</button>

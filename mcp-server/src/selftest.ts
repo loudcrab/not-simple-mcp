@@ -412,10 +412,10 @@ async function testInteractiveTabUiAndI18n() {
   assert.deepEqual(ruKeys, enKeys, 'EN and RU dictionaries must have identical key sets');
   await nsmI18n.init();
   assert.equal(nsmI18n.getLang(), 'en');
-  assert.equal(nsmI18n.t('page_mock_routes_active', { count: 3 }), '3 route(s)');
+  assert.equal(nsmI18n.t('page_mock_routes_active', { count: 3 }), '3 active');
   await nsmI18n.setLang('ru');
   assert.equal(nsmI18n.getLang(), 'ru');
-  assert.equal(nsmI18n.t('page_mock_routes_active', { count: 3 }), 'моков: 3');
+  assert.equal(nsmI18n.t('page_mock_routes_active', { count: 3 }), 'активно: 3');
 
   const runI18nOnPage = async (href: string) => {
     const siteEl = { textContent: 'Warenkorb', getAttribute: () => 'cart_title' };
