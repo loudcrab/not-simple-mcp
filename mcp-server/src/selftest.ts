@@ -417,6 +417,31 @@ async function testInteractiveTabUiAndI18n() {
   assert.equal(nsmI18n.getLang(), 'ru');
   assert.equal(nsmI18n.t('page_mock_routes_active', { count: 3 }), 'моков: 3');
 
+  const runI18nOnPage = async (href: string) => {
+    const siteEl = { textContent: 'Warenkorb', getAttribute: () => 'cart_title' };
+    const doc = {
+      documentElement: { lang: 'de' },
+      querySelectorAll: (sel: string) => (sel === '[data-i18n]' ? [siteEl] : []),
+    };
+    const pageCtx: any = {
+      globalThis: {},
+      document: doc,
+      location: { href },
+      chrome: { ...ctx.chrome, runtime: { ...ctx.chrome.runtime, getURL: (p: string) => `chrome-extension://nsmid/${p}` } },
+    };
+    pageCtx.globalThis.document = doc;
+    vm.createContext(pageCtx);
+    vm.runInContext(i18nCode, pageCtx);
+    await pageCtx.globalThis.NsmI18n.init(() => {});
+    return { text: siteEl.textContent, lang: doc.documentElement.lang };
+  };
+  assert.deepEqual(
+    await runI18nOnPage('https://shop.example/cart'),
+    { text: 'Warenkorb', lang: 'de' },
+    'The content-script copy of i18n must not rewrite a web page'
+  );
+  assert.notEqual((await runI18nOnPage('chrome-extension://nsmid/popup.html')).text, 'Warenkorb', 'Extension pages still get translated');
+
   // 2. Verify SecurityManager opt-in & domain policy for tab_ui_overlay
   const secUrl = pathToFileURL(path.join(REPO_ROOT, 'extension', 'background', 'security-manager.js')).href;
   const { SecurityManager } = await import(secUrl);

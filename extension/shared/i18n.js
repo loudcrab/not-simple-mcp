@@ -471,8 +471,13 @@
     }
   }
 
+  function isExtensionPage() {
+    const base = typeof chrome !== 'undefined' && chrome.runtime?.getURL ? chrome.runtime.getURL('') : '';
+    return Boolean(base) && typeof location !== 'undefined' && String(location.href).startsWith(base);
+  }
+
   function notifyListeners() {
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && isExtensionPage()) {
       applyDom(document);
     }
     for (const fn of Array.from(listeners)) {
