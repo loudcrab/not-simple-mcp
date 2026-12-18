@@ -4,6 +4,7 @@
   "type": "module",
   "private": true,
   "description": "Not Simple MCP v2.3 — Chrome MV3 Browser Orchestrator (47 Tools) + Streamable HTTP & Stdio MCP Hub",
+  "license": "MIT",
   "scripts": {
     "build": "npm --prefix mcp-server run build && node scripts/build.mjs",
     "zip": "node scripts/zip.mjs",
