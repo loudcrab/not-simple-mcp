@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MCP_TOOLS } from './tool-schemas.js';
 
-export const HUB_VERSION = '2.3.0';
+export const HUB_VERSION = '2.4.0';
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 
 export const DEFAULT_HUB_PORT = Number(

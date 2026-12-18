@@ -1,9 +1,9 @@
 {
   "name": "not-simple-mcp-workspace",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "type": "module",
   "private": true,
-  "description": "Not Simple MCP v2.3 — Chrome MV3 Browser Orchestrator (47 Tools) + Streamable HTTP & Stdio MCP Hub",
+  "description": "Not Simple MCP v2.4 — Chrome MV3 Browser Orchestrator (47 Tools) + Streamable HTTP & Stdio MCP Hub",
   "license": "MIT",
   "scripts": {
     "build": "npm --prefix mcp-server run build && node scripts/build.mjs",

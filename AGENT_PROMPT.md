@@ -1,4 +1,4 @@
-# Browser Automation Instructions — Not Simple MCP v2.3 (Real User Chrome · 47 Tools)
+# Browser Automation Instructions — Not Simple MCP v2.4 (Real User Chrome · 47 Tools)
 
 Whenever a task requires using a browser (web search, reading pages, UI QA, inspecting React/Vue/CSS/DOM/console/network, persistent site userscripts, mocking APIs, performance/memory/a11y audits, screenshots, WebM video, or GIFs), **ALWAYS drive the user's real running Google Chrome** via **Not Simple MCP** (`not-simple-mcp`).
 
@@ -33,7 +33,7 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 
 ---
 
-## 3. Complete 47-Tool Reference (v2.3)
+## 3. Complete 47-Tool Reference (v2.4)
 
 ### Tab Groups, Multi-Browser & Parallel Research
 1. `tabs_context_mcp`: `{ createIfEmpty?, displayName?, color?, lifecycle?, isolatedWindow? }`

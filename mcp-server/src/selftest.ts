@@ -1038,7 +1038,7 @@ async function testCwsManifestAndBrandScrubGate() {
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf-8'));
 
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.3.0');
+  assert.equal(manifest.version, '2.4.0');
   assert.ok(
     manifest.description.length > 20 && manifest.description.length <= 132,
     `CWS manifest description must be <= 132 chars (got ${manifest.description.length})`
@@ -1181,7 +1181,7 @@ async function testCwsManifestAndBrandScrubGate() {
       'Deleted dead file must not exist in CWS ZIP'
     );
     const zipManifest = JSON.parse(cwsEntries.get('manifest.json')!.toString('utf-8'));
-    assert.equal(zipManifest.version, '2.3.0');
+    assert.equal(zipManifest.version, '2.4.0');
     assert.ok(zipManifest.description.length <= 132);
     for (const [entryName, content] of cwsEntries.entries()) {
       if (!/\.(js|json|html|css|md)$/i.test(entryName)) continue;
@@ -1537,7 +1537,7 @@ async function testStreamableHttpMcpEndpoint() {
 
   const extWs = new WebSocket(`ws://127.0.0.1:${HTTP_MCP_PORT}/extension`);
   await new Promise<void>((r) => extWs.once('open', () => r()));
-  extWs.send(JSON.stringify({ type: 'HELLO_EXTENSION', name: 'not-simple-mcp', version: '2.3.0' }));
+  extWs.send(JSON.stringify({ type: 'HELLO_EXTENSION', name: 'not-simple-mcp', version: '2.4.0' }));
   extWs.on('message', (raw) => {
     const msg = JSON.parse(String(raw));
     if (msg.type === 'TOOL_CALL') {
@@ -1589,7 +1589,7 @@ async function testStreamableHttpMcpEndpoint() {
     const mcpSid = initResp.headers.get('mcp-session-id') || '';
     assert.ok(mcpSid.startsWith('mcp_http_'), `Expected Mcp-Session-Id header, got "${mcpSid}"`);
     const initBody = (await initResp.json()) as any;
-    assert.equal(initBody.result.serverInfo.version, '2.3.0');
+    assert.equal(initBody.result.serverInfo.version, '2.4.0');
 
     // 3. Notification returns 202 Accepted
     const notifResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
@@ -1640,7 +1640,7 @@ async function testStreamableHttpMcpEndpoint() {
 }
 
 async function runAll() {
-  console.log('=== Running Not Simple MCP v2.3 Self-Test Suite (15 Suites) ===');
+  console.log('=== Running Not Simple MCP v2.4 Self-Test Suite (15 Suites) ===');
   await testCursorMotionScript();
   await testToolSchemas();
   await testFileUploadPreprocessing();

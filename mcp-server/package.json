@@ -1,6 +1,6 @@
 {
   "name": "not-simple-mcp",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Hardened Multi-Session MCP Server & Auto-Failover WebSocket Hub for Not Simple MCP Chrome Extension",
   "license": "MIT",
   "repository": {

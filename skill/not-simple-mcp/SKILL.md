@@ -1,10 +1,10 @@
 ---
 name: not-simple-mcp
 description: >-
-  Drive the user's real Google Chrome browser via Not Simple MCP v2.3 (47 tools, Stdio + Streamable HTTP /mcp): isolated multi-agent Tab Groups (auto/ephemeral/keep), persistent .user.js / GM_* QA & Automation Userscripts and Custom CSS/DOM rules (userscript_manager), React 16-19/Vue/Svelte Fiber source file:line + full CSS Cascade + F12 $0 inspector (inspect_element), multi-sticker visual feedback pins & animation freeze (page_annotate), non-breaking runtime CDP logpoints (set_logpoints), incremental DOM snapshot diffs (read_page diff:true), single-call batch form fill & ref-to-ref drag with occlusion hit-testing (form_input, computer), pre-hydration initScript + ignoreCache + W3C traceparent headers (navigate, network_intercept), V8 heap retainers + detached DOM + live instance counts (memory_diagnostics), transparent element PNG cutouts & WebM video screencasts (capture_page), actionable CWV Performance Insights & preserve-log reset (performance_audit, wipe_logs), Virtual WebAuthn passkey testing (configure_webauthn), Playwright .spec.ts codegen (workflow_recorder), user-shared tabs (request_user_tab), element/region picker (pick_from_page), Shadow DOM [ref_N] tree, WebMCP (execute_page_tool), multi-browser routing (browser_targets), turbo 11-engine search, and GIF recording. ALWAYS use this skill whenever any task involves using a browser, web search in browser, opening a URL, testing UI, creating site userscripts, auditing a page, or taking screenshots/videos/GIFs in Chrome.
+  Drive the user's real Google Chrome browser via Not Simple MCP v2.4 (47 tools, Stdio + Streamable HTTP /mcp): isolated multi-agent Tab Groups (auto/ephemeral/keep), persistent .user.js / GM_* QA & Automation Userscripts and Custom CSS/DOM rules (userscript_manager), React 16-19/Vue/Svelte Fiber source file:line + full CSS Cascade + F12 $0 inspector (inspect_element), multi-sticker visual feedback pins & animation freeze (page_annotate), non-breaking runtime CDP logpoints (set_logpoints), incremental DOM snapshot diffs (read_page diff:true), single-call batch form fill & ref-to-ref drag with occlusion hit-testing (form_input, computer), pre-hydration initScript + ignoreCache + W3C traceparent headers (navigate, network_intercept), V8 heap retainers + detached DOM + live instance counts (memory_diagnostics), transparent element PNG cutouts & WebM video screencasts (capture_page), actionable CWV Performance Insights & preserve-log reset (performance_audit, wipe_logs), Virtual WebAuthn passkey testing (configure_webauthn), Playwright .spec.ts codegen (workflow_recorder), user-shared tabs (request_user_tab), element/region picker (pick_from_page), Shadow DOM [ref_N] tree, WebMCP (execute_page_tool), multi-browser routing (browser_targets), turbo 11-engine search, and GIF recording. ALWAYS use this skill whenever any task involves using a browser, web search in browser, opening a URL, testing UI, creating site userscripts, auditing a page, or taking screenshots/videos/GIFs in Chrome.
 ---
 
-# Not Simple MCP v2.3 — Real Chrome Browser Orchestrator (47 Tools)
+# Not Simple MCP v2.4 — Real Chrome Browser Orchestrator (47 Tools)
 
 > **MANDATORY RULE**: Always automate **only the user's real running Google Chrome browser** via the **Not Simple MCP** extension.
 > **STRICTLY FORBIDDEN**: Never launch separate `chrome.exe` instances with temporary `--user-data-dir` profiles or headless browsers (Playwright, Puppeteer, Browserbase) instead of the user's real Chrome, unless the user explicitly asks for them.
@@ -35,7 +35,7 @@ description: >-
 
 ---
 
-## 3. Core v2.3 Workflows (47 Tools)
+## 3. Core v2.4 Workflows (47 Tools)
 
 ### A. Persistent `.user.js` / `GM_*` Automation & QA Userscripts (`userscript_manager`)
 Use **`userscript_manager`** whenever the user wants persistent site modifications, UI tweaks, custom themes/CSS, auto-fill/auto-click helpers, or reusable browser automations that run automatically on future visits:

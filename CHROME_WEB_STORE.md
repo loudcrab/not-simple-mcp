@@ -1,4 +1,4 @@
-# Chrome Web Store Submission & Review Guide — Not Simple MCP v2.3.0
+# Chrome Web Store Submission & Review Guide — Not Simple MCP v2.4.0
 
 ## Single-Purpose Statement
 **Not Simple MCP** is a local Model Context Protocol (MCP) developer testing and browser automation tool that isolates AI-assisted QA sessions into color-coded Chrome Tab Groups, inspects DOM/CSS/React/network/performance/memory telemetry via Chrome DevTools Protocol, persists developer QA automation scripts & CSS overrides across page reloads via `chrome.userScripts`, and enforces human-in-the-loop security confirmations.

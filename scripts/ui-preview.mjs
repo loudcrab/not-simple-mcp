@@ -23,7 +23,7 @@ const auditLog = [
   { ts: now - 15000, agentName: 'agy-research', tool: 'javascript_tool', domain: 'news.example.org', riskTier: 'sensitive', status: 'denied', durationMs: 3 },
 ];
 const base = {
-  name: 'Not Simple MCP', version: '2.3.0', extensionId: 'preview', uiLang: 'en', bridgeUrl: 'ws://127.0.0.1:18991/extension',
+  name: 'Not Simple MCP', version: '2.4.0', extensionId: 'preview', uiLang: 'en', bridgeUrl: 'ws://127.0.0.1:18991/extension',
   browserId: 'b_7f3a', browserLabel: 'Chrome · Work', securitySettings: { preset: 'smart_guard', enableInteractiveTabUi: true, allowlist: [], blocklist: [] },
   soundSettings: { enabled: true, volume: 0.6 }, permissionMode: 'smart_guard', lifecycleSettings: { defaultLifecycle: 'auto', idleCollapseMinutes: 10 },
   workflows: [{ id: 'w1', name: 'checkout', stepCount: 12, startUrl: 'https://shop.example.com' }], activeRecordings: [], schedules: [],

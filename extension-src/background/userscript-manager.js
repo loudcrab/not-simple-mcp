@@ -200,7 +200,7 @@ function buildGmPrelude(script, initialValues = {}, enableMessaging = true) {
       runAt: script.runAt || 'document_idle',
     },
     scriptHandler: 'Not Simple MCP Userscripts',
-    version: '2.3.0',
+    version: '2.4.0',
   });
   const initStoreJson = JSON.stringify(initialValues || {});
   const scriptIdJson = JSON.stringify(script.id);

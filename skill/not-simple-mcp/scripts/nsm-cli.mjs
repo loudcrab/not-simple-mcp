@@ -116,7 +116,7 @@ async function runDoctor(asJson = false) {
         params: {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'nsm-cli-doctor', version: '2.3.0' },
+          clientInfo: { name: 'nsm-cli-doctor', version: '2.4.0' },
         },
       }),
     });
@@ -158,7 +158,7 @@ async function runDoctor(asJson = false) {
 
   const report = {
     ok: Boolean(entryExists && status && pairOk),
-    cliVersion: '2.3.0',
+    cliVersion: '2.4.0',
     nodeVersion: process.version,
     hubUrl: HUB_URL,
     mcpServerEntry: entry,

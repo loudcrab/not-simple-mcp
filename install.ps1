@@ -6,7 +6,7 @@ $McpEntry = ($RootDir + "\mcp-server\dist\index.js") -replace "\\", "/"
 $ExtensionDir = Join-Path $RootDir "extension"
 
 Write-Host "==============================================================" -ForegroundColor Cyan
-Write-Host "  Not Simple MCP v2.3 — Установщик (MCP + Skill + Extension)" -ForegroundColor Cyan
+Write-Host "  Not Simple MCP v2.4 — Установщик (MCP + Skill + Extension)" -ForegroundColor Cyan
 Write-Host "==============================================================" -ForegroundColor Cyan
 Write-Host "Папка проекта : $RootDir"
 Write-Host "Профиль юзера : $HomeDir"
@@ -98,7 +98,7 @@ try {
 }
 
 Write-Host "`n==============================================================" -ForegroundColor Green
-Write-Host "  ✅ УСТАНОВКА NOT SIMPLE MCP v2.3 ЗАВЕРШЕНА!" -ForegroundColor Green
+Write-Host "  ✅ УСТАНОВКА NOT SIMPLE MCP v2.4 ЗАВЕРШЕНА!" -ForegroundColor Green
 Write-Host "==============================================================" -ForegroundColor Green
 Write-Host "Что сделать в Google Chrome:" -ForegroundColor White
 Write-Host "1. Откройте chrome://extensions/"

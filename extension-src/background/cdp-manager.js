@@ -895,7 +895,7 @@ export class CDPDebuggerManager {
     return {
       log: {
         version: '1.2',
-        creator: { name: 'Not Simple MCP', version: '2.3.0' },
+        creator: { name: 'Not Simple MCP', version: '2.4.0' },
         entries,
       },
     };
