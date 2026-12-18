@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const iconsDir = path.resolve(__dirname, '../extension/icons');
+const iconsDir = path.resolve(__dirname, '../extension-src/icons');
 fs.mkdirSync(iconsDir, { recursive: true });
 
 // 1. Write modern Not Simple MCP SVG icon

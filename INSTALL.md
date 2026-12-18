@@ -20,10 +20,9 @@ This bundle includes everything needed to control your real Google Chrome browse
 
 ## 🛠️ Option 2: Manual Build & Configuration (Windows / macOS / Linux)
 
-1. Build and verify the local MCP hub & server (`Node.js >= 18` required):
+1. Build and verify the local MCP hub & server and the `extension/` folder (`Node.js >= 18` required), from the repository root:
    ```powershell
-   cd mcp-server
-   npm install
+   npm --prefix mcp-server install
    npm run build
    npm test
    ```

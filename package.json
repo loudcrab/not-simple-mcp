@@ -5,8 +5,10 @@
   "private": true,
   "description": "Not Simple MCP v2.3 — Chrome MV3 Browser Orchestrator (47 Tools) + Streamable HTTP & Stdio MCP Hub",
   "scripts": {
-    "build": "npm --prefix mcp-server run build",
+    "build": "npm --prefix mcp-server run build && node scripts/build.mjs",
+    "zip": "node scripts/zip.mjs",
     "test": "npm --prefix mcp-server test",
+    "check": "npm run build && npm run zip && npm test",
     "start": "node mcp-server/dist/index.js",
     "hub": "node mcp-server/dist/index.js --hub-only"
   }

@@ -12,11 +12,13 @@ import { MCP_TOOLS } from './tool-schemas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const EXT_SRC = path.join(REPO_ROOT, 'extension-src');
+const EXT_OUT = path.join(REPO_ROOT, 'extension');
 const TEST_PORT = 18999;
 
 async function testCursorMotionScript() {
   const code = fs.readFileSync(
-    path.join(REPO_ROOT, 'extension', 'content', 'cursor-motion.js'),
+    path.join(EXT_OUT, 'content', 'cursor-motion.js'),
     'utf-8'
   );
   const ctx: any = { globalThis: {}, Math, Number };
@@ -66,7 +68,7 @@ async function testToolSchemas() {
 }
 
 async function testFileUploadPreprocessing() {
-  const iconPath = path.join(REPO_ROOT, 'extension', 'icons', 'icon-16.png');
+  const iconPath = path.join(EXT_OUT, 'icons', 'icon-16.png');
   const processed = preprocessToolArguments('file_upload', {
     tabId: 101,
     ref: 'ref_4',
@@ -216,7 +218,7 @@ async function testHubSecurityAndFailover() {
 
 async function testSecurityManagerClassifier() {
   const modUrl = pathToFileURL(
-    path.join(REPO_ROOT, 'extension', 'background', 'security-manager.js')
+    path.join(EXT_SRC, 'background', 'security-manager.js')
   ).href;
   const { SecurityManager } = await import(modUrl);
   const mgr = new SecurityManager();
@@ -333,7 +335,7 @@ async function testTabGroupManagerLifecycles() {
 
   try {
     const modUrl = pathToFileURL(
-      path.join(REPO_ROOT, 'extension', 'background', 'tab-group-manager.js')
+      path.join(EXT_SRC, 'background', 'tab-group-manager.js')
     ).href;
     const { TabGroupManager } = await import(modUrl);
     const mgr = new TabGroupManager();
@@ -388,7 +390,7 @@ async function testTabGroupManagerLifecycles() {
 
 async function testInteractiveTabUiAndI18n() {
   // 1. Verify shared/i18n.js EN & RU parity + switching
-  const i18nCode = fs.readFileSync(path.join(REPO_ROOT, 'extension', 'shared', 'i18n.js'), 'utf-8');
+  const i18nCode = fs.readFileSync(path.join(EXT_OUT, 'shared', 'i18n.js'), 'utf-8');
   const i18nStorage: Record<string, any> = {};
   const ctx: any = {
     globalThis: {},
@@ -443,7 +445,7 @@ async function testInteractiveTabUiAndI18n() {
   assert.notEqual((await runI18nOnPage('chrome-extension://nsmid/popup.html')).text, 'Warenkorb', 'Extension pages still get translated');
 
   // 2. Verify SecurityManager opt-in & domain policy for tab_ui_overlay
-  const secUrl = pathToFileURL(path.join(REPO_ROOT, 'extension', 'background', 'security-manager.js')).href;
+  const secUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'security-manager.js')).href;
   const { SecurityManager } = await import(secUrl);
   const secMgr = new SecurityManager();
   secMgr.loaded = true;
@@ -512,7 +514,7 @@ async function testInteractiveTabUiAndI18n() {
   };
 
   try {
-    const uiUrl = pathToFileURL(path.join(REPO_ROOT, 'extension', 'background', 'tab-ui-manager.js')).href;
+    const uiUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tab-ui-manager.js')).href;
     const { TabUiOverlayManager } = await import(uiUrl);
     const uiMgr = new TabUiOverlayManager({ cdpManager: mockCdp });
     tabMgrRef = uiMgr;
@@ -596,7 +598,7 @@ async function testSavePathAndJavaScriptToolLimits() {
     );
     assert.equal(typeof postKeep.base64, 'string', 'includeBase64: true preserves base64 alongside savedTo');
 
-    const toolsUrl = pathToFileURL(path.join(REPO_ROOT, 'extension', 'background', 'tools.js')).href;
+    const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
     const { BrowserToolExecutor, sanitizeJsValue } = await import(toolsUrl);
     const arr600 = Array.from({ length: 600 }, (_, i) => i);
     assert.equal(sanitizeJsValue(arr600).length, 600, 'default array limit raised above 200 (1000)');
@@ -627,7 +629,7 @@ async function testSavePathAndJavaScriptToolLimits() {
 async function testV22GuardFallbackAndTracing() {
   // 1. Verify URL Secret Exfiltration Guard (3x %XX & + & Base64 decoding)
   const guardCode = fs.readFileSync(
-    path.join(REPO_ROOT, 'extension', 'content', 'form-send-guard.js'),
+    path.join(EXT_OUT, 'content', 'form-send-guard.js'),
     'utf-8'
   );
   const guardCtx: any = {
@@ -785,7 +787,7 @@ async function testV22GuardFallbackAndTracing() {
 
   // 2. Verify Non-Scriptable HTML Parser & Chrome Web Store URL detection
   const resUrl = pathToFileURL(
-    path.join(REPO_ROOT, 'extension', 'background', 'research-engine.js')
+    path.join(EXT_SRC, 'background', 'research-engine.js')
   ).href;
   const { isNonScriptableUrl, parseHtmlToStructured } = await import(resUrl);
   assert.equal(
@@ -806,7 +808,7 @@ async function testV22GuardFallbackAndTracing() {
 
   // 3. Verify SessionTraceManager JSONL waterfall + savePath disk export, WorkflowManager & browser_batch failure screenshot
   const wfUrl = pathToFileURL(
-    path.join(REPO_ROOT, 'extension', 'background', 'workflow-manager.js')
+    path.join(EXT_SRC, 'background', 'workflow-manager.js')
   ).href;
   const { SessionTraceManager, WorkflowManager, DownloadTracker } = await import(wfUrl);
   const tracer = new SessionTraceManager();
@@ -868,7 +870,7 @@ async function testV22GuardFallbackAndTracing() {
 
   // 4. Verify Closed & Open Shadow DOM + <slot> traversal in accessibility-tree.js
   const a11yCode = fs.readFileSync(
-    path.join(REPO_ROOT, 'extension', 'content', 'accessibility-tree.js'),
+    path.join(EXT_OUT, 'content', 'accessibility-tree.js'),
     'utf-8'
   );
   function makeMockEl(tag: string, attrs: Record<string, string> = {}, text = '') {
@@ -934,7 +936,7 @@ async function testV22GuardFallbackAndTracing() {
   assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_1\]/, 'Must discover button inside closed Shadow DOM');
 
   // 5. Verify browser_batch auto-attaches diagnostic failure screenshot
-  const toolsUrl = pathToFileURL(path.join(REPO_ROOT, 'extension', 'background', 'tools.js')).href;
+  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
   const { BrowserToolExecutor } = await import(toolsUrl);
   const batchExec = new BrowserToolExecutor({
     tabGroupManager: {
@@ -1032,7 +1034,7 @@ async function testMultiBrowserHubRouting() {
 }
 
 async function testCwsManifestAndBrandScrubGate() {
-  const extDir = path.join(REPO_ROOT, 'extension');
+  const extDir = EXT_OUT;
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf-8'));
 
   assert.equal(manifest.manifest_version, 3);
@@ -1087,9 +1089,9 @@ async function testCwsManifestAndBrandScrubGate() {
   }
 
   // Ensure zero .innerHTML usage across extension JS files
-  for (const f of walkDir(extDir)) {
+  for (const f of [...walkDir(EXT_SRC), ...walkDir(EXT_OUT)]) {
     const base = path.basename(f);
-    if (!f.endsWith('.js') || base === 'gif.js' || base === 'gif.worker.js') continue;
+    if (!/\.(js|ts)$/.test(f) || base === 'gif.js' || base === 'gif.worker.js') continue;
     const src = fs.readFileSync(f, 'utf-8');
     assert.equal(
       /\.innerHTML\s*=/.test(src),
@@ -1205,7 +1207,7 @@ async function testCwsManifestAndBrandScrubGate() {
 
 async function testUserscriptManagerMv3Engine() {
   const usUrl = pathToFileURL(
-    path.join(REPO_ROOT, 'extension', 'background', 'userscript-manager.js')
+    path.join(EXT_SRC, 'background', 'userscript-manager.js')
   ).href;
   const {
     UserscriptManager,
@@ -1327,7 +1329,7 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
 
     // SecurityManager must block creating userscripts targeting blocklisted banking domains
     const secUrl = pathToFileURL(
-      path.join(REPO_ROOT, 'extension', 'background', 'security-manager.js')
+      path.join(EXT_SRC, 'background', 'security-manager.js')
     ).href;
     const { SecurityManager } = await import(secUrl);
     const sec = new SecurityManager();
@@ -1348,7 +1350,7 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
 
 async function testV23FeaturesDomDiffHeapReactPlaywright() {
   // 1. Incremental DOM Snapshot Diffing
-  const toolsUrl = pathToFileURL(path.join(REPO_ROOT, 'extension', 'background', 'tools.js')).href;
+  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
   const { computeSnapshotDiff } = await import(toolsUrl);
   const diff = computeSnapshotDiff(
     {
@@ -1372,7 +1374,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 
   // 2. V8 Heap Snapshot Parser & countLiveInstances identifier guard
   const cdpUrl = pathToFileURL(
-    path.join(REPO_ROOT, 'extension', 'background', 'cdp-manager.js')
+    path.join(EXT_SRC, 'background', 'cdp-manager.js')
   ).href;
   const { CDPDebuggerManager, parseV8HeapSnapshot } = await import(cdpUrl);
   const cdpInst = new CDPDebuggerManager();
@@ -1417,7 +1419,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 
   // 3. Playwright .spec.ts Codegen + savePath disk write
   const wfUrl = pathToFileURL(
-    path.join(REPO_ROOT, 'extension', 'background', 'workflow-manager.js')
+    path.join(EXT_SRC, 'background', 'workflow-manager.js')
   ).href;
   const { WorkflowManager } = await import(wfUrl);
   const wfMgr = new WorkflowManager();
@@ -1450,7 +1452,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 
   // 4. React Fiber Source Inspector & Shadow-Piercing Occlusion Hit-Test
   const a11yCode = fs.readFileSync(
-    path.join(REPO_ROOT, 'extension', 'content', 'accessibility-tree.js'),
+    path.join(EXT_OUT, 'content', 'accessibility-tree.js'),
     'utf-8'
   );
   const parentFiber = {
