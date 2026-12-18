@@ -6,7 +6,8 @@
 
 ## 1. Data Collection & Transmission
 - **Zero Telemetry / Zero Analytics:** Not Simple MCP does **not** collect telemetry, usage analytics, crash reports, advertising identifiers, or browsing history on any external server.
-- **Strictly Local Loopback Communication:** The extension communicates exclusively over localhost loopback (`ws://127.0.0.1:18991` and `http://127.0.0.1:18991` / `/mcp`) with the local MCP Hub running on your computer, protected against Cross-Site WebSocket Hijacking (CSWSH) and DNS rebinding via strict `Origin`, `Host`, and local pairing-token checks.
+- **Strictly Local Loopback Communication:** The extension communicates exclusively over localhost loopback (`ws://127.0.0.1:18991` and `http://127.0.0.1:18991` / `/mcp`) with the local MCP Hub running on your computer, protected against Cross-Site WebSocket Hijacking (CSWSH) and DNS rebinding via strict `Origin` and `Host` checks, plus a local pairing token when one is set.
+- **What reaches your AI agent:** When an AI agent you connected to the local hub calls a tool, the page content, screenshots or other results of that call go from the extension to the hub and then to that agent. The extension and the hub send nothing anywhere else. What the agent does with the results (for example, sending them to its own AI provider) is governed by that agent and its provider.
 - **No Remote Code:** All extension code is packaged locally inside the extension bundle in full compliance with Chrome Web Store Manifest V3 policies. User-defined site scripts run strictly locally on your device via Chrome's official `chrome.userScripts` API.
 
 ## 2. Local On-Device Storage
