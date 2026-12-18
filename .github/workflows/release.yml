@@ -32,7 +32,12 @@ jobs:
       - run: npm run check
       - name: Publish to npm (trusted publishing)
         working-directory: mcp-server
-        run: npm publish
+        run: |
+          if npm view "not-simple-mcp@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; then
+            echo "not-simple-mcp@${GITHUB_REF_NAME#v} is already on npm"
+          else
+            npm publish
+          fi
       - name: GitHub release with the extension zips
         env:
           GH_TOKEN: ${{ github.token }}

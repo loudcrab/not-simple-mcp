@@ -44,8 +44,8 @@
 ## Reviewer Testing Notes (Under 2 Minutes — Zero External Setup Required)
 1. Install `not-simple-mcp-cws-extension.zip` in Chrome (`chrome://extensions`).
 2. Click the **Not Simple MCP** toolbar icon:
-   - Toggle **EN / RU** language and test **Sound Alerts** chimes.
-   - Click **New Group** to verify `tabGroups` creation and **Test Cursor** on any regular webpage (`https://example.com`) to verify the Fitts'-law phantom cursor overlay.
-   - Click **Side Panel** (top-right icon) to open **Mission Control** → test **Pick Element**, **Pin Notes** (multi-sticker visual feedback overlay), **Userscripts** quick toggles, and **Workflows**.
-   - Click **Scripts** (or **Studio & Settings**) to open the full Options Studio → create a test CSS/JS rule in the **Userscripts** tab (enable *"Allow User Scripts"* in `chrome://extensions` Details to test live JS userscripts; Custom CSS works immediately).
-3. *(Optional Full MCP Test)* Run `node mcp-server/dist/index.js --hub-only` locally on `127.0.0.1:18991` to test live WebSocket & Streamable HTTP `/mcp` tool calls. No external account, cloud login, or API key is required.
+   - Switch **EN / RU** at the bottom and try the **Sound** switch.
+   - Click **New group** to see a Tab Group created, then **Test cursor** on any regular page (`https://example.com`) to see the agent cursor overlay.
+   - Open the **side panel** (header icon) and try **Pick element**, **Pin notes**, script switches and **Record flow**.
+   - Open **Settings** (gear icon) → **Scripts** and create a CSS or JS rule (JS needs *"Allow User Scripts"* in the extension's Details page; CSS works at once).
+3. *(Optional full MCP test)* Run `npx -y not-simple-mcp@2.4.0 --hub-only` to start the local hub on `127.0.0.1:18991`, then send tool calls to `http://127.0.0.1:18991/mcp`. No external account, cloud login or API key is required, and nothing leaves the machine.

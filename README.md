@@ -41,5 +41,14 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 - **[Chrome Web Store Submission Guide](./CHROME_WEB_STORE.md)**
 - **[Skill Definition](./skill/not-simple-mcp/SKILL.md)**
 
+## Quick start with npm
+
+1. Add the hub to your MCP client (Claude Code, Cursor, Codex or any stdio MCP client):
+   ```json
+   { "mcpServers": { "not-simple-mcp": { "command": "npx", "args": ["-y", "not-simple-mcp@2.4.0"] } } }
+   ```
+2. Install the extension: download `not-simple-mcp-cws-extension.zip` from the [latest release](https://github.com/loudcrab/not-simple-mcp/releases/latest), unzip it and load the folder in `chrome://extensions/` with **Developer mode** on.
+3. Ask your agent to call `tabs_context_mcp`.
+
 ## ⚡ Quick Start (Windows)
 Run `install.cmd` (or `powershell -ExecutionPolicy Bypass -File .\install.ps1`), load the `extension/` folder in `chrome://extensions/` with **Developer mode** enabled, and toggle **"Allow User Scripts"** in the extension's Details page.
