@@ -198,3 +198,43 @@ test('a GIF shows what was typed into a plain field, never what went into a pass
   await gif('export');
   assert.deepEqual(sent().map(({ label }) => label).slice(1, -1), ['Type "text-city"', 'Type 7 characters', 'Type 9 characters']);
 });
+
+test('a video that did not fit is kept through a pause and a refused recording, and not for the next agent', async () => {
+  let isRefusing = false;
+  const env = openBrowser({
+    sites: () => '<p>x</p>',
+    debug: (method) => {
+      if (isRefusing && method === 'Page.startScreencast') throw new Error('Not allowed');
+      return {};
+    },
+  });
+  const tabId = await env.openTab('https://shop.example/');
+  let made = 0;
+  env.fake.runtime.sendMessage = async ({ type }: { type: string }) => (type === 'SCREENCAST_STOP' ? { success: true, base64: `video ${++made}`, byteLength: 300 * 1024 } : { success: true });
+  // As in service-worker.ts.
+  Object.assign(env.tabGroups, { onTabsQuiet: (ids: number[], options: { ended: boolean }) => env.cdp.detachMany(ids, options) });
+  const capture = (mode: string, args: object = {}) => env.call<{ base64: string }>('capture_page', { tabId, mode, ...args });
+  const stop = () => capture('screencast_stop', { includeBase64: true });
+  const refuse = async () => {
+    await capture('screencast_start');
+    await assert.rejects(capture('screencast_stop'), /300 KB/);
+  };
+
+  await refuse();
+  env.tabGroups.scheduleIdle('s', 5);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(env.cdp.attachedTabs.has(tabId), false);
+  assert.equal((await stop()).base64, 'video 1');
+
+  await refuse();
+  isRefusing = true;
+  await assert.rejects(capture('screencast_start'), /Not allowed/);
+  assert.equal((await stop()).base64, 'video 2');
+
+  isRefusing = false;
+  await refuse();
+  env.tabGroups.scheduleIdle('s', 5);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  await env.cdp.detachMany([tabId], { ended: true });
+  await assert.rejects(stop(), /No active screencast/);
+});
