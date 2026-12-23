@@ -1,6 +1,7 @@
 // Not Simple MCP: the page tree, the refs of elements and the check of what lies over them.
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
 import { focusedElement } from '../shared/focus.ts';
+import { labelsIn, textWithout } from '../shared/labels.ts';
 import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
 import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
@@ -29,33 +30,16 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     }
   }
 
-  function queryLabelFor(el: Element, id: string): Element | null {
-    if (!id) return null;
-    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&');
-    const root = el && typeof el.getRootNode === 'function' ? (el.getRootNode() as ParentNode) : document;
-    try {
-      if (root && typeof root.querySelector === 'function') {
-        const found = root.querySelector(`label[for="${escaped}"]`);
-        if (found) return found;
-      }
-      return document.querySelector(`label[for="${escaped}"]`);
-    } catch {
-      return null;
-    }
-  }
-
   /** The text of the label a person reads next to a control, without the text of the control itself. */
   function labelTextOf(el: Element): string {
-    const labels = (el as HTMLInputElement).labels;
-    const byId = queryLabelFor(el, idOf(el));
-    const found = labels?.length ? [...labels] : byId ? [byId] : [];
+    const labels = labelsIn(el.getRootNode?.() ?? document);
+    const id = idOf(el);
+    const found = labels.get(el) ?? (labels.get(id) ?? labelsIn(document).get(id))?.slice(0, 1) ?? [];
     return found.map(ownText).filter(Boolean).join(' ');
   }
 
   function ownText(label: Element): string {
-    const clone = label.cloneNode?.(true) as Element | undefined;
-    clone?.querySelectorAll('input, select, textarea, button').forEach((control) => control.remove());
-    return redactText(label, (clone ?? label).textContent || '').replace(/\s+/g, ' ').trim();
+    return redactText(label, textWithout(label, 'input, select, textarea, button')).replace(/\s+/g, ' ').trim();
   }
 
   /** The text of the elements aria-labelledby names. */
@@ -83,6 +67,62 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     [...document.querySelectorAll<HTMLIFrameElement>('iframe, frame')]
       .filter((frame) => isVisible(frame) && frame.offsetWidth > 1 && frame.offsetHeight > 1)
       .map((frame) => (/^https?:/.test(frame.src) ? frame.src.replace(/[?#].*$/, '').slice(0, 100) : 'a frame without an address'));
+
+  /** Something of it is on the page. innerText of what is not drawn is all of its text. */
+  function isDrawn(el: Element): boolean {
+    for (const up of upFrom(el)) {
+      const { display, opacity } = window.getComputedStyle(up);
+      if (display === 'none' || opacity === '0') return false;
+      // It has no box itself, so the one around it tells.
+      if (display === 'contents') continue;
+      const { offsetWidth, offsetHeight } = up as HTMLElement;
+      return offsetWidth > 0 || offsetHeight > 0 || up.getClientRects().length > 0;
+    }
+    const { host } = el.getRootNode() as Partial<ShadowRoot>;
+    return Boolean(host && isDrawn(host));
+  }
+
+  /** The shadow roots in `root` and of itself, each before those inside it. */
+  function* shadowRootsIn(root: Document | ShadowRoot | Element): Generator<ShadowRoot> {
+    const own = root.nodeType === Node.ELEMENT_NODE ? [root as Element] : [];
+    for (const el of [...own, ...root.querySelectorAll('*')]) {
+      const shadow = pageShadowRootOf(el);
+      if (!shadow) continue;
+      yield shadow;
+      yield* shadowRootsIn(shadow);
+    }
+  }
+  window.__nsmShadowRoots = () => [...shadowRootsIn(document)];
+
+  const drawnIn = (root: ShadowRoot) =>
+    [...root.childNodes].filter((node) => (node.nodeType === Node.ELEMENT_NODE ? isDrawn(node as Element) : node.nodeType === Node.TEXT_NODE && isDrawn(root.host)));
+
+  window.__nsmTexts = (el) => {
+    const inShadow = [...shadowRootsIn(el)].flatMap((root) =>
+      drawnIn(root).map((node): [Element, string] => (node.nodeType === Node.TEXT_NODE ? [root.host, (node as Text).data] : [node as Element, (node as HTMLElement).innerText || '']))
+    );
+    return [[el, el.innerText || ''] as [Element, string], ...inShadow].filter(([, text]) => text.trim());
+  };
+  window.__nsmTextOf = (el, texts = window.__nsmTexts(el)) => texts.map(([from, text]) => redactText(from, text)).join('\n');
+
+  window.__nsmDrawnNodes = (el) => {
+    const inSlot = el.tagName === 'SLOT' ? (el as HTMLSlotElement).assignedNodes() : [];
+    if (inSlot.length) return inSlot;
+    const shadow = pageShadowRootOf(el);
+    return shadow ? drawnIn(shadow) : [...el.childNodes];
+  };
+
+  window.__nsmMainPart = () => {
+    // Articles inside an article are its comments. Several others are a list of them: the first one is not the page.
+    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article'));
+    return (
+      (articles.length === 1 && articles[0]) ||
+      document.querySelector<HTMLElement>('main') ||
+      document.querySelector<HTMLElement>('[role="main"]') ||
+      document.body ||
+      document.documentElement
+    );
+  };
 
   window.__nsmFocused = focusedElement;
   window.__nsmIsSensitive = isSensitiveField;
@@ -305,14 +345,18 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return el.getAttribute('role') !== null || Boolean(getLabel(el));
   }
 
-  function extractFindMetadata(el: Element) {
+  /** Many elements lie in one container: `containerTexts` keeps what was read of it. */
+  function extractFindMetadata(el: Element, containerTexts: Map<Element, string>) {
     const wrapper = el.closest('label');
     const labelText = labelTextOf(el) || (wrapper && wrapper !== el ? ownText(wrapper) : '');
     let containerText = '';
     const container = el.closest('li, tr, [role="listitem"], [role="row"], fieldset, article, section');
     if (container && container !== el) {
-      const txt = (container.textContent || '').trim().replace(/\s+/g, ' ');
-      if (txt.length < 220) containerText = redactText(container, txt);
+      if (!containerTexts.has(container)) {
+        const txt = (container.textContent || '').trim().replace(/\s+/g, ' ');
+        containerTexts.set(container, txt.length < 220 ? redactText(container, txt) : '');
+      }
+      containerText = containerTexts.get(container) ?? '';
     }
     const testId =
       el.getAttribute('data-testid') ||
@@ -440,6 +484,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const lines: string[] = [];
       const items: NsmFindItem[] = [];
       const refSignatures: Record<string, string> = {};
+      const containerTexts = new Map<Element, string>();
+      /** The listed elements around the one that is read. */
+      const around: NsmFindItem[] = [];
       let totalChars = 0;
       let truncated = false;
       let visitedNodes = 0;
@@ -460,7 +507,8 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
               shadowTruncated = true;
               return childrenOf(el);
             }
-            return [...Array.prototype.slice.call(sr.children), ...childrenOf(el)];
+            // Its own children come through the slots, and those without a slot are not drawn.
+            return sr.children;
           }
         }
         return childrenOf(el);
@@ -495,6 +543,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         if (depth > maxDepth || (truncated && !snapshotMapMode)) return;
         if (!el || !el.tagName) return;
 
+        const outer = around.length;
         const shouldInclude = includeElement(el) || (depth === 0 && rootRefId !== null);
         if (shouldInclude) {
           const role = getRole(el);
@@ -551,15 +600,19 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           line = line.slice(0, head) + box + line.slice(head);
           if (!truncated) lines.push(line);
           if (findDataMode) {
-            const meta = extractFindMetadata(el);
-            items.push({
+            const name = !isNamed ? '' : label.replace(/\s+/g, ' ').slice(0, 100);
+            const within = around.filter((item) => name && item.name === name).map((item) => item.ref);
+            const item: NsmFindItem = {
               ref,
               role,
-              name: !isNamed ? '' : label.replace(/\s+/g, ' ').slice(0, 100),
+              name,
               value: itemValue,
               ...(isNear(el) ? {} : { offscreen: true }),
-              ...meta,
-            });
+              ...(within.length ? { within } : {}),
+              ...extractFindMetadata(el, containerTexts),
+            };
+            items.push(item);
+            around.push(item);
           }
 
           totalChars += line.length + 1;
@@ -578,6 +631,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
             traverse(childEls[i], shouldInclude ? depth + 1 : depth);
           }
         }
+        around.length = outer;
       }
 
       // Clean dead WeakRefs

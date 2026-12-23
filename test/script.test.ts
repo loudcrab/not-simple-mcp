@@ -51,6 +51,18 @@ test('what cannot be copied is described instead of {}', async () => {
   assert.match(await run('new Date(0)'), /1970/);
 });
 
+test('a secret is hidden and a text is cut however deep they lie, and a list that was cut says so', async () => {
+  const deep = await run('let at = { password: "made-up", price: 42, text: "x".repeat(130000) }; for (let i = 0; i < 50; i++) at = { in: [at] }; at');
+  let inner = deep;
+  while (inner.in) [inner] = inner.in;
+  assert.deepEqual([inner.password, inner.price, inner.text.length < 121_000], ['[REDACTED]', 42, true]);
+
+  const { rows, few } = await run('({ rows: Array.from({ length: 5000 }, (_, i) => i), few: [1, 2] })');
+  assert.deepEqual([rows.length, rows[999], rows.at(-1), few], [1001, 999, '... [4000 more items, truncated]', [1, 2]]);
+  // Of the whole answer the count stands next to it.
+  assert.deepEqual(await run('Array.from({ length: 1002 }, (_, i) => i)'), Array.from({ length: 1000 }, (_, i) => i));
+});
+
 const LIST = `<ol start="3"><li>Mix<ol><li>Flour</li><li>Water</li></ol></li><li>Bake<ul><li>Oven</li></ul></li><li value="9">Eat</li><li>Rest</li></ol><ul><li>Salt</li></ul>`;
 
 test('numbered lists keep their numbers in Markdown', async () => {

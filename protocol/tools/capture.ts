@@ -28,7 +28,7 @@ export const capture_page = defineTool({
     ).optional(),
     overwrite,
     includeBase64: z.boolean().describe(
-      'When savePath is set, also keep base64 in the MCP response (default: false).'
+      'Keep base64 in the MCP response when savePath is set, or when a PDF or a video has more than 200 KB (default: false).'
     ).optional(),
   },
   hidden: {

@@ -11,8 +11,27 @@ import { isHistoryStep, navigationTarget, siteOf } from '../security/address.ts'
 import { tellPage } from '../to-page.ts';
 import { containsPattern } from '../url-pattern.ts';
 import type { ToolContext } from './context.ts';
-import { ensureAccessibilityScript, waitForTabLoad } from './page-scripts.ts';
+import { ensureAccessibilityScript, messageOf, waitForTabLoad } from './page-scripts.ts';
 import { framesNotRead } from './read.ts';
+
+/** Pages of this tab keep their link to the windows they open, until the tab is closed. */
+async function relaxCoop(tabId: number) {
+  const id = 900000 + (tabId % 90000);
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [id],
+    addRules: [
+      {
+        id,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          responseHeaders: [{ header: 'cross-origin-opener-policy', operation: 'set', value: 'same-origin-allow-popups' }],
+        },
+        condition: { tabIds: [tabId], resourceTypes: ['main_frame'] },
+      },
+    ],
+  });
+}
 
 export class NavigationTools {
   constructor(private readonly ctx: ToolContext) {}
@@ -20,19 +39,27 @@ export class NavigationTools {
   async handleNavigate(session: SessionInfo, tabId: number, args: ToolArgs<'navigate'>) {
     const target = navigationTarget(args);
     const force = Boolean(args.force);
+    // Only a reload has a way of its own around the cache.
+    const skipsCache = Boolean(args.ignoreCache) && target !== 'reload';
 
     let cdpAttached = false;
     try {
       await this.ctx.cdp.ensureAttached(tabId);
       cdpAttached = true;
-    } catch {}
+    } catch (err) {
+      const wish = args.initScript ? 'initScript' : args.clearInitScripts ? 'clearInitScripts' : skipsCache && 'ignoreCache';
+      if (wish) throw new Error(`The page was not opened: ${wish} needs the debugger, and it cannot be used on the page that is open now: ${messageOf(err)}. Open the address without ${wish} first, then repeat the call.`);
+    }
     holderOf(tabId)?.throwIfStopped();
+    if (args.relaxCoop) {
+      await relaxCoop(tabId).catch((err: unknown) => {
+        throw new Error(`The page was not opened: relaxCoop could not be set: ${messageOf(err)}`);
+      });
+    }
 
     let initScriptMeta: Awaited<ReturnType<CDPDebuggerManager['addInitScript']>> | null = null;
-    if (cdpAttached && args.clearInitScripts) {
-      await this.ctx.cdp.clearInitScripts(tabId).catch(() => {});
-    }
-    if (cdpAttached && args.initScript) {
+    if (args.clearInitScripts) await this.ctx.cdp.clearInitScripts(tabId);
+    if (args.initScript) {
       await assertNoSecret(tabId, target);
       initScriptMeta = await this.ctx.cdp.addInitScript(tabId, args.initScript, isHistoryStep(target) ? await siteInTab(tabId) : siteOf(target));
     }
@@ -44,6 +71,7 @@ export class NavigationTools {
     });
 
     try {
+      if (skipsCache) await this.ctx.cdp.sendCommand(tabId, 'Network.setCacheDisabled', { cacheDisabled: true });
       if (target === 'back' || target === 'forward') {
         await this.stepInHistory(tabId, target, cdpAttached);
       } else if (target === 'reload') {
@@ -53,34 +81,6 @@ export class NavigationTools {
           await chrome.tabs.reload(tabId, { bypassCache: Boolean(args.ignoreCache) });
         }
       } else {
-        if (args.relaxCoop && typeof chrome !== 'undefined' && chrome.declarativeNetRequest?.updateSessionRules) {
-          const ruleId = 900000 + (tabId % 90000);
-          await chrome.declarativeNetRequest
-            .updateSessionRules({
-              removeRuleIds: [ruleId],
-              addRules: [
-                {
-                  id: ruleId,
-                  priority: 1,
-                  action: {
-                    type: 'modifyHeaders',
-                    responseHeaders: [
-                      {
-                        header: 'cross-origin-opener-policy',
-                        operation: 'set',
-                        value: 'same-origin-allow-popups',
-                      },
-                    ],
-                  },
-                  condition: {
-                    tabIds: [tabId],
-                    resourceTypes: ['main_frame'],
-                  },
-                },
-              ],
-            })
-            .catch(() => {});
-        }
         if (cdpAttached) {
           const { errorText = '', isDownload } = await this.ctx.cdp.sendCommand<{ errorText?: string; isDownload?: boolean }>(tabId, 'Page.navigate', { url: target });
           const blocked = this.blockedByPage(tabId, force);
@@ -143,6 +143,7 @@ export class NavigationTools {
         ...(initScriptMeta ? { initScript: initScriptMeta } : {}),
       };
     } finally {
+      if (skipsCache) await this.ctx.cdp.undo(tabId, 'Network.setCacheDisabled', { cacheDisabled: false });
       this.ctx.cdp.beforeUnloadState.delete(tabId);
     }
   }
@@ -202,7 +203,10 @@ export class NavigationTools {
       }
 
       if (ok && (selector || text)) {
-        const checkRes = await runInPage(tabId, meetsCondition, selector, state, text).catch(() => false);
+        // The page can have changed since the last look.
+        const checkRes = await (text ? ensureAccessibilityScript(tabId) : Promise.resolve())
+          .then(() => runInPage(tabId, meetsCondition, selector, state, text))
+          .catch(() => false);
         if (typeof checkRes === 'object') throw new Error(checkRes.error);
         if (!checkRes) ok = false;
       }

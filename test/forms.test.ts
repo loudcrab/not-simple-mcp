@@ -101,6 +101,64 @@ test('what the page does to the value is seen', async () => {
   await assert.rejects(fill('rich', 'Hello'), /action="type"/);
 });
 
+test('an editor with a model of its own gets the text and the emptying as an event, and may draw it later', async () => {
+  const { fill, field } = form();
+  const editor = field('rich');
+  let model = 'old';
+  editor.textContent = model;
+  editor.addEventListener('beforeinput', (event) => {
+    event.preventDefault();
+    const { inputType, data } = event as unknown as InputEvent;
+    if (!editor.ownerDocument.getSelection()?.containsNode(editor.firstChild as Node)) return;
+    if (inputType === 'insertText' && data) model = data;
+    if (inputType === 'deleteContentBackward') model = '';
+    setTimeout(() => { editor.textContent = model; }, 60);
+  });
+  await fill('rich', 'new text');
+  assert.deepEqual([model, editor.textContent], ['new text', 'new text']);
+  await fill('rich', '');
+  assert.deepEqual([model, editor.textContent], ['', '']);
+});
+
+test('an editor that keeps its text is an error, for emptying too', async () => {
+  const { fill, field } = form();
+  field('rich').textContent = 'fixed';
+  field('rich').addEventListener('beforeinput', (event) => event.preventDefault());
+  await assert.rejects(fill('rich', 'new'), /did not keep the text/);
+  await assert.rejects(fill('rich', ''), /is not empty/);
+});
+
+test('what else an editor shows is not its text, and what the page adds to the text is told', async () => {
+  const { fill, field } = form();
+  const editor = field('rich');
+  const hint = '<span contenteditable="false">Type here</span>';
+  let after = hint;
+  editor.addEventListener('input', () => editor.insertAdjacentHTML('beforeend', after));
+  assert.equal((await fill('rich', '')).value, undefined);
+  after = '!';
+  assert.equal((await fill('rich', 'Hello')).value, 'Hello!');
+});
+
+test('an editor is written by the command of the browser, where the page gives it the focus', async () => {
+  const { fill, field, document } = form();
+  const editor = field('rich');
+  const commands: unknown[][] = [];
+  document.execCommand = (...args: unknown[]) => {
+    commands.push(args);
+    editor.textContent = String(args[2]);
+    return true;
+  };
+  editor.tabIndex = 0;
+  await fill('rich', 'Hello');
+  await fill('rich', '');
+  assert.deepEqual(commands, [['insertText', false, 'Hello'], ['delete', false, '']]);
+  editor.addEventListener('focus', () => field('t').focus());
+  field('t').focus();
+  await fill('rich', 'Again');
+  assert.equal(commands.length, 2);
+  assert.equal(editor.textContent, 'Again');
+});
+
 test('a value that keeps the form from being sent is reported with the reason', async () => {
   const { fill } = form();
   assert.ok((await fill('email', 'not an address')).invalid);

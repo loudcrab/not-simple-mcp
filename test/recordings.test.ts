@@ -76,6 +76,84 @@ test('a GIF goes to its page through memory, once, and takes no room in the stor
   assert.equal(again.getElementById('hint')!.hidden, true, 'there is no picture to click');
 });
 
+test('a second start of a trace or of a video is an error, and the first one goes on', async () => {
+  let isTracing = false;
+  let refuse = '';
+  const env = openBrowser({
+    sites: () => '<title>Shop</title>',
+    debug: (method) => {
+      if (method === refuse) throw new Error('Tracing is not started');
+      if (method === 'Tracing.start') {
+        if (isTracing) throw new Error('Tracing has already been started (possibly in another tab).');
+        isTracing = true;
+      }
+      if (method === 'Tracing.end') {
+        isTracing = false;
+        queueMicrotask(() => env.emit(tabId, 'Tracing.tracingComplete', {}));
+      }
+      return {};
+    },
+  });
+  const tabId = await env.openTab('https://shop.example/');
+  const trace = (action: string) => env.call<{ status: string }>('performance_audit', { tabId, action });
+  await trace('start_trace');
+  await assert.rejects(trace('start_trace'), /already been started/);
+  assert.equal((await trace('stop_trace')).status, 'trace_stopped');
+
+  // A stop that Chrome refuses does not lock the tab.
+  await trace('start_trace');
+  [refuse, isTracing] = ['Tracing.end', false];
+  await assert.rejects(trace('stop_trace'), /not started/);
+  refuse = '';
+  assert.equal((await trace('start_trace')).status, 'trace_started');
+
+  const encoders: string[] = [];
+  const { sendMessage } = env.fake.runtime;
+  env.fake.runtime.sendMessage = async (message) => {
+    if (!message.type.startsWith('SCREENCAST_')) return sendMessage(message);
+    encoders.push(message.type);
+    return { success: true, base64: 'AAAA', byteLength: 3 };
+  };
+  const video = (mode: string) => env.call<{ status: string }>('capture_page', { tabId, mode });
+  await video('screencast_start');
+  await assert.rejects(video('screencast_start'), /screencast_stop/);
+  assert.equal((await video('screencast_stop')).status, 'screencast_stopped');
+  assert.deepEqual(encoders, ['SCREENCAST_START', 'SCREENCAST_STOP']);
+  await video('screencast_start');
+});
+
+test('a large PDF or video is given only for a file or when it is asked for, and a refused video is not lost', async () => {
+  let bytes = 300 * 1024;
+  const env = openBrowser({ sites: () => '<title>Shop</title>', debug: (method) => (method === 'Page.printToPDF' ? { data: 'A'.repeat((bytes / 3) * 4) } : {}) });
+  const tabId = await env.openTab('https://shop.example/');
+  const { sendMessage } = env.fake.runtime;
+  let stops = 0;
+  env.fake.runtime.sendMessage = async (message) => {
+    if (!message.type.startsWith('SCREENCAST_')) return sendMessage(message);
+    if (message.type === 'SCREENCAST_STOP') stops++;
+    return { success: true, base64: `video ${stops}`, byteLength: bytes };
+  };
+  const capture = (mode: string, args: object = {}) => env.call<{ base64: string; byteLength: number }>('capture_page', { tabId, mode, ...args });
+  const toFile = { savePath: 'C:/tmp/page.pdf' };
+
+  await assert.rejects(capture('pdf'), /PDF has 300 KB.*savePath.*includeBase64/);
+  for (const args of [toFile, { includeBase64: true }]) assert.equal((await capture('pdf', args)).byteLength, bytes);
+
+  await capture('screencast_start');
+  await assert.rejects(capture('screencast_stop'), /video has 300 KB.*Call again/);
+  assert.equal((await capture('screencast_stop', toFile)).base64, 'video 1');
+  await assert.rejects(capture('screencast_stop', toFile), /No active screencast/);
+  await capture('screencast_start');
+  await assert.rejects(capture('screencast_stop'), /300 KB/);
+  await capture('screencast_start');
+  assert.equal((await capture('screencast_stop', toFile)).base64, 'video 3', 'a new recording takes the place of the one before');
+
+  bytes = 150 * 1024;
+  assert.equal((await capture('pdf')).byteLength, bytes);
+  await capture('screencast_start');
+  assert.equal((await capture('screencast_stop')).base64, 'video 4');
+});
+
 test('a typed password is not written on a frame', async () => {
   const { gif, type, sent } = await recording();
   await gif('start_recording');

@@ -39,6 +39,8 @@ declare global {
     tag?: string;
     /** Far outside the visible part of the page. */
     offscreen?: true;
+    /** Refs of the listed elements around it that have the same name. */
+    within?: string[];
   }
 
   /** What a read left out, so that an agent does not take a part of the page for all of it. */
@@ -115,8 +117,20 @@ declare global {
     __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
     /** See shared/focus.ts. */
     __nsmFocused?: () => { el: Element | null; isHidden: boolean };
+    /** Fields that were of the type password when a script of the extension looked at them. */
+    __nsmPasswordFields?: WeakSet<Element>;
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
+    /** The shadow roots an agent may read, see `pageShadowRootOf`, each before those inside it. */
+    __nsmShadowRoots: () => ShadowRoot[];
+    /** What is written in an element: its innerText, and after it the text in the shadow roots inside, each with the element it was read from. Secrets are in it. */
+    __nsmTexts: (el: HTMLElement) => [Element, string][];
+    /** The same as one text, without secrets. */
+    __nsmTextOf: (el: HTMLElement, texts?: [Element, string][]) => string;
+    /** The children of an element as they are drawn: those of its shadow root, and what was put into a slot. */
+    __nsmDrawnNodes: (el: Element) => Node[];
+    /** The part of the page to read when nobody has named one: its only article, or `main`, or all of it. */
+    __nsmMainPart: () => HTMLElement;
     __nsmElementAt?: (x: number, y: number) => Element | null;
     /** `text` read from `root` without what its sensitive elements hold. */
     __nsmRedactText?: (root: Element, text: string) => string;

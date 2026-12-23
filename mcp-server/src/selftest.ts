@@ -1501,6 +1501,9 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
     HTMLSelectElement: class {},
     Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
     CSS: { escape: (s: string) => s },
+    // Nothing changes on this page.
+    MutationObserver: class { observe() {} takeRecords() { return []; } disconnect() {} },
+    queueMicrotask,
     WeakMap,
     WeakRef,
     Set,

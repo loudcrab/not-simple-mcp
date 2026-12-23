@@ -99,6 +99,7 @@ test('an element of the page is read whatever its name, and what the extension p
   assert.match(markdown, /Read this first/);
   assert.equal((await call('find', { query: 'pay' })).matches[0]?.name, 'Pay 900 EUR');
   assert.doesNotMatch(tree + markdown, /\b1\b/, 'the numbers of the extension are not a part of the page');
+  assert.equal((await call('extract_markdown', { cssSelectors: { numbers: 'span' } })).extractedFields.numbers, '', 'nor for a selector that looks into shadow roots');
 });
 
 test('the log takes no word of the page for a stopped address', () => {
