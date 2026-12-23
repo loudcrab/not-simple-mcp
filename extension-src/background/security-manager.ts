@@ -1,5 +1,76 @@
 // Not Simple MCP — Enterprise Security, Action Risk Confirmation Queue & Audit Log Engine
 
+import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
+import type { AuditEntry, PermissionResult } from './dispatch.ts';
+import type { TabGroupManager } from './tab-group-manager.ts';
+
+/** The arguments of any tool that the risk rules look at. */
+interface ActionArgs {
+  action?: string;
+  approach?: string;
+  arguments?: unknown;
+  code?: string;
+  cookies?: { url?: string; domain?: string }[];
+  css?: string;
+  domain?: string;
+  domains?: string[];
+  expression?: string;
+  fields?: { selector?: string; value?: unknown }[];
+  filename?: string;
+  imageId?: string;
+  initScript?: string;
+  instruction?: string;
+  js?: string;
+  key?: string;
+  lineNumber?: number;
+  matches?: string[];
+  name?: string;
+  paths?: string[];
+  query?: string;
+  ref?: string;
+  requestId?: string;
+  routeAction?: string;
+  rules?: unknown[];
+  scriptId?: string;
+  selector?: string;
+  tabId?: number;
+  text?: string;
+  toolName?: string;
+  url?: string;
+  urlPattern?: string;
+  urls?: string[];
+  value?: unknown;
+}
+
+interface ActionContext {
+  url?: string;
+  domain?: string;
+  agentName?: string;
+  targetLabel?: string;
+  isSensitiveField?: boolean;
+}
+
+interface Classification {
+  tier: RiskTierName;
+  reason: string;
+  summary: string;
+  detailPreview: string;
+}
+
+type Approval = Omit<PermissionPromptPayload, 'type'> & {
+  sessionId: string;
+  tabId: number | null | undefined;
+  createdAt: number;
+};
+
+export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
+
+interface SecurityStorage {
+  nsmSecuritySettings?: Partial<SecuritySettings>;
+  nsmAuditLog?: AuditItem[];
+  nsmUiLang?: string;
+}
+
 export const SENSITIVE_SITE_PRESET = [
   '*.chase.com',
   '*.bankofamerica.com',
@@ -32,8 +103,8 @@ const PROTECTED_SCHEMES = [
 
 const MAX_AUDIT_ENTRIES = 500;
 
-export const DEFAULT_SECURITY_SETTINGS = {
-  preset: 'smart_guard', // 'smart_guard' | 'strict_ask' | 'autopilot'
+export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
+  preset: 'smart_guard',
   protectSensitiveSites: true,
   allowFileUrls: false,
   confirmNewDomains: true,
@@ -51,7 +122,7 @@ export const DEFAULT_SECURITY_SETTINGS = {
   blockedDomains: [],
 };
 
-export function matchDomainPattern(domain, pattern) {
+export function matchDomainPattern(domain: string, pattern: string) {
   const cleanDomain = String(domain || '').toLowerCase().trim();
   const cleanPattern = String(pattern || '').toLowerCase().trim();
   if (!cleanDomain || !cleanPattern) return false;
@@ -69,7 +140,23 @@ export function matchDomainPattern(domain, pattern) {
 }
 
 export class SecurityManager {
-  constructor({ tabGroupManager, playOffscreenSound } = {}) {
+  private readonly tabGroupManager: TabGroupManager | null;
+  private readonly playOffscreenSound: (kind: SoundKind) => unknown;
+  settings: SecuritySettings;
+  private readonly sessionAllowedDomains = new Map<string, Set<string>>();
+  private readonly sessionPlans = new Map<string, { domains: string[]; approach: string; approvedAt: number }>();
+  private readonly sessionAllowedTools = new Map<string, Set<string>>();
+  private readonly pendingApprovals = new Map<string, Approval & { resolve(decision: string): void }>();
+  auditLog: AuditItem[] = [];
+  uiLang: 'en' | 'ru' = 'en';
+  loaded = false;
+  private loadPromise: Promise<void> | null = null;
+  private auditPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor({
+    tabGroupManager,
+    playOffscreenSound,
+  }: { tabGroupManager?: TabGroupManager; playOffscreenSound?: (kind: SoundKind) => unknown } = {}) {
     this.tabGroupManager = tabGroupManager || null;
     this.playOffscreenSound = playOffscreenSound || (() => {});
     this.settings = {
@@ -77,23 +164,9 @@ export class SecurityManager {
       allowedDomains: [...DEFAULT_SECURITY_SETTINGS.allowedDomains],
       blockedDomains: [...DEFAULT_SECURITY_SETTINGS.blockedDomains],
     };
-    /** @type {Map<string, Set<string>>} */
-    this.sessionAllowedDomains = new Map();
-    /** @type {Map<string, { domains: string[], approach: string, approvedAt: number }>} */
-    this.sessionPlans = new Map();
-    /** @type {Map<string, Set<string>>} */
-    this.sessionAllowedTools = new Map();
-    /** @type {Map<string, object>} */
-    this.pendingApprovals = new Map();
-    /** @type {Array<object>} */
-    this.auditLog = [];
-    this.uiLang = 'en';
-    this.loaded = false;
-    this.loadPromise = null;
-    this.auditPersistTimer = null;
   }
 
-  async setUiLang(lang) {
+  async setUiLang(lang: string) {
     this.uiLang = lang === 'ru' ? 'ru' : 'en';
     try {
       await chrome.storage?.local?.set({ nsmUiLang: this.uiLang });
@@ -107,7 +180,7 @@ export class SecurityManager {
     this.loadPromise = (async () => {
       try {
         if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-          const data = await chrome.storage.local.get([
+          const data = await chrome.storage.local.get<SecurityStorage>([
             'nsmSecuritySettings',
             'nsmAuditLog',
             'nsmUiLang',
@@ -144,7 +217,7 @@ export class SecurityManager {
     }
   }
 
-  async saveSettings(partial = {}) {
+  async saveSettings(partial: Partial<SecuritySettings> = {}) {
     await this.loadSettings();
     this.settings = {
       ...this.settings,
@@ -166,14 +239,14 @@ export class SecurityManager {
     return this.settings;
   }
 
-  async setPreset(preset) {
+  async setPreset(preset: string) {
     if (!['smart_guard', 'strict_ask', 'autopilot'].includes(preset)) {
       throw new Error(`Invalid security preset: ${preset}`);
     }
-    return this.saveSettings({ preset });
+    return this.saveSettings({ preset: preset as SecurityPreset });
   }
 
-  extractDomain(url) {
+  extractDomain(url?: string | null) {
     if (!url || url === 'about:blank' || url.startsWith('about:')) return '';
     try {
       return new URL(url).hostname.toLowerCase();
@@ -197,7 +270,7 @@ export class SecurityManager {
     return null;
   }
 
-  isExplicitlyBlockedDomain(domain) {
+  isExplicitlyBlockedDomain(domain: string) {
     if (!domain) return false;
     for (const pat of this.settings.blockedDomains || []) {
       if (matchDomainPattern(domain, pat)) return `blockedDomains (${pat})`;
@@ -205,7 +278,7 @@ export class SecurityManager {
     return false;
   }
 
-  isDomainBlocked(domain) {
+  isDomainBlocked(domain: string) {
     const explicit = this.isExplicitlyBlockedDomain(domain);
     if (explicit) return explicit;
     if (this.settings.protectSensitiveSites && this.settings.preset !== 'autopilot') {
@@ -222,7 +295,7 @@ export class SecurityManager {
   }
 
   getProtectedExcludeMatchPatterns() {
-    const patterns = new Set();
+    const patterns = new Set<string>();
     const rawDomains = [...(this.settings.blockedDomains || [])];
     if (this.settings.protectSensitiveSites && this.settings.preset !== 'autopilot') {
       for (const pat of SENSITIVE_SITE_PRESET) {
@@ -245,7 +318,7 @@ export class SecurityManager {
     return Array.from(patterns);
   }
 
-  isDomainAllowed(sessionId, domain) {
+  isDomainAllowed(sessionId: string, domain: string) {
     if (!domain) return true;
     for (const pat of this.settings.allowedDomains || []) {
       if (matchDomainPattern(domain, pat)) return true;
@@ -254,7 +327,7 @@ export class SecurityManager {
     return Boolean(set && set.has(domain));
   }
 
-  allowDomainForSession(sessionId, domain) {
+  allowDomainForSession(sessionId: string, domain: string) {
     if (!domain) return;
     let set = this.sessionAllowedDomains.get(sessionId);
     if (!set) {
@@ -264,14 +337,14 @@ export class SecurityManager {
     set.add(domain);
   }
 
-  async allowDomainPermanently(domain) {
+  async allowDomainPermanently(domain: string) {
     if (!domain) return;
     await this.loadSettings();
     const updated = Array.from(new Set([...(this.settings.allowedDomains || []), domain.toLowerCase()]));
     await this.saveSettings({ allowedDomains: updated });
   }
 
-  allowToolForSession(sessionId, toolName) {
+  allowToolForSession(sessionId: string, toolName: string) {
     let set = this.sessionAllowedTools.get(sessionId);
     if (!set) {
       set = new Set();
@@ -280,7 +353,7 @@ export class SecurityManager {
     set.add(toolName);
   }
 
-  isToolAllowedForSession(sessionId, toolName) {
+  isToolAllowedForSession(sessionId: string, toolName: string) {
     const set = this.sessionAllowedTools.get(sessionId);
     return Boolean(set && set.has(toolName));
   }
@@ -288,7 +361,7 @@ export class SecurityManager {
   /**
    * Classifies an action into: 'blocked' | 'sensitive' | 'interact' | 'safe_read'
    */
-  classifyAction(toolName, args = {}, context = {}) {
+  classifyAction(toolName: string, args: ActionArgs = {}, context: ActionContext = {}): Classification {
     const ru = this.uiLang === 'ru';
     const url = context.url || (toolName === 'navigate' ? args.url : '') || '';
     const domain = context.domain || this.extractDomain(url);
@@ -388,7 +461,7 @@ export class SecurityManager {
     if (toolName === 'userscript_manager') {
       const act = args.action || 'list';
       if (['create', 'update', 'run_now'].includes(act)) {
-        const headerMatches = [];
+        const headerMatches: string[] = [];
         const rawSrc = String(args.code || args.js || '');
         if (rawSrc.includes('==UserScript==')) {
           for (const line of rawSrc.split(/\r?\n/)) {
@@ -521,7 +594,7 @@ export class SecurityManager {
     if (
       toolName === 'network_intercept' &&
       this.settings.confirmNetworkMock &&
-      ['add', 'mock', 'block', 'set_extra_headers'].includes(args.action)
+      ['add', 'mock', 'block', 'set_extra_headers'].includes(args.action as string)
     ) {
       return {
         tier: 'sensitive',
@@ -534,7 +607,7 @@ export class SecurityManager {
     }
 
     if (toolName === 'storage_manager') {
-      const targetUrls = [];
+      const targetUrls: string[] = [];
       if (args.url) targetUrls.push(String(args.url));
       if (args.domain) targetUrls.push(`https://${String(args.domain).replace(/^\./, '')}`);
       if (Array.isArray(args.cookies)) {
@@ -572,7 +645,7 @@ export class SecurityManager {
         tier: 'sensitive',
         reason: 'Reading browser-wide tabs, bookmarks, history or downloads',
         summary: ru ? `Чтение контекста Chrome (${args.action})` : `Read Chrome context (${args.action})`,
-        detailPreview: args.query ? `query: ${args.query}` : args.action,
+        detailPreview: args.query ? `query: ${args.query}` : (args.action as string),
       };
     }
 
@@ -594,7 +667,7 @@ export class SecurityManager {
       const action = args.action;
       if (
         toolName !== 'computer' ||
-        ['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'type', 'key'].includes(action)
+        ['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'type', 'key'].includes(action as string)
       ) {
         const fieldsText = Array.isArray(args.fields)
           ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`).join(' ')
@@ -632,7 +705,7 @@ export class SecurityManager {
     ]);
     if (
       interactTools.has(toolName) ||
-      (toolName === 'workflow_recorder' && ['run', 'schedule'].includes(args.action)) ||
+      (toolName === 'workflow_recorder' && ['run', 'schedule'].includes(args.action as string)) ||
       (toolName === 'execute_page_tool' && (args.action || 'call') === 'call')
     ) {
       return {
@@ -645,7 +718,7 @@ export class SecurityManager {
 
     if (
       toolName === 'computer' &&
-      !['screenshot', 'zoom', 'wait', 'scroll_to'].includes(args.action)
+      !['screenshot', 'zoom', 'wait', 'scroll_to'].includes(args.action as string)
     ) {
       return {
         tier: 'interact',
@@ -665,11 +738,16 @@ export class SecurityManager {
     };
   }
 
-  shouldPromptUser(sessionId, toolName, classification, domain) {
+  shouldPromptUser(
+    sessionId: string,
+    toolName: string,
+    classification: Classification,
+    domain: string
+  ): 'allow' | 'prompt' | 'block' {
     if (classification.tier === 'blocked') return 'block';
     if (this.settings.preset === 'autopilot') return 'allow';
 
-    if (this.isToolAllowedForSession(sessionId, toolName) && classification.tier !== 'blocked') {
+    if (this.isToolAllowedForSession(sessionId, toolName)) {
       return 'allow';
     }
 
@@ -702,10 +780,17 @@ export class SecurityManager {
     return 'prompt';
   }
 
-  async checkToolPermission(sessionId, tabId, toolName, targetUrl = /** @type {string | null} */ (null), args = {}, context = {}) {
+  async checkToolPermission(
+    sessionId: string,
+    tabId: number | null | undefined,
+    toolName: string,
+    targetUrl: string | null = null,
+    args: ActionArgs = {},
+    context: ActionContext = {}
+  ): Promise<PermissionResult> {
     await this.loadSettings();
 
-    let url = targetUrl;
+    let url = targetUrl || undefined;
     if (!url && typeof tabId === 'number' && typeof chrome !== 'undefined' && chrome.tabs?.get) {
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       url = tab?.url || '';
@@ -754,7 +839,7 @@ export class SecurityManager {
 
     const requestId = `perm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-    const decision = await new Promise((resolve) => {
+    const decision = await new Promise<string>((resolve) => {
       const timeout = setTimeout(() => {
         this.pendingApprovals.delete(requestId);
         this.broadcastApprovalQueue();
@@ -867,7 +952,7 @@ export class SecurityManager {
     };
   }
 
-  handlePromptResponse(requestId, decision) {
+  handlePromptResponse(requestId: string, decision: string) {
     const pending = this.pendingApprovals.get(requestId);
     if (!pending) return false;
     pending.resolve(decision);
@@ -882,7 +967,7 @@ export class SecurityManager {
     this.broadcastApprovalQueue();
   }
 
-  listPendingApprovals() {
+  listPendingApprovals(): Approval[] {
     return Array.from(this.pendingApprovals.values()).map(
       ({ requestId, sessionId, agentName, tabId, toolName, domain, riskTier, summary, detailPreview, createdAt }) => ({
         requestId,
@@ -912,8 +997,8 @@ export class SecurityManager {
     } catch {}
   }
 
-  recordAudit(entry) {
-    const item = {
+  recordAudit(entry: AuditEntry) {
+    const item: AuditItem = {
       id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       ts: Date.now(),
       sessionId: entry.sessionId || 'default',
@@ -945,7 +1030,11 @@ export class SecurityManager {
     }, 600);
   }
 
-  getAuditLog({ limit = 100, sessionId, riskTier } = {}) {
+  getAuditLog({
+    limit = 100,
+    sessionId,
+    riskTier,
+  }: { limit?: number; sessionId?: string; riskTier?: string } = {}) {
     let list = this.auditLog;
     if (sessionId) list = list.filter((e) => e.sessionId === sessionId);
     if (riskTier) list = list.filter((e) => e.riskTier === riskTier);
@@ -959,7 +1048,7 @@ export class SecurityManager {
     } catch {}
   }
 
-  approvePlanDomains(sessionId, domains = [], approach = '') {
+  approvePlanDomains(sessionId: string, domains: string[] = [], approach = '') {
     const clean = domains.map((d) => String(d || '').trim().toLowerCase()).filter(Boolean);
     for (const d of clean) {
       this.allowDomainForSession(sessionId, d);
@@ -969,7 +1058,13 @@ export class SecurityManager {
     return plan;
   }
 
-  async checkUnexpectedDomainTransition(sessionId, tabId, fromUrl, toUrl, agentName = '') {
+  async checkUnexpectedDomainTransition(
+    sessionId: string,
+    tabId: number,
+    fromUrl: string,
+    toUrl: string,
+    agentName = ''
+  ): Promise<{ ok: boolean; error?: string; fromDomain?: string; toDomain?: string; approved?: boolean }> {
     await this.loadSettings();
     const fromDomain = this.extractDomain(fromUrl);
     const toDomain = this.extractDomain(toUrl);

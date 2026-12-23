@@ -2,7 +2,7 @@
 
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
-import type { SecurityManager } from './security-manager.js';
+import type { SecurityManager } from './security-manager.ts';
 import { runInPage } from './in-page.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';
 import type { ExtractMode, PageMetadata, StructuredPage } from '../page/research.ts';

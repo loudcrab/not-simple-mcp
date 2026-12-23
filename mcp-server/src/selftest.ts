@@ -218,7 +218,7 @@ async function testHubSecurityAndFailover() {
 
 async function testSecurityManagerClassifier() {
   const modUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'security-manager.js')
+    path.join(EXT_SRC, 'background', 'security-manager.ts')
   ).href;
   const { SecurityManager } = await import(modUrl);
   const mgr = new SecurityManager();
@@ -445,7 +445,7 @@ async function testInteractiveTabUiAndI18n() {
   assert.notEqual((await runI18nOnPage('chrome-extension://nsmid/popup.html')).text, 'Warenkorb', 'Extension pages still get translated');
 
   // 2. Verify SecurityManager opt-in & domain policy for tab_ui_overlay
-  const secUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'security-manager.js')).href;
+  const secUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'security-manager.ts')).href;
   const { SecurityManager } = await import(secUrl);
   const secMgr = new SecurityManager();
   secMgr.loaded = true;
@@ -1329,7 +1329,7 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
 
     // SecurityManager must block creating userscripts targeting blocklisted banking domains
     const secUrl = pathToFileURL(
-      path.join(EXT_SRC, 'background', 'security-manager.js')
+      path.join(EXT_SRC, 'background', 'security-manager.ts')
     ).href;
     const { SecurityManager } = await import(secUrl);
     const sec = new SecurityManager();
