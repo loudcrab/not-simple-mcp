@@ -125,3 +125,15 @@ test('an emulated viewport gives the page the size and density that were asked f
     }
   }
 });
+
+test('without the debugger a picture of another tab the person switched to is refused', async () => {
+  const refuse = (method: string) => {
+    if (method === 'Page.captureScreenshot') throw new Error('not allowed here');
+  };
+  const browser = openBrowser('<p>page</p>', { layout: {}, reply: refuse });
+  assert.ok((await browser.call('computer', { action: 'screenshot' })).base64);
+  const { tabs } = browser.chrome as unknown as { tabs: { captureVisibleTab: () => Promise<string>; get: () => Promise<{ active: boolean }> } };
+  const capture = tabs.captureVisibleTab;
+  tabs.captureVisibleTab = async () => ((await tabs.get()).active = false, capture());
+  await assert.rejects(browser.call('computer', { action: 'screenshot' }), /Another tab came to the front/);
+});

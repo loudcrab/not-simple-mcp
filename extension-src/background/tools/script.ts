@@ -3,7 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { runPageTool } from '../../page/page-tools.ts';
 import type { CdpParams } from '../cdp/session.ts';
 import { runInPage } from '../in-page.ts';
-import { withTimeout } from '../running-call.ts';
+import { LONG_TIMEOUT_MS, withTimeout } from '../running-call.ts';
 import type { ToolContext } from './context.ts';
 
 const SENSITIVE_KEY_RE =
@@ -43,14 +43,12 @@ interface Evaluation {
   result?: { type?: string; value?: unknown; description?: string };
 }
 
-const SCRIPT_TIMEOUT_MS = 60_000;
-
 export class ScriptTools {
   constructor(private readonly ctx: ToolContext) {}
 
   private async evaluate(tabId: number, params: CdpParams) {
     try {
-      return await this.ctx.cdp.sendCommand<Evaluation>(tabId, 'Runtime.evaluate', params, SCRIPT_TIMEOUT_MS);
+      return await this.ctx.cdp.sendCommand<Evaluation>(tabId, 'Runtime.evaluate', params, LONG_TIMEOUT_MS);
     } catch (err) {
       // A loop that never ends would keep the page, and every next call, stuck.
       if (err instanceof NsmError && (err.code === 'TIMEOUT' || err.code === 'CANCELLED')) {

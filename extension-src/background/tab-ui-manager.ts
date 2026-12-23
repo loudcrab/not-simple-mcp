@@ -22,6 +22,8 @@ import type {
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import type { SessionInfo } from './dispatch.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
+import { tellPage } from './to-page.ts';
+import { ensureVisualIndicator } from './tools/page-scripts.ts';
 
 type OverlayArgs = Partial<ToolArgs<'tab_ui_overlay'>>;
 type RouteConfig = Parameters<CDPDebuggerManager['addNetworkRoute']>[1];
@@ -193,19 +195,9 @@ export class TabUiOverlayManager {
 
   async sendToTab(tabId: number, payload: PageMessage) {
     if (typeof chrome === 'undefined' || !chrome.tabs?.sendMessage) return;
-    try {
-      await chrome.tabs.sendMessage(tabId, payload);
-    } catch {
-      if (chrome.scripting?.executeScript) {
-        await chrome.scripting
-          .executeScript({
-            target: { tabId },
-            files: ['shared/i18n.js', 'content/cursor-motion.js', 'content/agent-visual-indicator.js'],
-          })
-          .catch(() => {});
-        await chrome.tabs.sendMessage(tabId, payload).catch(() => {});
-      }
-    }
+    if (await tellPage(tabId, payload)) return;
+    await ensureVisualIndicator(tabId);
+    await tellPage(tabId, payload);
   }
 
   async rehydrateTab(tabId: number) {

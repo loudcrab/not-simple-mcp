@@ -1,5 +1,5 @@
 import { removeForeignExtensionFrames } from '../../page/foreign-frames.ts';
-import { inTab, withTimeout } from '../running-call.ts';
+import { inTab, putBack, withTimeout } from '../running-call.ts';
 
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
 
@@ -168,6 +168,11 @@ export class CdpSession {
   /** Fails when the call that holds the tab stops, a dialog opens or `timeoutMs` passes. */
   async sendCommand<T = unknown>(tabId: number, method: string, params: CdpParams = {}, timeoutMs?: number): Promise<T> {
     return inTab(tabId, method, () => this.sendRaw<T>(tabId, method, params), timeoutMs);
+  }
+
+  /** Undoes a setting of the page, also after a stop. Once the debugger is gone Chrome has undone it, and it must not come back for this. */
+  async undo(tabId: number, method: string, params: CdpParams = {}): Promise<void> {
+    if (this.attachedTabs.has(tabId)) await putBack(tabId, this.sendRaw(tabId, method, params));
   }
 
   /** For answering a dialog: runs whatever state the call that opened it is in. */

@@ -1,3 +1,4 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { Screenshot } from '../cdp/screenshots.ts';
 import type { RunningCall } from '../running-call.ts';
@@ -40,6 +41,8 @@ export class BatchTools {
     let failureShot: { imageId: string; failedStep: number; shot: Screenshot } | null = null;
     try {
       for (let i = 0; i < steps.length; i++) {
+        // What was done before the dialog is still the answer.
+        if (call?.dialog) break;
         call?.throwIfStopped();
         const step = steps[i];
         const stepTool = step.tool || step.name || '';
@@ -63,9 +66,9 @@ export class BatchTools {
           // The dispatcher already holds the locks of all tabs of the batch
           const res = await this.ctx.execute(sessionId, stepTool, stepArgs, { skipLock: true, call });
           results.push({ step: i + 1, tool: stepTool, ...where, status: 'ok', result: res });
-          if (call?.dialog) break;
           await waitForTabLoad(tabId, 3000);
         } catch (err) {
+          if (call?.dialog) break;
           call?.throwIfStopped();
           const afterTab =
             typeof chrome !== 'undefined' ? await chrome.tabs?.get?.(tabId).catch(() => null) : null;
@@ -80,7 +83,7 @@ export class BatchTools {
             error: redirected ? `${msg} (Note: page redirected from ${urlBefore} to ${urlAfter})` : msg,
             urlAtFailure: urlAfter || urlBefore,
           };
-          if (screenshotOnFailure && this.ctx.cdp?.captureScreenshot) {
+          if (screenshotOnFailure && this.ctx.cdp?.captureScreenshot && !(err instanceof NsmError && err.code === 'DIALOG_OPEN')) {
             const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png' }).catch(() => null);
             if (shot?.base64) {
               const imageId = this.ctx.images.add(shot);

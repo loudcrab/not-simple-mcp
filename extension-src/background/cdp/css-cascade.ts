@@ -144,6 +144,6 @@ export async function getCssCascadeForElement(session: CdpSession, tabId: number
       resolvedCssVariables: Object.keys(resolvedVars).length > 0 ? resolvedVars : undefined,
     };
   } finally {
-    await session.sendCommand(tabId, 'Runtime.releaseObjectGroup', { objectGroup }).catch(() => {});
+    await session.undo(tabId, 'Runtime.releaseObjectGroup', { objectGroup });
   }
 }

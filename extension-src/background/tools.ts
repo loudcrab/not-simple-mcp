@@ -108,6 +108,7 @@ export class BrowserToolExecutor {
       downloadTracker: ctx.downloads,
       resolveTargetLabel: (tabId, args) => this.input.resolveTargetLabelForSecurity(tabId, args),
       openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
+      attachDebugger: (tabId) => cdpManager.ensureAttached(tabId),
       handlers: this.buildHandlers(),
     });
   }
