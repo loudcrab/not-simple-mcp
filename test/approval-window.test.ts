@@ -196,10 +196,10 @@ test('no tool sees the window, touches it or takes it for the page of the person
   for (const args of [{}, { hint: 'simple' }]) {
     const shared = call('mine', 'request_user_tab', args);
     await settle();
-    const banner = toPages.findLast((m) => m.message.type === 'SHOW_TAB_ASK');
-    assert.equal(banner?.tabId, mail);
-    await ask({ type: 'TAB_ASK_RESPONSE', requestId: (banner?.message as { requestId: string }).requestId, decision: 'deny' });
-    await assert.rejects(shared, /declined sharing tab/);
+    const question = questions().at(-1);
+    assert.equal(question?.tabId, mail);
+    await ask({ type: 'UI_RESOLVE_APPROVAL', requestId: question?.requestId, decision: 'deny' });
+    await assert.rejects(shared, /TabShareDeclinedError/);
     toPages.length = 0;
   }
 

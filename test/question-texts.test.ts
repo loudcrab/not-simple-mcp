@@ -64,8 +64,6 @@ test('a tab of the person: its title and its site, both ways to ask for it', asy
   const { id: tabId } = await env.fake.tabs.create({ url: 'https://a.example/mine' });
   Object.assign(env.tabs.get(tabId as number) as object, { title: 'My letter' });
   assert.equal((await env.asked('tabs_manage_mcp', { action: 'adopt_tab', tabId })).summary, 'Give the agent your tab "My letter" (a.example)');
-  // No banner can be shown there.
-  env.fake.tabs.sendMessage = (async () => { throw new Error('Could not establish connection. Receiving end does not exist.'); }) as never;
   assert.equal((await env.asked('request_user_tab', { tabId })).summary, 'Give the agent your tab "My letter" (a.example)');
 });
 

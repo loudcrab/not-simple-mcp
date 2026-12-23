@@ -160,15 +160,6 @@ export type PageMessage =
   | { type: 'NSM_SYNC_STICKERS'; stickers: Sticker[] }
   | { type: 'NSM_CLEAR_STICKERS' }
   | { type: 'UPDATE_PHANTOM_CURSOR_STEP'; step: number; total: number; tool?: string }
-  | {
-      type: 'SHOW_TAB_ASK';
-      requestId: string;
-      agentName: string;
-      accentColor?: string;
-      hint: string;
-      position: 'top' | 'bottom';
-    }
-  | { type: 'HIDE_TAB_ASK' }
   | { type: 'NSM_STOP_PICKER' }
   | {
       type: 'NSM_START_PICKER';
@@ -247,7 +238,6 @@ export type ContentMessage =
   | { type: 'STOP_AGENT_FROM_PAGE' }
   | { type: 'PERMISSION_PROMPT_DENY'; requestId: string }
   | { type: 'PERMISSION_PROMPT_SHOW' }
-  | { type: 'TAB_ASK_RESPONSE'; requestId: string; decision: 'allow' | 'deny' }
   | ({ type: 'NSM_PICKER_RESULT'; requestId: string } & PickerResult)
   | { type: 'NSM_STICKER_ADDED'; sticker: Sticker }
   | ({ type: 'NSM_STICKER_SESSION_DONE'; requestId: string } & StickerSessionResult)

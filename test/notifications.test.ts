@@ -87,7 +87,6 @@ test('a question on a page is announced and goes away with its answer', async ()
 
 for (const [what, tool, args, shownBy, reply] of [
   ['the element picker', 'pick_from_page', {}, 'NSM_START_PICKER', { type: 'NSM_PICKER_RESULT', status: 'cancelled' }],
-  ['the question about a tab', 'request_user_tab', {}, 'SHOW_TAB_ASK', { type: 'TAB_ASK_RESPONSE', decision: 'deny' }],
   ['notes on the page', 'page_annotate', { action: 'start_stickers' }, 'NSM_START_STICKER_MODE', { type: 'NSM_STICKER_SESSION_DONE', status: 'done' }],
 ] as const) {
   test(`${what} is announced and goes away with its answer`, async () => {
@@ -109,8 +108,9 @@ test('an agent without a tab group is announced too when it asks for a tab of th
   const tabId = worker.addTab({ url: 'https://dash.example/', windowId: 7 }).id as number;
   const done = call('newcomer', 'request_user_tab', { tabId }).catch(() => 'declined');
   await settle();
-  assert.deepEqual(shown(), ['newcomer: Waiting for you']);
-  await ask({ type: 'TAB_ASK_RESPONSE', decision: 'deny', requestId: requestTo(tabId, 'SHOW_TAB_ASK') });
+  assert.equal(shown().length, 1);
+  assert.match(shown()[0], /newcomer.*Give the agent your tab .*dash\.example/s);
+  await worker.answer('deny');
   await done;
   await settle();
   assert.deepEqual(shown(), []);

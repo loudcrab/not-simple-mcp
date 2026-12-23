@@ -247,7 +247,9 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   }
 
   if (toolName === 'tabs_manage_mcp' && act === 'adopt_tab' && settings.confirmAdoptTab) {
-    return ask('Adopting an existing user tab into agent session group', context.summary || toolName, `tabId=${args.tabId}`);
+    const [summary, tab] = [context.summary || toolName, `tabId=${args.tabId}`];
+    // The answer is about the tab, whatever the agent says it wants it for.
+    return ask('Adopting an existing user tab into agent session group', summary, [context.detail, tab].filter(Boolean).join('\n'), `${summary}\n${tab}`);
   }
 
   if (toolName === 'tabs_manage_mcp' && act === 'close_tabs') {

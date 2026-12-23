@@ -4,7 +4,7 @@ import { settle, startWorker } from './worker.ts';
 
 /** An agent may use a tab it opened or one the person gave it, whatever way it asks. */
 
-const { ask, answer, call, tabs, addTab, fire, toPages, fake } = await startWorker(({ fake }) => {
+const { ask, answer, questions, call, tabs, addTab, fire, toPages, fake } = await startWorker(({ fake }) => {
   fake.scripting.executeScript = async () => [{ result: { origin: '', localStorage: [] } }];
   Object.assign(fake, { cookies: { getAll: async () => [{ name: 'theme', value: 'dark', domain: 'localhost' }] } });
 });
@@ -15,13 +15,14 @@ const board = addTab({ url: 'https://board.example/', title: 'Team board' }).id 
 
 const newTab = async (session: string) => (await call(session, 'tabs_create_mcp', { url: `https://${session.toLowerCase()}.example/` })).createdTabId as number;
 const has = async (session: string, tabId: number) => call(session, 'handle_dialog', { tabId, action: 'get_last' }).then(() => true, (err) => (assert.match(String(err), /TabConfinementError/), false));
-const banner = (tabId: number) => toPages.findLast((m) => m.tabId === tabId && m.message.type === 'SHOW_TAB_ASK')?.message;
-/** The person answers the banner on this page. */
-async function reply(tabId: number, decision: 'allow' | 'deny') {
+const question = (tabId: number) => questions().find((q) => q.tabId === tabId);
+/** The person answers the question about this tab. */
+async function reply(tabId: number, decision: 'allow_once' | 'deny') {
   await settle();
-  const requestId = banner(tabId)?.requestId;
-  assert.ok(requestId, `nobody was asked on tab ${tabId}`);
-  await ask({ type: 'TAB_ASK_RESPONSE', requestId, decision });
+  const asked = question(tabId);
+  assert.ok(asked, `nobody was asked about tab ${tabId}`);
+  await ask({ type: 'UI_RESOLVE_APPROVAL', requestId: asked.requestId, decision });
+  return asked;
 }
 
 beforeEach(() => {
@@ -31,10 +32,10 @@ beforeEach(() => {
 test('an agent asks for one tab and never gets another instead', async () => {
   await newTab('one');
   await assert.rejects(call('one', 'request_user_tab', { tabId: 9999 }), /InvalidArgsError: Tab 9999 does not exist/);
-  assert.equal(banner(mail), undefined);
+  assert.equal(question(mail), undefined);
 
   const shared = call('one', 'request_user_tab', { tabId: String(board) });
-  await reply(board, 'allow');
+  await reply(board, 'allow_once');
   assert.equal((await shared).sharedTabId, board);
   assert.deepEqual([await has('one', board), await has('one', mail)], [true, false]);
 });
@@ -60,14 +61,43 @@ test('taking a tab of the person is always a question to them', async () => {
   assert.equal((await answer('deny')).domain, 'mail.example');
   await adopted;
 
-  // A page that takes no banner is asked about elsewhere.
+  // A page that takes no panel changes nothing: the question is not there.
   const { sendMessage } = fake.tabs;
-  fake.tabs.sendMessage = async (tabId, message) => (message.type === 'SHOW_TAB_ASK' ? Promise.reject(new Error('no receiver')) : sendMessage(tabId, message));
+  fake.tabs.sendMessage = async (tabId, message) => (tabId === mail ? Promise.reject(new Error('no receiver')) : sendMessage(tabId, message));
   const elsewhere = assert.rejects(call('auto', 'request_user_tab', { tabId: mail }), /TabShareDeclinedError/);
   await answer('deny');
   await elsewhere;
   fake.tabs.sendMessage = sendMessage;
   assert.equal(await has('auto', mail), false);
+});
+
+test('a page can point to the question about its tab and refuse it, never give the tab', async () => {
+  await newTab('asks');
+  const wanted = call('asks', 'request_user_tab', { tabId: mail, hint: 'to read the invoice' });
+  await settle();
+  const shown = toPages.filter((m) => m.tabId === mail).map((m) => m.message);
+  assert.deepEqual(shown.map((m) => m.type), ['SHOW_PERMISSION_PROMPT']);
+  const { requestId } = shown[0] as { requestId: string };
+  const fromPage = { id: 'self', url: 'https://mail.example/inbox', tab: tabs.get(mail) };
+  // Unknown messages get no reply at all.
+  for (const message of [{ type: 'TAB_ASK_RESPONSE', decision: 'allow' }, { type: 'UI_RESOLVE_APPROVAL', decision: 'allow_once' }]) void ask({ ...message, requestId }, fromPage);
+  await settle();
+  const { summary, detailPreview } = question(mail)!;
+  assert.deepEqual([summary, detailPreview], ['Give the agent your tab "Inbox" (mail.example)', `hint: to read the invoice\ntabId=${mail}`]);
+  assert.equal(await has('asks', mail), false);
+  await ask({ type: 'PERMISSION_PROMPT_DENY', requestId }, fromPage);
+  await assert.rejects(wanted, /TabShareDeclinedError: Tab \d+ was not shared.*User denied/);
+});
+
+test('a tab that has gone to another site during the question is not given', async () => {
+  const letter = addTab({ url: 'https://letters.example/1', title: 'Letter' }).id as number;
+  await newTab('late');
+  const wanted = call('late', 'request_user_tab', { tabId: letter });
+  await settle();
+  Object.assign(tabs.get(letter) as object, { url: 'https://bank.example/' });
+  await reply(letter, 'allow_once');
+  await assert.rejects(wanted, /TabShareDeclinedError.*went from 'letters\.example' to 'bank\.example'/);
+  assert.equal(await has('late', letter), false);
 });
 
 test('a tab of another agent is not given, asked for or taken', async () => {
@@ -177,7 +207,7 @@ test('a tab of the person is closed only when they say so, in every mode', async
   await answer('allow_session');
   await adopting;
   const shared = call('closer', 'request_user_tab', { tabId: given });
-  await reply(given, 'allow');
+  await reply(given, 'allow_once');
   await shared;
 
   const close = () => call('closer', 'tabs_manage_mcp', { action: 'close_tabs', tabIds: [own, taken, given], forceCloseShared: true });

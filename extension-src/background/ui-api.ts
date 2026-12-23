@@ -152,7 +152,6 @@ export function createUiApi(deps: UiApiDeps) {
       await approvalWindow.bringToFront();
       return { ok: true };
     },
-    TAB_ASK_RESPONSE: (msg) => ({ ok: toolExecutor.tabs.tabAsks.answer(msg.requestId, msg.decision) }),
     NSM_PICKER_RESULT: (msg) => ({ ok: toolExecutor.picker.pickers.answer(msg.requestId, msg) }),
     async NSM_STICKER_ADDED(msg, sender) {
       const sticker = await toolExecutor.stickers.recordStickerFromPage(sender.tab?.id, msg.sticker);
