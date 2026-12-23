@@ -1,4 +1,5 @@
 import { removeForeignExtensionFrames } from '../../page/foreign-frames.ts';
+import { inTab, withTimeout } from '../running-call.ts';
 
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
 
@@ -71,7 +72,7 @@ export class CdpSession {
 
     const promise = (async () => {
       try {
-        await chrome.debugger.attach({ tabId }, '1.3');
+        await withTimeout('Attaching the debugger', 10_000, chrome.debugger.attach({ tabId }, '1.3'));
       } catch (err) {
         const msg = messageOf(err);
         if (
@@ -99,16 +100,20 @@ export class CdpSession {
         }
       } catch {}
 
-      await Promise.allSettled([
-        chrome.debugger.sendCommand({ tabId }, 'Runtime.enable', {}),
-        chrome.debugger.sendCommand({ tabId }, 'Network.enable', { maxPostDataSize: 65536 }),
-        chrome.debugger.sendCommand({ tabId }, 'Page.enable', {}),
-        chrome.debugger.sendCommand({ tabId }, 'DOM.enable', {}),
-        chrome.debugger.sendCommand({ tabId }, 'Performance.enable', {}),
-        chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', {
-          enabled: true,
-        }),
-      ]);
+      await Promise.allSettled(
+        (
+          [
+            ['Runtime.enable', {}],
+            ['Network.enable', { maxPostDataSize: 65536 }],
+            ['Page.enable', {}],
+            ['DOM.enable', {}],
+            ['Performance.enable', {}],
+            ['Emulation.setFocusEmulationEnabled', { enabled: true }],
+          ] as const
+        ).map(([method, params]) =>
+          withTimeout(method, 5000, chrome.debugger.sendCommand({ tabId }, method, params as CdpParams))
+        )
+      );
 
       for (const step of this.attachSteps) await step(tabId);
     })();
@@ -160,7 +165,13 @@ export class CdpSession {
     await chrome.debugger.detach({ tabId }).catch(() => {});
   }
 
-  async sendCommand<T = unknown>(tabId: number, method: string, params: CdpParams = {}): Promise<T> {
+  /** Fails when the call that holds the tab stops, a dialog opens or `timeoutMs` passes. */
+  async sendCommand<T = unknown>(tabId: number, method: string, params: CdpParams = {}, timeoutMs?: number): Promise<T> {
+    return inTab(tabId, method, () => this.sendRaw<T>(tabId, method, params), timeoutMs);
+  }
+
+  /** For answering a dialog: runs whatever state the call that opened it is in. */
+  async sendRaw<T = unknown>(tabId: number, method: string, params: CdpParams = {}): Promise<T> {
     await this.ensureAttached(tabId);
     try {
       return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;

@@ -12,6 +12,7 @@ import type {
   Sticker,
   StickerSessionResult,
 } from '../shared/messages.ts';
+import { redactText } from '../shared/sensitive.ts';
 
 declare global {
   interface Window {
@@ -417,6 +418,10 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         gap: 8px;
       }
 
+      .nsm-perm-actions > :last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+      }
+
       #nsm-ui-ask {
         width: 440px;
         max-width: calc(100vw - 32px);
@@ -715,6 +720,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const actions = el('div', 'nsm-perm-actions');
     const btns = [
       ['allow_once', 'accent', tr('allow_once')],
+      ['allow_hour', '', tr('allow_hour')],
       ['allow_session', '', tr('allow_session')],
       ['allow_domain', '', tr('allow_domain')],
       ['deny', 'danger', tr('deny_btn')],
@@ -1121,7 +1127,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       animRafId = null;
     }
 
-    if (!motion) {
+    // A hidden tab gets no animation frames.
+    if (!motion || document.hidden) {
       cursorPos = { x: targetX, y: targetY };
       updateCursorTransform(targetX, targetY, 0);
       return Promise.resolve();
@@ -1352,8 +1359,11 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     return parts.join(' > ');
   }
 
+  let stopPicker = () => {};
+
   function startInteractivePicker(msg: MessageOf<'NSM_START_PICKER'>) {
     ensureShadowHost();
+    stopPicker();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     const mode = msg.mode === 'region' ? 'region' : 'element';
     pickerOverlay.replaceChildren();
@@ -1379,6 +1389,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     let hoveredEl: HTMLElement | null = null;
     let dragStart: { x: number; y: number } | null = null;
+    stopPicker = cleanup;
 
     function cleanup() {
       pickerOverlay.classList.remove('visible');
@@ -1481,7 +1492,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           id: elNode.id || '',
           className: typeof elNode.className === 'string' ? elNode.className.slice(0, 160) : '',
           selector: buildCssPath(elNode),
-          text: (elNode.innerText || elNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240),
+          text: redactText(elNode, elNode.innerText || elNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240),
           ariaLabel: elNode.getAttribute?.('aria-label') || '',
           placeholder: elNode.getAttribute?.('placeholder') || '',
           href: elNode.getAttribute?.('href') || '',
@@ -1691,7 +1702,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           tagName: target.tagName.toLowerCase(),
           elementId: target.id || '',
           className: typeof target.className === 'string' ? target.className.slice(0, 120) : '',
-          text: String(target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+          text: redactText(target, target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
           coordinate: [Math.round(e.clientX), Math.round(e.clientY)],
           rect: {
             x: Math.round(r.left),
@@ -1791,6 +1802,10 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       for (const node of [glowBorder, stopContainer, cursorEl, permissionBanner, askCard, handoffBar, mockDock, progressCard, tabAskBar, tracePill, pickerOverlay, stickerLayer]) {
         if (node) node.style.visibility = 'hidden';
       }
+      if (document.hidden) {
+        sendResponse({ success: true });
+        return false;
+      }
       requestAnimationFrame(() => requestAnimationFrame(() => sendResponse({ success: true })));
       return true;
     }
@@ -1862,6 +1877,12 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       return false;
     }
 
+    if (msg.type === 'NSM_STOP_PICKER') {
+      stopPicker();
+      sendResponse({ success: true });
+      return false;
+    }
+
     if (msg.type === 'UPDATE_TRACE_PILL') {
       ensureShadowHost();
       if (tracePill) {
@@ -1898,6 +1919,15 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     if (msg.type === 'SHOW_PERMISSION_PROMPT') {
       renderPermissionBanner(msg);
+      sendResponse({ success: true });
+      return false;
+    }
+
+    if (msg.type === 'HIDE_PERMISSION_PROMPT') {
+      if (lastPermPayload?.requestId === msg.requestId) {
+        permissionBanner.classList.remove('visible');
+        lastPermPayload = null;
+      }
       sendResponse({ success: true });
       return false;
     }

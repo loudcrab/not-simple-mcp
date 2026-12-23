@@ -121,6 +121,7 @@ function createUiParts() {
       for (const [decision, cls, key] of [
         ['allow_once', 'accent', 'allow_once'],
         ['deny', 'danger', 'deny_btn'],
+        ['allow_hour', '', 'allow_hour'],
         ['allow_session', '', 'allow_session'],
         ['allow_domain', '', 'allow_domain'],
       ] as const) {

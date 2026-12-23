@@ -14,9 +14,11 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
     else if (typeof el.className === 'string' && el.className.trim()) {
       selector += '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.');
     }
+    const sensitive = Boolean(window.__nsmIsSensitive?.(el));
+    const text = String(el.innerText || el.textContent || '');
     const attrs = {};
     for (const a of Array.from(el.attributes || []).slice(0, 20)) {
-      attrs[a.name] = String(a.value || '').slice(0, 120);
+      attrs[a.name] = sensitive && a.name === 'value' ? '[REDACTED]' : String(a.value || '').slice(0, 120);
     }
     return {
       ref,
@@ -25,7 +27,7 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
       className: typeof el.className === 'string' ? el.className.slice(0, 160) : '',
       selector,
       attributes: attrs,
-      textPreview: String(el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 200),
+      textPreview: (window.__nsmRedactText?.(el, text) ?? text).replace(/\\s+/g, ' ').trim().slice(0, 200),
       rect: {
         x: Math.round(r.left),
         y: Math.round(r.top),

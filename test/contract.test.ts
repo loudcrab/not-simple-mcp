@@ -14,7 +14,7 @@ import { TOOLS } from '../protocol/tools/index.ts';
 
 const read = (rel: string) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
 
-test('tools/list is byte for byte the published one', () => {
+test('tools/list changes only together with its golden file', () => {
   const golden: unknown = JSON.parse(read('./tools-list.golden.json'));
   assert.equal(JSON.stringify(MCP_TOOLS), JSON.stringify(golden));
 });

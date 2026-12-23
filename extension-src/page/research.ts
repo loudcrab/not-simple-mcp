@@ -43,6 +43,12 @@ interface SerpItem {
 export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat, cssSelectors: selectors }: ExtractOptions) {
   const originUrl = location.href;
 
+  /** The rendered text without what is masked like a password. */
+  function textOf(el: HTMLElement | null | undefined, orMarkup = false) {
+    const raw = el?.innerText || (orMarkup && el?.textContent) || '';
+    return (el && window.__nsmRedactText?.(el, raw)) ?? raw;
+  }
+
   function toAbs(href: string | null) {
     try {
       return new URL(href as string, originUrl).href;
@@ -80,10 +86,11 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       getMeta('meta[property="article:published_time"]') ||
       document.querySelector<HTMLElement>('time[datetime]')?.getAttribute('datetime') ||
       '';
-    metadata.selection = String(window.getSelection?.() || '').trim();
+    const selection = String(window.getSelection?.() || '').trim();
+    metadata.selection = window.__nsmRedactText?.(document.body, selection) ?? selection;
     metadata.headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3'))
       .slice(0, 40)
-      .map((h) => ({ level: h.tagName.toLowerCase(), text: (h.innerText || '').trim().slice(0, 140) }))
+      .map((h) => ({ level: h.tagName.toLowerCase(), text: textOf(h).trim().slice(0, 140) }))
       .filter((h) => h.text);
 
     const jsonLd: unknown[] = [];
@@ -103,8 +110,8 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       const nodes = Array.from(document.querySelectorAll<HTMLElement>(String(sel)));
       extractedFields[key] =
         nodes.length <= 1
-          ? (nodes[0]?.innerText || nodes[0]?.textContent || '').trim()
-          : nodes.slice(0, 50).map((n) => (n.innerText || n.textContent || '').trim());
+          ? textOf(nodes[0], true).trim()
+          : nodes.slice(0, 50).map((n) => textOf(n, true).trim());
     }
   }
 
@@ -120,7 +127,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       }
       seen.add(href);
       links.push({
-        text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+        text: (textOf(a) || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 140),
         url: href,
       });
     });
@@ -135,7 +142,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       const rows: string[][] = [];
       tbl.querySelectorAll('tr').forEach((tr) => {
         const cells = Array.from(tr.querySelectorAll<HTMLElement>('th, td')).map((c) =>
-          (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim()
+          textOf(c, true).replace(/\s+/g, ' ').trim()
         );
         if (cells.some(Boolean)) rows.push(cells);
       });
@@ -154,7 +161,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       document.documentElement;
 
     if (m === 'text') {
-      markdown = (root.innerText || root.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+      markdown = textOf(root, true).replace(/\n{3,}/g, '\n\n').trim();
     } else {
       const SKIP_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary']);
       const SKIP_TAGS = new Set(['nav', 'footer', 'aside', 'script', 'style', 'noscript', 'svg', 'button']);
@@ -163,7 +170,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         const rows: string[][] = [];
         tbl.querySelectorAll('tr').forEach((tr) => {
           const cells = Array.from(tr.querySelectorAll<HTMLElement>('th, td')).map((c) =>
-            (c.innerText || '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()
+            textOf(c).replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()
           );
           if (cells.length) rows.push(cells);
         });
@@ -190,6 +197,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         const el = node as Element;
         const tag = el.tagName.toLowerCase();
         if (SKIP_TAGS.has(tag) || isHidden(el)) return '';
+        if (window.__nsmIsSensitive?.(el)) return ' [REDACTED] ';
         const role = (el.getAttribute('role') || '').toLowerCase();
         if (SKIP_ROLES.has(role) && node !== root) return '';
 
@@ -202,11 +210,11 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
           const cls = codeEl.className || '';
           const langMatch = String(cls).match(/language-([a-zA-Z0-9_-]+)/);
           const lang = langMatch ? langMatch[1] : '';
-          return `\n\n\`\`\`${lang}\n${(codeEl.textContent || '').trim()}\n\`\`\`\n\n`;
+          return `\n\n\`\`\`${lang}\n${window.__nsmRedactText?.(codeEl, codeEl.textContent || '') ?? (codeEl.textContent || '').trim()}\n\`\`\`\n\n`;
         }
 
         if (tag === 'code') {
-          return '`' + (node.textContent || '').trim() + '`';
+          return '`' + (window.__nsmRedactText?.(el, el.textContent || '') ?? el.textContent ?? '').trim() + '`';
         }
 
         const inner = () =>
@@ -377,9 +385,10 @@ export function extractSerp(eng: string, limit: number) {
 }
 
 export function previewForSearch(toks: string[]) {
-  const bodyText = (document.body?.innerText || '').replace(/\s+/g, ' ');
+  const raw = document.body?.innerText || '';
+  const bodyText = (window.__nsmRedactText?.(document.body, raw) ?? raw).replace(/\s+/g, ' ');
   const headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3'))
-    .map((h) => h.innerText)
+    .map((h) => window.__nsmRedactText?.(h, h.innerText) ?? h.innerText)
     .join(' | ');
   let excerpt = bodyText.slice(0, 300);
   for (const tok of toks) {

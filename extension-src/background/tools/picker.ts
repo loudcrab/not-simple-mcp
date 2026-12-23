@@ -2,6 +2,8 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { describeNode } from '../../page/read.ts';
 import type { PageMessage, PickedElement, PickerResult } from '../../shared/messages.ts';
 import { runInPage } from '../in-page.ts';
+import type { RunningCall } from '../running-call.ts';
+import { tellPage } from '../to-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import type { ToolContext } from './context.ts';
 import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
@@ -24,7 +26,7 @@ export class PickerTools {
 
   constructor(private readonly ctx: ToolContext) {}
 
-  async handlePickFromPage(sessionId: string, args: ToolArgs<'pick_from_page'>) {
+  async handlePickFromPage(sessionId: string, args: ToolArgs<'pick_from_page'>, call?: RunningCall) {
     const mode = args.mode || 'element';
     if (mode === 'get_last') {
       return {
@@ -46,12 +48,13 @@ export class PickerTools {
     await ensureAccessibilityScript(targetTabId);
     await ensureVisualIndicator(targetTabId);
     this.ctx.playSound('action_required');
+    this.ctx.tabGroups.reportWaiting(sessionId, targetTabId);
 
     const requestId = `pick_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const timeoutMs = Math.min(600, Math.max(15, Number(args.timeoutSec || 180))) * 1000;
     const session = this.ctx.tabGroups.sessions.get(sessionId);
 
-    const answer = this.pickers.wait(requestId, timeoutMs, { status: 'timeout', mode });
+    const answer = this.pickers.wait(requestId, timeoutMs, { status: 'timeout', mode }, call);
     chrome.tabs
       .sendMessage(targetTabId, {
         type: 'NSM_START_PICKER',
@@ -67,6 +70,8 @@ export class PickerTools {
         });
       });
     const picked = await answer;
+    if (picked.status === 'timeout') await tellPage(targetTabId, { type: 'NSM_STOP_PICKER' });
+    call?.throwIfStopped();
 
     if (!picked || picked.status !== 'picked') {
       return {

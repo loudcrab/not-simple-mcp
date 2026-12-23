@@ -15,8 +15,10 @@ import {
 } from '../../page/input.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
+import { holderOf } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
+import { type KeyPress, parseKeys, parseModifiers } from './keys.ts';
 import { ensureAccessibilityScript } from './page-scripts.ts';
 import type { ReadTools } from './read.ts';
 
@@ -29,41 +31,6 @@ interface TargetArgs {
   selector?: string;
   coordinate?: number[];
   fields?: { ref?: string; selector?: string }[];
-}
-
-interface KeyDefinition {
-  key: string;
-  code: string;
-  windowsVirtualKeyCode: number;
-  text?: string;
-}
-
-const KEY_DEFINITIONS: Record<string, KeyDefinition | undefined> = {
-  Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 },
-  Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
-  Escape: { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 },
-  Backspace: { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 },
-  Delete: { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 },
-  Space: { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
-  ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 },
-  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 },
-  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
-  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
-  Home: { key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 },
-  End: { key: 'End', code: 'End', windowsVirtualKeyCode: 35 },
-  PageUp: { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 },
-  PageDown: { key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 },
-};
-
-function parseModifiers(modStr = '') {
-  if (!modStr) return 0;
-  const parts = String(modStr).toLowerCase().split('+').map((s) => s.trim());
-  let mask = 0;
-  if (parts.includes('alt') || parts.includes('option')) mask |= 1;
-  if (parts.includes('ctrl') || parts.includes('control')) mask |= 2;
-  if (parts.includes('meta') || parts.includes('cmd') || parts.includes('command') || parts.includes('win')) mask |= 4;
-  if (parts.includes('shift')) mask |= 8;
-  return mask;
 }
 
 export class InputTools {
@@ -151,6 +118,7 @@ export class InputTools {
   }
 
   async handleFormInput(session: SessionInfo, tabId: number, args: Omit<ToolArgs<'form_input'>, 'tabId'>) {
+    const submitKeys = args.submitKey ? parseKeys(args.submitKey) : [];
     await ensureAccessibilityScript(tabId);
 
     // Batch multi-field fill mode (fields: [{ ref?, selector?, query?, value }])
@@ -177,7 +145,7 @@ export class InputTools {
       if (args.submitRef) {
         await this.handleComputer(session, tabId, { action: 'left_click', ref: args.submitRef });
       } else if (args.submitKey) {
-        await this.dispatchSingleKey(tabId, String(args.submitKey), 0);
+        await this.pressKeys(tabId, submitKeys);
       }
 
       const batchOut = {
@@ -198,7 +166,7 @@ export class InputTools {
       await this.handleComputer(session, tabId, { action: 'left_click', ref: args.submitRef });
       singleOut.submitted = true;
     } else if (args.submitKey) {
-      await this.dispatchSingleKey(tabId, String(args.submitKey), 0);
+      await this.pressKeys(tabId, submitKeys);
       singleOut.submitted = true;
     }
     return this.read.maybeAttachActionSnapshot(tabId, args.includeSnapshot, singleOut);
@@ -243,7 +211,8 @@ export class InputTools {
 
     if (action === 'wait') {
       const sec = Math.min(30, Math.max(0.1, Number(args.duration || 1)));
-      await new Promise((r) => setTimeout(r, sec * 1000));
+      const pause = new Promise((r) => setTimeout(r, sec * 1000));
+      await (holderOf(tabId)?.race(pause) ?? pause);
       return { action: 'wait', duration: sec };
     }
 
@@ -300,6 +269,7 @@ export class InputTools {
         'double_click',
         'triple_click',
         'middle_click',
+        'long_press',
         'hover',
       ].includes(action)
     ) {
@@ -323,17 +293,19 @@ export class InputTools {
       }
 
       const modifiers = parseModifiers(args.modifiers);
+      const holdSec = action === 'long_press' ? Math.min(10, Math.max(0.1, Number(args.duration || 1))) : 0;
 
       await tellPage(tabId, {
         type: 'CURSOR_ACTION',
         action,
         x,
         y,
-        label: action === 'hover' ? 'Hover' : 'Click',
+        label: action === 'hover' ? 'Hover' : action === 'long_press' ? 'Hold' : 'Click',
         accentColor: session.accentColor || '#38bdf8',
         agentName: session.agentName || session.baseTitle,
       });
 
+      let pressed = false;
       try {
         await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
           type: 'mouseMoved',
@@ -353,6 +325,7 @@ export class InputTools {
             action === 'triple_click' ? 3 : action === 'double_click' ? 2 : 1;
 
           for (let c = 1; c <= clickCount; c++) {
+            pressed = true;
             await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
               type: 'mousePressed',
               x,
@@ -361,6 +334,7 @@ export class InputTools {
               clickCount: c,
               modifiers,
             });
+            if (holdSec) await new Promise((r) => setTimeout(r, holdSec * 1000));
             await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
               type: 'mouseReleased',
               x,
@@ -371,7 +345,10 @@ export class InputTools {
             });
           }
         }
-      } catch {
+      } catch (err) {
+        // Once the button went down the page may have acted on it: a second click would repeat the action.
+        // The page-side fallback presses and releases at once, which is not a long press.
+        if (pressed || holdSec) throw err;
         await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action);
       }
 
@@ -387,7 +364,8 @@ export class InputTools {
         ref: string | undefined;
         occlusionWarning?: string;
         occludedBy?: object;
-      } = { action, x, y, ref: args.ref };
+        duration?: number;
+      } = { action, x, y, ref: args.ref, ...(holdSec ? { duration: holdSec } : {}) };
       if (occlusionInfo) {
         clickOut.occlusionWarning = `Target [${args.ref}] at (${x},${y}) appeared covered by <${occlusionInfo.tagName}${occlusionInfo.id ? '#' + occlusionInfo.id : ''}> [${occlusionInfo.ref || ''}] (z-index=${occlusionInfo.zIndex}).`;
         clickOut.occludedBy = occlusionInfo;
@@ -510,6 +488,7 @@ export class InputTools {
 
     if (action === 'type') {
       const text = String(args.text || '');
+      if (!text) throw new Error('text is required for action="type"');
       const focusCheck =
         typeof chrome !== 'undefined' && chrome.scripting
           ? await runInPage(tabId, describeFocus).catch(() => null)
@@ -532,21 +511,8 @@ export class InputTools {
     if (action === 'key') {
       const rawText = String(args.text || '').trim();
       const repeat = Math.min(100, Math.max(1, Number(args.repeat || 1)));
-      const modifiers = parseModifiers(args.modifiers);
-      const keys = rawText.split(/\s+/).filter(Boolean);
-
-      for (let r = 0; r < repeat; r++) {
-        for (const k of keys) {
-          if (k.includes('+')) {
-            const comboParts = k.split('+');
-            const mainKey = comboParts.pop() || '';
-            const comboMask = parseModifiers(comboParts.join('+')) | modifiers;
-            await this.dispatchSingleKey(tabId, mainKey, comboMask);
-          } else {
-            await this.dispatchSingleKey(tabId, k, modifiers);
-          }
-        }
-      }
+      const keys = parseKeys(rawText, args.modifiers);
+      for (let r = 0; r < repeat; r++) await this.pressKeys(tabId, keys);
 
       await this.ctx.gif.record(tabId, { label: `Key: ${rawText}` });
       return { action: 'key', keys: rawText, repeat };
@@ -555,29 +521,11 @@ export class InputTools {
     throw new Error(`Unsupported computer action: ${action}`);
   }
 
-  private async dispatchSingleKey(tabId: number, keyName: string, modifiers = 0) {
-    const def: KeyDefinition = KEY_DEFINITIONS[keyName] || {
-      key: keyName,
-      code: keyName.length === 1 ? `Key${keyName.toUpperCase()}` : keyName,
-      windowsVirtualKeyCode: keyName.length === 1 ? keyName.toUpperCase().charCodeAt(0) : 0,
-      text: keyName.length === 1 && (modifiers & 6) === 0 ? keyName : undefined,
-    };
-
-    await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchKeyEvent', {
-      type: def.text ? 'keyDown' : 'rawKeyDown',
-      key: def.key,
-      code: def.code,
-      windowsVirtualKeyCode: def.windowsVirtualKeyCode,
-      modifiers,
-      text: def.text,
-    });
-    await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchKeyEvent', {
-      type: 'keyUp',
-      key: def.key,
-      code: def.code,
-      windowsVirtualKeyCode: def.windowsVirtualKeyCode,
-      modifiers,
-    });
+  private async pressKeys(tabId: number, keys: KeyPress[]) {
+    for (const { text, ...key } of keys) {
+      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...key, text });
+      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    }
   }
 
   async handleUploadImage(tabId: number, args: ToolArgs<'upload_image'>) {

@@ -10,6 +10,8 @@ const ERROR_NAMES = {
   DOMAIN_TRANSITION_PAUSED: 'DomainTransitionPausedError',
   TAB_SHARE_DECLINED: 'TabShareDeclinedError',
   ELEMENT_OCCLUDED: 'ElementOccludedError',
+  /** The page shows alert, confirm, prompt or beforeunload and waits for an answer. */
+  DIALOG_OPEN: 'DialogOpenError',
   CANCELLED: 'CancelledError',
   TIMEOUT: 'TimeoutError',
   NOT_CONNECTED: 'NotConnectedError',

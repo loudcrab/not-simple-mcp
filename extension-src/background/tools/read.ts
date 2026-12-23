@@ -125,6 +125,7 @@ export class ReadTools {
 
   async handleGetPageText(tabId: number, args: ToolArgs<'get_page_text'>) {
     const maxChars = typeof args.max_chars === 'number' ? args.max_chars : 50000;
+    await ensureAccessibilityScript(tabId);
     return (await runInPage(tabId, readVisibleText, maxChars)) || { text: '' };
   }
 }

@@ -1,10 +1,7 @@
+import { holderOf, type PageDialog, withTimeout } from '../running-call.ts';
 import type { CdpSession } from './session.ts';
 
-interface DialogRecord {
-  type: string;
-  message: string;
-  defaultPrompt: string;
-  url: string;
+interface DialogRecord extends PageDialog {
   timestamp: number;
   handled: boolean;
 }
@@ -27,7 +24,9 @@ export class Dialogs {
     this.session = session;
     session.onTabEvent((tabId, method, params) => {
       if (method === 'Page.javascriptDialogOpening') this.handleOpening(tabId, params);
+      if (method === 'Page.javascriptDialogClosed') this.markHandled(tabId);
     });
+    session.onDetached((tabId) => this.markHandled(tabId));
     session.onTabClosed((tabId) => {
       this.beforeUnloadState.delete(tabId);
       this.dialogPolicies.delete(tabId);
@@ -71,7 +70,20 @@ export class Dialogs {
           promptText: policy.promptText,
         })
         .catch(() => {});
+      return;
     }
+    holderOf(tabId)?.stopForDialog(dialogRecord);
+  }
+
+  private markHandled(tabId: number) {
+    const last = this.lastDialogs.get(tabId);
+    if (last) last.handled = true;
+  }
+
+  /** The dialog the page is showing right now. */
+  getOpenDialog(tabId: number): PageDialog | null {
+    const last = this.lastDialogs.get(tabId);
+    return last && !last.handled ? last : null;
   }
 
   setDialogPolicy(tabId: number, { accept = true, promptText }: DialogAnswer = {}) {
@@ -80,13 +92,12 @@ export class Dialogs {
   }
 
   async respondToDialog(tabId: number, { accept = true, promptText }: DialogAnswer = {}) {
-    await this.session.ensureAttached(tabId);
-    await this.session.sendCommand(tabId, 'Page.handleJavaScriptDialog', {
-      accept: Boolean(accept),
-      promptText,
-    });
-    const last = this.lastDialogs.get(tabId);
-    if (last) last.handled = true;
+    await withTimeout(
+      'Page.handleJavaScriptDialog',
+      10_000,
+      this.session.sendRaw(tabId, 'Page.handleJavaScriptDialog', { accept: Boolean(accept), promptText })
+    );
+    this.markHandled(tabId);
     return { tabId, responded: true, accept: Boolean(accept) };
   }
 

@@ -493,7 +493,7 @@ export class UserscriptManager {
       const blockedScheme = this.securityManager.isBlockedScheme(parsed.href);
       if (blockedScheme) throw new Error(`Blocked scheme in GM_xmlhttpRequest: ${blockedScheme}`);
       const domain = this.securityManager.extractDomain(parsed.href);
-      const blockedDomain = this.securityManager.isDomainBlocked(domain);
+      const blockedDomain = this.securityManager.isUrlBlocked(parsed.href);
       if (blockedDomain) throw new Error(`Blocked domain in GM_xmlhttpRequest: ${domain}`);
     }
     return parsed.href;
@@ -518,8 +518,7 @@ export class UserscriptManager {
         if (this.securityManager.isBlockedScheme(senderUrl)) {
           return { ok: false, error: 'Sender scheme is protected' };
         }
-        const sd = this.securityManager.extractDomain(senderUrl);
-        if (this.securityManager.isDomainBlocked(sd)) {
+        if (this.securityManager.isUrlBlocked(senderUrl)) {
           return { ok: false, error: 'Sender domain is protected' };
         }
       }
@@ -705,8 +704,7 @@ export class UserscriptManager {
     if (!tabUrl || !/^https?:/i.test(tabUrl)) return;
     if (this.securityManager) {
       if (this.securityManager.isBlockedScheme(tabUrl)) return;
-      const domain = this.securityManager.extractDomain(tabUrl);
-      if (this.securityManager.isDomainBlocked(domain)) return;
+      if (this.securityManager.isUrlBlocked(tabUrl)) return;
     }
 
     for (const script of this.scripts.values()) {
@@ -957,7 +955,7 @@ export class UserscriptManager {
         const bs = this.securityManager.isBlockedScheme(tabUrl);
         if (bs) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Cannot execute userscript on protected scheme '${bs}'`);
         const td = this.securityManager.extractDomain(tabUrl);
-        const bd = this.securityManager.isDomainBlocked(td);
+        const bd = this.securityManager.isUrlBlocked(tabUrl);
         if (bd) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Cannot execute userscript on protected domain '${td}' (${bd})`);
       }
     }

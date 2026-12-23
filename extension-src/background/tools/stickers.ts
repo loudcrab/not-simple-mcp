@@ -4,6 +4,7 @@ import type { PageMessage, Sticker, StickerSessionResult } from '../../shared/me
 import type { StickerController } from '../audits-and-inspect.ts';
 import { runInPage } from '../in-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
+import { holderOf } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
@@ -101,7 +102,7 @@ export class Stickers {
         return { status: 'sticker_mode_started', tabId, requestId };
       }
       const timeoutMs = Math.min(600, Math.max(15, Number(args.timeoutSec || 300))) * 1000;
-      const answer = this.sessions.wait(requestId, timeoutMs, { status: 'timeout' });
+      const answer = this.sessions.wait(requestId, timeoutMs, { status: 'timeout' }, holderOf(tabId));
       chrome.tabs.sendMessage(tabId, start).catch(() => {
         this.sessions.answer(requestId, {
           status: 'error',

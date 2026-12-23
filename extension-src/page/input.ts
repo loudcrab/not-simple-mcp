@@ -131,9 +131,9 @@ export function labelTargets(refList: string[], selList: string[], pt: number[] 
   const labels: string[] = [];
   let isSensitiveField = false;
   for (const el of candidates) {
+    const secret = Boolean(window.__nsmIsSensitive?.(el));
     const text = (
-      el.innerText ||
-      el.value ||
+      (!secret && (el.innerText || el.value)) ||
       el.getAttribute('aria-label') ||
       el.getAttribute('name') ||
       el.getAttribute('placeholder') ||
@@ -143,8 +143,9 @@ export function labelTargets(refList: string[], selList: string[], pt: number[] 
       .slice(0, 100);
     if (text) labels.push(text);
     if (
-      el.tagName?.toLowerCase() === 'input' &&
-      (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || ''))
+      secret ||
+      (el.tagName?.toLowerCase() === 'input' &&
+        (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))
     ) {
       isSensitiveField = true;
     }

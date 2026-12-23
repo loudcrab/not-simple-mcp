@@ -1,6 +1,7 @@
 import type { RuntimeMessage } from '../shared/messages.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
+import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { TabUiOverlayManager } from './tab-ui-manager.ts';
@@ -124,7 +125,7 @@ export function createUiApi(deps: UiApiDeps) {
       await securityManager.loadSettings();
       if (
         securityManager.isBlockedScheme(targetUrl) ||
-        securityManager.isDomainBlocked(securityManager.extractDomain(targetUrl))
+        securityManager.isUrlBlocked(targetUrl)
       ) {
         return { ok: false, error: 'Blocked destination URL' };
       }
@@ -138,6 +139,7 @@ export function createUiApi(deps: UiApiDeps) {
       const srcTab = sender.tab;
       if (srcTab?.id) {
         const session = tabGroupManager.findSessionByTab(srcTab);
+        if (session) stopCalls(stoppedByUser(), session.sessionId);
         if (session) await tabGroupManager.markCompletedNow(session.sessionId, { collapseIfInactive: false });
         else await cdpManager.detach(srcTab.id);
         await tabUiManager.dismiss(srcTab.id, 'all').catch(() => {});
@@ -259,7 +261,10 @@ export function createUiApi(deps: UiApiDeps) {
       ok: true,
       res: await tabGroupManager.manageSessionGroup(msg.sessionId, { action: 'present_result', focusWindow: true }),
     }),
-    UI_CLOSE_SESSION_GROUP: async (msg) => ({ ok: true, res: await tabGroupManager.closeSessionGroup(msg.sessionId) }),
+    async UI_CLOSE_SESSION_GROUP(msg) {
+      stopCalls(stoppedByUser(), msg.sessionId);
+      return { ok: true, res: await tabGroupManager.closeSessionGroup(msg.sessionId) };
+    },
     UI_CLEANUP_COMPLETED: async () => ({ ok: true, ...(await tabGroupManager.cleanupCompletedGroups()) }),
     UI_EMERGENCY_STOP: async () => ({ ok: true, ...(await emergencyStopAll()) }),
     UI_GET_AUDIT_LOG: (msg) => ({

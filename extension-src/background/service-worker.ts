@@ -1,6 +1,7 @@
 // Composition root: builds the managers and registers every chrome listener.
 import { TabGroupManager } from './tab-group-manager.ts';
 import { CDPDebuggerManager } from './cdp-manager.ts';
+import { closeTab } from './close-tab.ts';
 import { SecurityManager } from './security-manager.ts';
 import { TabUiOverlayManager } from './tab-ui-manager.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
@@ -8,6 +9,8 @@ import { UserscriptManager } from './userscript-manager.ts';
 import { BrowserToolExecutor } from './tools.ts';
 import { createUiApi, routeMessages } from './ui-api.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
+import { clearNotification, notifyAgent, parseAgentNotification, showTab } from './notifications.ts';
+import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound } from './sound.ts';
 import { WebSocketBridge } from './ws-bridge.ts';
 
@@ -15,10 +18,22 @@ const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
 
 const cdpManager = new CDPDebuggerManager();
 
+/** The question an agent waits with; gone from the screen once it goes on. */
+const waitingNotifications = new Map<string, string>();
+
 const tabGroupManager = new TabGroupManager({
   onSessionCompleted: (sessionId, tabIds) => {
     cdpManager.detachMany(tabIds).catch(() => {});
     playSound('complete').catch(() => {});
+  },
+  closeTab: (tabId) => closeTab(cdpManager, tabId),
+  onAgentState: async (state, session, tabId) => {
+    const shown = waitingNotifications.get(session.sessionId);
+    if (shown) clearNotification(shown);
+    waitingNotifications.delete(session.sessionId);
+    if (state === 'running' || tabId === undefined) return;
+    const id = await notifyAgent(state, session, tabId).catch(() => null);
+    if (id && state === 'waiting') waitingNotifications.set(session.sessionId, id);
   },
 });
 
@@ -59,7 +74,9 @@ const toolExecutor: BrowserToolExecutor = new BrowserToolExecutor({
 });
 
 async function emergencyStopAll() {
+  stopCalls(stoppedByUser());
   securityManager.cancelAllPending('emergency_stop');
+  await securityManager.endTimedPermissions();
   await tabUiManager.cancelAll('emergency_stop');
   await cdpManager.detachAll();
   for (const session of Array.from(tabGroupManager.sessions.values())) {
@@ -144,6 +161,7 @@ userscriptManager.registerListeners();
 downloadTracker.registerListeners();
 
 async function bootstrap() {
+  await globalThis.NsmI18n.init();
   await loadSoundSettings();
   await securityManager.loadSettings();
   await tabGroupManager.init();
@@ -206,15 +224,21 @@ chrome.commands?.onCommand?.addListener((command) => {
 chrome.notifications?.onButtonClicked?.addListener((notifId, buttonIndex) => {
   const decision = buttonIndex === 0 ? 'allow_once' : 'deny';
   securityManager.handlePromptResponse(notifId, decision);
-  chrome.notifications.clear(notifId, () => {
-    void chrome.runtime.lastError;
-  });
+  clearNotification(notifId);
 });
 
-chrome.notifications?.onClicked?.addListener((notifId) => {
-  chrome.notifications.clear(notifId, () => {
-    void chrome.runtime.lastError;
-  });
+chrome.notifications?.onClicked?.addListener(async (notifId) => {
+  clearNotification(notifId);
+  const agent = parseAgentNotification(notifId);
+  const approval = securityManager.listPendingApprovals().find((a) => a.requestId === notifId);
+  const tabId = agent?.tabId ?? approval?.tabId;
+  if (tabId && (await showTab(tabId))) return;
+  const sessionId = agent?.sessionId ?? approval?.sessionId;
+  if (!sessionId) return;
+  await tabGroupManager.init();
+  const session = tabGroupManager.sessions.get(sessionId);
+  const [tab] = session ? await tabGroupManager.getSessionTabsWithShared(session) : [];
+  if (tab?.id) await showTab(tab.id);
 });
 
 bootstrap().catch(console.error);

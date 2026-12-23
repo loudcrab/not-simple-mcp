@@ -1,13 +1,35 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { Screenshot } from '../cdp/screenshots.ts';
+import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { messageOf, waitForTabLoad } from './page-scripts.ts';
 
+type BatchArgs = Omit<ToolArgs<'browser_batch'>, 'tabId'>;
+type BatchStep = BatchArgs['steps'][number];
+
+const argsOf = (step: BatchStep): Record<string, unknown> => step.arguments || step.args || {};
+const tabOf = (step: BatchStep, batchTabId: number) => Number(step.tabId ?? argsOf(step).tabId ?? batchTabId);
+
+/** Every tab a batch touches, nested batches included, in ascending order. */
+export function tabsOfBatch(args: Record<string, unknown>, tabId: number): number[] {
+  const found = new Set([tabId]);
+  const visit = (steps: unknown, batchTabId: number) => {
+    if (!Array.isArray(steps)) return;
+    for (const step of steps as BatchStep[]) {
+      const stepTabId = tabOf(step, batchTabId);
+      found.add(stepTabId);
+      visit(argsOf(step).steps, stepTabId);
+    }
+  };
+  visit(args.steps, tabId);
+  return [...found].sort((a, b) => a - b);
+}
+
 export class BatchTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async handleBrowserBatch(sessionId: string, tabId: number, args: Omit<ToolArgs<'browser_batch'>, 'tabId'>) {
+  async handleBrowserBatch(sessionId: string, batchTabId: number, args: BatchArgs, call?: RunningCall) {
     const steps = args.steps;
     if (!Array.isArray(steps) || steps.length === 0) {
       throw new Error('steps array is required for browser_batch');
@@ -18,9 +40,12 @@ export class BatchTools {
     let failureShot: { imageId: string; failedStep: number; shot: Screenshot } | null = null;
     try {
       for (let i = 0; i < steps.length; i++) {
+        call?.throwIfStopped();
         const step = steps[i];
         const stepTool = step.tool || step.name || '';
-        const stepArgs = { ...(step.arguments || step.args || {}), tabId };
+        const tabId = tabOf(step, batchTabId);
+        const stepArgs = { ...argsOf(step), tabId };
+        const where = tabId === batchTabId ? {} : { tabId };
         const beforeTab =
           typeof chrome !== 'undefined' ? await chrome.tabs?.get?.(tabId).catch(() => null) : null;
         const urlBefore = beforeTab?.url || '';
@@ -35,11 +60,13 @@ export class BatchTools {
         }
 
         try {
-          // Recursive call skips re-acquiring tab lock since browser_batch already holds it
-          const res = await this.ctx.execute(sessionId, stepTool, stepArgs, { skipLock: true });
-          results.push({ step: i + 1, tool: stepTool, status: 'ok', result: res });
+          // The dispatcher already holds the locks of all tabs of the batch
+          const res = await this.ctx.execute(sessionId, stepTool, stepArgs, { skipLock: true, call });
+          results.push({ step: i + 1, tool: stepTool, ...where, status: 'ok', result: res });
+          if (call?.dialog) break;
           await waitForTabLoad(tabId, 3000);
         } catch (err) {
+          call?.throwIfStopped();
           const afterTab =
             typeof chrome !== 'undefined' ? await chrome.tabs?.get?.(tabId).catch(() => null) : null;
           const urlAfter = afterTab?.url || '';
@@ -48,6 +75,7 @@ export class BatchTools {
           const stepErr: Record<string, unknown> = {
             step: i + 1,
             tool: stepTool,
+            ...where,
             status: 'error',
             error: redirected ? `${msg} (Note: page redirected from ${urlBefore} to ${urlAfter})` : msg,
             urlAtFailure: urlAfter || urlBefore,
@@ -66,12 +94,14 @@ export class BatchTools {
       }
     } finally {
       if (typeof chrome !== 'undefined' && chrome.tabs) {
-        await tellPage(tabId, { type: 'UPDATE_PHANTOM_CURSOR_STEP', step: 0, total: 0 });
+        for (const tabId of new Set(steps.map((step) => tabOf(step, batchTabId)))) {
+          await tellPage(tabId, { type: 'UPDATE_PHANTOM_CURSOR_STEP', step: 0, total: 0 });
+        }
       }
     }
 
     return {
-      tabId,
+      tabId: batchTabId,
       executedSteps: results.length,
       totalSteps: steps.length,
       results,

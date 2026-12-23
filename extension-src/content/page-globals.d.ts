@@ -81,6 +81,9 @@ declare global {
     __nsmClosedShadows?: WeakMap<Element, ShadowRoot>;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
+    __nsmIsSensitive?: (el: Element) => boolean;
+    /** `text` read from `root` without what its sensitive elements hold. */
+    __nsmRedactText?: (root: Element, text: string) => string;
     __nsmInspectFramework?: (el: Element) => NsmFrameworkInfo | null;
     __nsmCheckHitTest?: (ref: string | null, x: number, y: number) => NsmHitTest;
     __nsmResolveRef: (ref: string, scrollIntoViewIfNeeded?: boolean) => NsmResolvedRef | { error: string };

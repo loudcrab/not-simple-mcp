@@ -2,8 +2,11 @@
 
 import type { ErrorCode } from '../../protocol/errors.ts';
 import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
-import type { AuditEntry, PermissionResult, TransitionResult } from './dispatch.ts';
-import { localStore } from './storage.ts';
+import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult } from './dispatch.ts';
+import { clearNotification, notifyPermission } from './notifications.ts';
+import type { RunningCall } from './running-call.ts';
+import { localStore, sessionStore } from './storage.ts';
+import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
 /** The arguments of any tool that the risk rules look at. */
@@ -44,13 +47,7 @@ interface ActionArgs {
   value?: unknown;
 }
 
-interface ActionContext {
-  url?: string;
-  domain?: string;
-  agentName?: string;
-  targetLabel?: string;
-  isSensitiveField?: boolean;
-}
+type ActionContext = PermissionContext & { url?: string; domain?: string };
 
 interface Classification {
   /** Set when the refusal is not a security rule. */
@@ -100,6 +97,15 @@ const PROTECTED_SCHEMES = [
 ];
 
 const MAX_AUDIT_ENTRIES = 500;
+const TIMED_PERMISSION_MS = 60 * 60_000;
+
+/** One tool on one site for one session. Compared with the clock at every use, so no timer has to survive. */
+export interface TimedPermission {
+  sessionId: string;
+  toolName: string;
+  domain: string;
+  expiresAt: number;
+}
 
 export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   preset: 'smart_guard',
@@ -137,6 +143,32 @@ export function matchDomainPattern(domain: string, pattern: string) {
   }
 }
 
+/** `example.com/admin*` → its host and path patterns; a scheme and a lone slash mean nothing. */
+function splitSitePattern(pattern: string): { host: string; path: string } {
+  const [, host, path] = /^([^/]*)(.*)$/.exec(String(pattern || '').trim().toLowerCase().replace(/^[a-z*]+:\/\//, '')) || [];
+  return { host: (host || '').replace(/:\d+$/, ''), path: path === '/' || path === '/*' ? '' : path || '' };
+}
+
+/** The address as the server reads it: `/%61dmin` and `//admin` open the same page as `/admin`. */
+function normalizedPath(url: URL): string {
+  let path = url.pathname + url.search + url.hash;
+  try {
+    path = decodeURIComponent(path);
+  } catch {}
+  return path.replace(/\/{2,}/g, '/').toLowerCase();
+}
+
+/** `example.com/admin` covers that page and everything below it, on every port. */
+function matchSitePattern(url: string, pattern: string): boolean {
+  const { host, path } = splitSitePattern(pattern);
+  if (!URL.canParse(url)) return false;
+  const target = new URL(url);
+  if (!matchDomainPattern(target.hostname, host)) return false;
+  if (!path) return true;
+  const wanted = path.replace(/\/$/, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${wanted}(?:[/?#].*)?$`, 's').test(normalizedPath(target));
+}
+
 export class SecurityManager {
   private readonly tabGroupManager: TabGroupManager | null;
   private readonly playOffscreenSound: (kind: SoundKind) => unknown;
@@ -144,6 +176,7 @@ export class SecurityManager {
   private readonly sessionAllowedDomains = new Map<string, Set<string>>();
   private readonly sessionPlans = new Map<string, { domains: string[]; approach: string; approvedAt: number }>();
   private readonly sessionAllowedTools = new Map<string, Set<string>>();
+  private timedPermissions: TimedPermission[] = [];
   private readonly pendingApprovals = new Map<string, Approval & { resolve(decision: string): void }>();
   auditLog: AuditItem[] = [];
   uiLang: 'en' | 'ru' = 'en';
@@ -199,6 +232,7 @@ export class SecurityManager {
         if (Array.isArray(data.nsmAuditLog)) {
           this.auditLog = data.nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
         }
+        this.timedPermissions = (await sessionStore.get('nsmTimedPermissions')).nsmTimedPermissions || [];
       } catch {}
       this.loaded = true;
     })();
@@ -265,9 +299,20 @@ export class SecurityManager {
   isExplicitlyBlockedDomain(domain: string) {
     if (!domain) return false;
     for (const pat of this.settings.blockedDomains || []) {
-      if (matchDomainPattern(domain, pat)) return `blockedDomains (${pat})`;
+      const { host, path } = splitSitePattern(pat);
+      if (!path && matchDomainPattern(domain, host)) return `blockedDomains (${pat})`;
     }
     return false;
+  }
+
+  private isPathBlocked(url: string) {
+    const pat = (this.settings.blockedDomains || []).find((p) => splitSitePattern(p).path && matchSitePattern(url, p));
+    return pat ? `blockedDomains (${pat})` : false;
+  }
+
+  /** The site or this very page is blocked. */
+  isUrlBlocked(url?: string | null) {
+    return this.isDomainBlocked(this.extractDomain(url)) || this.isPathBlocked(url || '');
   }
 
   isDomainBlocked(domain: string) {
@@ -297,14 +342,14 @@ export class SecurityManager {
       }
     }
     for (const d of rawDomains) {
-      const clean = String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      if (!clean) continue;
-      if (clean.startsWith('*.')) {
-        const root = clean.slice(2);
-        patterns.add(`*://${root}/*`);
-        patterns.add(`*://*.${root}/*`);
-      } else {
-        patterns.add(`*://${clean}/*`);
+      const { host, path } = splitSitePattern(d);
+      if (!host) continue;
+      const base = path.replace(/\/$/, '');
+      const hosts = host.startsWith('*.') ? [host.slice(2), host] : [host];
+      for (const h of hosts) {
+        // A match pattern ends where it ends, so the page itself and what is below it are two patterns.
+        if (path) for (const end of ['', '/*', '?*']) patterns.add(`*://${h}${base}${end}`);
+        else patterns.add(`*://${h}/*`);
       }
     }
     return Array.from(patterns);
@@ -315,8 +360,36 @@ export class SecurityManager {
     for (const pat of this.settings.allowedDomains || []) {
       if (matchDomainPattern(domain, pat)) return true;
     }
+    if (this.hasTimedPermission(sessionId, domain)) return true;
     const set = this.sessionAllowedDomains.get(sessionId);
     return Boolean(set && set.has(domain));
+  }
+
+  private hasTimedPermission(sessionId: string, domain: string, toolName?: string) {
+    return this.timedPermissions.some(
+      (p) =>
+        p.sessionId === sessionId &&
+        p.domain === domain &&
+        (toolName === undefined || p.toolName === toolName) &&
+        Date.now() < p.expiresAt
+    );
+  }
+
+  private async allowForAnHour(sessionId: string, toolName: string, domain: string) {
+    const now = Date.now();
+    this.timedPermissions = this.timedPermissions.filter((p) => now < p.expiresAt);
+    this.timedPermissions.push({ sessionId, toolName, domain, expiresAt: now + TIMED_PERMISSION_MS });
+    await sessionStore.set({ nsmTimedPermissions: this.timedPermissions }).catch(() => {});
+  }
+
+  async endTimedPermissions() {
+    this.timedPermissions = [];
+    await sessionStore.remove('nsmTimedPermissions').catch(() => {});
+  }
+
+  /** After a call nobody was asked about. A permission that ends must not turn into one for the session. */
+  private rememberDomain(sessionId: string, domain: string) {
+    if (!this.hasTimedPermission(sessionId, domain)) this.allowDomainForSession(sessionId, domain);
   }
 
   allowDomainForSession(sessionId: string, domain: string) {
@@ -380,7 +453,7 @@ export class SecurityManager {
           detailPreview: args.action || 'tab_ui_overlay',
         };
       }
-      const explicitBlock = this.isExplicitlyBlockedDomain(domain);
+      const explicitBlock = this.isExplicitlyBlockedDomain(domain) || this.isPathBlocked(url);
       if (explicitBlock) {
         return {
           tier: 'blocked',
@@ -397,7 +470,7 @@ export class SecurityManager {
       };
     }
 
-    const blockedReason = this.isDomainBlocked(domain);
+    const blockedReason = this.isDomainBlocked(domain) || this.isPathBlocked(url);
     if (blockedReason) {
       return {
         tier: 'blocked',
@@ -415,7 +488,7 @@ export class SecurityManager {
           return { tier: 'blocked', reason: `Protected scheme '${s}' in parallel_extract`, summary: s, detailPreview: u };
         }
         const d = this.extractDomain(u);
-        const br = this.isDomainBlocked(d);
+        const br = this.isUrlBlocked(u);
         if (br) {
           return { tier: 'blocked', reason: `Blocked domain '${d}' in parallel_extract (${br})`, summary: d, detailPreview: u };
         }
@@ -615,7 +688,7 @@ export class SecurityManager {
           return { tier: 'blocked', reason: `Protected scheme '${bs}' in storage_manager`, summary: bs, detailPreview: tu };
         }
         const td = this.extractDomain(tu);
-        const bd = this.isDomainBlocked(td);
+        const bd = this.isUrlBlocked(tu);
         if (bd) {
           return { tier: 'blocked', reason: `Blocked domain '${td}' in storage_manager (${bd})`, summary: td, detailPreview: tu };
         }
@@ -660,7 +733,7 @@ export class SecurityManager {
       const action = args.action;
       if (
         toolName !== 'computer' ||
-        ['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'type', 'key'].includes(action as string)
+        ['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'type', 'key'].includes(action as string)
       ) {
         const fieldsText = Array.isArray(args.fields)
           ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`).join(' ')
@@ -740,7 +813,7 @@ export class SecurityManager {
     if (classification.tier === 'blocked') return 'block';
     if (this.settings.preset === 'autopilot') return 'allow';
 
-    if (this.isToolAllowedForSession(sessionId, toolName)) {
+    if (this.isToolAllowedForSession(sessionId, toolName) || this.hasTimedPermission(sessionId, domain, toolName)) {
       return 'allow';
     }
 
@@ -758,7 +831,7 @@ export class SecurityManager {
     if (classification.tier === 'interact') {
       if (toolName === 'navigate') {
         if (!domain || this.isDomainAllowed(sessionId, domain) || !this.settings.confirmNewDomains) {
-          if (domain) this.allowDomainForSession(sessionId, domain);
+          if (domain) this.rememberDomain(sessionId, domain);
           return 'allow';
         }
         return 'prompt';
@@ -814,7 +887,7 @@ export class SecurityManager {
 
     if (policyDecision === 'allow') {
       if (toolName === 'navigate' && domain) {
-        this.allowDomainForSession(sessionId, domain);
+        this.rememberDomain(sessionId, domain);
       }
       return { allowed: true, tier: classification.tier, decision: 'auto' };
     }
@@ -833,7 +906,7 @@ export class SecurityManager {
 
     const requestId = `perm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-    const decision = await new Promise<string>((resolve) => {
+    const answer = new Promise<string>((resolve) => {
       const timeout = setTimeout(() => {
         this.pendingApprovals.delete(requestId);
         this.broadcastApprovalQueue();
@@ -878,34 +951,18 @@ export class SecurityManager {
           });
       }
 
-      if (typeof chrome !== 'undefined' && chrome.notifications?.create) {
-        const isRu = this.uiLang === 'ru';
-        chrome.notifications.create(
-          requestId,
-          {
-            type: 'basic',
-            iconUrl: 'icons/icon-128.png',
-            title: `Not Simple MCP — ${agentName}`,
-            message: `${classification.summary}\n${
-              isRu ? 'Откройте Popup или вкладку для подтверждения.' : 'Open Popup or active tab to respond.'
-            }`,
-            buttons: [
-              { title: isRu ? 'Разрешить 1 раз' : 'Allow Once' },
-              { title: isRu ? 'Запретить' : 'Deny' },
-            ],
-            priority: 2,
-          },
-          () => {
-            void chrome.runtime?.lastError;
-          }
-        );
-      }
+      notifyPermission(requestId, agentName, classification.summary).catch(() => {});
     });
 
-    if (typeof chrome !== 'undefined' && chrome.notifications?.clear) {
-      chrome.notifications.clear(requestId, () => {
-        void chrome.runtime?.lastError;
-      });
+    let decision: string;
+    try {
+      decision = await (context.call?.race(answer) ?? answer);
+    } finally {
+      this.pendingApprovals.get(requestId)?.resolve('cancelled');
+      clearNotification(requestId);
+      if (typeof tabId === 'number' && typeof chrome !== 'undefined' && chrome.tabs) {
+        await tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId });
+      }
     }
 
     if (this.tabGroupManager) {
@@ -921,6 +978,10 @@ export class SecurityManager {
     if (decision === 'allow_session') {
       if (domain) this.allowDomainForSession(sessionId, domain);
       this.allowToolForSession(sessionId, toolName);
+      return { allowed: true, tier: classification.tier, decision };
+    }
+    if (decision === 'allow_hour') {
+      await this.allowForAnHour(sessionId, toolName, domain);
       return { allowed: true, tier: classification.tier, decision };
     }
     if (decision === 'allow_once') {
@@ -1056,14 +1117,16 @@ export class SecurityManager {
     tabId: number,
     fromUrl: string,
     toUrl: string,
-    agentName = ''
+    agentName = '',
+    call?: RunningCall
   ): Promise<TransitionResult> {
     await this.loadSettings();
     const fromDomain = this.extractDomain(fromUrl);
     const toDomain = this.extractDomain(toUrl);
-    if (!fromDomain || !toDomain || fromDomain === toDomain) return { ok: true };
+    if (!fromDomain || !toDomain) return { ok: true };
 
-    const blocked = this.isDomainBlocked(toDomain) || this.isBlockedScheme(toUrl);
+    const blocked = this.isUrlBlocked(toUrl) || this.isBlockedScheme(toUrl);
+    if (fromDomain === toDomain && !blocked) return { ok: true };
     if (blocked) {
       this.recordAudit({
         sessionId,
@@ -1088,7 +1151,7 @@ export class SecurityManager {
       !this.settings.confirmDomainTransition ||
       this.isDomainAllowed(sessionId, toDomain)
     ) {
-      this.allowDomainForSession(sessionId, toDomain);
+      this.rememberDomain(sessionId, toDomain);
       return { ok: true, fromDomain, toDomain };
     }
 
@@ -1101,6 +1164,7 @@ export class SecurityManager {
       { url: toUrl },
       {
         agentName,
+        call,
         targetLabel: ru
           ? `Переход между доменами: ${fromDomain} → ${toDomain}`
           : `Domain transition: ${fromDomain} → ${toDomain}`,
@@ -1113,7 +1177,7 @@ export class SecurityManager {
         error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain}' to unapproved domain '${toDomain}'.`,
       };
     }
-    this.allowDomainForSession(sessionId, toDomain);
+    this.rememberDomain(sessionId, toDomain);
     return { ok: true, fromDomain, toDomain };
   }
 }
