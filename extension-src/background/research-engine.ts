@@ -6,6 +6,7 @@ import type { RunningCall } from './running-call.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { Lifecycle } from '../shared/messages.ts';
+import { fullAddress } from './security/address.ts';
 import { runInPage } from './in-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';
@@ -45,6 +46,8 @@ const SEARCH_ENGINES: Record<string, (q: string) => string> = {
 };
 
 const MAX_URLS = 8;
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const NON_SCRIPTABLE_HOSTS = new Set([
   'chromewebstore.google.com',
@@ -260,12 +263,13 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
 }
 
 /** Reads the results of a search page. A page nothing can be read from is an error: the agent must not take it for "nothing found". */
-async function readSerp(tabId: number, engine: string, searchUrl: string, maxResults: number) {
+async function readSerp(securityManager: SecurityManager, tabId: number, engine: string, searchUrl: string, maxResults: number) {
   let serp: ReturnType<typeof extractSerp> | undefined;
   // Some engines draw the results after the page has loaded.
   for (let attempt = 0; attempt < 10; attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     serp = await runInPage(tabId, extractSerp, engine, maxResults);
+    securityManager.assertNotBlocked(serp?.searchUrl || '');
     // A human check or a consent page has its own address, and its links look like results.
     if (serp && engine !== 'custom' && new URL(serp.searchUrl).pathname !== new URL(searchUrl).pathname) break;
     if (serp && (serp.results.length > 0 || serp.nothingFound)) return serp;
@@ -303,42 +307,31 @@ export async function handleParallelExtract(
     lifecycle: args.lifecycle || null,
   });
 
-  const pages = new Array<PageResult>(urls.length);
-  let nextIdx = 0;
-
+  const pages: PageResult[] = [];
+  const written: { idx: number; url: string }[] = [];
+  urls.forEach((raw, idx) => {
+    try {
+      written.push({ idx, url: fullAddress(raw) });
+    } catch (err) {
+      pages[idx] = { url: raw, status: 'error', error: messageOf(err) };
+    }
+  });
+  let queue: typeof written = [];
   async function worker() {
-    while (nextIdx < urls.length) {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const { idx, url } = next;
       call.throwIfStopped();
-      const idx = nextIdx++;
-      const targetUrl = String(urls[idx]).trim();
-      const normalizedUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(targetUrl)
-        ? targetUrl
-        : `https://${targetUrl}`;
-
       let createdTabId: number | null = null;
       try {
-        // Security check per URL
-        const perm = await securityManager.checkToolPermission(
-          sessionId,
-          ctx.tabs[0]?.tabId,
-          'parallel_extract',
-          normalizedUrl,
-          args,
-          { call }
-        );
-        if (!perm.allowed) {
-          pages[idx] = { url: normalizedUrl, status: 'blocked', error: perm.error };
-          continue;
-        }
-
-        if (isNonScriptableUrl(normalizedUrl)) {
-          const fetched = await fetchNonScriptableStructured(normalizedUrl, {
+        if (isNonScriptableUrl(url)) {
+          const fetched = await fetchNonScriptableStructured(url, {
             mode,
             maxChars,
             linkPattern: args.linkPattern,
           });
+          securityManager.assertNotBlocked(fetched.url);
           pages[idx] = {
-            finalUrl: fetched.url || normalizedUrl,
+            finalUrl: fetched.url || url,
             ...outcomeOf(fetched),
             ...fetched,
           };
@@ -347,7 +340,7 @@ export async function handleParallelExtract(
 
         const created = await chrome.tabs.create({
           windowId: ctx.windowId,
-          url: normalizedUrl,
+          url,
           active: false,
         });
         createdTabId = created.id as number;
@@ -358,15 +351,19 @@ export async function handleParallelExtract(
         if (!loadedTab?.url || loadedTab.url === 'about:blank') {
           throw new Error(`The page did not open in ${timeoutMs / 1000}s`);
         }
+        // The address may have led to a blocked site.
+        securityManager.assertNotBlocked(loadedTab.url);
         const extracted = await extractPageStructured(createdTabId, {
           mode,
           maxChars,
           linkPattern: args.linkPattern,
           cssSelectors: args.cssSelectors,
         });
+        // The page may have moved on by itself since it was checked.
+        securityManager.assertNotBlocked(extracted.url || '');
 
         pages[idx] = {
-          url: normalizedUrl,
+          url,
           finalUrl: loadedTab.url,
           title: loadedTab.title || extracted.title || '',
           ...outcomeOf(extracted),
@@ -374,11 +371,8 @@ export async function handleParallelExtract(
           ...extracted,
         };
       } catch (err) {
-        pages[idx] = {
-          url: normalizedUrl,
-          status: 'error',
-          error: (err as Error)?.message || String(err),
-        };
+        const isBlocked = err instanceof NsmError && err.code === 'SECURITY_BLOCKED';
+        pages[idx] = { url, status: isBlocked ? 'blocked' : 'error', error: messageOf(err) };
       } finally {
         if (closeAfter && createdTabId) {
           await chrome.tabs.remove(createdTabId).catch(() => {});
@@ -388,12 +382,18 @@ export async function handleParallelExtract(
   }
 
   try {
+    const refusals = await securityManager.checkPages(sessionId, ctx.tabs[0]?.tabId, 'parallel_extract', written.map((w) => w.url), {}, { call });
+    queue = written.filter(({ idx, url }, i) => {
+      const error = refusals[i];
+      if (error) pages[idx] = { url, status: 'blocked', error };
+      return !error;
+    });
     await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, () => worker()));
   } finally {
     await release();
   }
 
-  const succeeded = pages.filter((p) => p?.status === 'ok').length;
+  const succeeded = pages.filter((p) => p.status === 'ok').length;
   return {
     totalRequested: urls.length,
     succeeded,
@@ -403,6 +403,25 @@ export async function handleParallelExtract(
   };
 }
 
+const engineOf = (args: ToolArgs<'web_search'>) => String(args.engine || 'duckduckgo').toLowerCase();
+
+/** The page a search opens. */
+export function searchAddress(args: ToolArgs<'web_search'>): string {
+  const query = String(args.query || '').trim();
+  if (!query) throw new Error('query is required for web_search');
+  const engine = engineOf(args);
+  // Only a call that names the engine is asked about as one that opens a new site.
+  if (args.customUrlTemplate && engine !== 'custom') throw new NsmError('INVALID_ARGS', 'customUrlTemplate needs engine "custom"');
+  if (engine === 'custom') {
+    if (!args.customUrlTemplate?.includes('{query}')) {
+      throw new NsmError('INVALID_ARGS', 'engine "custom" needs customUrlTemplate, an address with {query} in it, for example https://example.com/search?q={query}');
+    }
+    return fullAddress(args.customUrlTemplate.replaceAll('{query}', encodeURIComponent(query)));
+  }
+  if (SEARCH_ENGINES[engine]) return SEARCH_ENGINES[engine](query);
+  throw new Error(`Unsupported search engine '${engine}'. Supported: ${Object.keys(SEARCH_ENGINES).join(', ')}, custom`);
+}
+
 export async function handleWebSearch(
   tabGroupManager: TabGroupManager,
   securityManager: SecurityManager,
@@ -410,23 +429,9 @@ export async function handleWebSearch(
   args: ToolArgs<'web_search'>
 ) {
   const { sessionId } = call;
-  const query = String(args.query || '').trim();
-  if (!query) throw new Error('query is required for web_search');
-
-  const engine = String(args.engine || (args.customUrlTemplate ? 'custom' : 'duckduckgo')).toLowerCase();
-  let searchUrl = '';
-  if (engine === 'custom') {
-    if (!args.customUrlTemplate?.includes('{query}')) {
-      throw new NsmError('INVALID_ARGS', 'engine "custom" needs customUrlTemplate, an address with {query} in it, for example https://example.com/search?q={query}');
-    }
-    searchUrl = args.customUrlTemplate.replaceAll('{query}', encodeURIComponent(query));
-  } else if (SEARCH_ENGINES[engine]) {
-    searchUrl = SEARCH_ENGINES[engine](query);
-  } else {
-    throw new Error(
-      `Unsupported search engine '${engine}'. Supported: ${Object.keys(SEARCH_ENGINES).join(', ')}, custom`
-    );
-  }
+  const query = args.query.trim();
+  const engine = engineOf(args);
+  const searchUrl = searchAddress(args);
 
   const closeAfter = args.closeAfter !== false;
   const maxResults = Math.min(20, Math.max(1, Number(args.maxResults || 10)));
@@ -435,7 +440,6 @@ export async function handleWebSearch(
   let targetTabId = typeof args.tabId === 'number' ? args.tabId : null;
   let createdTempTab = false;
 
-  if (targetTabId) await tabGroupManager.assertTabConfinement(sessionId, targetTabId);
   const { ctx, release } = await groupForWork(tabGroupManager, sessionId, {
     displayName: args.displayName || `Search: ${query.slice(0, 18)}`,
     lifecycle: args.lifecycle || null,
@@ -459,8 +463,9 @@ export async function handleWebSearch(
     }
 
     try {
-      await call.race(waitForTabReady(targetTabId, 12000));
-      serp = await call.race(readSerp(targetTabId, engine, searchUrl, maxResults));
+      const loadedTab = await call.race(waitForTabReady(targetTabId, 12000));
+      securityManager.assertNotBlocked(loadedTab?.url || '');
+      serp = await call.race(readSerp(securityManager, targetTabId, engine, searchUrl, maxResults));
     } finally {
       if (closeAfter && createdTempTab) await chrome.tabs.remove(targetTabId).catch(() => {});
     }
@@ -491,6 +496,7 @@ export async function handleWebSearch(
 
 export async function handleSemanticTabSearch(
   tabGroupManager: TabGroupManager,
+  securityManager: SecurityManager,
   call: RunningCall,
   args: ToolArgs<'semantic_tab_search'>
 ) {
@@ -516,13 +522,15 @@ export async function handleSemanticTabSearch(
     call.throwIfStopped();
     const tabId = t.id || t.tabId;
     const url = t.url || '';
-    if (!tabId || url.startsWith('chrome://') || url.startsWith('chrome-extension://')) continue;
+    if (!tabId || securityManager.blockedBy(url)) continue;
 
-    let snippetData: { title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
+    let snippetData: { url?: string; title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
     try {
       await ensureAccessibilityScript(tabId);
       snippetData = (await runInPage(tabId, previewForSearch, tokens)) || snippetData;
     } catch {}
+    // The tab may have moved on since the list was made.
+    if (securityManager.blockedBy(snippetData.url || url)) continue;
 
     const hay = `${snippetData.title} ${url} ${snippetData.headings} ${snippetData.bodyPreview || ''}`.toLowerCase();
     let score = 0;

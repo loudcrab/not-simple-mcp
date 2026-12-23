@@ -1,3 +1,4 @@
+import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
 import { CDPDebuggerManager } from '../extension-src/background/cdp-manager.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import { TabGroupManager } from '../extension-src/background/tab-group-manager.ts';
@@ -33,7 +34,7 @@ interface Options {
   /** Answers a debugger command, or throws to make it fail. */
   debug?: (method: string, params: Record<string, unknown>, tabId: number) => unknown;
   /** What the person answers to a permission question. */
-  answer?: (question: Question) => string;
+  answer?: (question: Question) => ApprovalDecision;
 }
 
 // The managers plan work for seconds later; a test is over before that and must not wait for it.
@@ -49,9 +50,7 @@ export function openBrowser({ sites = () => undefined, debug = () => ({}), answe
   const env = installFakeChrome();
   const pages = new Map<number, Page>();
   const commands: Command[] = [];
-  const messages: { tabId: number; message: Record<string, unknown> }[] = [];
   const questions: Question[] = [];
-  const listeners: ((source: { tabId: number }, method: string, params: object) => void)[] = [];
   const asked = new Set<string>();
 
   function load(tabId: number, url: string) {
@@ -82,8 +81,6 @@ export function openBrowser({ sites = () => undefined, debug = () => ({}), answe
       await remove(ids);
       for (const id of [ids].flat()) pages.delete(id);
     },
-    sendMessage: async (tabId: number, message: Record<string, unknown>) => void messages.push({ tabId, message }),
-    onRemoved: { addListener() {} },
   });
   Object.assign(env.fake.scripting, {
     executeScript: async ({ target, func, args = [] }: { target: { tabId: number }; func?: (...a: unknown[]) => unknown; args?: unknown[] }) => {
@@ -108,16 +105,10 @@ export function openBrowser({ sites = () => undefined, debug = () => ({}), answe
       }
     },
   });
-  Object.assign(env.fake, {
-    debugger: {
-      attach: async () => {},
-      detach: async () => {},
-      onDetach: { addListener() {} },
-      onEvent: { addListener: (listener: (typeof listeners)[number]) => void listeners.push(listener) },
-      sendCommand: async ({ tabId }: { tabId: number }, method: string, params: Record<string, unknown> = {}) => {
-        commands.push({ tabId, method, params });
-        return debug(method, params, tabId);
-      },
+  Object.assign(env.fake.debugger, {
+    sendCommand: async ({ tabId }: { tabId: number }, method: string, params: Record<string, unknown> = {}) => {
+      commands.push({ tabId, method, params });
+      return debug(method, params, tabId);
     },
   });
 
@@ -149,12 +140,11 @@ export function openBrowser({ sites = () => undefined, debug = () => ({}), answe
     userscripts,
     executor,
     commands,
-    messages,
     questions,
     call,
     pageOf: (tabId: number) => pages.get(tabId) as Page,
     /** An event of the debugger, as Chrome sends it. */
-    emit: (tabId: number, method: string, params: object) => listeners.forEach((l) => l({ tabId }, method, params)),
+    emit: (tabId: number, method: string, params: object) => env.fire('debugger.onEvent', { tabId }, method, params),
     /** A tab of the session, opened the way an agent opens it. */
     openTab: async (url: string, sessionId = 's') => {
       await tabGroups.createTabInSession(sessionId, { url });

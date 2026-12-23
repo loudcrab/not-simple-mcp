@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import test, { beforeEach } from 'node:test';
+import { settle, startWorker } from './worker.ts';
+
+/** Addresses that lead somewhere else. */
+const redirects: Record<string, string> = { 'https://short.test/': 'https://mail.google.com/' };
+const land = (url: string) => redirects[url] ?? url;
+
+const worker = await startWorker(({ fake, tabs, addTab }) => {
+  fake.debugger.sendCommand = async (...[target, method, params]: unknown[]) => {
+    const tab = tabs.get((target as { tabId: number }).tabId);
+    if (method === 'Page.navigate' && tab) tab.url = land((params as { url: string }).url);
+    return {};
+  };
+  fake.tabs.create = async (props) => ({ ...addTab({ ...props, url: land(props.url ?? 'about:blank') }) });
+  fake.scripting.executeScript = async (...[{ target, func }]: { target?: { tabId: number }; func?: { name: string } }[]) => {
+    const url = tabs.get(target?.tabId ?? 0)?.url;
+    if (func?.name === 'extractStructured') return [{ result: { url, title: 'A page', markdown: `text of ${url}` } }];
+    if (func?.name === 'previewForSearch') return [{ result: { title: 'A page', headings: '', excerpt: `text of ${url}` } }];
+    return [{ result: undefined }];
+  };
+});
+const { call, answer, questions, tabs, addTab, ask } = worker;
+const openUrls = () => [...tabs.values()].map((t) => t.url);
+
+let count = 0;
+let session = '';
+let tabId = 0;
+beforeEach(async () => {
+  session = `s${++count}`;
+  tabId = Number((await call(session, 'tabs_create_mcp')).createdTabId);
+});
+
+test('an address without https:// is checked and opened as the full one', async () => {
+  await assert.rejects(call(session, 'navigate', { tabId, url: 'mail.google.com' }), /mail\.google\.com' is blocked/);
+  await assert.rejects(call(session, 'tabs_create_mcp', { url: 'mail.google.com' }), /mail\.google\.com' is blocked/);
+  for (const url of ['file:/C:/x', 'chrome:settings', 'ms-settings:x']) await assert.rejects(call(session, 'navigate', { tabId, url }), /Protected scheme/, url);
+  assert.deepEqual(questions(), []);
+  assert.equal(tabs.get(tabId)?.url, 'about:blank');
+
+  const going = call(session, 'navigate', { tabId, url: 'new.test/page' });
+  assert.equal((await answer('allow_once')).domain, 'new.test');
+  assert.equal((await going).url, 'https://new.test/page');
+});
+
+test('a new site is not opened without an answer', async () => {
+  const going = call(session, 'navigate', { tabId, url: 'new.test' });
+  await answer('deny');
+  await assert.rejects(going, /User denied/);
+  assert.equal(tabs.get(tabId)?.url, 'about:blank');
+});
+
+test('a tab gets a real address or none', async () => {
+  const before = openUrls();
+  await assert.rejects(call(session, 'tabs_create_mcp', { url: 'not a url' }), /InvalidArgsError: 'not a url' is not an address/);
+  assert.deepEqual(openUrls(), before);
+  const local = await call(session, 'tabs_create_mcp', { url: 'localhost:3000' });
+  assert.equal(tabs.get(Number(local.createdTabId))?.url, 'http://localhost:3000/');
+});
+
+test('parallel_extract asks once for all new sites and refuses only the blocked address', async () => {
+  const reading = call(session, 'parallel_extract', { urls: ['one.test', 'mail.google.com', 'not a url', 'https://two.test/x', 'short.test'] });
+  const asked = await answer('allow_once');
+  assert.equal(asked.domain, 'one.test, two.test, short.test');
+  const { succeeded, pages } = (await reading) as { succeeded: number; pages: { url: string; status: string; markdown?: string }[] };
+  assert.deepEqual(questions(), []);
+  assert.equal(succeeded, 2);
+  assert.deepEqual(pages.map((p) => [p.url, p.status, p.markdown]), [
+    ['https://one.test/', 'ok', 'text of https://one.test/'],
+    ['https://mail.google.com/', 'blocked', undefined],
+    ['not a url', 'error', undefined],
+    ['https://two.test/x', 'ok', 'text of https://two.test/x'],
+    ['https://short.test/', 'blocked', undefined],
+  ]);
+});
+
+test('a refusal keeps new sites closed and known ones readable', async () => {
+  const reading = call(session, 'parallel_extract', { urls: ['new.test', 'localhost:3000'] });
+  assert.equal((await answer('deny')).domain, 'new.test');
+  const { pages } = (await reading) as { pages: { status: string }[] };
+  assert.deepEqual(pages.map((p) => p.status), ['blocked', 'ok']);
+});
+
+test('web_search asks before it opens a site of its own template', async () => {
+  const searching = call(session, 'web_search', { query: 'x', engine: 'Custom', customUrlTemplate: 'find.test/?q={query}' });
+  assert.equal((await answer('deny')).domain, 'find.test');
+  await assert.rejects(searching, /User denied/);
+});
+
+test('a permission for the session is for that tool on that site', async () => {
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { allowedDomains: ['a.test', 'b.test'] } });
+  await call(session, 'navigate', { tabId, url: 'a.test' });
+  const script = (text: string) => call(session, 'javascript_tool', { tabId, action: 'javascript_exec', text });
+  const first = script('1');
+  assert.equal((await answer('allow_session')).toolName, 'javascript_tool');
+  await first;
+  await script('2');
+  await call(session, 'navigate', { tabId, url: 'b.test' });
+  const elsewhere = script('3');
+  assert.equal((await answer('deny')).domain, 'b.test');
+  await assert.rejects(elsewhere, /User denied/);
+});
+
+test('a permission to click does not cover a click that always needs an answer', async () => {
+  const going = call(session, 'navigate', { tabId, url: 'shop.test' });
+  await answer('allow_once');
+  await going;
+  const click = (text: string) => call(session, 'computer', { tabId, action: 'type', text });
+  const typing = click('hello');
+  await answer('allow_session');
+  await typing;
+  await click('hello again');
+  const paying = click('pay now');
+  assert.match((await answer('deny')).summary, /Sensitive action/);
+  await assert.rejects(paying, /User denied/);
+});
+
+test('a plan names real sites, and its approval opens those', async () => {
+  for (const domains of [[], undefined]) await assert.rejects(call(session, 'update_plan', { domains, approach: 'x' }), /InvalidArgsError|domains/);
+  await assert.rejects(call(session, 'update_plan', { domains: ['not a site'], approach: 'x' }), /is not an address/);
+  const planning = call(session, 'update_plan', { domains: ['https://plan.test/start', 'other.test'], approach: 'x' });
+  await answer('allow_once');
+  assert.deepEqual((await planning).domains, ['plan.test', 'other.test']);
+  await call(session, 'navigate', { tabId, url: 'plan.test' });
+  assert.deepEqual(questions(), []);
+});
+
+test('a search through all tabs leaves blocked sites out', async () => {
+  addTab({ url: 'https://mail.google.com/mail', title: 'Inbox' });
+  addTab({ url: 'https://news.test/', title: 'News' });
+  const searching = call(session, 'semantic_tab_search', { query: 'page', scope: 'all_tabs', limit: 100 });
+  assert.match((await answer('allow_once')).summary, /text of all open tabs/);
+  const urls = ((await searching).matches as { url: string }[]).map((m) => m.url);
+  assert.ok(urls.includes('https://news.test/'));
+  assert.ok(!urls.some((url) => url.includes('mail.google.com')));
+});
+
+test('a script on a blank page cannot lead to a new site unasked', async () => {
+  const running = call(session, 'javascript_tool', { tabId, action: 'javascript_exec', text: 'location = "https://far.test"' });
+  await answer('allow_once');
+  const tab = tabs.get(tabId);
+  if (tab) tab.url = 'https://far.test/';
+  await settle();
+  assert.match((await answer('deny')).summary, /blank page → far\.test/);
+  await assert.rejects(running, /DomainTransitionPausedError/);
+});

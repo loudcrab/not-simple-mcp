@@ -2,6 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { describeNode } from '../../page/read.ts';
 import type { PageMessage, Sticker, StickerSessionResult } from '../../shared/messages.ts';
 import type { StickerController } from '../audits-and-inspect.ts';
+import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { holderOf } from '../running-call.ts';
@@ -41,14 +42,14 @@ export class Stickers {
     return this.handleAction(tabId, { action: 'start_stickers', waitForDone: false });
   }
 
-  controller(accentColor?: string): StickerController {
+  controller(session: SessionInfo): StickerController {
     return {
       ensureVisualIndicator,
-      handleAction: (tabId, args) => this.handleAction(tabId, args, accentColor),
+      handleAction: (tabId, args) => this.handleAction(tabId, args, session),
     };
   }
 
-  async handleAction(tabId: number, args: Partial<ToolArgs<'page_annotate'>>, accentColor?: string) {
+  async handleAction(tabId: number, args: Partial<ToolArgs<'page_annotate'>>, session?: SessionInfo) {
     const action = args.action;
     if (action === 'list_stickers') {
       const list = this.tabStickers.get(tabId) || [];
@@ -93,7 +94,7 @@ export class Stickers {
         requestId,
         prompt: args.prompt || '',
         freezeAnimations: Boolean(args.freezeAnimations),
-        accentColor: accentColor || '#3B82F6',
+        accentColor: session?.accentColor || '#3B82F6',
         existingStickers,
       };
 
@@ -109,7 +110,7 @@ export class Stickers {
           error: 'Cannot inject visual sticker overlay on this page.',
         });
       });
-      const doneRes = await answer;
+      const doneRes = await (session ? this.ctx.tabGroups.whileWaiting(session.sessionId, tabId, answer) : answer);
 
       const list = this.tabStickers.get(tabId) || [];
       return {

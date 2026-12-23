@@ -1,10 +1,14 @@
 // System notifications: an agent finished, waits for the person, or asks for permission.
 import '../shared/i18n.ts';
+import { KeyedLock } from './keyed-lock.ts';
 import { loadSoundSettings } from './sound.ts';
 import type { AgentSession } from './tab-group-manager.ts';
 
 const { t } = globalThis.NsmI18n;
 const AGENT_PREFIX = 'nsm-agent:';
+
+export type AgentState = 'finished' | 'waiting' | 'running';
+export type AgentName = Pick<AgentSession, 'sessionId' | 'agentName'>;
 
 export const showTab = async (tabId: number): Promise<boolean> => {
   const tab = await chrome.tabs.update(tabId, { active: true }).catch(() => null);
@@ -19,9 +23,8 @@ async function isOnScreen(tabId: number) {
   return Boolean(win?.focused);
 }
 
-async function show(id: string, options: Pick<chrome.notifications.NotificationCreateOptions, 'title' | 'message' | 'buttons'>) {
+function show(id: string, options: Pick<chrome.notifications.NotificationCreateOptions, 'title' | 'message' | 'buttons'>) {
   if (typeof chrome === 'undefined' || !chrome.notifications?.create) return;
-  if (!(await loadSoundSettings()).systemNotifications) return;
   chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/icon-128.png', priority: 2, ...options }, () => {
     void chrome.runtime?.lastError;
   });
@@ -34,25 +37,32 @@ export function clearNotification(id: string) {
   });
 }
 
+/** Shown whatever the settings say: without an answer the agent stands still. */
 export function notifyPermission(requestId: string, agentName: string, summary: string) {
-  return show(requestId, {
-    title: agentName,
+  show(requestId, {
+    title: t('notify_permission', { agent: agentName }),
     message: summary,
     buttons: [{ title: t('allow_once') }, { title: t('deny_btn') }],
   });
 }
 
-/** The tab is part of the id, so a click still finds it after the service worker has restarted. */
-export async function notifyAgent(
-  state: 'finished' | 'waiting',
-  { sessionId, agentName }: Pick<AgentSession, 'sessionId' | 'agentName'>,
-  tabId: number
-): Promise<string | null> {
-  if (await isOnScreen(tabId)) return null;
-  const id = `${AGENT_PREFIX}${tabId}:${sessionId}`;
-  await show(id, { title: agentName, message: t(`notify_${state}`) });
-  return id;
-}
+const inOrder = new KeyedLock<string>();
+/** The question an agent waits with; it leaves the screen once the agent goes on. */
+const waiting = new Map<string, string>();
+
+/** One state after another, because an agent may go on before its question has reached the screen. */
+export const showAgentState = (state: AgentState, { sessionId, agentName }: AgentName, tabId?: number): Promise<void> =>
+  inOrder.run(sessionId, async () => {
+    const question = waiting.get(sessionId);
+    if (question) clearNotification(question);
+    waiting.delete(sessionId);
+    if (state === 'running' || tabId === undefined) return;
+    if (!(await loadSoundSettings()).systemNotifications || (await isOnScreen(tabId))) return;
+    // The tab is part of the id, so a click still finds it after the service worker has restarted.
+    const id = `${AGENT_PREFIX}${tabId}:${sessionId}`;
+    show(id, { title: agentName, message: t(`notify_${state}`) });
+    if (state === 'waiting') waiting.set(sessionId, id);
+  });
 
 /** The tab a notification is about and, when it is gone, the session whose other tab will do. */
 export function parseAgentNotification(id: string): { tabId: number; sessionId: string } | null {

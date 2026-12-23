@@ -408,5 +408,5 @@ export function previewForSearch(toks: string[]) {
       break;
     }
   }
-  return { title: document.title, headings, excerpt, bodyPreview: bodyText.slice(0, 6000) };
+  return { url: location.href, title: document.title, headings, excerpt, bodyPreview: bodyText.slice(0, 6000) };
 }

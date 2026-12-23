@@ -13,6 +13,12 @@ export interface Pairing {
   extensionId?: string;
 }
 
+export interface Pairings {
+  browsers: Record<string, Pairing>;
+  /** codeIdOf(code) → the browser it paired. A code never works twice, not even when setup is run again. */
+  usedCodes: Record<string, string>;
+}
+
 // os.homedir() reads the environment on every call, so tests can move it.
 export const stateDir = () => path.join(os.homedir(), '.not-simple-mcp');
 const file = (name: string) => path.join(stateDir(), name);
@@ -79,24 +85,28 @@ export function loadHubKey(): string {
 }
 
 /** null when the file is there but cannot be read as pairings. */
-export function loadPairings(): Record<string, Pairing> | null {
-  const text = readText('pairings.json');
-  if (text === null) return {};
+export function loadPairings(): Pairings | null {
   try {
-    const browsers = (JSON.parse(text) as { browsers?: Record<string, Pairing> }).browsers;
-    if (!browsers || typeof browsers !== 'object') return null;
-    return Object.values(browsers).every((p) => KEY.test(p?.key)) ? browsers : null;
+    const text = readText('pairings.json');
+    if (text === null) return { browsers: {}, usedCodes: {} };
+    const { browsers, usedCodes } = JSON.parse(text) as Pairings;
+    const readable = browsers && usedCodes && Object.values(browsers).every((p) => KEY.test(p?.key));
+    return readable ? { browsers, usedCodes } : null;
   } catch {
     return null;
   }
 }
 
-export function savePairing(browserId: string, pairing: Pairing) {
+export function savePairing(browserId: string, pairing: Pairing, codeId: string) {
   const key = loadHubKey();
   writeAtomic('hub-key', `${key}\n${PAIRED_MARK}\n`);
   const known = loadPairings();
   if (known === null) fs.renameSync(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
-  writeAtomic('pairings.json', JSON.stringify({ browsers: { ...known, [browserId]: pairing } }, null, 2) + '\n');
+  const next: Pairings = {
+    browsers: { ...known?.browsers, [browserId]: pairing },
+    usedCodes: { ...known?.usedCodes, [codeId]: browserId },
+  };
+  writeAtomic('pairings.json', JSON.stringify(next, null, 2) + '\n');
   if (fs.existsSync(file('bridge-token'))) fs.renameSync(file('bridge-token'), file('bridge-token.retired'));
 }
 
@@ -110,8 +120,9 @@ export function legacyToken(): string | null {
   return readText('bridge-token')?.trim() || null;
 }
 
-export const statusProof = (key: string, nonce: string) =>
-  createHmac('sha256', key).update(JSON.stringify(['nsm-status-proof', nonce])).digest('hex');
+/** The port is the one the hub listens on and the one the asker dialled, so nobody can pass a proof on. */
+export const statusProof = (key: string, port: number, nonce: string) =>
+  createHmac('sha256', key).update(JSON.stringify(['nsm-status-proof', port, nonce])).digest('hex');
 export const hubIdOf = (key: string) => createHmac('sha256', key).update('nsm-hub-id').digest('hex').slice(0, 16);
 
 export function isBearer(header: string | undefined, key: string): boolean {

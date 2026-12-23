@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
+import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
 import { openBrowser } from './browser.ts';
 import { openPage } from './page.ts';
 
@@ -14,12 +15,12 @@ interface Run {
   results: { type: string; status: string; error?: string }[];
 }
 
-function browser(answer?: (question: { toolName: string; summary: string }) => string) {
+function browser(answer?: (question: { summary: string }) => ApprovalDecision) {
   const env = openBrowser({ sites: (url) => (url === 'about:blank' ? undefined : PAGE), answer });
   /** The person's own tab, outside every group. */
   const ownerTab = async () => {
     const tab = await env.fake.tabs.create({ url: 'https://owner.example/' });
-    Object.assign(env.tabs.get(tab.id as number) as object, { active: true, lastFocusedWindow: true });
+    Object.assign(env.tabs.get(tab.id as number) as object, { active: true });
     return tab.id as number;
   };
   const pressed = () => env.commands.filter((c) => c.method === 'Input.dispatchMouseEvent' && c.params.type === 'mousePressed').length;

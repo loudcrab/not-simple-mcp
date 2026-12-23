@@ -48,7 +48,6 @@ export class PickerTools {
     await ensureAccessibilityScript(targetTabId);
     await ensureVisualIndicator(targetTabId);
     this.ctx.playSound('action_required');
-    this.ctx.tabGroups.reportWaiting(sessionId, targetTabId);
 
     const requestId = `pick_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const timeoutMs = Math.min(600, Math.max(15, Number(args.timeoutSec || 180))) * 1000;
@@ -69,7 +68,8 @@ export class PickerTools {
           error: 'Cannot inject visual picker on this page (protected or non-scriptable tab).',
         });
       });
-    const picked = await answer;
+    // Without a call the person has started the picker.
+    const picked = await (call ? this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer) : answer);
     if (picked.status === 'timeout') await tellPage(targetTabId, { type: 'NSM_STOP_PICKER' });
     call?.throwIfStopped();
 

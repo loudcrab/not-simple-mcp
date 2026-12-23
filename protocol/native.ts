@@ -18,8 +18,8 @@ export const NATIVE_HOST_NAME = 'com.not_simple_mcp.hub';
 const CHUNK_CHARS = 256 * 1024;
 
 export const NativeMessage = z.discriminatedUnion('type', [
-  /** host → extension: the hub is reachable. */
-  z.object({ type: z.literal('NATIVE_OPEN') }),
+  /** host → extension: the hub is reachable, on this port. The proofs need it, see Transcript. */
+  z.object({ type: z.literal('NATIVE_OPEN'), port: z.number() }),
   z.object({ type: z.literal('NATIVE_CHUNK'), data: z.string(), last: z.boolean() }),
 ]);
 export type NativeMessage = z.infer<typeof NativeMessage>;

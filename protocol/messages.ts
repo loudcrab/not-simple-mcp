@@ -6,6 +6,7 @@ import * as z from 'zod';
  * Connecting: the extension opens EXTENSION_PATH?v=PROTOCOL_VERSION and
  *   ext → HELLO            who I am, a nonce, and whether I hold a key ('paired') or a one-time code ('pairing')
  *   hub → HELLO_CHALLENGE  the hub's nonce and its proof         | HELLO_REJECTED + close
+ *                          A HELLO of another version or shape is a 'version-mismatch', anything else closes with 1002.
  *   ext checks the proof (close on a mismatch, never answer it)
  *   ext → HELLO_PROOF      the extension's proof and the calls it still holds
  *   hub → HELLO_OK                                               | HELLO_REJECTED + close
@@ -16,11 +17,16 @@ import * as z from 'zod';
  * hub, and the extension keeps retrying HELLO in mode 'pairing' until the hub knows the code or it expires.
  * The code never crosses the socket. Both sides derive the same key from it; the extension stores the
  * key on HELLO_OK and forgets the code. 'unpaired' in reply to mode 'paired' must not erase a stored key.
+ * A code works once: after 'code-used' the extension makes a new one. That is also the way out when the
+ * connection breaks between the hub's saving of the key and HELLO_OK: a second use of the code would let
+ * whoever has seen it take the place of the browser.
  *
  * Calls: every TOOL_CALL gets exactly one TOOL_RESULT, a cancelled one included. The extension keeps a
  * result until RESULT_ACK (at most RESULT_TTL_MS) and after a reconnect sends the kept ones again right
  * after HELLO_OK. The hub fails the calls that HELLO_PROOF.calls does not mention, because the service
- * worker has restarted, and gives a lost connection RECONNECT_GRACE_MS to come back.
+ * worker has restarted, and gives a lost connection RECONNECT_GRACE_MS to come back. For every call in that
+ * list it no longer waits for, itself restarted for example, it sends CANCEL_CALL 'timeout' after HELLO_OK;
+ * for a finished call that changes nothing. RENAME_BROWSER counts as a call in all of this.
  */
 export const PROTOCOL_VERSION = 2;
 
@@ -55,6 +61,9 @@ export const Hello = z.object({
   /** codeIdOf(code), only in mode 'pairing'. */
   codeId: z.string().optional(),
 });
+
+/** What HELLO keeps in every later version, so that two versions can still tell each other apart. */
+export const AnyHello = z.object({ type: z.literal('HELLO'), protocolVersion: z.unknown().optional() });
 
 export const HelloProof = z.object({
   type: z.literal('HELLO_PROOF'),
@@ -99,8 +108,8 @@ export const HelloChallenge = z.object({
   proof,
 });
 
-/** The extension shows the reason as its health state. */
-export const RejectReason = z.enum(['unpaired', 'unauthorized', 'version-mismatch']);
+/** The extension shows the reason as its health state; 'code-used' is 'unpaired' with a new code. */
+export const RejectReason = z.enum(['unpaired', 'code-used', 'unauthorized', 'version-mismatch']);
 
 export const HelloRejected = z.object({
   type: z.literal('HELLO_REJECTED'),
@@ -127,6 +136,7 @@ export const ToolCall = z.object({
 export const CancelCall = z.object({
   type: z.literal('CANCEL_CALL'),
   requestId,
+  /** The agent took the call back, the agent or its hub process is gone, or nobody waits any more. */
   reason: z.enum(['client-cancelled', 'client-disconnected', 'timeout']),
 });
 
@@ -140,9 +150,13 @@ export const FilesResponse = z.object({
   error: z.string().optional(),
 });
 
-/** Answered with a TOOL_RESULT whose result is { browserId, label }. */
+/** Answered with a TOOL_RESULT whose result is { browserId, label }, and otherwise treated like a TOOL_CALL. */
 export const RenameBrowser = z.object({ type: z.literal('RENAME_BROWSER'), requestId, label: z.string() });
 
+/**
+ * The agent has left. A browser that was away hears of it right after HELLO_OK, unless the hub process ended
+ * in between, so the extension keeps its own limit for idle sessions.
+ */
 export const SessionDisconnected = z.object({ type: z.literal('SESSION_DISCONNECTED'), sessionId: z.string() });
 
 export const Ping = z.object({ type: z.literal('PING') });

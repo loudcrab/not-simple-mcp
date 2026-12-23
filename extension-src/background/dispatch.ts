@@ -4,6 +4,7 @@ import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } fr
 import { findArgProblems } from '../../protocol/validate.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
+import { fullAddress, isHistoryStep, navigationTarget } from './security/address.ts';
 import { tabsOfBatch } from './tools/batch.ts';
 
 interface Refusal {
@@ -95,14 +96,14 @@ export interface DispatcherDeps {
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
     ownTabId(sessionId: string): Promise<number>;
     markRunning(sessionId: string): Promise<unknown>;
-    scheduleMarkCompleted(sessionId: string): void;
+    scheduleIdle(sessionId: string): void;
   };
   permissions: {
     checkToolPermission(
       sessionId: string,
       tabId: number | null,
       toolName: string,
-      url: string | null | undefined,
+      target: string | null,
       args: RawArgs,
       context?: PermissionContext
     ): Promise<PermissionResult>;
@@ -150,10 +151,11 @@ const WORKS_BEHIND_DIALOG = new Set<ToolName>(['handle_dialog', 'read_console_me
 const isObject = (value: unknown): value is RawArgs => Boolean(value) && typeof value === 'object';
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
 
-function permissionUrl(name: ToolName, args: RawArgs, tab: chrome.tabs.Tab): string | undefined {
-  if (name === 'navigate') return args.url as string | undefined;
-  if (name === 'storage_manager') return (args.url as string | undefined) || tab.url;
-  return tab.url;
+/** The permission check and the tool see the same, full address. */
+function withFullAddress(name: ToolName, args: RawArgs): RawArgs {
+  if (name === 'navigate') return { ...args, url: navigationTarget(args) };
+  if (name === 'storage_manager' && args.url) return { ...args, url: fullAddress(String(args.url)) };
+  return args;
 }
 
 interface ExecuteOptions {
@@ -227,12 +229,13 @@ export class ToolDispatcher {
   private async runInTab(
     name: ToolName,
     handler: TabHandler,
-    args: RawArgs,
+    rawArgs: RawArgs,
     { sessionId, startTs, tabId, call }: SessionCall & { tabId: number },
     keepRunning: boolean
   ): Promise<unknown> {
     const { tabGroupManager, permissions, traceManager, downloadTracker } = this.deps;
     const { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
+    const args = withFullAddress(name, rawArgs);
     const agentName = session.agentName || session.baseTitle;
     const openDialog = this.deps.openDialog(tabId);
     if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
@@ -245,7 +248,7 @@ export class ToolDispatcher {
       sessionId,
       tabId,
       name,
-      permissionUrl(name, args, tab),
+      name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : tab.url || '',
       args,
       context
     );
@@ -302,7 +305,7 @@ export class ToolDispatcher {
       finish('error', messageOf(err), messageOf(err));
       throw err;
     } finally {
-      if (!keepRunning) tabGroupManager.scheduleMarkCompleted(sessionId);
+      if (!keepRunning) tabGroupManager.scheduleIdle(sessionId);
     }
   }
 

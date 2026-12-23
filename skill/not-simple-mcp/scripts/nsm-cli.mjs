@@ -43,10 +43,11 @@ const authorization = () => ({ Authorization: `Bearer ${hubKey()}` });
 /** null when nothing answers. The key goes only to a hub that has proved it knows the key. */
 async function getHubStatus() {
   const nonce = randomBytes(32).toString('hex');
+  const port = Number(new URL(HUB_URL).port);
   const read = async (headers) => (await fetch(`${HUB_URL}/api/status`, { headers })).json();
   try {
     const status = await read({ 'x-nsm-nonce': nonce });
-    const proof = createHmac('sha256', hubKey()).update(JSON.stringify(['nsm-status-proof', nonce])).digest('hex');
+    const proof = createHmac('sha256', hubKey()).update(JSON.stringify(['nsm-status-proof', port, nonce])).digest('hex');
     if (status.proof !== proof) return { ...status, stranger: true };
     return await read(authorization());
   } catch {

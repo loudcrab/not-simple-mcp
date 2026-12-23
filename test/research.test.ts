@@ -90,8 +90,11 @@ test('a page without results is an answer, a page that cannot be read is an erro
 test('an own search address is used, and a missing one is named', async () => {
   const page = '<main><a href="https://docs.example/a">Found page</a></main>';
   const { call } = browserWith(page);
-  const found = await call<Found & { engine: string }>('web_search', { query: 'a b', customUrlTemplate: 'https://intra.example/find?q={query}' });
-  assert.deepEqual([found.engine, found.results[0].url], ['custom', 'https://docs.example/a']);
+  const customUrlTemplate = 'https://intra.example/find?q={query}';
+  const found = await call<Found>('web_search', { query: 'a b', engine: 'custom', customUrlTemplate });
+  assert.equal(found.results[0].url, 'https://docs.example/a');
+  // It would open a new site under the name of a known engine.
+  await assert.rejects(call('web_search', { query: 'a b', customUrlTemplate }), /engine "custom"/);
   await assert.rejects(call('web_search', { query: 'x', engine: 'custom' }), /customUrlTemplate/);
   await assert.rejects(call('web_search', { query: 'x', engine: 'custom', customUrlTemplate: 'https://intra.example/' }), /\{query\}/);
 });
@@ -110,4 +113,52 @@ test('more than eight addresses are refused, not cut', async () => {
   const { call } = browserWith('');
   const urls = Array.from({ length: 9 }, (_, i) => `https://a.example/${i}`);
   await assert.rejects(call('parallel_extract', { urls }), /up to 8 .*9/);
+});
+
+const MAIL = 'https://mail.google.com/mail/u/0/';
+const inbox = '<title>Inbox</title><main><h1>Inbox</h1><p>invoice from the bank</p></main>';
+
+/** Every page a script of the tools ran in. */
+function readPages(env: ReturnType<typeof openBrowser>, before: (func: string, tabId: number) => unknown = () => {}) {
+  const read: string[] = [];
+  const inject = env.fake.scripting.executeScript as unknown as (injection: { func?: { name: string }; target: { tabId: number } }) => Promise<{ result?: unknown }[]>;
+  Object.assign(env.fake.scripting, {
+    executeScript: async (injection: Parameters<typeof inject>[0]) => {
+      if (injection.func) await before(injection.func.name, injection.target.tabId);
+      read.push(env.tabs.get(injection.target.tabId)?.url || '');
+      return inject(injection);
+    },
+  });
+  return read;
+}
+
+test('an address that leads to a protected site is not read', async () => {
+  const sites = (url: string) => (url.includes('mail.google') || url === 'https://short.example/' ? { html: inbox, url: MAIL } : url === 'about:blank' ? undefined : article);
+  const env = openBrowser({ sites });
+  const read = readPages(env);
+  const { pages } = await env.call<Extracted>('parallel_extract', { urls: ['https://short.example/', 'https://a.example/'] });
+  assert.deepEqual(pages.map((p) => [p.status, p.markdown]), [['blocked', undefined], ['ok', '# Doc\n\nBody']]);
+  assert.ok(!read.includes(MAIL), read.join());
+
+  const search = env.call('web_search', { query: 'x', engine: 'custom', customUrlTemplate: 'https://mail.google.example/?q={query}' });
+  await assert.rejects(search, (err: Error) => /SecurityBlockedError/.test(err.message) && !/Inbox/.test(err.message));
+  assert.ok(!read.includes(MAIL), read.join());
+});
+
+test('a page that moves to a protected site while it is read gives nothing away', async () => {
+  const env = openBrowser({ sites: (url) => (url === MAIL ? inbox : url === 'about:blank' ? undefined : article) });
+  readPages(env, (func, tabId) => /extract/.test(func) && env.fake.tabs.update(tabId, { url: MAIL }));
+  const { pages } = await env.call<Extracted>('parallel_extract', { urls: ['https://a.example/'] });
+  assert.deepEqual([pages[0].status, pages[0].markdown], ['blocked', undefined]);
+  await assert.rejects(env.call('web_search', { query: 'x' }), (err: Error) => /SecurityBlockedError/.test(err.message) && !/Inbox/.test(err.message));
+});
+
+test('a search over all tabs asks about their text and skips protected sites', async () => {
+  const env = openBrowser({ sites: (url) => (url === MAIL ? inbox : '<title>Bills</title><p>invoice for June</p>') });
+  for (const url of [MAIL, 'https://a.example/', 'https://moves.example/']) await env.fake.tabs.create({ url });
+  const read = readPages(env, (_, tabId) => env.tabs.get(tabId)?.url === 'https://moves.example/' && env.fake.tabs.update(tabId, { url: MAIL }));
+  const { matches } = await env.call<{ matches: { url: string; excerpt: string }[] }>('semantic_tab_search', { query: 'invoice', scope: 'all_tabs' });
+  assert.deepEqual(matches.map((m) => [m.url, m.excerpt]), [['https://a.example/', 'invoice for June']]);
+  assert.match(env.questions[0].summary, /text of all open tabs/);
+  assert.ok(read.length > 0);
 });
