@@ -60,7 +60,7 @@ export function startWorkflowRecorder(skipSens: boolean) {
   }
 
   function getElementLabel(el: HTMLElement) {
-    return (
+    const text = (
       el.getAttribute?.('aria-label') ||
       el.getAttribute?.('placeholder') ||
       (!isSensitive(el) && (el.innerText || (el as HTMLInputElement).value)) ||
@@ -70,8 +70,9 @@ export function startWorkflowRecorder(skipSens: boolean) {
       ''
     )
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 80);
+      .trim();
+    // The step is replayed by whole words.
+    return text.length > 80 ? text.slice(0, 81).replace(/ \S*$/, '') : text;
   }
 
   const onClick = (e: MouseEvent) => {

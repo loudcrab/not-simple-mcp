@@ -1360,6 +1360,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
   }
 
   let stopPicker = () => {};
+  /** On a page zoomed with two fingers the picture the agent gets starts here. */
+  const visibleFrom = () => ({ left: window.visualViewport?.offsetLeft ?? 0, top: window.visualViewport?.offsetTop ?? 0 });
 
   function startInteractivePicker(msg: MessageOf<'NSM_START_PICKER'>) {
     ensureShadowHost();
@@ -1450,10 +1452,11 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       if (mode !== 'region' || !dragStart) return;
       e.preventDefault();
       e.stopPropagation();
-      const x0 = Math.round(Math.min(dragStart.x, e.clientX));
-      const y0 = Math.round(Math.min(dragStart.y, e.clientY));
-      const x1 = Math.round(Math.max(dragStart.x, e.clientX));
-      const y1 = Math.round(Math.max(dragStart.y, e.clientY));
+      const { left, top } = visibleFrom();
+      const x0 = Math.round(Math.min(dragStart.x, e.clientX) - left);
+      const y0 = Math.round(Math.min(dragStart.y, e.clientY) - top);
+      const x1 = Math.round(Math.max(dragStart.x, e.clientX) - left);
+      const y1 = Math.round(Math.max(dragStart.y, e.clientY) - top);
       dragStart = null;
       if (x1 - x0 < 8 || y1 - y0 < 8) {
         finish({
@@ -1482,7 +1485,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         finish({ status: 'cancelled', mode });
         return;
       }
-      const r = elNode.getBoundingClientRect();
+      const at = elNode.getBoundingClientRect();
+      const { left, top } = visibleFrom();
+      const r = new DOMRect(at.left - left, at.top - top, at.width, at.height);
       const cs = window.getComputedStyle(elNode);
       finish({
         status: 'picked',

@@ -80,6 +80,7 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
       markRunning: async () => {},
       scheduleIdle: () => {},
       injectMinimizedClickGuardIfNeeded: async () => {},
+      whileWaiting: (_session: string, _tab: number, answer: Promise<unknown>) => answer,
     } as unknown as TabGroupManager,
     permissionManager: {
       checkToolPermission: async () => ({ allowed: true }),

@@ -16,7 +16,7 @@ export const find = defineTool({
 export const smart_act = defineTool({
   name: 'smart_act',
   description:
-    'Stagehand-style semantic action in 1 step: e.g., "click Submit", "fill Search with mcp tools", or "hover Profile". Supports includeSnapshot="diff" to return resulting DOM delta immediately.',
+    'Act on an element by its name in 1 step: "click Submit", "fill Search with mcp tools", "hover Profile". Every word of the name has to be on the element: otherwise nothing is done and the error lists the nearest ones. Supports includeSnapshot="diff" to return resulting DOM delta immediately.',
   scope: 'tab',
   risk: 'interact',
   params: {
@@ -89,15 +89,15 @@ export const computer = defineTool({
     ]),
     ref: z.string().describe('Target [ref_N] for clicks, hover, scroll_to, or drag drop target.').optional(),
     start_ref: z.string().describe('Source [ref_N] when action="left_click_drag" (ref-to-ref Drag & Drop).').optional(),
-    coordinate: z.array(z.number()).optional(),
-    start_coordinate: z.array(z.number()).optional(),
+    coordinate: z.array(z.number()).describe('[x, y] in pixels of the screenshot: CSS pixels from the top left of the visible page.').optional(),
+    start_coordinate: z.array(z.number()).describe('Where a drag starts, as coordinate.').optional(),
     text: z.string().optional(),
     modifiers: z.string().optional(),
     scroll_direction: z.enum(['up', 'down', 'left', 'right']).optional(),
     scroll_amount: z.number().optional(),
     duration: z.number().describe('Seconds for wait (default: 1) or for holding long_press (default: 1, max: 10).').optional(),
     repeat: z.number().optional(),
-    region: z.array(z.number()).optional(),
+    region: z.array(z.number()).describe('[x0, y0, x1, y1] for zoom, in pixels of the screenshot.').optional(),
     failOnOccluded: z.boolean().describe(
       'Throw ElementOccludedError instead of warning when target [ref_N] is covered by a modal/sticky layer.'
     ).optional(),
@@ -141,7 +141,7 @@ export const upload_image = defineTool({
     imageId: z.string().optional(),
     base64Data: z.string().optional(),
     ref: z.string().optional(),
-    coordinate: z.array(z.number()).optional(),
+    coordinate: z.array(z.number()).describe('[x, y] of the drop zone, in pixels of the screenshot.').optional(),
     filename: z.string().optional(),
   },
 });
@@ -156,7 +156,7 @@ export const file_upload = defineTool({
     tabId: z.number(),
     paths: z.array(z.string()),
     ref: z.string().optional(),
-    coordinate: z.array(z.number()).optional(),
+    coordinate: z.array(z.number()).describe('[x, y] of the drop zone, in pixels of the screenshot.').optional(),
   },
   hidden: {
     paths: z.array(z.string()).optional(),
