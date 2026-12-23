@@ -9,7 +9,10 @@ type BatchArgs = Omit<ToolArgs<'browser_batch'>, 'tabId'>;
 type BatchStep = BatchArgs['steps'][number];
 
 const argsOf = (step: BatchStep): Record<string, unknown> => step.arguments || step.args || {};
-const tabOf = (step: BatchStep, batchTabId: number) => Number(step.tabId ?? argsOf(step).tabId ?? batchTabId);
+const namedTab = (step: BatchStep) => step.tabId ?? argsOf(step).tabId;
+const tabOf = (step: BatchStep, batchTabId: number) => Number(namedTab(step) ?? batchTabId);
+/** Without a tab these mean a new one, no tab at all, or one of the person: not the page the batch works on. */
+const NOT_ON_BATCH_TAB = new Set(['web_search', 'tabs_manage_mcp', 'request_user_tab']);
 
 /** Every tab a batch touches, nested batches included, in ascending order. */
 export function tabsOfBatch(args: Record<string, unknown>, tabId: number): number[] {
@@ -50,7 +53,7 @@ export class BatchTools {
         const step = steps[i];
         const stepTool = step.tool || step.name || '';
         const tabId = tabOf(step, batchTabId);
-        const stepArgs = { ...argsOf(step), tabId };
+        const stepArgs = { ...argsOf(step), tabId: namedTab(step) == null && NOT_ON_BATCH_TAB.has(stepTool) ? undefined : tabId };
         const where = tabId === batchTabId ? {} : { tabId };
         const beforeTab = await ownTab(tabId);
         const urlBefore = beforeTab?.url || '';
