@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — F12 DevTools Elements ($0) Live Selection Bridge
+// F12 DevTools Elements ($0) Live Selection Bridge
 import { inspectFramework } from './page/framework.ts';
 import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
 

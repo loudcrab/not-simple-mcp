@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — Comprehensive End-to-End Self-Test Suite (15 Suites)
+// Comprehensive End-to-End Self-Test Suite (15 Suites)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

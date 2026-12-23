@@ -4,7 +4,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 
 ---
 
-## 🚀 What's New in v2.3 (48 Tools)
+## 🚀 Highlights (48 Tools)
 
 1. **Persistent `.user.js` Automation & QA Userscripts Engine (`userscript_manager` + Options Studio + Side Panel)**
    - Persistent `// ==UserScript==` scripts via MV3 `chrome.userScripts` (`USER_SCRIPT` / `MAIN` worlds, `document_start` / `document_end` / `document_idle`) with `GM_addStyle`, `GM_getValue`/`GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_xmlhttpRequest` (domain-guarded), `GM_notification`, `GM_setClipboard`, and `.user.js` import/export.

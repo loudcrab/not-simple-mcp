@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — DevTools Audits (WCAG 2.1 A11y/SEO, Automated Performance Insights, Memory),
+// DevTools Audits (WCAG 2.1 A11y/SEO, Automated Performance Insights, Memory),
 // React/Vue/Svelte + CSS Cascade Element Inspector, Multi-Sticker Page Annotator, Storage & Chrome Context.
 
 import { NsmError } from '../../protocol/errors.ts';

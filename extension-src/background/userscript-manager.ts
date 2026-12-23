@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — Persistent MCP & QA Userscripts Engine (MV3 .user.js / GM_* API)
+// Persistent MCP & QA Userscripts Engine (MV3 .user.js / GM_* API)
 // Combines official MV3 chrome.userScripts execution (with GM_* API bridge), persistent Custom CSS
 // injection (chrome.scripting.insertCSS), and pre-bundled Declarative DOM Rules (hide/remove/click/fill/attr/storage).
 

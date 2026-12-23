@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — Live Browser Showcase & E2E Verification Script
+// Not Simple MCP — Live Browser Showcase & E2E Verification Script
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -319,7 +319,7 @@ async function runLiveShowcase() {
   await coordinator.callExtensionTool(sessionA, 'form_input', {
     tabId,
     fields: [
-      { ref: taskInputRef, value: 'Оркестрация вкладок Chrome через Not Simple MCP v2.3' },
+      { ref: taskInputRef, value: 'Оркестрация вкладок Chrome через Not Simple MCP' },
       { ref: selectRef, value: 'gemini-2.5-flash' },
       { ref: checkRef, value: true },
     ],

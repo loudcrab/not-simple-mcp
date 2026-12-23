@@ -37,6 +37,8 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 
 ## 3. Complete 48-Tool Reference (v2.4)
 
+The usual fields of each tool. `tools/list` has all of them with their meaning. A file at `savePath` that exists is replaced only with `overwrite: true`.
+
 ### Tab Groups, Multi-Browser & Parallel Research
 1. `tabs_context_mcp`: `{ createIfEmpty?, displayName?, color?, lifecycle?, isolatedWindow? }`
 2. `tabs_create_mcp`: `{ url?, active?, displayName?, color?, lifecycle?, isolatedWindow? }`
@@ -50,25 +52,25 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 10. `semantic_tab_search`: `{ query, scope?: "session"|"all_tabs", limit? }`
 
 ### Navigation, Incremental DOM Diffs & High-Velocity Interaction
-11. `navigate`: `{ tabId?, url, force?, relaxCoop?, ignoreCache?, initScript?, clearInitScripts? }`
+11. `navigate`: `{ tabId?, url?, reload?, force?, relaxCoop?, ignoreCache?, initScript?, clearInitScripts? }`
 12. `wait_for`: `{ tabId, selector?, state?: "visible"|"attached"|"hidden", text?, urlPattern?, networkIdle?, idleMs?, timeoutMs? }`
 13. `read_page`: `{ tabId, filter?: "all"|"interactive", depth?, max_chars?, ref_id?, boxes?, diff? }`
 14. `find`: `{ tabId, query }`
 15. `smart_act`: `{ tabId, instruction, value?, includeSnapshot?: "none"|"diff"|"interactive"|"all" }`
 16. `form_input`: `{ tabId, ref?, selector?, value?, fields?: [{ ref?, selector?, value }], submitKey?, submitRef?, includeSnapshot? }`
-17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"long_press"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, cssPerPixel?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
+17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"long_press"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, cssPerPixel?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath?, overwrite? }`
 18. `javascript_tool`: `{ tabId, text }`
 19. `execute_page_tool`: `{ tabId, action?: "list"|"call", toolName?, arguments? }`
 20. `get_page_text`: `{ tabId, max_chars? }`
 21. `handle_dialog`: `{ tabId, action: "set_policy"|"respond"|"get_last", accept?, promptText? }`
 22. `browser_batch`: `{ tabId, steps: [{ tool, tabId?, arguments }], stopOnError?, screenshotOnFailure? }`
 23. `tab_ui_overlay`: `{ tabId, action: "ask"|"handoff"|"mock_switcher"|"progress"|"get_state"|"dismiss", title?, description?, instructions?, fields?, presets?, steps?, timeoutSec?, blocking? }`
-24. `pick_from_page`: `{ mode?: "element"|"region"|"get_last", tabId?, prompt?, includeCrop?, timeoutSec?, savePath? }`
+24. `pick_from_page`: `{ mode?: "element"|"region"|"get_last", tabId?, prompt?, includeCrop?, timeoutSec?, savePath?, overwrite? }`
 25. `protected_input`: `{ tabId, ref?, selector? }` — the person types a password or a code in a window of the extension, the value goes straight into the field and you never see it. It opens only on a page where your code (`javascript_tool`, userscripts, logpoints, mocks, `initScript`) has not run; reload the page first if it has. While that page is open, such tools and raw data (cookies, storage, heap, request bodies) are closed for that site.
-26. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, framework?, variables?, intervalMinutes?, dailyAt?, savePath? }`
+26. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, framework?, variables?, intervalMinutes?, dailyAt?, savePath?, overwrite? }`
 
 ### Persistent Automation & QA Userscripts (.user.js / GM_* Engine)
-27. `userscript_manager`: `{ action: "list"|"get"|"create"|"update"|"toggle"|"delete"|"run_now"|"export_userjs"|"check_api", scriptId?, name?, description?, enabled?, matches?, excludeMatches?, runAt?: "document_start"|"document_end"|"document_idle", world?: "USER_SCRIPT"|"MAIN", js?, css?, rules?: [{ type: "hide"|"remove"|"click"|"fill"|"setText"|"setAttr"|"setStorage", selector?, value?, attr?, key?, persist? }], url?, tabId?, savePath? }`
+27. `userscript_manager`: `{ action: "list"|"get"|"create"|"update"|"toggle"|"delete"|"run_now"|"export_userjs"|"check_api", scriptId?, name?, description?, enabled?, matches?, excludeMatches?, runAt?: "document_start"|"document_end"|"document_idle", world?: "USER_SCRIPT"|"MAIN", js?, css?, rules?: [{ type: "hide"|"remove"|"click"|"fill"|"setText"|"setAttr"|"setStorage", selector?, value?, attr?, key?, persist? }], url?, tabId?, savePath?, overwrite? }`
 
 ### Network, Runtime Logpoints, Preserve-Log & Emulation
 28. `read_console_messages`: `{ tabId, pattern?, onlyErrors?, clear?, limit? }`
@@ -87,10 +89,10 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 39. `a11y_seo_audit`: `{ tabId, maxIssues? }`
 40. `performance_audit`: `{ tabId, action?: "snapshot"|"insights"|"start_trace"|"stop_trace", categories? }`
 41. `memory_diagnostics`: `{ tabId, action?: "snapshot"|"gc"|"diff"|"count_instances"|"detached_dom", constructorName?, targetFilter?, maxRetainers? }`
-42. `capture_page`: `{ tabId, mode?: "fullpage_screenshot"|"pdf"|"element"|"screencast_start"|"screencast_stop", ref?, selector?, omitBackground?, isolateElement?, padding?, format?, quality?, fps?, maxWidth?, maxHeight?, landscape?, printBackground?, savePath? }`
+42. `capture_page`: `{ tabId, mode?: "fullpage_screenshot"|"pdf"|"element"|"screencast_start"|"screencast_stop", ref?, selector?, omitBackground?, isolateElement?, padding?, format?, quality?, fps?, maxWidth?, maxHeight?, landscape?, printBackground?, savePath?, overwrite? }`
 43. `storage_manager`: `{ tabId, action: "get_cookies"|"set_cookie"|"delete_cookie"|"get_storage"|"set_storage"|"remove_storage"|"clear_storage"|"export_state"|"import_state", storageType?, url?, name?, key?, value?, includeSecrets?, cookies?, localStorage? }`
 44. `chrome_context`: `{ action: "list_all_tabs"|"search_history"|"search_bookmarks"|"add_bookmark"|"delete_bookmark"|"search_downloads"|"list_extensions"|"reload_extension", query?, title?, url?, bookmarkId?, extensionId?, limit? }`
 45. `upload_image`: `{ tabId, imageId?, base64Data?, ref?, coordinate?, cssPerPixel?, filename? }`
 46. `file_upload`: `{ tabId, paths, ref?, coordinate?, cssPerPixel? }`
-47. `gif_creator`: `{ tabId, action: "start_recording"|"stop_recording"|"export"|"clear", filename?, download?, includeBase64?, savePath?, options? }`
-48. `session_trace`: `{ action?: "export_jsonl"|"list_spans"|"clear"|"toggle_pill", allSessions?, limit?, enabled?, tabId?, savePath? }`
+47. `gif_creator`: `{ tabId, action: "start_recording"|"stop_recording"|"export"|"clear", filename?, download?, includeBase64?, savePath?, overwrite?, options? }`
+48. `session_trace`: `{ action?: "export_jsonl"|"list_spans"|"clear"|"toggle_pill", limit?, enabled?, tabId?, savePath?, overwrite? }`

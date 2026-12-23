@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — Offscreen Document (SW Keepalive, WebAudio Synth, GIF Encoder & WebM Screencast Recorder)
+// Offscreen Document (SW Keepalive, WebAudio Synth, GIF Encoder & WebM Screencast Recorder)
 import type { GifFrame, OffscreenMessage, SoundKind } from './shared/messages.ts';
 
 interface GifEncoder {
