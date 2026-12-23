@@ -1,35 +1,50 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { NsmError } from '../../../protocol/errors.ts';
+import type { NetworkEntry } from '../cdp/page-log.ts';
 import { redactHeaders } from '../cdp/secrets.ts';
 import type { ToolContext } from './context.ts';
+
+/** The longer the list, the less of one long address, header or body is in it. */
+function brief(requests: NetworkEntry[]) {
+  const room = Math.max(500, Math.floor(50_000 / requests.length));
+  const cut = (text: string) => (text.length > room ? `${text.slice(0, room)}...[cut in the list, see read_network_body]` : text);
+  const cutAll = (headers: Record<string, string>) => Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, cut(value)]));
+  return requests.map((r) => ({
+    ...r,
+    url: cut(r.url),
+    requestHeaders: cutAll(r.requestHeaders),
+    responseHeaders: cutAll(r.responseHeaders),
+    postData: r.postData && cut(r.postData),
+  }));
+}
 
 export class NetworkTools {
   constructor(private readonly ctx: ToolContext) {}
 
   async handleReadConsole(tabId: number, args: ToolArgs<'read_console_messages'>) {
     const recording = await this.ctx.cdp.startRecording(tabId);
-    const messages = this.ctx.cdp.getConsoleMessages(tabId, {
+    const { messages, ...about } = this.ctx.cdp.getConsoleMessages(tabId, {
       pattern: args.pattern,
       onlyErrors: Boolean(args.onlyErrors),
       clear: Boolean(args.clear),
       preserveLog: args.preserveLog,
       limit: Number(args.limit || 100),
     });
-    return { tabId, count: messages.length, ...recording, messages };
+    return { tabId, ...about, ...recording, messages };
   }
 
   async handleReadNetwork(tabId: number, args: ToolArgs<'read_network_requests'>) {
     const recording = await this.ctx.cdp.startRecording(tabId);
     if (args.format === 'har') {
-      return { tabId, format: 'har', ...recording, har: this.ctx.cdp.exportHar(tabId, { urlPattern: args.urlPattern }) };
+      return { tabId, format: 'har', ...recording, ...this.ctx.cdp.exportHar(tabId, args) };
     }
-    const requests = this.ctx.cdp.getNetworkRequests(tabId, {
+    const { requests, ...about } = this.ctx.cdp.getNetworkRequests(tabId, {
       urlPattern: args.urlPattern,
       clear: Boolean(args.clear),
       preserveLog: args.preserveLog,
       limit: Number(args.limit || 100),
     });
-    return { tabId, count: requests.length, ...recording, requests };
+    return { tabId, ...about, ...recording, requests: brief(requests) };
   }
 
   readNetworkBody(tabId: number, args: ToolArgs<'read_network_body'>) {
