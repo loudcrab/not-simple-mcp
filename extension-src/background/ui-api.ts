@@ -136,6 +136,7 @@ export function createUiApi(deps: UiApiDeps) {
     async STOP_AGENT_FROM_PAGE(_msg, sender) {
       const srcTab = sender.tab;
       if (srcTab?.id) {
+        await tabGroupManager.init();
         const session = tabGroupManager.findSessionByTab(srcTab);
         if (session) stopCalls(stoppedByUser(), session.sessionId);
         if (session) await tabGroupManager.markCompletedNow(session.sessionId, { collapseIfInactive: false });

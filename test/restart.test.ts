@@ -115,3 +115,21 @@ test('a page that cannot show the notes is an error, not an empty list', async (
   await assert.rejects(call('s', 'page_annotate', { action: 'start_stickers', tabId }), /Cannot inject visual sticker overlay/);
   fake.tabs.sendMessage = sendMessage;
 });
+
+test('both ways to stop end the session also when they are what wakes the service worker', async () => {
+  const statusOf = async (session: string) => ((await ask({ type: 'UI_GET_STATE' })).sessions as { sessionId: string; status: string }[]).find((s) => s.sessionId === session)?.status;
+  for (const [session, stop] of [
+    ['by-key', () => fire('commands.onCommand', 'emergency-stop-all')],
+    ['on-page', (tabId: number) => ask({ type: 'STOP_AGENT_FROM_PAGE' }, { tab: tabs.get(tabId) })],
+  ] as const) {
+    const opening = call(session, 'tabs_create_mcp', { url: `https://${session}.example/` });
+    await answer('allow_session');
+    const tabId = (await opening).createdTabId as number;
+    await settle();
+    Object.assign(tabs.get(tabId) as object, { url: `https://${session}.example/` });
+    await restart();
+    void stop(tabId);
+    await settle();
+    assert.equal(await statusOf(session), 'completed', session);
+  }
+});

@@ -89,6 +89,8 @@ async function emergencyStopAll() {
   await securityManager.endGrants().catch((err: Error) => failures.push(t('permissions_not_ended', { reason: err.message })));
   await tabUiManager.cancelAll('emergency_stop');
   await cdpManager.detachAll();
+  // The key may be what has woken the service worker.
+  await tabGroupManager.init().catch(console.error);
   for (const session of Array.from(tabGroupManager.sessions.values())) {
     await tabGroupManager.markCompletedNow(session.sessionId, { collapseIfInactive: false }).catch(() => {});
   }
