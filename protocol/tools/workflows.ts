@@ -60,12 +60,14 @@ export const session_trace = defineTool({
   savePathNeedsBase64: true,
   params: {
     action: z.enum(['export_jsonl', 'list_spans', 'clear', 'toggle_pill']).optional(),
-    allSessions: z.boolean().describe('Include spans from all concurrent agent sessions (default: false).').optional(),
-    targetSessionId: z.string().optional(),
     limit: z.number().optional(),
     enabled: z.boolean().describe('Show or hide the live Trace Pill when action="toggle_pill".').optional(),
     tabId: z.number().optional(),
     savePath: z.string().describe('Optional local disk path to write the .jsonl waterfall trace.').optional(),
     overwrite,
+  },
+  hidden: {
+    allSessions: z.boolean().optional(),
+    targetSessionId: z.string().optional(),
   },
 });

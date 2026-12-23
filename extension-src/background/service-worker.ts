@@ -116,11 +116,11 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
     }
     if (!tab?.id) return;
     if (info.menuItemId === 'nsm-pick-element') {
-      await toolExecutor.picker.handlePickFromPage('user-ctx', { mode: 'element', tabId: undefined });
+      await toolExecutor.picker.pick(tab.id, { mode: 'element' });
       return;
     }
     if (info.menuItemId === 'nsm-pick-region') {
-      await toolExecutor.picker.handlePickFromPage('user-ctx', { mode: 'region', tabId: undefined });
+      await toolExecutor.picker.pick(tab.id, { mode: 'region' });
       return;
     }
     if (info.menuItemId === 'nsm-start-stickers') {
@@ -128,7 +128,7 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
       return;
     }
     if (info.menuItemId === 'nsm-share-tab') {
-      const firstSession = tabGroupManager.sessions.keys().next().value || 'nsm-default';
+      const firstSession = tabGroupManager.latestSessionId() || 'nsm-default';
       await tabGroupManager.grantSharedTab(firstSession, tab.id);
       playSound('complete').catch(() => {});
       return;
