@@ -12,8 +12,6 @@ function showOver() {
   byId('form').hidden = true;
   byId('over').hidden = false;
   byId('over-text').textContent = t('protected_over');
-  // Not the button: the person may be typing, and the next key would close the window unread.
-  byId('over-text').focus();
 }
 
 async function start() {

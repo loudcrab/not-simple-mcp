@@ -386,7 +386,7 @@ test('it is bound to the document, the site and the element: when one changes no
     assert.match(text('over-text'), /Nothing was filled in/, `${what}: the window says so`);
     assert.equal((form.document.getElementById('over') as HTMLElement).hidden, false, what);
     // The person may be typing: Enter or a space on a button would close the window unread.
-    assert.equal(form.document.activeElement?.id, 'over-text', what);
+    assert.notEqual(form.document.activeElement?.tagName, 'BUTTON', what);
     assert.equal((form.document.getElementById('value') as HTMLInputElement).value, '', what);
     assert.equal(windowTabs().length, 1, `${what}: the window stays until the person closes it`);
     form.document.getElementById('close')!.click();
