@@ -1,5 +1,8 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { VERSION } from '../../../protocol/version.ts';
+import { NsmError } from '../../../protocol/errors.ts';
+import { REDACTED } from '../../shared/sensitive.ts';
+import { holdsSecret } from '../page-marks.ts';
 import type { CdpParams, CdpSession } from './session.ts';
 
 const MAX_BUFFER_SIZE = 1000;
@@ -79,6 +82,8 @@ export class PageLog {
   private readonly inFlightRequests = new Map<number, Set<string>>();
   private readonly lastMainDomain = new Map<number, string>();
   private readonly preserveLogTabs = new Set<number>();
+  /** Sent while the page held a secret, so it may be in them; known longer than the entries, which a tool can clear. */
+  private readonly withheld = new Map<number, Set<string>>();
 
   constructor(session: CdpSession) {
     this.session = session;
@@ -91,10 +96,12 @@ export class PageLog {
       this.inFlightRequests.delete(tabId);
       this.lastMainDomain.delete(tabId);
       this.preserveLogTabs.delete(tabId);
+      this.withheld.delete(tabId);
     });
   }
 
   private pushConsole(tabId: number, entry: ConsoleEntry) {
+    if (holdsSecret(tabId)) Object.assign(entry, { text: REDACTED, url: '' });
     const buf = this.consoleBuffers.get(tabId) || [];
     buf.push(entry);
     if (buf.length > MAX_BUFFER_SIZE) buf.shift();
@@ -200,6 +207,12 @@ export class PageLog {
         failed: false,
         errorText: '',
       };
+      if (holdsSecret(tabId)) {
+        const ids = this.withheld.get(tabId) || new Set();
+        this.withheld.set(tabId, ids.add(requestId));
+        const origin = URL.canParse(entry.url) ? new URL(entry.url).origin : '';
+        Object.assign(entry, { url: `${origin}/${REDACTED}`, requestHeaders: {}, postData: undefined });
+      }
       buf.push(entry);
       map.set(requestId, entry);
       if (buf.length > MAX_BUFFER_SIZE) {
@@ -217,7 +230,7 @@ export class PageLog {
         entry.status = response.status;
         entry.statusText = response.statusText || '';
         entry.mimeType = response.mimeType || '';
-        entry.responseHeaders = response.headers || {};
+        entry.responseHeaders = (!this.withheld.get(tabId)?.has(requestId) && response.headers) || {};
         entry.durationMs = Date.now() - entry.timestamp;
       }
       return;
@@ -247,6 +260,9 @@ export class PageLog {
   }
 
   async getNetworkResponseBody(tabId: number, requestId: string, { maxChars = 25000 } = {}) {
+    if (this.withheld.get(tabId)?.has(requestId)) {
+      throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent while the page held a value the person typed, so it stays closed.');
+    }
     await this.session.ensureAttached(tabId);
     const map = this.networkById.get(tabId);
     const meta = map?.get(requestId) || null;

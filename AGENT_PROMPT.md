@@ -1,4 +1,4 @@
-# Browser Automation Instructions — Not Simple MCP v2.4 (Real User Chrome · 47 Tools)
+# Browser Automation Instructions — Not Simple MCP v2.4 (Real User Chrome · 48 Tools)
 
 Whenever a task requires using a browser (web search, reading pages, UI QA, inspecting React/Vue/CSS/DOM/console/network, persistent site userscripts, mocking APIs, performance/memory/a11y audits, screenshots, WebM video, or GIFs), **ALWAYS drive the user's real running Google Chrome** via **Not Simple MCP** (`not-simple-mcp`).
 
@@ -34,7 +34,7 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 
 ---
 
-## 3. Complete 47-Tool Reference (v2.4)
+## 3. Complete 48-Tool Reference (v2.4)
 
 ### Tab Groups, Multi-Browser & Parallel Research
 1. `tabs_context_mcp`: `{ createIfEmpty?, displayName?, color?, lifecycle?, isolatedWindow? }`
@@ -63,32 +63,33 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 22. `browser_batch`: `{ tabId, steps: [{ tool, tabId?, arguments }], stopOnError?, screenshotOnFailure? }`
 23. `tab_ui_overlay`: `{ tabId, action: "ask"|"handoff"|"mock_switcher"|"progress"|"get_state"|"dismiss", title?, description?, instructions?, fields?, presets?, steps?, timeoutSec?, blocking? }`
 24. `pick_from_page`: `{ mode?: "element"|"region"|"get_last", tabId?, prompt?, includeCrop?, timeoutSec?, savePath? }`
-25. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, framework?, variables?, intervalMinutes?, dailyAt?, savePath? }`
+25. `protected_input`: `{ tabId, ref?, selector? }` — the person types a password or a code in a window of the extension, the value goes straight into the field and you never see it. It opens only on a page where your code (`javascript_tool`, userscripts, logpoints, mocks, `initScript`) has not run; reload the page first if it has. While that page is open, such tools and raw data (cookies, storage, heap, request bodies) are closed for that site.
+26. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, framework?, variables?, intervalMinutes?, dailyAt?, savePath? }`
 
 ### Persistent Automation & QA Userscripts (.user.js / GM_* Engine)
-26. `userscript_manager`: `{ action: "list"|"get"|"create"|"update"|"toggle"|"delete"|"run_now"|"export_userjs"|"check_api", scriptId?, name?, description?, enabled?, matches?, excludeMatches?, runAt?: "document_start"|"document_end"|"document_idle", world?: "USER_SCRIPT"|"MAIN", js?, css?, rules?: [{ type: "hide"|"remove"|"click"|"fill"|"setText"|"setAttr"|"setStorage", selector?, value?, attr?, key?, persist? }], url?, tabId?, savePath? }`
+27. `userscript_manager`: `{ action: "list"|"get"|"create"|"update"|"toggle"|"delete"|"run_now"|"export_userjs"|"check_api", scriptId?, name?, description?, enabled?, matches?, excludeMatches?, runAt?: "document_start"|"document_end"|"document_idle", world?: "USER_SCRIPT"|"MAIN", js?, css?, rules?: [{ type: "hide"|"remove"|"click"|"fill"|"setText"|"setAttr"|"setStorage", selector?, value?, attr?, key?, persist? }], url?, tabId?, savePath? }`
 
 ### Network, Runtime Logpoints, Preserve-Log & Emulation
-27. `read_console_messages`: `{ tabId, pattern?, onlyErrors?, clear?, limit? }`
-28. `read_network_requests`: `{ tabId, urlPattern?, format?: "list"|"har", clear?, limit? }`
-29. `read_network_body`: `{ tabId, requestId, maxChars? }`
-30. `network_intercept`: `{ tabId, action: "add"|"mock"|"block"|"list"|"remove"|"clear"|"set_extra_headers", urlPattern?, method?, routeAction?: "fulfill"|"abort"|"modify_headers", status?, headers?, extraHeaders?, injectTraceparent?, body?, errorReason?, delayMs?, routeId? }`
-31. `set_logpoints`: `{ tabId, action: "add"|"list"|"remove"|"clear", urlPattern?, lineNumber?, columnNumber?, expression?, condition?, logpointId? }`
-32. `wipe_logs`: `{ tabId, clearConsole?, clearNetwork?, clearDialogs?, clearTraces?, clearSnapshotCache?, preserveLog? }`
-33. `emulate_environment`: `{ tabId, preset?: "mobile"|"tablet"|"desktop"|"desktop_hd"|"reset", width?, height?, deviceScaleFactor?, mobile?, network?: "none"|"offline"|"slow_3g"|"fast_3g"|"4g", cpuThrottlingRate?, colorScheme?: "dark"|"light", reducedMotion?, geolocation?, timezone?, locale?, userAgent? }`
-34. `configure_webauthn`: `{ tabId, action: "enable"|"add_credential"|"list_credentials"|"clear_credentials"|"set_user_verified"|"disable", protocol?: "ctap2"|"u2f", transport?: "internal"|"usb"|"nfc"|"ble", hasResidentKey?, hasUserVerification?, isUserVerified?, automaticPresenceSimulation? }`
-35. `resize_window`: `{ tabId, width, height }`
+28. `read_console_messages`: `{ tabId, pattern?, onlyErrors?, clear?, limit? }`
+29. `read_network_requests`: `{ tabId, urlPattern?, format?: "list"|"har", clear?, limit? }`
+30. `read_network_body`: `{ tabId, requestId, maxChars? }`
+31. `network_intercept`: `{ tabId, action: "add"|"mock"|"block"|"list"|"remove"|"clear"|"set_extra_headers", urlPattern?, method?, routeAction?: "fulfill"|"abort"|"modify_headers", status?, headers?, extraHeaders?, injectTraceparent?, body?, errorReason?, delayMs?, routeId? }`
+32. `set_logpoints`: `{ tabId, action: "add"|"list"|"remove"|"clear", urlPattern?, lineNumber?, columnNumber?, expression?, condition?, logpointId? }`
+33. `wipe_logs`: `{ tabId, clearConsole?, clearNetwork?, clearDialogs?, clearTraces?, clearSnapshotCache?, preserveLog? }`
+34. `emulate_environment`: `{ tabId, preset?: "mobile"|"tablet"|"desktop"|"desktop_hd"|"reset", width?, height?, deviceScaleFactor?, mobile?, network?: "none"|"offline"|"slow_3g"|"fast_3g"|"4g", cpuThrottlingRate?, colorScheme?: "dark"|"light", reducedMotion?, geolocation?, timezone?, locale?, userAgent? }`
+35. `configure_webauthn`: `{ tabId, action: "enable"|"add_credential"|"list_credentials"|"clear_credentials"|"set_user_verified"|"disable", protocol?: "ctap2"|"u2f", transport?: "internal"|"usb"|"nfc"|"ble", hasResidentKey?, hasUserVerification?, isUserVerified?, automaticPresenceSimulation? }`
+36. `resize_window`: `{ tabId, width, height }`
 
 ### React/CSS Inspection, Sticker Annotations, Audits, Video/Screenshots & Workspace
-36. `inspect_element`: `{ tabId, ref?, selector?, fromDevTools?, includeFramework?, includeCssCascade? }`
-37. `page_annotate`: `{ tabId, action?: "show"|"clear"|"start_stickers"|"list_stickers"|"resolve_sticker"|"clear_stickers"|"freeze_animations"|"unfreeze_animations", maxBadges?, prompt?, freezeAnimations?, waitForDone?, timeoutSec?, stickerId?, status?, resolutionNote? }`
-38. `a11y_seo_audit`: `{ tabId, maxIssues? }`
-39. `performance_audit`: `{ tabId, action?: "snapshot"|"insights"|"start_trace"|"stop_trace", categories? }`
-40. `memory_diagnostics`: `{ tabId, action?: "snapshot"|"gc"|"diff"|"count_instances"|"detached_dom"|"heap_retainers", constructorName?, maxRetainers? }`
-41. `capture_page`: `{ tabId, mode?: "fullpage_screenshot"|"pdf"|"element"|"screencast_start"|"screencast_stop", ref?, selector?, omitBackground?, isolateElement?, padding?, format?, quality?, fps?, maxWidth?, maxHeight?, landscape?, printBackground?, savePath? }`
-42. `storage_manager`: `{ tabId, action: "get_cookies"|"set_cookie"|"delete_cookie"|"get_storage"|"set_storage"|"remove_storage"|"clear_storage"|"export_state"|"import_state", storageType?, url?, name?, key?, value?, includeSecrets?, cookies?, localStorage? }`
-43. `chrome_context`: `{ action: "list_all_tabs"|"search_history"|"search_bookmarks"|"add_bookmark"|"delete_bookmark"|"search_downloads"|"list_extensions"|"reload_extension", query?, title?, url?, bookmarkId?, extensionId?, limit? }`
-44. `upload_image`: `{ tabId, imageId?, base64Data?, ref?, coordinate?, filename? }`
-45. `file_upload`: `{ tabId, paths, ref?, coordinate? }`
-46. `gif_creator`: `{ tabId, action: "start_recording"|"stop_recording"|"export"|"clear", filename?, download?, includeBase64?, savePath?, options? }`
-47. `session_trace`: `{ action?: "export_jsonl"|"list_spans"|"clear"|"toggle_pill", allSessions?, limit?, enabled?, tabId?, savePath? }`
+37. `inspect_element`: `{ tabId, ref?, selector?, fromDevTools?, includeFramework?, includeCssCascade? }`
+38. `page_annotate`: `{ tabId, action?: "show"|"clear"|"start_stickers"|"list_stickers"|"resolve_sticker"|"clear_stickers"|"freeze_animations"|"unfreeze_animations", maxBadges?, prompt?, freezeAnimations?, waitForDone?, timeoutSec?, stickerId?, status?, resolutionNote? }`
+39. `a11y_seo_audit`: `{ tabId, maxIssues? }`
+40. `performance_audit`: `{ tabId, action?: "snapshot"|"insights"|"start_trace"|"stop_trace", categories? }`
+41. `memory_diagnostics`: `{ tabId, action?: "snapshot"|"gc"|"diff"|"count_instances"|"detached_dom"|"heap_retainers", constructorName?, maxRetainers? }`
+42. `capture_page`: `{ tabId, mode?: "fullpage_screenshot"|"pdf"|"element"|"screencast_start"|"screencast_stop", ref?, selector?, omitBackground?, isolateElement?, padding?, format?, quality?, fps?, maxWidth?, maxHeight?, landscape?, printBackground?, savePath? }`
+43. `storage_manager`: `{ tabId, action: "get_cookies"|"set_cookie"|"delete_cookie"|"get_storage"|"set_storage"|"remove_storage"|"clear_storage"|"export_state"|"import_state", storageType?, url?, name?, key?, value?, includeSecrets?, cookies?, localStorage? }`
+44. `chrome_context`: `{ action: "list_all_tabs"|"search_history"|"search_bookmarks"|"add_bookmark"|"delete_bookmark"|"search_downloads"|"list_extensions"|"reload_extension", query?, title?, url?, bookmarkId?, extensionId?, limit? }`
+45. `upload_image`: `{ tabId, imageId?, base64Data?, ref?, coordinate?, filename? }`
+46. `file_upload`: `{ tabId, paths, ref?, coordinate? }`
+47. `gif_creator`: `{ tabId, action: "start_recording"|"stop_recording"|"export"|"clear", filename?, download?, includeBase64?, savePath?, options? }`
+48. `session_trace`: `{ action?: "export_jsonl"|"list_spans"|"clear"|"toggle_pill", allSessions?, limit?, enabled?, tabId?, savePath? }`

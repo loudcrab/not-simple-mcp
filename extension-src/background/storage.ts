@@ -1,5 +1,6 @@
 import type { LifecycleSettings, SecuritySettings, SoundSettings } from '../shared/messages.ts';
 import type { AuditItem } from './security-manager.ts';
+import type { PageMarks } from './page-marks.ts';
 import type { Grant } from './security/grants.ts';
 import type { StoredSession } from './tab-group-manager.ts';
 import type { GmValues, Userscript } from './userscript-manager.ts';
@@ -27,6 +28,7 @@ interface LocalKeys {
 interface SessionKeys {
   nsmSessions: Record<string, StoredSession>;
   nsmGrants: Grant[];
+  nsmPageMarks: PageMarks;
   [openedByAgent: `sessionOpenedTab.${number}`]: true;
 }
 

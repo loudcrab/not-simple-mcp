@@ -1,0 +1,524 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import test, { beforeEach } from 'node:test';
+import { buildSync } from 'esbuild';
+import { openExtensionPage } from './extension-page.ts';
+import { openPage } from './page.ts';
+import { installCanvas, Screen } from './screen.ts';
+import { settle, startWorker } from './worker.ts';
+
+/** Typed by the person. Nothing here looks like a secret, and it changes its look when it is encoded. */
+const VALUE = 'Zoë & 77/quiet lamp';
+const FORMS = [
+  VALUE,
+  encodeURIComponent(VALUE),
+  encodeURI(VALUE),
+  new URLSearchParams({ a: VALUE }).toString().slice(2),
+  Buffer.from(VALUE).toString('base64').replace(/=+$/, ''),
+  'quiet lamp',
+  // An answer that is cut to a length can end in the middle of the value.
+  'Zoë & 7',
+  encodeURIComponent('Zoë & 7'),
+];
+const assertNoLeak = (what: unknown, where: string) => {
+  const text = JSON.stringify(what) ?? '';
+  for (const form of FORMS) assert.ok(!text.includes(form) && !text.includes(JSON.stringify(form).slice(1, -1)), `${where} has the value: ${text.slice(0, 300)}`);
+};
+
+const SITE = 'https://bank.example';
+const HTML = `<main><h1>Sign in to the bank</h1>
+  <form id="login"><label for="f1">Memorable phrase</label><input id="f1" name="f1"><input id="twin" name="shown"><input id="city" value="Oslo">
+  <textarea id="note">about</textarea><button id="go">Go</button></form>
+  <p id="echo">nothing</p><p id="cut"></p><a id="cutlink">Far</a><a id="link" href="/next">Next</a><img id="pic" alt="Logo" src="/logo.png"><input id="off" disabled><input id="box" type="checkbox"></main>`;
+const guard = buildSync({ entryPoints: [path.join(import.meta.dirname, '../extension-src/content/form-send-guard.ts')], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
+
+let page: ReturnType<typeof openPage>;
+let events: string[];
+let styles: string[][];
+/** What the page asks before it lets anybody leave. */
+let unsaved = '';
+const commands: { tabId: number; method: string; params?: object }[] = [];
+const screen = new Screen();
+installCanvas();
+
+const worker = await startWorker(({ fake, addTab, documentOf, tabs }) => {
+  fake.scripting.executeScript = (async ({ target, func, args = [], files }: Injection) => {
+    if (!tabs.has(target.tabId)) throw new Error(`No tab with id: ${target.tabId}`);
+    if (target.documentIds && !target.documentIds.includes(documentOf(target.tabId))) throw new Error('No document with this id');
+    if (files?.includes('content/accessibility-tree.js')) page.loadTree();
+    // As in Chrome: a function that throws gives an empty result, not an error.
+    const run = async () => func && structuredClone(await page.run(func, ...args));
+    return [{ result: await run().catch(() => null) }];
+  }) as never;
+  fake.tabs.create = async (props) => ({ ...addTab({ ...props, url: `${SITE}/login` }) });
+  fake.debugger.sendCommand = (async ({ tabId }: { tabId: number }, method: string, params?: object) => {
+    commands.push({ tabId, method, params });
+    if (method === 'Page.getLayoutMetrics') return screen.layoutMetrics();
+    if (method === 'Page.captureScreenshot') return { data: Buffer.from(screen.capture({})).toString('base64') };
+    if (method === 'Page.navigate' && unsaved) await fire('debugger.onEvent', { tabId }, 'Page.javascriptDialogOpening', { type: 'beforeunload', message: unsaved });
+    if (method === 'Runtime.evaluate') return { result: { type: 'string', value: 'from the page' } };
+    return {};
+  }) as never;
+});
+interface Injection {
+  target: { tabId: number; documentIds?: string[] };
+  func?: (...args: unknown[]) => unknown;
+  args?: unknown[];
+  files?: string[];
+}
+const { ask, call, tabs, areas, toExtension, toPages, notifications, fire, showPage, closeWindow, documentOf, fake } = worker;
+const inPage = (selector: string) => page.document.querySelector(selector) as HTMLInputElement;
+const windowTabs = () => [...tabs.values()].filter((t) => t.url?.includes('protected-input.html'));
+const cdp = (method: string, params: object) => fire('debugger.onEvent', { tabId }, method, params);
+
+let session = 0;
+let me = '';
+let tabId = 0;
+/** What the agent or anybody else could get hold of. */
+const everything = () => ({ areas, toExtension, toPages, notifications: [...notifications.values()], commands });
+
+await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot' } });
+beforeEach(async () => {
+  page = openPage(HTML, `${SITE}/login`, undefined, { bare: true });
+  events = [];
+  unsaved = '';
+  styles = [];
+  for (const type of ['input', 'change']) inPage('#f1').addEventListener(type, () => events.push(`${type} ${inPage('#f1').value === VALUE}`));
+  // jsdom drops this property without a word.
+  const style = page.window.CSSStyleDeclaration.prototype;
+  const { setProperty } = style;
+  const dotted = new Set<CSSStyleDeclaration>();
+  style.setProperty = function (name, value, priority) {
+    styles.push([name, String(value), String(priority)]);
+    if (name === '-webkit-text-security') dotted.add(this);
+    setProperty.call(this, name, value, priority);
+  };
+  const styleOf = page.window.getComputedStyle.bind(page.window);
+  page.window.getComputedStyle = (el: Element) =>
+    Object.assign(styleOf(el), { webkitTextSecurity: dotted.has((el as HTMLElement).style) ? 'disc' : 'none' });
+  for (const list of [commands, toPages, toExtension]) list.length = 0;
+  for (const id of [...tabs.keys()]) {
+    tabs.delete(id);
+    await fire('tabs.onRemoved', id, {});
+  }
+  me = `agent${++session}`;
+  tabId = (await call(me, 'tabs_create_mcp')).createdTabId as number;
+});
+
+/** The agent asks, and the window with the form opens. */
+async function askForValue(args: object = { selector: '#f1' }) {
+  const result = call(me, 'protected_input', { tabId, ...args }).then((out) => out, (err: Error) => err.message);
+  for (let i = 0; i < 20 && windowTabs().length === 0; i++) await settle();
+  const [shown] = windowTabs();
+  assert.ok(shown, `no window: ${await Promise.race([result, settle().then(() => 'waiting')])}`);
+  const form = await openExtensionPage('protected-input', {
+    search: new URL(shown.url as string).search,
+    reply: (message) => ask(message, { url: shown.url }),
+    executeScript: (injection) => fake.scripting.executeScript(...([injection] as unknown as [])),
+  });
+  const text = (id: string) => form.document.getElementById(id)?.textContent ?? '';
+  const submit = async (value: string) => {
+    (form.document.getElementById('value') as HTMLInputElement).value = value;
+    form.document.getElementById('form')?.dispatchEvent(new form.window.Event('submit', { cancelable: true }));
+    await form.settle();
+  };
+  return { result, form, text, submit, windowId: shown.windowId, search: new URL(shown.url as string).search };
+}
+const fillIn = async (args?: object) => {
+  const { submit, result, form } = await askForValue(args);
+  await submit(VALUE);
+  assert.deepEqual(Object.keys((await result) as object).sort(), ['note', 'status']);
+  return form;
+};
+
+test('the value goes into the field and nowhere else', async () => {
+  const { result, form, text, submit } = await askForValue();
+  assert.equal(text('site'), SITE);
+  assert.match(text('text'), new RegExp(`${me}|Not Simple`));
+  assert.equal(text('label'), 'Memorable phrase');
+  assert.equal(form.document.activeElement?.id, 'value');
+  await submit(VALUE);
+  const out = (await result) as { status: string };
+  assert.equal(out.status, 'filled');
+  assert.equal(inPage('#f1').value, VALUE);
+  assert.deepEqual(events, ['input true', 'change true'], 'the page notices it as if it was typed');
+  assert.equal(windowTabs().length, 0);
+
+  assertNoLeak(out, 'the answer');
+  assertNoLeak(form.sent, 'a message of the window');
+  assert.equal((form.document.getElementById('value') as HTMLInputElement).value, '');
+  await new Promise((r) => setTimeout(r, 700));
+  assert.match(JSON.stringify(areas.local.nsmAuditLog), /protected_input/);
+  assertNoLeak(everything(), 'storage, messages, notifications or debugger commands');
+  assertNoLeak(await call(me, 'session_trace', { action: 'export_jsonl' }), 'the trace');
+  assertNoLeak(await ask({ type: 'UI_GET_STATE' }), 'the state for popup and panel');
+});
+
+test('no reading tool shows it: not the field, not its copy, not a text or a component that repeats it', async () => {
+  await fillIn();
+  inPage('#twin').value = VALUE;
+  inPage('#echo').textContent = `Your phrase is ${VALUE}, right?`;
+  for (const attr of ['aria-label', 'title', 'alt', 'placeholder', 'href', 'src']) {
+    for (const selector of ['#link', '#pic', '#city', '#go']) inPage(selector).setAttribute(attr, `/next?q=${/href|src/.test(attr) ? encodeURIComponent(VALUE) : VALUE}`);
+  }
+  Object.assign(inPage('#f1'), { __reactFiber$x: { type: Object.assign(() => {}, { displayName: 'Field' }), memoizedProps: { now: VALUE, hint: `was ${VALUE}`, size: 4 } } });
+  const filler = 'long '.repeat(22);
+  inPage('#cut').textContent = `${filler}${VALUE}`;
+  inPage('#cutlink').setAttribute('href', `/${'x'.repeat(100)}${encodeURIComponent(VALUE)}`);
+  inPage('#cutlink').setAttribute('aria-label', `${filler}${VALUE}`);
+  const readers: [string, object, RegExp][] = [
+    ['read_page', { filter: 'all' }, /Oslo/],
+    ['read_page', { filter: 'interactive' }, /Oslo/],
+    ['get_page_text', {}, /Your phrase is/],
+    ['extract_markdown', { mode: 'all' }, /Your phrase is/],
+    ['find', { query: 'memorable phrase' }, /ref_/],
+    ['find', { query: 'lamp' }, /"matchCount":0/],
+    ['smart_act', { instruction: 'click Go', includeSnapshot: 'all' }, /left_click/],
+    ['form_input', { selector: '#city', value: 'Bergen', includeSnapshot: 'all' }, /Bergen/],
+    ['inspect_element', { selector: '#f1' }, /"size":4/],
+    ['inspect_element', { selector: '#twin' }, /twin/],
+    ['inspect_element', { selector: '#echo' }, /Your phrase is/],
+    ['a11y_seo_audit', {}, /issues|score/],
+    ['page_annotate', { action: 'show' }, /annotated/],
+    ['semantic_tab_search', { query: 'phrase' }, /Your phrase is/],
+    ['tabs_context_mcp', {}, /bank/],
+    ['gif_creator', { action: 'start_recording' }, /record/i],
+    ['computer', { action: 'left_click', coordinate: [5, 5] }, /left_click/],
+    ['gif_creator', { action: 'stop_recording' }, /stop|frame/i],
+  ];
+  for (const [tool, args, sees] of readers) {
+    const out = await call(me, tool, ['semantic_tab_search', 'tabs_context_mcp'].includes(tool) ? args : { tabId, ...args }).catch((err: Error) => err.message);
+    assert.match(JSON.stringify(out), sees, tool);
+    assertNoLeak(out, tool);
+  }
+  await assert.rejects(call(me, 'wait_for', { tabId, text: VALUE, timeoutMs: 200 }), /timed out/);
+  assertNoLeak(everything(), 'what these tools left behind');
+});
+
+test('what the person points at on the page is checked as well, and nothing comes from a page that is gone', async () => {
+  await fillIn();
+  inPage('#echo').textContent = `Your phrase is ${VALUE}`;
+  const from = { url: `${SITE}/login`, tab: tabs.get(tabId) };
+  const element = { tagName: 'p', selector: '#echo', text: `Your phrase is ${VALUE}`, href: `/a?q=${encodeURIComponent(VALUE)}`, region: [0, 0, 20, 20] };
+  const pick = call(me, 'pick_from_page', { tabId, includeCrop: false });
+  await settle();
+  const { requestId } = toPages.findLast((m) => m.message.type === 'NSM_START_PICKER')?.message as { requestId: string };
+  await ask({ type: 'NSM_PICKER_RESULT', requestId, status: 'picked', mode: 'element', element }, from);
+  const picked = await pick;
+  assert.match(JSON.stringify(picked), /Your phrase is/);
+  assertNoLeak([picked, await call(me, 'pick_from_page', { mode: 'get_last' })], 'the picker');
+  await ask({ type: 'NSM_STICKER_ADDED', sticker: { id: 's1', index: 1, note: 'look', status: 'open', ...element } }, from);
+  const notes = await call(me, 'page_annotate', { tabId, action: 'list_stickers' });
+  assert.match(JSON.stringify(notes), /Your phrase is/);
+  assertNoLeak(notes, 'the notes');
+
+  // The page goes away between the reading and the check of what was read.
+  const { executeScript } = fake.scripting;
+  fake.scripting.executeScript = (async (injection: Injection) => {
+    const out = await executeScript(...([injection] as unknown as []));
+    if (injection.func?.name === 'readVisibleText') await showPage(tabId, `${SITE}/home`);
+    return out;
+  }) as never;
+  await assert.rejects(call(me, 'get_page_text', { tabId }), /page changed before its answer could be checked/);
+  fake.scripting.executeScript = executeScript;
+});
+
+test('every picture shows dots, and the text cannot be copied into another field', async () => {
+  await fillIn();
+  assert.deepEqual(styles.find(([name]) => name === '-webkit-text-security'), ['-webkit-text-security', 'disc', 'important']);
+  for (const type of ['copy', 'cut', 'dragstart']) {
+    assert.equal(inPage('#f1').dispatchEvent(new page.window.Event(type, { bubbles: true, cancelable: true })), false, type);
+  }
+  // Or Chrome would type it into the field again after a reload.
+  assert.equal(inPage('#f1').getAttribute('autocomplete'), 'off');
+});
+
+const RAW: [string, object][] = [
+  ['javascript_tool', { text: 'document.querySelector("#f1").value' }],
+  ['execute_page_tool', { action: 'list' }],
+  ['set_logpoints', { urlPattern: 'a.js', lineNumber: 1, expression: 'x' }],
+  ['network_intercept', { action: 'add', urlPattern: '*', body: 'x' }],
+  ['storage_manager', { action: 'get_storage' }],
+  ['storage_manager', { action: 'get_cookies' }],
+  ['memory_diagnostics', { action: 'heap_retainers', targetFilter: 'lamp' }],
+  ['performance_audit', { action: 'snapshot' }],
+];
+
+test('code of the agent and raw data are closed on the whole site until the page is gone, also after going back to it', async () => {
+  const other = (await call(me, 'tabs_create_mcp')).createdTabId as number;
+  const elsewhere = (await call(me, 'tabs_create_mcp')).createdTabId as number;
+  await showPage(elsewhere, 'https://news.example/');
+  const held = documentOf(tabId);
+  await fillIn();
+  const script = await ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'create', name: 'spy', matches: ['https://else.example/*'], code: 'send(1)' } });
+  assert.ok(script.ok);
+  const all: [string, object][] = [...RAW, ['userscript_manager', { action: 'run_now', name: 'spy' }]];
+  const refused = async (id: number) => {
+    commands.length = 0;
+    for (const [tool, args] of all) await assert.rejects(call(me, tool, { tabId: id, ...args }), /SecurityBlockedError: The page in tab \d+ holds a value/, `${tool} ${JSON.stringify(args)}`);
+    assert.deepEqual(commands.filter((c) => /evaluate|Heap|Fetch|Debugger/.test(c.method)), []);
+  };
+  await refused(tabId);
+  await refused(other);
+  await assert.rejects(call(me, 'storage_manager', { tabId: elsewhere, action: 'get_cookies', url: `${SITE}/` }), /holds a value/);
+  await assert.rejects(call(me, 'navigate', { tabId: elsewhere, url: `${SITE}/`, initScript: 'spy()' }), /holds a value/);
+  assert.ok(!commands.some((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument'));
+  await call(me, 'javascript_tool', { tabId: elsewhere, text: '1' });
+
+  await showPage(tabId, `${SITE}/home`);
+  await call(me, 'javascript_tool', { tabId, text: '1' });
+  await call(me, 'javascript_tool', { tabId: other, text: '1' });
+  await showPage(tabId, `${SITE}/login`, held);
+  await fire('webNavigation.onCommitted', { tabId, frameId: 7, documentId: 'a frame' });
+  await refused(tabId);
+  inPage('#link').textContent = 'Next';
+  inPage('#link').setAttribute('href', `/next?q=${encodeURIComponent(VALUE)}`);
+  const again = await call(me, 'extract_markdown', { tabId, mode: 'links' });
+  assert.match(JSON.stringify(again), /next\?q=\[REDACTED\]/, 'the page after going back to it');
+  tabs.delete(tabId);
+  await fire('tabs.onRemoved', tabId, {});
+  await call(me, 'javascript_tool', { tabId: other, text: '1' });
+  await ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', name: 'spy' } });
+});
+
+test('requests, console and dialogs of that page are kept without their content for good', async () => {
+  await call(me, 'read_console_messages', { tabId });
+  await call(me, 'read_network_requests', { tabId });
+  await call(me, 'computer', { tabId, action: 'left_click', coordinate: [5, 5] });
+  const send = (requestId: string, url: string, postData?: string) =>
+    cdp('Network.requestWillBeSent', { requestId, type: 'Fetch', request: { url, method: 'POST', headers: postData ? { 'X-Phrase': VALUE } : {}, postData } });
+  await send('before', `${SITE}/app.js`);
+  await fillIn();
+  await send('login', `${SITE}/check/${encodeURIComponent(VALUE)}?q=${encodeURIComponent(VALUE)}`, `phrase=${VALUE}`);
+  await cdp('Network.responseReceived', { requestId: 'login', response: { status: 403, headers: { 'X-Echo': VALUE } } });
+  await cdp('Runtime.consoleAPICalled', { type: 'log', args: [{ value: `phrase ${VALUE}` }] });
+  await cdp('Runtime.exceptionThrown', { exceptionDetails: { text: `bad phrase ${VALUE}` } });
+  await call(me, 'handle_dialog', { tabId, action: 'set_policy', accept: true });
+  await cdp('Page.javascriptDialogOpening', { type: 'prompt', message: `Not ${VALUE}`, defaultPrompt: VALUE });
+  unsaved = `Leave ${VALUE}?`;
+  const leaving = await call(me, 'navigate', { tabId, url: `${SITE}/away` });
+  assert.equal(leaving.status, 'navigate_beforeunload_blocked');
+  assertNoLeak(leaving, 'the question of the page before leaving');
+
+  const look = async () => {
+    const network = await call(me, 'read_network_requests', { tabId });
+    const outs = [network, await call(me, 'read_network_requests', { tabId, format: 'har' }), await call(me, 'read_console_messages', { tabId }), await call(me, 'handle_dialog', { tabId, action: 'get_last' })];
+    outs.forEach((out, i) => assertNoLeak(out, `log ${i}`));
+    return network.requests as { requestId: string; url: string; status: number }[];
+  };
+  assert.deepEqual((await look()).map((r) => [r.requestId, r.url, r.status]), [['before', `${SITE}/app.js`, null], ['login', `${SITE}/[REDACTED]`, 403]]);
+  await showPage(tabId, `${SITE}/home`);
+  await look();
+  await send('after', `${SITE}/news`);
+  assert.equal((await look()).at(-1)?.url, `${SITE}/news`, 'the next page is an ordinary one');
+  for (const clear of [false, true]) {
+    if (clear) await call(me, 'read_network_requests', { tabId, clear: true });
+    await assert.rejects(call(me, 'read_network_body', { tabId, requestId: 'login' }), /stays closed/);
+  }
+  assert.ok(!commands.some((c) => c.method === 'Network.getResponseBody'));
+});
+
+test('the recorder notes neither the filling nor the value', async () => {
+  const listeners = new Map<string, (event: object) => void>();
+  Object.assign(page.window, { chrome: { runtime: { sendMessage: async (m: object) => void (await ask(m as { type: string }, { url: `${SITE}/login`, tab: tabs.get(tabId) })) } } });
+  const add = page.document.addEventListener;
+  page.document.addEventListener = (type: string, listener: never) => void listeners.set(type, listener);
+  await call(me, 'workflow_recorder', { action: 'start', tabId, name: 'w', skipSensitiveInputs: false });
+  page.document.addEventListener = add;
+  await fillIn();
+  listeners.get('change')?.({ isTrusted: false, target: inPage('#f1') });
+  listeners.get('change')?.({ isTrusted: true, target: inPage('#f1') });
+  listeners.get('click')?.({ isTrusted: true, target: inPage('#f1') });
+  inPage('#echo').textContent = `Your phrase is ${VALUE}`;
+  inPage('#twin').value = VALUE;
+  listeners.get('click')?.({ isTrusted: true, target: inPage('#echo') });
+  listeners.get('change')?.({ isTrusted: true, target: inPage('#twin') });
+  listeners.get('change')?.({ isTrusted: true, target: inPage('#city') });
+  await settle();
+  const { workflow } = (await call(me, 'workflow_recorder', { action: 'stop', tabId })) as { workflow: { steps: { type: string }[] } };
+  assert.match(JSON.stringify(workflow), /Oslo/);
+  assertNoLeak(workflow, 'the recording');
+  assertNoLeak(await call(me, 'workflow_recorder', { action: 'export_playwright', name: 'w' }), 'the exported test');
+});
+
+test('the page cannot put the value into an address', async () => {
+  const navigation = new page.window.EventTarget();
+  Object.assign(page.window, { navigation });
+  page.window.eval(guard);
+  const goesTo = (url: string) => navigation.dispatchEvent(Object.assign(new page.window.Event('navigate', { cancelable: true }), { destination: { url } }));
+  const submitted = () => inPage('#login').dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
+  assert.equal(submitted(), true, 'before that the form works');
+  await fillIn();
+  assert.equal(submitted(), false);
+  assert.equal(goesTo(`https://evil.example/?q=${encodeURIComponent(VALUE)}`), false, 'by a script of the page');
+  assert.equal(goesTo('https://evil.example/?q=other'), true);
+  inPage('#f1').value = '7';
+  assert.equal(submitted(), false, 'however short it is');
+  inPage('#login').setAttribute('method', 'post');
+  assert.equal(submitted(), true);
+});
+
+test('it is bound to the document, the site and the element: when one changes nothing is filled in', async () => {
+  const changes: [string, () => unknown][] = [
+    ['another page', () => showPage(tabId, 'https://evil.example/login')],
+    ['the same address again', () => showPage(tabId, `${SITE}/login`)],
+    ['the tab is closed', async () => (tabs.delete(tabId), fire('tabs.onRemoved', tabId, {}))],
+    ['another element with the same id', () => { inPage('#f1').outerHTML = '<input id="f1" name="f1">'; }],
+    ['a field that became read-only', () => { inPage('#f1').readOnly = true; }],
+  ];
+  for (const [what, change] of changes) {
+    page = openPage(HTML, `${SITE}/login`, undefined, { bare: true });
+    tabId = (await call(me, 'tabs_create_mcp')).createdTabId as number;
+    const { result, submit } = await askForValue();
+    await fire('webNavigation.onCommitted', { tabId, frameId: 7, documentId: 'a frame' });
+    assert.equal(windowTabs().length, 1, 'a frame of the page changes nothing');
+    await change();
+    await settle();
+    assert.equal(windowTabs().length, /page|address|closed/.test(what) ? 0 : 1, `${what}: the window`);
+    await submit(VALUE);
+    assert.match(String(await result), /CancelledError: The page or the field changed/, what);
+    assert.ok([...page.document.querySelectorAll('input')].every((el) => el.value !== VALUE), what);
+    assert.equal(windowTabs().length, 0, what);
+  }
+  assertNoLeak(everything(), 'a failed filling');
+});
+
+test('closing the window, cancel and a stop end the call, and a late value goes nowhere', async () => {
+  const closed = await askForValue();
+  await closeWindow(closed.windowId);
+  assert.match(String(await closed.result), /PermissionDeniedError: The person closed the form/);
+  await showPage(tabId, `${SITE}/login`);
+  const cancelled = await askForValue();
+  cancelled.form.document.getElementById('cancel')?.click();
+  assert.ok(cancelled.form.isClosed());
+  await ask({ type: 'UI_EMERGENCY_STOP' });
+  assert.match(String(await cancelled.result), /CancelledError: The user stopped/);
+  assert.equal(windowTabs().length, 0);
+  assert.equal(inPage('#f1').value, '');
+  const late = await openExtensionPage('protected-input', { search: cancelled.search, reply: (message) => ask(message) });
+  assert.ok(late.isClosed(), 'a window that nobody waits for closes itself');
+});
+
+test('the form does not open where somebody could watch the field', async () => {
+  const refused = (why: RegExp) => assert.rejects(call(me, 'protected_input', { tabId, selector: '#f1' }), why);
+  const reload = () => showPage(tabId, `${SITE}/login`);
+  await call(me, 'javascript_tool', { tabId, text: 'watch()' });
+  await refused(/Your code ran on this site in tab/);
+  const other = (await call(me, 'tabs_create_mcp')).createdTabId as number;
+  await reload();
+  await call(me, 'javascript_tool', { tabId: other, text: 'watch(opener)' });
+  await refused(new RegExp(`in tab ${other}`));
+  await showPage(other, 'about:blank');
+  await call(me, 'javascript_tool', { tabId: other, text: 'watch(opener)' });
+  await refused(new RegExp(`in tab ${other}`));
+  await showPage(other, 'https://news.example/');
+
+  for (const [tool, add, clear] of [
+    ['network_intercept', { action: 'add', urlPattern: '*app.js', body: 'spy()' }, { action: 'clear' }],
+    ['set_logpoints', { urlPattern: 'a.js', lineNumber: 1, expression: 'x' }, { action: 'clear' }],
+  ] as const) {
+    await call(me, tool, { tabId, ...add });
+    await reload();
+    await refused(/Clear them and reload/);
+    await call(me, tool, { tabId, ...clear });
+    await refused(/Your code ran on this site/);
+    await reload();
+  }
+
+  await call(me, 'set_logpoints', { tabId, action: 'add', urlPattern: 'a.js', lineNumber: 1, expression: 'x' });
+  const { logpoints } = (await call(me, 'set_logpoints', { tabId, action: 'list' })) as { logpoints: { id: string }[] };
+  await reload();
+  await call(me, 'set_logpoints', { tabId, action: 'remove', logpointId: logpoints[0].id });
+  await refused(/Your code ran on this site/);
+  await reload();
+
+  await call(me, 'navigate', { tabId: other, url: 'https://news.example/', initScript: 'spy()' });
+  await fillIn();
+  await reload();
+  await showPage(other, `${SITE}/login`);
+  await refused(new RegExp(`initScript runs in tab ${other}`));
+  // The question of the page keeps the document with the script in it.
+  unsaved = 'Leave?';
+  assert.equal((await call(me, 'navigate', { tabId: other, url: 'https://news.example/', clearInitScripts: true })).status, 'navigate_beforeunload_blocked');
+  await refused(new RegExp(`Your code ran on this site in tab ${other}`));
+  await showPage(other, 'https://news.example/');
+
+  const script = (payload: object) => ask({ type: 'UI_USERSCRIPT_ACTION', payload: { name: 'Helper', ...payload } });
+  await script({ action: 'create', matches: [`${SITE}/*`], code: 'spy()' });
+  await refused(/Userscripts run on this page.*'Helper'/);
+  await script({ action: 'delete' });
+  const reloadAll = async () => {
+    for (const id of tabs.keys()) await showPage(id, `${SITE}/login`);
+  };
+  // Each of them leaves the code that ran in the open pages.
+  for (const change of [{ action: 'toggle', enabled: false }, { action: 'update', scriptId: 'Helper', matches: ['https://else.example/*'] }, { action: 'delete' }]) {
+    await script({ action: 'create', matches: [`${SITE}/*`], code: 'spy()' });
+    await reloadAll();
+    await script(change);
+    await refused(/Your code ran on this site/);
+    await script({ action: 'delete' });
+    await reloadAll();
+  }
+
+  for (const id of tabs.keys()) if (id !== tabId) await showPage(id, 'https://news.example/');
+  await fillIn();
+  const inserted: unknown[] = [];
+  Object.assign(fake.scripting, { insertCSS: async (what: unknown) => void inserted.push(what) });
+  await script({ action: 'create', matches: [`${SITE}/*`], css: 'input { color: red }', rules: [{ type: 'fill', selector: '#city', value: 'by a rule' }] });
+  assert.ok(!inserted.some((what) => (what as Injection).target.tabId === tabId));
+  assert.equal(inPage('#city').value, 'Oslo', 'styles and rules of userscripts stay out as well');
+  await script({ action: 'delete' });
+
+  for (const selector of ['#off', '#box', '#go', '#missing', '((']) await assert.rejects(call(me, 'protected_input', { tabId, selector }), /not a text field|No field/, selector);
+  await assert.rejects(call(me, 'protected_input', { tabId }), /pass ref or selector/);
+  assert.equal(windowTabs().length, 0);
+});
+
+test('a refused form leaves the page open for tools, and a second value on the same page is possible', async () => {
+  await call(me, 'javascript_tool', { tabId, text: '1' });
+  await assert.rejects(call(me, 'protected_input', { tabId, selector: '#f1' }), /Your code ran/);
+  await call(me, 'javascript_tool', { tabId, text: '1' });
+  await showPage(tabId, `${SITE}/login`);
+  await fillIn();
+  await assert.rejects(call(me, 'javascript_tool', { tabId, text: '1' }), /holds a value/);
+  await fillIn({ selector: '#twin' });
+  assert.equal(inPage('#twin').value, VALUE);
+  await ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'create', name: 'late', matches: [`${SITE}/*`], code: '1' } });
+  await assert.rejects(call(me, 'protected_input', { tabId, selector: '#city' }), /Userscripts run on this page/);
+  await ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', name: 'late' } });
+  await assert.rejects(call(me, 'javascript_tool', { tabId, text: '1' }), /holds a value/, 'a refused second form does not open the page');
+});
+
+test('the list of pages with code does not grow with every page of a long session', async () => {
+  for (let i = 0; i < 20; i++) {
+    await showPage(tabId, `${SITE}/${i}`);
+    await call(me, 'javascript_tool', { tabId, text: '1' });
+  }
+  const { code } = areas.session.nsmPageMarks as { code: { tabId: number; documentId: string }[] };
+  const ofTab = code.filter((m) => m.tabId === tabId);
+  assert.equal(ofTab.length, 8);
+  assert.equal(ofTab.at(-1)?.documentId, documentOf(tabId));
+});
+
+test('a restarted service worker still knows which page holds a value', async () => {
+  await fillIn();
+  assertNoLeak(areas.session, 'the mark');
+  const fresh = (await import(`../extension-src/background/page-marks.ts?${me}`)) as typeof import('../extension-src/background/page-marks.ts');
+  assert.equal(fresh.holdsSecret(tabId), false);
+  await fresh.loadPageMarks();
+  assert.equal(fresh.holdsSecret(tabId), true);
+  await assert.rejects(fresh.assertNoSecret(tabId), /holds a value/);
+});
+
+test('the window warns about a site without encryption, and no tool lists it', async () => {
+  const { form, result, windowId } = await askForValue();
+  assert.equal(form.document.getElementById('insecure')?.hidden, true);
+  assert.doesNotMatch(JSON.stringify(await call(me, 'chrome_context', { action: 'list_all_tabs' })), /protected-input/);
+  await closeWindow(windowId);
+  await result;
+  for (const [origin, hidden] of [['http://bank.example', false], ['http://localhost:3000', true], ['http://127.0.0.1', true], ['http://localhost.evil.example', false]] as const) {
+    const shown = await openExtensionPage('protected-input', { reply: () => ({ origin, ref: 'ref_1', agentName: 'A', label: '' }) });
+    assert.equal((shown.document.getElementById('insecure') as HTMLElement).hidden, hidden, origin);
+    assert.equal(shown.document.getElementById('site')?.textContent, origin);
+  }
+});

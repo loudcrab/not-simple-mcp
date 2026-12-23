@@ -15,6 +15,7 @@ import {
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { runInPage } from './in-page.ts';
 import { isOwnWindow } from './own-windows.ts';
+import { assertNoSecret } from './page-marks.ts';
 import { isLocalPage } from './security/address.ts';
 import { tellPage } from './to-page.ts';
 
@@ -138,6 +139,7 @@ export async function handlePageAnnotate(
 export async function handleStorageManager(tabId: number, tabUrl: string, args: ToolArgs<'storage_manager'>) {
   const action = args.action;
   const includeSecrets = Boolean(args.includeSecrets);
+  await assertNoSecret(tabId, args.url);
 
   const redactValue = (k: string, v: unknown) => {
     if (!includeSecrets && SENSITIVE_STORAGE_RE.test(String(k))) return '[REDACTED]';

@@ -85,6 +85,7 @@ await esbuild.build({
     'offscreen',
     'options',
     'popup',
+    'protected-input',
     'sidepanel',
   ].map(source),
   format: 'iife',

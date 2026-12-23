@@ -1,10 +1,24 @@
+import { hideInResult } from '../page/protected-field.ts';
+import { heldDocument } from './page-marks.ts';
 import { inTab } from './running-call.ts';
 
 async function run<Args extends unknown[], Result>(world: 'MAIN' | 'ISOLATED', tabId: number, func: (...args: Args) => Result, args: Args) {
+  const held = heldDocument(tabId);
   const frames = await inTab(tabId, func.name || 'A page script', () =>
     chrome.scripting.executeScript({ target: { tabId }, world, func, args })
   );
-  return frames?.[0]?.result ?? undefined;
+  const result = frames?.[0]?.result ?? undefined;
+  return withoutSecret(tabId, result, held);
+}
+
+/** For everything that comes from a page: it may show the value a person typed anywhere, and only that very document knows it. */
+export async function withoutSecret<Result>(tabId: number, result: Result, held = heldDocument(tabId)): Promise<Result> {
+  if (!held || !result) return result;
+  const target = { tabId, documentIds: [held] };
+  const clean = () => chrome.scripting.executeScript({ target, world: 'MAIN', func: hideInResult, args: [result] });
+  const frames = await inTab(tabId, 'Checking the answer of the page', clean).catch(() => null);
+  if (!frames?.[0]?.result) throw new Error('The action ran, but the page changed before its answer could be checked for the value the person typed. Look at the page again.');
+  return frames[0].result as Result;
 }
 
 /** Runs a self-contained function from page/ in the tab's MAIN world and returns its result. */

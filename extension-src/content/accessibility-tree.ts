@@ -1,5 +1,5 @@
 // Not Simple MCP v2.3 — Accessibility Tree, Stable Element Ref Engine, Framework Fiber Inspector & Hit-Test Guard (MAIN world)
-import { isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
+import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
 
 (function () {
   if (!window.__nsmElementMap) {
@@ -96,6 +96,7 @@ import { isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/s
 
   window.__nsmIsSensitive = isSensitiveField;
   window.__nsmRedactText = redactText;
+  window.__nsmHideProtected = hideProtected;
 
   function getOrAssignRef(el: Element): string {
     const existing = window.__nsmElementReverseMap.get(el);
@@ -164,7 +165,9 @@ import { isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/s
     'button', 'link', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'checkbox', 'radio', 'switch', 'heading',
   ];
 
-  function getLabel(el: Element): string {
+  const getLabel = (el: Element) => hideProtected(readLabel(el));
+
+  function readLabel(el: Element): string {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';
     const isButton = tag === 'button' || type === 'button' || type === 'submit' || type === 'reset';
@@ -189,7 +192,7 @@ import { isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/s
         directText += node.textContent;
       }
     }
-    if (directText.trim()) return isSensitiveField(el) ? REDACTED : directText.trim().slice(0, 120);
+    if (directText.trim()) return isSensitiveField(el) ? REDACTED : hideProtected(directText.trim()).slice(0, 120);
     return '';
   }
 
@@ -784,7 +787,7 @@ import { isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/s
 
           const href = el.getAttribute('href');
           if (href && el.tagName.toLowerCase() === 'a') {
-            line += ` href="${href.slice(0, 120)}"`;
+            line += ` href="${hideProtected(href).slice(0, 120)}"`;
           }
           const typeAttr = el.getAttribute('type');
           if (typeAttr) line += ` type="${typeAttr}"`;

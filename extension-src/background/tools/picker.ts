@@ -1,7 +1,7 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { describeNode } from '../../page/read.ts';
 import type { PageMessage, PickedElement, PickerResult } from '../../shared/messages.ts';
-import { runInPage } from '../in-page.ts';
+import { runInPage, withoutSecret } from '../in-page.ts';
 import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
@@ -84,7 +84,7 @@ export class PickerTools {
     };
 
     if (mode === 'element' && picked.element) {
-      out.element = picked.element;
+      out.element = await withoutSecret(targetTabId, picked.element);
       if (picked.element.selector && !picked.element.inShadowDom) {
         const enriched = await runInPage(targetTabId, describeNode, picked.element.selector).catch(() => null);
         if (enriched?.ref) out.element.ref = enriched.ref;

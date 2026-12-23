@@ -4,6 +4,7 @@ import { httpStatus, listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage, runIsolated } from '../in-page.ts';
+import { assertNoSecret } from '../page-marks.ts';
 import { holderOf } from '../running-call.ts';
 import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
@@ -30,6 +31,7 @@ export class NavigationTools {
       await this.ctx.cdp.clearInitScripts(tabId).catch(() => {});
     }
     if (cdpAttached && args.initScript) {
+      await assertNoSecret(tabId, target);
       initScriptMeta = await this.ctx.cdp.addInitScript(tabId, args.initScript);
     }
 

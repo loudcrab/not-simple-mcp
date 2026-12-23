@@ -1,3 +1,4 @@
+import { noteAgentCode } from '../page-marks.ts';
 import type { CdpSession } from './session.ts';
 
 /** Scripts that run before the page's own. */
@@ -23,8 +24,13 @@ export class InitScripts {
     return { identifier: res.identifier, activeInitScripts: list.length };
   }
 
+  tabsWithInitScripts(): number[] {
+    return [...this.initScripts.keys()];
+  }
+
   async clearInitScripts(tabId: number) {
     const list = this.initScripts.get(tabId) || [];
+    if (list.length > 0) await noteAgentCode(tabId);
     for (const item of list) {
       await this.session.sendCommand(tabId, 'Page.removeScriptToEvaluateOnNewDocument', {
         identifier: item.identifier,

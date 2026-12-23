@@ -74,6 +74,21 @@ export const pick_from_page = defineTool({
   },
 });
 
+export const protected_input = defineTool({
+  name: 'protected_input',
+  description:
+    'Let the person type a password, a one-time code or another secret into a field of the page (ref or selector). A window of the browser shows the address of the site and puts the value straight into the field: you never see it, you only learn that the field is filled. Then press the sign-in button yourself. While the page holds the value, tools that run your code or read raw data do not work on that site, and it has to be a page where your code has not run: reload it first or afterwards.',
+  scope: 'tab',
+  risk: 'safe_read',
+  waitsForUser: () => true,
+  pageContent: false,
+  params: {
+    tabId: z.number(),
+    ref: z.string().optional(),
+    selector: z.string().optional(),
+  },
+});
+
 export const execute_page_tool = defineTool({
   name: 'execute_page_tool',
   description:

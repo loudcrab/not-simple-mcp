@@ -11,6 +11,7 @@ import { createUiApi, routeMessages } from './ui-api.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
 import { clearNotification, parseAgentNotification, showAgentState, showTab } from './notifications.ts';
 import { ApprovalWindow } from './own-windows.ts';
+import { loadPageMarks, registerPageMarkListeners } from './page-marks.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound } from './sound.ts';
 import { WebSocketBridge } from './ws-bridge.ts';
@@ -155,10 +156,13 @@ tabGroupManager.registerListeners();
 userscriptManager.registerListeners();
 downloadTracker.registerListeners();
 approvalWindow.registerListeners();
+registerPageMarkListeners();
+toolExecutor.protectedInput.registerListeners();
 
 async function bootstrap() {
   await globalThis.NsmI18n.init();
   await loadSoundSettings();
+  await loadPageMarks();
   await securityManager.loadSettings();
   await tabGroupManager.init();
   await workflowManager.init();

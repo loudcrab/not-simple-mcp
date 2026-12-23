@@ -27,6 +27,12 @@ export function startWorkflowRecorder(skipSens: boolean) {
     return SENS_RE.test(attrs);
   }
 
+  /** A label or another field that shows the text of a password field again. */
+  function repeatsSecret(text: string) {
+    const fields = [...document.querySelectorAll<HTMLInputElement>('input, textarea')];
+    return fields.some((field) => field.value.length > 3 && isSensitive(field) && text.includes(field.value));
+  }
+
   function buildSelector(el: Element) {
     if (!el || !el.tagName) return '';
     if (el.id && !/^\d/.test(el.id)) {
@@ -63,7 +69,7 @@ export function startWorkflowRecorder(skipSens: boolean) {
   }
 
   function getElementLabel(el: HTMLElement) {
-    return (
+    const label = (
       el.getAttribute?.('aria-label') ||
       el.getAttribute?.('placeholder') ||
       (!isSensitive(el) && ![...el.querySelectorAll('*')].some(isMasked) && (el.innerText || (el as HTMLInputElement).value)) ||
@@ -73,8 +79,8 @@ export function startWorkflowRecorder(skipSens: boolean) {
       ''
     )
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 80);
+      .trim();
+    return repeatsSecret(label) ? el.tagName.toLowerCase() : label.slice(0, 80);
   }
 
   const onClick = (e: MouseEvent) => {
@@ -104,7 +110,7 @@ export function startWorkflowRecorder(skipSens: boolean) {
     if (!window.__nsmWorkflowRecorderActive || !e.isTrusted) return;
     const target = e.target as HTMLInputElement | null;
     if (!target || !target.tagName) return;
-    const sens = isSensitive(target);
+    const sens = isSensitive(target) || repeatsSecret(String(target.value ?? ''));
     if (sens && window.__nsmWorkflowRecorderSkipSensitive) return;
     const val =
       target.type === 'checkbox' || target.type === 'radio'

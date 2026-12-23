@@ -305,6 +305,8 @@ export interface SecuritySettings {
 export type UiMessage =
   | { type: 'UI_GET_STATE' | 'POPUP_GET_STATE' }
   | { type: 'UI_RESOLVE_APPROVAL'; requestId: string; decision: ApprovalDecision }
+  | { type: 'UI_GET_PROTECTED_INPUT'; requestId: string }
+  | { type: 'UI_PROTECTED_INPUT_DONE'; requestId: string; filled: boolean }
   | { type: 'DEVTOOLS_SELECTION_UPDATED'; tabId: number; selection: DevToolsSelection }
   | { type: 'UI_START_STICKERS' }
   | { type: 'UI_USERSCRIPT_ACTION'; payload: Partial<ToolArgs<'userscript_manager'>> }

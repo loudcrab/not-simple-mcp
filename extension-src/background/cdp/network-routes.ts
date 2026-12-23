@@ -1,4 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { beforeAgentCode, noteAgentCode } from '../page-marks.ts';
 import type { CdpSession } from './session.ts';
 
 interface Route {
@@ -136,6 +137,8 @@ export class NetworkRoutes {
   }
 
   async addNetworkRoute(tabId: number, routeConfig: RouteConfig) {
+    // A mocked answer may be a script.
+    await beforeAgentCode(tabId);
     const routeId = `route_${++this.routeCounter}`;
     const route: Route = {
       id: routeId,
@@ -173,6 +176,7 @@ export class NetworkRoutes {
   }
 
   async removeNetworkRoute(tabId: number, routeId: string | null = null) {
+    if (this.networkRoutes.get(tabId)?.length) await noteAgentCode(tabId);
     if (!routeId) {
       this.networkRoutes.delete(tabId);
       if (this.session.attachedTabs.has(tabId)) {

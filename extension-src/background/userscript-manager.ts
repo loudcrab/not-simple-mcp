@@ -8,6 +8,7 @@ import { VERSION } from '../../protocol/version.ts';
 import { applyDomRules, type DomRule } from '../page/dom-rules.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { runInPage } from './in-page.ts';
+import { beforeAgentCode, holdsSecret, noteAgentCode } from './page-marks.ts';
 import { localStore } from './storage.ts';
 import type { SecurityManager } from './security-manager.ts';
 
@@ -706,6 +707,7 @@ export class UserscriptManager {
       if (this.securityManager.isBlockedScheme(tabUrl)) return;
       if (this.securityManager.isUrlBlocked(tabUrl)) return;
     }
+    if (holdsSecret(tabId)) return;
 
     for (const script of this.scripts.values()) {
       if (!script.enabled) continue;
@@ -831,6 +833,7 @@ export class UserscriptManager {
       updatedAt: Date.now(),
     };
 
+    if (existing) await this.noteWhereItRan(existing);
     this.scripts.set(id, script);
     await this.persist();
     const syncRes = await this.syncRegisteredUserScripts();
@@ -859,10 +862,17 @@ export class UserscriptManager {
     };
   }
 
+  /** Its code stays in the open pages after it is changed, turned off or deleted. */
+  private async noteWhereItRan(script: Userscript) {
+    const tabs = await chrome.tabs?.query?.({}).catch(() => []);
+    for (const { id, url } of tabs || []) if (id && url && scriptMatchesUrl(script, url)) await noteAgentCode(id);
+  }
+
   async toggle(idOrName: string | undefined, enabled?: boolean) {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
+    await this.noteWhereItRan(script);
     script.enabled = enabled !== undefined ? Boolean(enabled) : !script.enabled;
     script.updatedAt = Date.now();
     await this.persist();
@@ -887,6 +897,7 @@ export class UserscriptManager {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
+    await this.noteWhereItRan(script);
 
     if (script.css && typeof chrome !== 'undefined' && chrome.tabs?.query && chrome.scripting?.removeCSS) {
       const tabs = await chrome.tabs.query({}).catch(() => []);
@@ -960,6 +971,7 @@ export class UserscriptManager {
       }
     }
 
+    await beforeAgentCode(tabId);
     const applied: {
       scriptId: string;
       name: string;

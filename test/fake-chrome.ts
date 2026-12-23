@@ -53,6 +53,14 @@ export function installFakeChrome() {
     if (focusedWindow === id) focusedWindow = 1;
     await fire('windows.onRemoved', id);
   };
+  const documents = new Map<number, string>();
+  const documentOf = (tabId: number) => documents.get(tabId) ?? `first-page-of-${tabId}`;
+  /** Shows another page in the tab, or with `documentId` the same one again, as after going back. */
+  const showPage = async (tabId: number, url: string, documentId = `page-${nextId++}`) => {
+    mustGet(tabId).url = url;
+    documents.set(tabId, documentId);
+    await fire('webNavigation.onCommitted', { tabId, frameId: 0, documentId, url });
+  };
   const fake = {
     tabs: {
       get: async (id: number) => ({ ...mustGet(id) }),
@@ -128,7 +136,14 @@ export function installFakeChrome() {
       onDetach: event('debugger.onDetach'),
     },
     downloads: { onCreated: event('downloads.onCreated'), onChanged: event('downloads.onChanged') },
-    webNavigation: { onCreatedNavigationTarget: event('webNavigation.onCreatedNavigationTarget') },
+    webNavigation: {
+      getFrame: async ({ tabId }: { tabId: number }) => {
+        const tab = tabs.get(tabId);
+        return tab ? { documentId: documentOf(tabId), url: tab.url } : null;
+      },
+      onCreatedNavigationTarget: event('webNavigation.onCreatedNavigationTarget'),
+      onCommitted: event('webNavigation.onCommitted'),
+    },
     runtime: {
       sendMessage: async (message: (typeof toExtension)[number]): Promise<unknown> => void toExtension.push(message),
       getURL: (path: string) => `chrome-extension://self/${path}`,
@@ -140,5 +155,5 @@ export function installFakeChrome() {
     },
   };
   Object.assign(globalThis, { chrome: fake });
-  return { fake, tabs, areas, addTab, fire, closeWindow, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
+  return { fake, tabs, areas, addTab, fire, closeWindow, documentOf, showPage, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
 }

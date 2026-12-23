@@ -3,9 +3,10 @@ import type { Approval, Approvals, ApprovalSurface } from './security/approvals.
 import { KeyedLock } from './keyed-lock.ts';
 
 const APPROVAL_PAGE = 'approval.html';
+const PAGES = [APPROVAL_PAGE, 'protected-input.html'];
 
 /** Tools never list such a tab, share it or take it for the page the person looks at. */
-export const isOwnWindow = (tab: chrome.tabs.Tab) => Boolean(tab.url?.startsWith(chrome.runtime.getURL(APPROVAL_PAGE)));
+export const isOwnWindow = (tab: chrome.tabs.Tab) => PAGES.some((page) => tab.url?.startsWith(chrome.runtime.getURL(page)));
 
 /** The page the person looks at, also while one of our windows is in front of it. */
 export async function activeTab(): Promise<chrome.tabs.Tab | undefined> {

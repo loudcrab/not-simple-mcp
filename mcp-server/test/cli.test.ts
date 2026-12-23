@@ -59,5 +59,5 @@ test('doctor says that an extension connected the old way is not paired', async 
   const { code, out } = await cli('doctor');
   assert.equal(code, 1);
   assert.match(out, /Pairing +: NOT DONE, connected the old way: Work/);
-  assert.match(out, /ONLINE \(47 tools/);
+  assert.match(out, /ONLINE \(48 tools/);
 });

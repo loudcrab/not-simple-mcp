@@ -101,6 +101,7 @@
     if (!el || !el.tagName) return false;
     const tag = el.tagName.toLowerCase();
     if (tag !== 'input' && tag !== 'textarea') return false;
+    if (window.__nsmProtectedFields?.includes(el as TextField)) return true;
     const type = (el.getAttribute('type') || '').toLowerCase();
     if (type === 'password') return true;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
@@ -159,7 +160,9 @@
             for (const [k, v] of fd.entries()) {
               if (typeof v === 'string') u.searchParams.append(k, v);
             }
-            if (checkUrlExfiltration(u.href, location.href, capturedSecrets)) {
+            // Of any length and to any site: an address is stored in the history and shown to every tool.
+            const inAddress = window.__nsmProtectedFields?.some((field) => field.form === form && field.name && field.value);
+            if (inAddress || checkUrlExfiltration(u.href, location.href, capturedSecrets)) {
               e.preventDefault();
               e.stopImmediatePropagation();
               state.stops += 1;

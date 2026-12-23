@@ -10,7 +10,7 @@ const built = (entry: string) =>
 type Message = { type: string; [field: string]: unknown };
 
 /** A page of the extension with its real html and scripts; `reply` is what the service worker answers. */
-export async function openExtensionPage(name: string, { reply, lang = 'en', search = '' }: { reply: (message: Message) => unknown; lang?: string; search?: string }) {
+export async function openExtensionPage(name: string, { reply, lang = 'en', search = '', executeScript }: { reply: (message: Message) => unknown; lang?: string; search?: string; executeScript?: (injection: never) => Promise<unknown> }) {
   const html = readFileSync(path.join(SRC, `${name}.html`), 'utf8');
   const { window } = new JSDOM(html, { url: `https://self.example/${name}.html${search}`, runScripts: 'outside-only', pretendToBeVisual: true });
   const sent: Message[] = [];
@@ -32,6 +32,7 @@ export async function openExtensionPage(name: string, { reply, lang = 'en', sear
         },
         onMessage: { addListener: (listen: (typeof listeners)[number]) => listeners.push(listen) },
       },
+      scripting: { executeScript },
       storage: { local: { get: async () => ({ nsmUiLang: lang }), set: async () => {} }, onChanged: event },
     },
   });

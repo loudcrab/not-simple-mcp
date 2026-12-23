@@ -98,11 +98,15 @@ declare global {
     __nsmClosedShadows?: WeakMap<Element, ShadowRoot>;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
+    /** Fields that a person filled for an agent: what is in them is a secret wherever else it shows up. */
+    __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
     __nsmElementAt?: (x: number, y: number) => Element | null;
     /** `text` read from `root` without what its sensitive elements hold. */
     __nsmRedactText?: (root: Element, text: string) => string;
+    /** `text` without what a person typed into a protected field. */
+    __nsmHideProtected?: (text: string) => string;
     __nsmInspectFramework?: (el: Element) => NsmFrameworkInfo | null;
     __nsmCheckHitTest?: (ref: string | null, x: number, y: number) => NsmHitTest;
     __nsmResolveRef: (ref: string, scrollIntoViewIfNeeded?: boolean) => NsmResolvedRef | { error: string };
