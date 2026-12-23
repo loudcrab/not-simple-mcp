@@ -30,6 +30,8 @@ export interface StructuredPage {
   links?: { text: string; url: string }[];
   tables?: string[][][];
   extractedFields?: Record<string, string | string[]>;
+  /** What is longer on the page than in this answer. */
+  truncated?: string[];
   /** Set when the server answered with an error. */
   httpStatus?: number;
 }
@@ -42,8 +44,14 @@ interface SerpItem {
   snippet: string;
 }
 
-export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat, cssSelectors: selectors }: ExtractOptions) {
+export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat, cssSelectors: selectors }: ExtractOptions): StructuredPage | { error: string } {
   const originUrl = location.href;
+  const truncated: string[] = [];
+
+  function first<T>(name: string, list: T[], max: number) {
+    if (list.length > max) truncated.push(`${name}: the first ${max} of ${list.length}`);
+    return list.slice(0, max);
+  }
 
   /** The rendered text without what is masked like a password. */
   function textOf(el: HTMLElement | null | undefined, orMarkup = false) {
@@ -91,8 +99,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       '';
     const selection = String(window.getSelection?.() || '').trim();
     metadata.selection = window.__nsmRedactText?.(document.body, selection) ?? selection;
-    metadata.headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3'))
-      .slice(0, 40)
+    metadata.headings = first('headings', [...document.querySelectorAll<HTMLElement>('h1, h2, h3')], 40)
       .map((h) => ({ level: h.tagName.toLowerCase(), text: textOf(h).trim().slice(0, 140) }))
       .filter((h) => h.text);
 
@@ -102,7 +109,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         jsonLd.push(JSON.parse(sc.textContent || ''));
       } catch {}
     });
-    if (jsonLd.length > 0) metadata.jsonLd = jsonLd.slice(0, 5);
+    if (jsonLd.length > 0) metadata.jsonLd = first('jsonLd', jsonLd, 5);
   }
 
   // 2. CSS Selector Schema Extraction (if requested)
@@ -110,11 +117,16 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
   if (selectors) {
     extractedFields = {};
     for (const [key, sel] of Object.entries(selectors)) {
-      const nodes = Array.from(document.querySelectorAll<HTMLElement>(String(sel)));
+      let nodes: HTMLElement[];
+      try {
+        nodes = [...document.querySelectorAll<HTMLElement>(String(sel))];
+      } catch {
+        return { error: `cssSelectors.${key}: '${sel}' is not a valid CSS selector.` };
+      }
       extractedFields[key] =
         nodes.length <= 1
           ? textOf(nodes[0], true).trim()
-          : nodes.slice(0, 50).map((n) => textOf(n, true).trim());
+          : first(`extractedFields.${key}`, nodes, 50).map((n) => textOf(n, true).trim());
     }
   }
 
@@ -134,12 +146,12 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         url: href,
       });
     });
-    links = links.slice(0, 120);
+    links = first('links', links, 120);
   }
 
   // 4. Tables
   const tables: string[][][] = [];
-  if (m === 'tables' || m === 'all' || m === 'markdown') {
+  if (m === 'tables' || m === 'all') {
     document.querySelectorAll<HTMLElement>('table').forEach((tbl) => {
       if (isHidden(tbl)) return;
       const rows: string[][] = [];
@@ -149,7 +161,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         );
         if (cells.some(Boolean)) rows.push(cells);
       });
-      if (rows.length > 0) tables.push(rows.slice(0, 80));
+      if (rows.length > 0) tables.push(first(`rows of table ${tables.length + 1}`, rows, 80));
     });
   }
 
@@ -187,7 +199,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
           const row = rows[i].concat(Array(colCount - rows[i].length).fill(''));
           lines.push('| ' + row.join(' | ') + ' |');
         }
-        return '\n\n' + lines.join('\n') + '\n\n';
+        return '\n\n' + lines.join('\n') + (rows.length > 60 ? `\n\n${rows.length - 60} more rows` : '') + '\n\n';
       }
 
       /** Filled for a whole list at its first item. */
@@ -288,7 +300,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
     }
 
     if (markdown.length > limit) {
-      markdown = markdown.slice(0, limit) + '\n\n...[truncated]';
+      markdown = `${markdown.slice(0, limit)}\n\n...[truncated, ${markdown.length} characters in all]`;
     }
   }
 
@@ -298,6 +310,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
   if (m === 'links' || m === 'all') out.links = links;
   if (m === 'tables' || m === 'all') out.tables = tables;
   if (extractedFields) out.extractedFields = extractedFields;
+  if (truncated.length) out.truncated = truncated;
   const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
   if (navigation?.responseStatus >= 400) out.httpStatus = navigation.responseStatus;
   return out;
