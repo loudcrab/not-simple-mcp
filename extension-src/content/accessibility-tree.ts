@@ -391,7 +391,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
     let hit = window.__nsmElementAt?.(x, y);
     // Ignore our own overlay host if momentarily visible
-    if (hit && idOf(hit).startsWith('nsm-')) {
+    if (hit && hit === window.__nsmPanels) {
       const overlayEl = hit as HTMLElement;
       const prevPe = overlayEl.style ? overlayEl.style.pointerEvents : '';
       try {
@@ -472,9 +472,6 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           return false;
         }
         if (tag === 'svg' && !saysMoreThanItsControl(el)) return false;
-        if (idOf(el).startsWith('nsm-')) {
-          return false;
-        }
         if (el.getAttribute('aria-hidden') === 'true') return false;
         if (!isVisible(el)) return false;
         if (!isInteractive(el) && (filter === 'interactive' || !isLandmarkOrSemantic(el))) return false;

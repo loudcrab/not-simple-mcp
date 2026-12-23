@@ -8,7 +8,7 @@ export const pageShadowRootOf = (el: Element) =>
 
 /** The shadow root of an element, a closed one too, whoever made it. The panels of the extension are not a part of the page. */
 export function shadowRootOf(el: Element): ShadowRoot | null {
-  if (el.getAttribute('id')?.startsWith('nsm-')) return null;
+  if (el === window.__nsmPanels) return null;
   try {
     return chrome.dom.openOrClosedShadowRoot(el as HTMLElement);
   } catch {

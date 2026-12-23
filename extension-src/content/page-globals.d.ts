@@ -107,6 +107,8 @@ declare global {
     /** Puts the attribute `mark` on an element and on the shadow hosts around it, see `withMark`. */
     __nsmMark?: (el: Element, mark: string) => void;
     __nsmMarks?: Map<string, Element[]>;
+    /** The element that holds the panels of the extension. Known by itself: a page can give the same id. */
+    __nsmPanels?: Element;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
     /** Fields that a person filled for an agent: what is in them is a secret wherever else it shows up. */

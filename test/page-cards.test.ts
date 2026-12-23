@@ -29,6 +29,7 @@ test('a note that is being typed survives a screenshot', async () => {
   input.value = 'Wrong price';
 
   const host = cards.document.getElementById('nsm-agent-shadow-host') as HTMLElement;
+  assert.equal(cards.window.__nsmPanels, host, 'the reading of the page knows the panels by this');
   await cards.show({ type: 'HIDE_FOR_TOOL_USE' });
   const hidden = host.style.opacity === '0' || input.closest<HTMLElement>('#nsm-sticker-layer')?.style.visibility === 'hidden';
   assert.ok(hidden, 'the screenshot does not show the note');

@@ -89,6 +89,18 @@ test('a closed shadow root is read, and is not handed to the page', async () => 
   assert.deepEqual(Object.keys(page.window).filter((key) => /^__nsm|^__generate/.test(key)), []);
 });
 
+test('an element of the page is read whatever its name, and what the extension puts there is not', async () => {
+  const { page, call } = openBrowser('<main><h1>Shop</h1><button id="nsm-pay">Pay 900 EUR</button><p id="nsm-note">Read this first</p></main>', { layout: { '#nsm-pay': [10, 10, 200, 60] } });
+  await call('page_annotate', { action: 'show' });
+  assert.ok(page.document.querySelector('#nsm-som-overlay'), 'the numbers are on the page');
+  const tree = (await call('read_page', { filter: 'all' })).pageContent;
+  const { markdown } = await call('extract_markdown', {});
+  assert.match(tree, /button "Pay 900 EUR"/);
+  assert.match(markdown, /Read this first/);
+  assert.equal((await call('find', { query: 'pay' })).matches[0]?.name, 'Pay 900 EUR');
+  assert.doesNotMatch(tree + markdown, /\b1\b/, 'the numbers of the extension are not a part of the page');
+});
+
 test('the log takes no word of the page for a stopped address', () => {
   const page = openPage('<p>page</p>');
   page.inject('content/agent-visual-indicator.js');

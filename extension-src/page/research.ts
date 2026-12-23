@@ -71,10 +71,6 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
     if (!el || el.nodeType !== 1) return false;
     const tag = el.tagName.toLowerCase();
     if (['script', 'style', 'noscript', 'svg', 'iframe', 'template'].includes(tag)) return true;
-    // Not el.id: in a form that may be a field named "id".
-    if (el.getAttribute('id')?.startsWith('nsm-')) {
-      return true;
-    }
     try {
       const st = window.getComputedStyle(el);
       if (st.display === 'none' || st.visibility === 'hidden') return true;
