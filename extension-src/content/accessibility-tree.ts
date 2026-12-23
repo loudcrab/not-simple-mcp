@@ -667,8 +667,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
             const { width, left, right, top, bottom } = el.getBoundingClientRect();
             // Over the left or the upper edge, or out of a page that is not that wide: a menu that is pushed aside until it is opened.
             const isPushedOut = width > 0 && (right + window.scrollX <= 0 || bottom + window.scrollY <= 0 || left + window.scrollX >= pageWidth);
-            if (right > 0 && bottom > 0 && left < window.innerWidth && top < window.innerHeight) onScreen++;
-            const isUsable = !isShut && !isPushedOut && !matches(el, ':disabled') && el.checkVisibility?.({ opacityProperty: true }) !== false;
+            const isSeen = el.checkVisibility?.({ opacityProperty: true }) !== false;
+            if (isSeen && right > 0 && bottom > 0 && left < window.innerWidth && top < window.innerHeight) onScreen++;
+            const isUsable = isSeen && !isShut && !isPushedOut && !matches(el, ':disabled');
             const address = role === 'link' && el instanceof HTMLAnchorElement && !/^\s*(?:#|javascript:|$)/i.test(href ?? '') ? el.href : '';
             const item: NsmFindItem = {
               ref,

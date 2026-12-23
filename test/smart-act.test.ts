@@ -190,6 +190,7 @@ test('what is squeezed to nothing, faded out or behind an open <dialog> cannot b
   for (const html of [
     `<nav class="flat" style="overflow:hidden"><button>Menu</button></nav>${live}`,
     `<nav id="faded"><button>Menu</button></nav>${live}`,
+    `${live}<div id="faded" role="dialog" aria-modal="true"><button>Menu</button></div>`,
     `<button>Menu</button><dialog open id="modal">${live}</dialog>`,
   ]) assert.ok(await press(html), html);
   // What floats out of a box without height is there, and a dialog beside the page leaves the page as it is.
