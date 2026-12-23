@@ -108,6 +108,16 @@ describe('access', () => {
 });
 
 describe('an HTTP session', () => {
+  test('has the MCP version the client asks for when the hub knows it, otherwise the newest of the hub', async () => {
+    const answered = async (protocolVersion?: unknown) => {
+      const answer = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } });
+      return ((await answer.json()) as { result: Json }).result.protocolVersion;
+    };
+    for (const known of ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']) assert.equal(await answered(known), known);
+    for (const unknown of ['2099-01-01', 'banana', {}, undefined]) assert.equal(await answered(unknown), '2025-11-25', String(unknown));
+    const asks = (version: string) => post('/mcp', { jsonrpc: '2.0', id: 2, method: 'ping' }, { ...auth(), 'MCP-Protocol-Version': version });
+    assert.deepEqual([(await asks('2025-06-18')).status, (await asks('2099-01-01')).status], [200, 400]);
+  });
   test('that was ended is not brought back by its open event stream', async () => {
     const short = shorten('setInterval', 20_000, 50);
     try {

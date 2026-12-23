@@ -12,7 +12,7 @@ import { markUntrusted } from './content.ts';
 import { absolutePaths, resultError, type Args } from './files.ts';
 import { isAllowedHttpOrigin, isValidLocalHost, readBody, sendJson } from './http.ts';
 import { PrimaryLink, openHub } from './primary-link.ts';
-import { MCP_PROTOCOL_VERSION, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
+import { MCP_VERSIONS, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
 import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, statusProof } from './state.ts';
 
 // Node 18 has WebCrypto but not the global.
@@ -302,6 +302,11 @@ export class NotSimpleMcpCoordinator {
   }
 
   private async onMcp(req: http.IncomingMessage, res: http.ServerResponse) {
+    const version = req.headers['mcp-protocol-version'];
+    if (version && !MCP_VERSIONS.includes(String(version))) {
+      req.resume();
+      return sendJson(res, 400, rpcError(null, -32000, `Unsupported MCP-Protocol-Version. This hub knows ${MCP_VERSIONS.join(', ')}`));
+    }
     const sent = String(req.headers['mcp-session-id'] || '').trim();
     if (sent && !this.httpSessions.has(sent)) {
       // The answer the MCP specification gives a client so that it initializes again.
@@ -322,7 +327,7 @@ export class NotSimpleMcpCoordinator {
           name: 'not-simple-mcp',
           version: HUB_VERSION,
           transport: 'streamable-http',
-          protocolVersion: MCP_PROTOCOL_VERSION,
+          protocolVersion: MCP_VERSIONS[0],
           endpoint: `http://${HOST}:${this.port}/mcp`,
           toolCount: MCP_TOOLS.length,
         });
