@@ -567,7 +567,7 @@ export class WorkflowManager {
       if (s.label) {
         return { tool: 'smart_act', arguments: { instruction: `click ${s.label}` } };
       }
-      return { tool: 'computer', arguments: { action: 'left_click', coordinate: s.coordinate || [100, 100] } };
+      return { tool: 'computer', arguments: { action: 'left_click', coordinate: s.coordinate || [100, 100], cssPerPixel: 1 } };
     });
   }
 
@@ -629,6 +629,7 @@ export class WorkflowManager {
                 tabId: targetTabId,
                 action: 'left_click',
                 coordinate: s.coordinate,
+                cssPerPixel: 1,
               }, { call });
             }
           }

@@ -1,5 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import type { ToolContext } from './context.ts';
+import { forAgent } from '../cdp/image.ts';
+import { onlyForFile, type ToolContext } from './context.ts';
 import { ensureAccessibilityScript } from './page-scripts.ts';
 
 export class CaptureTools {
@@ -16,6 +17,7 @@ export class CaptureTools {
     if (mode === 'screencast_stop') {
       return this.ctx.cdp.stopScreencast(tabId);
     }
+    const fullSize = onlyForFile(args);
     if (mode === 'element') {
       await ensureAccessibilityScript(tabId);
       const elShot = await this.ctx.cdp.captureElementScreenshot(tabId, {
@@ -27,23 +29,31 @@ export class CaptureTools {
         scale: args.scale || 2,
       });
       const imageId = this.ctx.images.add(elShot);
+      const picture = await forAgent(elShot.base64, { scale: elShot.scale, fullSize });
+      const notes = [
+        elShot.truncated && `Only ${elShot.shownWidth}x${elShot.shownHeight} of the element fits in one picture. Lower scale, or use zoom.`,
+        picture.cssPerPixel > 1 && `The element is shown ${picture.cssPerPixel} times smaller than it is. Zoom into a region of the page to read small details.`,
+      ].filter(Boolean);
       return {
         mode: 'element',
         imageId,
         width: elShot.width,
         height: elShot.height,
-        ...(elShot.truncated ? { truncated: true, note: `Only ${elShot.shownWidth}x${elShot.shownHeight} of the element fits in one picture. Lower scale, or use zoom.` } : {}),
+        ...(elShot.truncated ? { truncated: true } : {}),
+        ...(notes.length ? { note: notes.join(' ') } : {}),
         omitBackground: elShot.omitBackground,
-        base64: elShot.base64,
-        mimeType: 'image/png',
+        ...picture,
       };
     }
+    const format = args.format === 'jpeg' ? 'jpeg' : 'png';
     const shot = await this.ctx.cdp.captureScreenshot(tabId, {
-      format: args.format === 'jpeg' ? 'jpeg' : 'png',
+      format,
       quality: args.quality,
       fullPage: mode === 'fullpage_screenshot',
     });
     const imageId = this.ctx.images.add(shot);
+    const picture = await forAgent(shot.base64, { format, quality: args.quality, fullSize });
+    const times = picture.cssPerPixel;
     return {
       mode,
       imageId,
@@ -52,12 +62,10 @@ export class CaptureTools {
       ...(shot.page
         ? {
             ...shot.page,
-            coordinates:
-              'Pixels of the page from its top. To act on something in this picture, scroll it into view and subtract the scroll position, or use find or read_page for a ref.',
+            coordinates: `Pixel (x, y) of this picture is (x * ${times}, y * ${times}) in CSS pixels from the top of the page. To act on something in it, scroll it into view, subtract the scroll position and send cssPerPixel: 1, or use find or read_page for a ref.${times > 1 ? ' To read small details, scroll there and take a screenshot, or save this picture in full size with savePath.' : ''}`,
           }
         : {}),
-      base64: shot.base64,
-      mimeType: args.format === 'jpeg' ? 'image/jpeg' : 'image/png',
+      ...picture,
     };
   }
 }

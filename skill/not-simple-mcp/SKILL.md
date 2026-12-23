@@ -59,6 +59,7 @@ Use **`userscript_manager`** whenever the user wants persistent site modificatio
 - **`read_page`**: Pierces open & closed Shadow DOM + `<slot>`. Pass **`diff: true`** after interactions to receive compact `added` / `removed` / `changed` `[ref_N]` deltas (~85% fewer tokens).
 - **`form_input`**: Fill single controls (`ref` or `selector`) OR an entire form in one call via **`fields: [{ ref, value }, ...]`** + **`submitRef` / `submitKey: "Enter"`** + **`includeSnapshot: "diff"`**.
 - **`computer`**: Supports **`start_ref` -> `ref`** drag-and-drop (`left_click_drag`), **`includeSnapshot`**, `noFocusWarning` on `type`, and automatic Shadow-piercing **occlusion hit-testing** (`occlusionWarning` when a modal, backdrop, or sticky header covers the click target).
+- **Screenshots and coordinates**: every picture comes with **`cssPerPixel`**, and a large page is shown smaller than it is. Send that number back with each `coordinate`, `start_coordinate` and `region` you read from a screenshot (`cssPerPixel: 1` with CSS pixels: boxes of `read_page`, `x` and `y` in results). Small text: `computer` with `action: "zoom"` and a `region`. A picture saved with `savePath` keeps its full size.
 - **`navigate`**: Supports **`initScript`** (`Page.addScriptToEvaluateOnNewDocument` before app hydration), `clearInitScripts`, **`ignoreCache: true`** hard reload, and `relaxCoop: true`.
 
 ### D. Runtime Logpoints, Preserve-Log, V8 Heap Retainers, CWV Insights, Video & WebAuthn

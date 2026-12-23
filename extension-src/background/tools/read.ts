@@ -1,5 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { generateTree, readVisibleText } from '../../page/read.ts';
+import { timesTooLarge } from '../cdp/image.ts';
 import { runInPage } from '../in-page.ts';
 import { MAX_MATCHES, scoreFindItems } from './find.ts';
 import { ensureAccessibilityScript } from './page-scripts.ts';
@@ -106,7 +107,9 @@ export class ReadTools {
         ...left,
       };
     }
-    return { ...cleanOut, ...left, ...(wantDiff ? { mode: 'full_baseline' } : {}) };
+    const { width, height } = res.viewport ?? { width: 0, height: 0 };
+    const scale = boxes && timesTooLarge(width, height) > 1 ? { coordinates: 'Boxes are CSS pixels, not pixels of a screenshot: send cssPerPixel: 1 with them.' } : {};
+    return { ...cleanOut, ...scale, ...left, ...(wantDiff ? { mode: 'full_baseline' } : {}) };
   }
 
   async maybeAttachActionSnapshot<T extends object>(

@@ -1,5 +1,6 @@
 import type { SoundKind } from '../../shared/messages.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
+import { forAgent } from '../cdp/image.ts';
 import type { Screenshot } from '../cdp/screenshots.ts';
 import type { RunningCall } from '../running-call.ts';
 import type { SecurityManager } from '../security-manager.ts';
@@ -11,7 +12,22 @@ import type { GifRecorder } from './gif.ts';
 
 const MAX_CACHED_IMAGES = 50;
 
-/** Screenshots an agent can upload later by their id. */
+/** Whether a picture goes to a file only: that one keeps its full size. */
+export const onlyForFile = ({ savePath, includeBase64 }: { savePath?: string; includeBase64?: boolean }) => Boolean(savePath) && !includeBase64;
+
+/** The visible page as an agent gets it, and how to point at something in it. */
+export async function screenshotForAgent({ base64 }: Pick<Screenshot, 'base64'>, fullSize = false) {
+  const picture = await forAgent(base64, { fullSize });
+  const { cssPerPixel } = picture;
+  return {
+    ...(cssPerPixel === 1
+      ? {}
+      : { coordinates: `This picture is ${cssPerPixel} times smaller than the page. Send cssPerPixel: ${cssPerPixel} with every coordinate and region you read from it. Zoom into a region when something is too small to read.` }),
+    ...picture,
+  };
+}
+
+/** Screenshots an agent can upload later by their id, in full size. */
 export class ImageCache {
   private readonly images = new Map<string, Pick<Screenshot, 'base64'>>();
   private counter = 0;
