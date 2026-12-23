@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { WebSocket } from 'ws';
@@ -29,6 +30,25 @@ describe('access', () => {
     for (const at of ['/x', '/', '/extensionx', '/mcp-clientx', '/extension/x']) {
       await assert.rejects(FakeExtension.connect(port, { url: at }), /Unexpected server response: 40/, at);
     }
+  });
+
+  test('an upgrade to an address that is none gets 400, and the hub goes on', async () => {
+    const answers = ['//', '///', '//:', '//?v=2', 'http://[', 'ws://%', '/\\'].map(async (address) => {
+      const socket = net.connect(port, '127.0.0.1');
+      open.push({ close: () => socket.destroy() });
+      const answer = new Promise((resolve, reject) => socket.once('data', (data) => resolve(String(data).split('\r\n')[0])).once('error', reject));
+      socket.write(`GET ${address} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+      return [address, await soon(answer)];
+    });
+    for (const [address, answer] of await Promise.all(answers)) assert.equal(answer, 'HTTP/1.1 400 Bad Request', String(address));
+    await browser();
+    assert.equal((await call('tabs_context_mcp')).from, 'brw_a');
+  });
+
+  test('an error of the server that listens is written down, and the hub goes on', async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    (hub as unknown as { httpServer: http.Server }).httpServer.emit('error', new Error('accept EMFILE'));
+    assert.deepEqual(log.mock.calls.map((c) => c.arguments), [['[Not Simple MCP Hub] accept EMFILE']]);
   });
 
   test('a second hub process without the key is told what to do', async () => {

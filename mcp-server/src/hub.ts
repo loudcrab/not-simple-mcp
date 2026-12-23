@@ -131,13 +131,22 @@ export class NotSimpleMcpCoordinator {
   // ─── WebSocket ──────────────────────────────────────────────────────────────
 
   private acceptSockets(server: http.Server, browsers: BrowserLinks) {
-    const pathOf = (req: http.IncomingMessage) => new URL(req.url || '/', `http://${HOST}`);
+    /** null when it is no address. An exception in one of these listeners would end the process. */
+    const addressOf = (req: http.IncomingMessage) => {
+      try {
+        return new URL(req.url || '/', `http://${HOST}`);
+      } catch {
+        return null;
+      }
+    };
     this.wss = new WebSocketServer({
       server,
       maxPayload: MAX_MESSAGE_BYTES,
       verifyClient: ({ req }: { req: http.IncomingMessage }, done: (ok: boolean, code?: number, message?: string) => void) => {
+        const address = addressOf(req);
+        if (!address) return done(false, 400, 'Bad address');
+        const { pathname, searchParams } = address;
         const { origin, host } = req.headers;
-        const { pathname, searchParams } = pathOf(req);
         if (!isValidLocalHost(host, this.port)) return done(false, 403, 'Forbidden host');
         if (origin && !(pathname === EXTENSION_PATH && origin.startsWith('chrome-extension://'))) return done(false, 403, 'Forbidden origin');
         // A client without the key gets in only to be told how to fix that, see serveClient.
@@ -154,9 +163,11 @@ export class NotSimpleMcpCoordinator {
         done(true);
       },
     });
+    // It repeats the errors of the server, which listen() writes down. Without a listener each one would end the process.
+    this.wss.on('error', () => {});
     this.wss.on('connection', (ws, req) => {
       ws.on('error', (err) => this.log(`Connection error: ${err.message}`));
-      const { pathname, searchParams } = pathOf(req);
+      const { pathname, searchParams } = addressOf(req) as URL;
       if (pathname === MCP_CLIENT_PATH) return this.serveClient(ws, isBearer(req.headers.authorization, loadHubKey()));
       if (!searchParams.has('v')) return void browsers.acceptLegacy(ws);
       const { origin } = req.headers;
