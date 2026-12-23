@@ -5,6 +5,7 @@ import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { holderOf } from '../running-call.ts';
+import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { waitForTabLoad } from './page-scripts.ts';
@@ -13,9 +14,8 @@ export class NavigationTools {
   constructor(private readonly ctx: ToolContext) {}
 
   async handleNavigate(session: SessionInfo, tabId: number, args: ToolArgs<'navigate'>) {
-    const rawUrl = String(args.url || (args.reload ? 'reload' : '')).trim();
+    const target = navigationTarget(args);
     const force = Boolean(args.force);
-    if (!rawUrl) throw new Error('url is required for navigate');
 
     let cdpAttached = false;
     try {
@@ -38,20 +38,17 @@ export class NavigationTools {
     });
 
     try {
-      if (rawUrl.toLowerCase() === 'back') {
+      if (target === 'back') {
         await chrome.tabs.goBack(tabId);
-      } else if (rawUrl.toLowerCase() === 'forward') {
+      } else if (target === 'forward') {
         await chrome.tabs.goForward(tabId);
-      } else if (rawUrl.toLowerCase() === 'reload' || args.reload === true) {
+      } else if (target === 'reload') {
         if (cdpAttached) {
           await this.ctx.cdp.reloadTab(tabId, { ignoreCache: Boolean(args.ignoreCache) });
         } else {
           await chrome.tabs.reload(tabId, { bypassCache: Boolean(args.ignoreCache) });
         }
       } else {
-        const normalizedUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl)
-          ? rawUrl
-          : `https://${rawUrl}`;
         if (args.relaxCoop && typeof chrome !== 'undefined' && chrome.declarativeNetRequest?.updateSessionRules) {
           const ruleId = 900000 + (tabId % 90000);
           await chrome.declarativeNetRequest
@@ -81,7 +78,7 @@ export class NavigationTools {
             .catch(() => {});
         }
         if (cdpAttached) {
-          const navRes = await this.ctx.cdp.sendCommand<{ errorText?: string }>(tabId, 'Page.navigate', { url: normalizedUrl });
+          const navRes = await this.ctx.cdp.sendCommand<{ errorText?: string }>(tabId, 'Page.navigate', { url: target });
           if (navRes?.errorText && /ERR_ABORTED|DOWNLOAD/i.test(String(navRes.errorText))) {
             await new Promise((r) => setTimeout(r, 400));
             const dls = this.ctx.downloads.getRecentForTab(tabId, Date.now() - 3000);
@@ -89,14 +86,14 @@ export class NavigationTools {
               return {
                 status: 'download_started',
                 tabId,
-                url: normalizedUrl,
+                url: target,
                 message: 'URL responded with a file download instead of a document navigation.',
                 downloads: dls,
               };
             }
           }
         } else {
-          await chrome.tabs.update(tabId, { url: normalizedUrl });
+          await chrome.tabs.update(tabId, { url: target });
         }
       }
 
@@ -119,17 +116,17 @@ export class NavigationTools {
 
       await tellPage(tabId, {
         type: 'SHOW_AGENT_INDICATORS',
-        label: `${session.agentName || 'Not Simple MCP'}: ${updatedTab?.title || rawUrl}`,
+        label: `${session.agentName || 'Not Simple MCP'}: ${updatedTab?.title || target}`,
         accentColor: session.accentColor || '#38bdf8',
         agentName: session.agentName || session.baseTitle,
       });
 
-      await this.ctx.gif.record(tabId, { label: `Navigate → ${rawUrl.slice(0, 45)}` });
+      await this.ctx.gif.record(tabId, { label: `Navigate → ${target.slice(0, 45)}` });
 
       return {
-        status: rawUrl.toLowerCase() === 'reload' || args.reload ? 'reloaded' : 'navigated',
+        status: target === 'reload' ? 'reloaded' : 'navigated',
         tabId,
-        url: updatedTab?.url || rawUrl,
+        url: updatedTab?.url || target,
         title: updatedTab?.title || '',
         ...(args.ignoreCache ? { ignoreCache: true } : {}),
         ...(initScriptMeta ? { initScript: initScriptMeta } : {}),

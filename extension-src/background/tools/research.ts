@@ -1,20 +1,21 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { handleChromeContext } from '../audits-and-inspect.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
-import { handleParallelExtract, handleSemanticTabSearch, handleWebSearch } from '../research-engine.ts';
+import { handleParallelExtract, handleSemanticTabSearch, handleWebSearch, searchAddress } from '../research-engine.ts';
 import type { ToolContext } from './context.ts';
 
 export class ResearchTools {
   constructor(private readonly ctx: ToolContext) {}
 
   async runWebSearch(args: ToolArgs<'web_search'>, { sessionId, startTs, call }: SessionCall) {
+    if (args.tabId !== undefined) await this.ctx.tabGroups.assertTabConfinement(sessionId, args.tabId);
     await this.ctx.tabGroups.markRunning(sessionId);
     try {
       const perm = await this.ctx.permissions.checkToolPermission(
         sessionId,
         args.tabId || null,
         'web_search',
-        args.customUrlTemplate || `https://${args.engine || 'duckduckgo'}.com`,
+        searchAddress(args),
         args,
         { call }
       );
@@ -64,7 +65,7 @@ export class ResearchTools {
       }, { call });
       assertAllowed(perm);
     }
-    return handleSemanticTabSearch(this.ctx.tabGroups, call, args);
+    return handleSemanticTabSearch(this.ctx.tabGroups, this.ctx.permissions, call, args);
   }
 
   async runChromeContext(args: ToolArgs<'chrome_context'>, { sessionId, startTs, call }: SessionCall) {

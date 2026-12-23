@@ -1,5 +1,6 @@
 import type { LifecycleSettings, SecuritySettings, SoundSettings } from '../shared/messages.ts';
-import type { AuditItem, TimedPermission } from './security-manager.ts';
+import type { AuditItem } from './security-manager.ts';
+import type { Grant } from './security/grants.ts';
 import type { StoredSession } from './tab-group-manager.ts';
 import type { GmValues, Userscript } from './userscript-manager.ts';
 import type { Schedule, Workflow } from './workflow-manager.ts';
@@ -25,7 +26,7 @@ interface LocalKeys {
 /** Kept until the browser closes, so a restarted service worker finds it again. */
 interface SessionKeys {
   nsmSessions: Record<string, StoredSession>;
-  nsmTimedPermissions: TimedPermission[];
+  nsmGrants: Grant[];
   [openedByAgent: `sessionOpenedTab.${number}`]: true;
 }
 

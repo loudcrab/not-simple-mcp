@@ -3,6 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { PageMessage } from '../../shared/messages.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { PendingAnswers } from '../pending-answers.ts';
+import { fullAddress, hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
@@ -23,8 +24,8 @@ export class TabTools {
   }
 
   async runTabsCreate(args: ToolArgs<'tabs_create_mcp'>, { sessionId, startTs, call }: SessionCall) {
-    const targetUrl = args.url || 'about:blank';
-    if (targetUrl && targetUrl !== 'about:blank') {
+    const targetUrl = fullAddress(args.url || 'about:blank');
+    if (targetUrl !== 'about:blank') {
       const perm = await this.ctx.permissions.checkToolPermission(
         sessionId,
         null,
@@ -71,9 +72,11 @@ export class TabTools {
   }
 
   async runUpdatePlan(args: ToolArgs<'update_plan'>, { sessionId, startTs, call }: SessionCall) {
-    const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, args, { call });
+    const domains = [...new Set((args.domains || []).map((site) => hostOf(fullAddress(site))))];
+    if (domains.length === 0) throw new NsmError('INVALID_ARGS', 'InvalidArgsError: update_plan: domains has to name at least one site.');
+    const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, { ...args, domains }, { call });
     assertAllowed(perm);
-    const plan = this.ctx.permissions.approvePlanDomains(sessionId, args.domains || [], args.approach || '');
+    await this.ctx.permissions.approvePlanDomains(sessionId, domains);
     this.ctx.traces.recordSpan({
       sessionId,
       tool: 'update_plan',
@@ -81,7 +84,7 @@ export class TabTools {
       endTs: Date.now(),
       status: 'ok',
     });
-    return { status: 'plan_approved', sessionId, ...plan };
+    return { status: 'plan_approved', sessionId, domains, approach: args.approach || '', approvedAt: Date.now() };
   }
 
   async handleRequestUserTab(args: ToolArgs<'request_user_tab'>, { sessionId, call }: SessionCall) {

@@ -7,7 +7,7 @@ import { isPairingCode } from '../../protocol/handshake.ts';
 import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 import { ClientToPrimary, EXTENSION_PATH, MAX_MESSAGE_BYTES, MCP_CLIENT_PATH, parseMessage } from '../../protocol/messages.ts';
 import { VERSION } from '../../protocol/version.ts';
-import { BrowserLinks, type CallOptions } from './browsers.ts';
+import { AGENT_LEFT, BrowserLinks, type CallOptions, type PairedBrowser } from './browsers.ts';
 import { markUntrusted, resultError } from './content.ts';
 import { absolutePaths, type Args } from './files.ts';
 import { isAllowedHttpOrigin, isValidLocalHost, readBody, sendJson } from './http.ts';
@@ -108,7 +108,7 @@ export class NotSimpleMcpCoordinator {
         server.on('error', (err) => this.log(err.message));
         if (this.closed) return void server.close(() => resolve());
         this.httpServer = server;
-        this.browsers = new BrowserLinks(this.log);
+        this.browsers = new BrowserLinks(this.port, this.log);
         this.acceptSockets(server, this.browsers);
         resolve();
       });
@@ -173,7 +173,7 @@ export class NotSimpleMcpCoordinator {
       }
     });
     ws.on('close', () => {
-      for (const controller of running.values()) controller.abort();
+      for (const controller of running.values()) controller.abort(AGENT_LEFT);
       const sessionId = this.clients.get(ws);
       this.clients.delete(ws);
       if (sessionId) this.browsers?.sessionDisconnected(sessionId);
@@ -206,6 +206,7 @@ export class NotSimpleMcpCoordinator {
 
   private status(authorized: boolean, nonce: unknown) {
     const browsers = this.browsers?.list() ?? [];
+    const pairings = authorized ? loadPairings() : null;
     return {
       ok: true,
       name: 'not-simple-mcp',
@@ -217,14 +218,14 @@ export class NotSimpleMcpCoordinator {
       toolCount: MCP_TOOLS.length,
       extensionConnected: browsers.length > 0,
       connectedBrowsersCount: browsers.length,
-      ...(typeof nonce === 'string' ? { proof: statusProof(this.key, nonce) } : {}),
+      ...(typeof nonce === 'string' ? { proof: statusProof(this.key, this.port, nonce) } : {}),
       ...(authorized
         ? {
             browsers,
             activeClientsCount: this.clients.size,
             httpMcpSessionsCount: this.httpSessions.size,
-            pairedBrowsers: Object.entries(loadPairings() ?? {}).map(([browserId, p]) => ({ browserId, label: p.label, pairedAt: p.pairedAt })),
-            pairingFileDamaged: loadPairings() === null,
+            pairedBrowsers: Object.entries(pairings?.browsers ?? {}).map(([browserId, p]) => ({ browserId, label: p.label, pairedAt: p.pairedAt })),
+            pairingFileDamaged: pairings === null,
             oldExtensionsAllowed: legacyToken() !== null,
           }
         : {}),
@@ -235,7 +236,7 @@ export class NotSimpleMcpCoordinator {
     const controller = new AbortController();
     try {
       const body = JSON.parse((await readBody(req)) || '{}') as { sessionId?: unknown; tool?: unknown; arguments?: Args };
-      res.on('close', () => !res.writableFinished && controller.abort());
+      res.on('close', () => !res.writableFinished && controller.abort(AGENT_LEFT));
       const result = await this.dispatch(String(body.sessionId || 'http-session'), String(body.tool), body.arguments ?? {}, {
         signal: controller.signal,
       });
@@ -250,12 +251,14 @@ export class NotSimpleMcpCoordinator {
   private async onPair(req: http.IncomingMessage, res: http.ServerResponse) {
     const { code } = JSON.parse((await readBody(req)) || '{}') as { code?: unknown };
     if (typeof code !== 'string' || !isPairingCode(code)) return sendJson(res, 400, { ok: false, error: 'The pairing code is 32 characters 0-9 a-f' });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const browser = await Promise.race([
-      this.browsers?.addCode(code),
-      new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), PAIR_WAIT_MS))),
-    ]);
-    clearTimeout(timer);
+    const usedBy = await this.browsers?.usedBy(code);
+    if (usedBy) return sendJson(res, 200, { ok: true, paired: true, alreadyUsed: true, browser: usedBy });
+    const browser = await new Promise<PairedBrowser | null>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(null), PAIR_WAIT_MS);
+      // Fires after every answer, and when setup stops waiting.
+      res.on('close', () => (clearTimeout(timer), resolve(null)));
+      this.browsers?.addCode(code).then(resolve, reject);
+    });
     sendJson(res, 200, browser ? { ok: true, paired: true, browser } : { ok: true, paired: false });
   }
 
@@ -330,6 +333,7 @@ export class NotSimpleMcpCoordinator {
 
   private endHttpSession(sessionId: string) {
     this.httpSessions.delete(sessionId);
+    this.rpc.endSession(sessionId);
     this.browsers?.sessionDisconnected(sessionId);
   }
 

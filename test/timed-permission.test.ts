@@ -50,7 +50,7 @@ test('a blocked site stays blocked, and stopping all agents ends the permission'
   await mgr.saveSettings({ blockedDomains: ['a.test'] });
   assert.deepEqual(await call(mgr, 'navigate'), { asked: false, allowed: false });
   await mgr.saveSettings({ blockedDomains: [] });
-  await mgr.endTimedPermissions();
+  await mgr.endGrants();
   assert.equal((await call(mgr, 'navigate')).asked, true);
-  assert.equal(areas.session.nsmTimedPermissions, undefined);
+  assert.equal(areas.session.nsmGrants, undefined);
 });
