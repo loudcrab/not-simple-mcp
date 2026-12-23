@@ -1,0 +1,107 @@
+import type { CdpSession } from './session.ts';
+
+const MAX_TRACE_EVENTS = 15000;
+
+interface Trace {
+  active: boolean;
+  startedAt: number;
+  categories: string[];
+  eventCount: number;
+  categoryCounts: Record<string, number>;
+  sampleEvents: { name: string; cat: string; durMs: number }[];
+  completeWaiter?: (() => void) | null;
+}
+
+export class Tracing {
+  private readonly session: CdpSession;
+  private readonly traces = new Map<number, Trace>();
+
+  constructor(session: CdpSession) {
+    this.session = session;
+    // Tracing events may come without a tab: they then belong to every running trace.
+    session.onEvent((method, params, sourceTabId) => {
+      if (method === 'Tracing.dataCollected') this.collect(params.value, sourceTabId);
+      else if (method === 'Tracing.tracingComplete') this.complete(sourceTabId);
+    });
+    session.onTabClosed((tabId) => this.traces.delete(tabId));
+  }
+
+  private collect(value: unknown, sourceTabId: number | undefined) {
+    const items: { name: string; cat: string; dur?: number }[] = Array.isArray(value) ? value : [];
+    for (const [tabId, tr] of this.traces.entries()) {
+      if (!tr.active) continue;
+      if (typeof sourceTabId === 'number' && sourceTabId !== tabId) continue;
+      tr.eventCount += items.length;
+      for (const ev of items) {
+        const cat = ev.cat || 'other';
+        tr.categoryCounts[cat] = (tr.categoryCounts[cat] || 0) + 1;
+        if (tr.sampleEvents.length < 200 && ev.dur && ev.dur > 5000) {
+          tr.sampleEvents.push({ name: ev.name, cat: ev.cat, durMs: Number((ev.dur / 1000).toFixed(2)) });
+        }
+        if (tr.eventCount >= MAX_TRACE_EVENTS) break;
+      }
+    }
+  }
+
+  private complete(sourceTabId: number | undefined) {
+    for (const [tabId, tr] of this.traces.entries()) {
+      if (typeof sourceTabId === 'number' && sourceTabId !== tabId) continue;
+      const waiter = tr.completeWaiter;
+      tr.completeWaiter = null;
+      waiter?.();
+    }
+  }
+
+  async startTrace(tabId: number, categories?: string[]) {
+    await this.session.ensureAttached(tabId);
+    const cats =
+      Array.isArray(categories) && categories.length > 0
+        ? categories
+        : ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing', 'v8.execute'];
+    this.traces.set(tabId, {
+      active: true,
+      startedAt: Date.now(),
+      categories: cats,
+      eventCount: 0,
+      categoryCounts: {},
+      sampleEvents: [],
+    });
+    await this.session.sendCommand(tabId, 'Tracing.start', {
+      categories: cats.join(','),
+      transferMode: 'ReportEvents',
+    });
+    return { status: 'trace_started', tabId, categories: cats };
+  }
+
+  async stopTrace(tabId: number) {
+    const tr = this.traces.get(tabId);
+    if (!tr || !tr.active) {
+      return { status: 'no_active_trace', tabId };
+    }
+    const waiter = new Promise<void>((resolve) => {
+      tr.completeWaiter = resolve;
+      setTimeout(resolve, 4000);
+    });
+    await this.session.sendCommand(tabId, 'Tracing.end', {});
+    await waiter;
+    tr.active = false;
+    return {
+      status: 'trace_stopped',
+      tabId,
+      durationMs: Date.now() - tr.startedAt,
+      eventCount: tr.eventCount,
+      categoryCounts: tr.categoryCounts,
+      slowEvents: tr.sampleEvents.sort((a, b) => b.durMs - a.durMs).slice(0, 25),
+    };
+  }
+
+  async getPerformanceMetrics(tabId: number): Promise<Record<string, number>> {
+    await this.session.ensureAttached(tabId);
+    const res = await this.session.sendCommand<{ metrics?: { name: string; value: number }[] }>(tabId, 'Performance.getMetrics', {});
+    const map: Record<string, number> = {};
+    for (const m of res?.metrics || []) {
+      map[m.name] = m.value;
+    }
+    return map;
+  }
+}

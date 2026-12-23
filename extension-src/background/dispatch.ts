@@ -2,6 +2,7 @@ import type { ToolDef } from '../../protocol/define.ts';
 import { NsmError } from '../../protocol/errors.ts';
 import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
 import { findArgProblems } from '../../protocol/validate.ts';
+import { KeyedLock } from './keyed-lock.ts';
 
 export interface PermissionResult {
   allowed: boolean;
@@ -133,7 +134,7 @@ function permissionUrl(name: ToolName, args: RawArgs, tab: chrome.tabs.Tab): str
 /** validate → confine to the session's tab → permission → per-tab lock → handler → audit and trace. */
 export class ToolDispatcher {
   private readonly deps: DispatcherDeps;
-  private readonly tabQueues = new Map<number, Promise<unknown>>();
+  private readonly tabLock = new KeyedLock();
 
   constructor(deps: DispatcherDeps) {
     this.deps = deps;
@@ -155,7 +156,7 @@ export class ToolDispatcher {
     const tabId = Number(args.tabId);
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId }, skipLock);
-    return skipLock ? run() : this.withTabLock(tabId, run);
+    return skipLock || Number.isNaN(tabId) ? run() : this.tabLock.run(tabId, run);
   }
 
   private async runInTab(
@@ -251,21 +252,5 @@ export class ToolDispatcher {
     );
     if (!trans.ok) throw new Error(trans.error);
     if (trans.toDomain && isObject(out)) out.domainTransition = { from: trans.fromDomain, to: trans.toDomain };
-  }
-
-  private async withTabLock<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
-    if (Number.isNaN(tabId)) return fn();
-    const prev = this.tabQueues.get(tabId) || Promise.resolve();
-    const { promise: next, resolve: release } = Promise.withResolvers<void>();
-    this.tabQueues.set(
-      tabId,
-      prev.then(() => next)
-    );
-    await prev;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
   }
 }

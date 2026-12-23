@@ -1374,7 +1374,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 
   // 2. V8 Heap Snapshot Parser & countLiveInstances identifier guard
   const cdpUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'cdp-manager.js')
+    path.join(EXT_SRC, 'background', 'cdp-manager.ts')
   ).href;
   const { CDPDebuggerManager, parseV8HeapSnapshot } = await import(cdpUrl);
   const cdpInst = new CDPDebuggerManager();
