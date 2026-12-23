@@ -56,7 +56,18 @@ interface ClosedSession {
   status?: 'closed';
   closedTabs: number;
   ungroupedTabs: number;
+  /** Tabs with unsaved changes: they stay open, outside the group. */
+  stayedOpen?: number[];
+  message?: string;
 }
+
+const stayedOpenNote = (tabIds: number[]) =>
+  tabIds.length === 0
+    ? {}
+    : {
+        stayedOpen: tabIds,
+        message: `Not closed because of unsaved changes: ${tabIds.join(', ')}. Ask the user, or discard them with navigate force=true and close again.`,
+      };
 
 export class TabConfinementError extends Error {
   readonly tabId: number;
@@ -109,12 +120,21 @@ export class TabGroupManager {
   private colorCursor = 0;
   private readonly ownTabQueue = new KeyedLock<string>();
   private readonly onSessionCompleted: (sessionId: string, tabIds: number[]) => void;
+  private readonly closeTab: (tabId: number) => Promise<boolean>;
   lifecycleSettings: LifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
   private initialized = false;
   private initPromise: Promise<void> | null = null;
 
-  constructor({ onSessionCompleted }: { onSessionCompleted?: (sessionId: string, tabIds: number[]) => void } = {}) {
+  constructor({
+    onSessionCompleted,
+    closeTab,
+  }: {
+    onSessionCompleted?: (sessionId: string, tabIds: number[]) => void;
+    /** False when the tab stayed open. */
+    closeTab?: (tabId: number) => Promise<boolean>;
+  } = {}) {
     this.onSessionCompleted = onSessionCompleted || (() => {});
+    this.closeTab = closeTab || ((tabId) => chrome.tabs.remove(tabId).then(() => true));
   }
 
   async init() {
@@ -752,6 +772,7 @@ export class TabGroupManager {
 
     let closedTabs = 0;
     let ungroupedTabs = 0;
+    const stayedOpen: number[] = [];
     for (const tab of groupTabs) {
       if (!tab.id) continue;
       if (sharedSet.has(tab.id)) {
@@ -760,10 +781,10 @@ export class TabGroupManager {
         continue;
       }
       const openedByAgent = await this.isAgentOpenedTab(tab.id);
-      if (openedByAgent) {
-        await chrome.tabs.remove(tab.id).catch(() => {});
+      if (openedByAgent && (await this.closeTab(tab.id).catch(() => true))) {
         closedTabs++;
       } else {
+        if (openedByAgent) stayedOpen.push(tab.id);
         await chrome.tabs.ungroup(tab.id).catch(() => {});
         ungroupedTabs++;
       }
@@ -778,7 +799,7 @@ export class TabGroupManager {
 
     this.sessions.delete(sessionId);
     await this.persistToStorage();
-    return { sessionId, status: 'closed', closedTabs, ungroupedTabs };
+    return { sessionId, status: 'closed', closedTabs, ungroupedTabs, ...stayedOpenNote(stayedOpen) };
   }
 
   async markCompletedNow(
@@ -835,15 +856,17 @@ export class TabGroupManager {
   async cleanupCompletedGroups({ includeIdle = true } = {}) {
     let closedGroups = 0;
     let closedTabs = 0;
+    const stayedOpen: number[] = [];
     for (const session of Array.from(this.sessions.values())) {
       if (session.lifecycle === 'keep') continue;
       if (session.status === 'completed' || (includeIdle && session.status === 'idle')) {
         const res = await this.closeSessionGroup(session.sessionId);
         closedGroups++;
         closedTabs += res.closedTabs || 0;
+        stayedOpen.push(...(res.stayedOpen || []));
       }
     }
-    return { closedGroups, closedTabs };
+    return { closedGroups, closedTabs, ...stayedOpenNote(stayedOpen) };
   }
 
   /**
@@ -867,6 +890,7 @@ export class TabGroupManager {
       return this.cleanupCompletedGroups();
     }
 
+    const stayedOpen: number[] = [];
     const existing = this.sessions.get(sessionId);
     if (!existing && action !== 'adopt_tab') {
       throw new Error(`Session '${sessionId}' has no active tab group. Call tabs_context_mcp first.`);
@@ -931,11 +955,10 @@ export class TabGroupManager {
         }
         toClose.push(id);
       }
-      if (toClose.length > 0) {
-        if (Array.isArray(session.sharedTabIds)) {
-          session.sharedTabIds = session.sharedTabIds.filter((id) => !toClose.includes(id));
-        }
-        await chrome.tabs.remove(toClose);
+      const closed = await Promise.all(toClose.map((id) => this.closeTab(id)));
+      stayedOpen.push(...toClose.filter((_, i) => !closed[i]));
+      if (Array.isArray(session.sharedTabIds)) {
+        session.sharedTabIds = session.sharedTabIds.filter((id) => !toClose.includes(id) || stayedOpen.includes(id));
       }
     } else if (action === 'complete') {
       const res = await this.markCompletedNow(sessionId, {
@@ -950,7 +973,7 @@ export class TabGroupManager {
       return { sessionId, status: 'closed', tabs: [] };
     }
     const groupTabs = await chrome.tabs.query({ groupId: updatedSession.groupId }).catch(() => []);
-    return this.formatTabContext(updatedSession, groupTabs);
+    return { ...this.formatTabContext(updatedSession, groupTabs), ...stayedOpenNote(stayedOpen) };
   }
 
   /**

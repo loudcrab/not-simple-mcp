@@ -1,6 +1,7 @@
 // Composition root: builds the managers and registers every chrome listener.
 import { TabGroupManager } from './tab-group-manager.ts';
 import { CDPDebuggerManager } from './cdp-manager.ts';
+import { closeTab } from './close-tab.ts';
 import { SecurityManager } from './security-manager.ts';
 import { TabUiOverlayManager } from './tab-ui-manager.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
@@ -20,6 +21,7 @@ const tabGroupManager = new TabGroupManager({
     cdpManager.detachMany(tabIds).catch(() => {});
     playSound('complete').catch(() => {});
   },
+  closeTab: (tabId) => closeTab(cdpManager, tabId),
 });
 
 const securityManager = new SecurityManager({
