@@ -1,5 +1,6 @@
 import type { SoundKind } from '../../shared/messages.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
+import { forAgent } from '../cdp/image.ts';
 import type { Screenshot } from '../cdp/screenshots.ts';
 import type { RunningCall } from '../running-call.ts';
 import type { SecurityManager } from '../security-manager.ts';
@@ -10,19 +11,38 @@ import type { DownloadTracker, SessionTraceManager, WorkflowManager } from '../w
 import type { GifRecorder } from './gif.ts';
 
 const MAX_CACHED_IMAGES = 50;
+const MAX_CACHED_CHARS = 64 * 1024 * 1024;
 
-/** Screenshots an agent can upload later by their id. */
+/** Whether a picture goes to a file only: that one keeps its full size. */
+export const onlyForFile = ({ savePath, includeBase64 }: { savePath?: string; includeBase64?: boolean }) => Boolean(savePath) && !includeBase64;
+
+/** The visible page as an agent gets it, and how to point at something in it. */
+export async function screenshotForAgent({ base64 }: Pick<Screenshot, 'base64'>, fullSize = false) {
+  const picture = await forAgent(base64, { fullSize });
+  const { cssPerPixel } = picture;
+  return {
+    ...(cssPerPixel === 1
+      ? {}
+      : { coordinates: `This picture is ${cssPerPixel} times smaller than the page. Send cssPerPixel: ${cssPerPixel} with every coordinate and region you read from it. Zoom into a region when something is too small to read.` }),
+    ...picture,
+  };
+}
+
+/** Screenshots an agent can upload later by their id, in full size. */
 export class ImageCache {
   private readonly images = new Map<string, Pick<Screenshot, 'base64'>>();
   private counter = 0;
+  private chars = 0;
 
-  add(shot: Pick<Screenshot, 'base64'>): string {
+  add({ base64 }: Pick<Screenshot, 'base64'>): string {
     // Not to be guessed: the pictures of all sessions are kept together.
     const imageId = `img_${++this.counter}_${crypto.randomUUID().slice(0, 8)}`;
-    this.images.set(imageId, shot);
-    if (this.images.size > MAX_CACHED_IMAGES) {
-      const oldestKey = this.images.keys().next().value;
-      if (oldestKey) this.images.delete(oldestKey);
+    this.images.set(imageId, { base64 });
+    this.chars += base64.length;
+    for (const [oldest, image] of this.images) {
+      if (oldest === imageId || (this.images.size <= MAX_CACHED_IMAGES && this.chars <= MAX_CACHED_CHARS)) break;
+      this.images.delete(oldest);
+      this.chars -= image.base64.length;
     }
     return imageId;
   }

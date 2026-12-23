@@ -5,11 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock } from 'node:test';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, pairedKey } from '../../protocol/handshake.ts';
 import { PROTOCOL_VERSION } from '../../protocol/messages.ts';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 
+export { WebSocket, WebSocketServer };
 export type Json = Record<string, unknown>;
 export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 const ORIGIN = `chrome-extension://${EXTENSION_ID}`;
@@ -170,12 +171,20 @@ export async function browser(options: BrowserOptions = {}) {
 }
 /** What `setup --pair` does: gives the hub the code and waits for the browser. */
 export const giveCode = async (code: string) => (await (await post('/api/pair', { code })).json()) as Json;
+/** Up to the moment when the hub knows the code. `answer` comes when a browser has used it, which may be at once. */
+export async function offerCode(code: string) {
+  let used = false;
+  const answer = giveCode(code).finally(() => (used = true));
+  const { browsers } = hub as unknown as { browsers: { codes: Map<string, unknown> } };
+  const codeId = await codeIdOf(code);
+  await until('the hub knows the code', () => used || browsers.codes.has(codeId));
+  return { answer };
+}
 export async function pair(options: BrowserOptions = {}) {
   const code = newPairingCode();
-  const asked = giveCode(code);
-  await sleep(50);
+  const { answer } = await offerCode(code);
   const ext = await browser({ ...options, secret: code, mode: 'pairing' });
-  assert.equal((await asked).paired, true);
+  assert.equal((await answer).paired, true);
   return ext;
 }
 

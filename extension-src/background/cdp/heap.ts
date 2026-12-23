@@ -1,4 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { detachedTrees } from '../../page/detached-dom.ts';
 import type { CdpSession } from './session.ts';
 import type { Tracing } from './tracing.ts';
 import { LONG_TIMEOUT_MS } from '../running-call.ts';
@@ -22,7 +23,7 @@ interface MemorySnapshot {
 }
 
 interface RemoteResult<T = unknown> {
-  exceptionDetails?: unknown;
+  exceptionDetails?: { text?: string; exception?: { description?: string } };
   result?: { objectId?: string; value?: T };
 }
 
@@ -63,34 +64,24 @@ export class Heap {
         args.className || args.constructorName || args.prototypeExpression || ''
       );
     }
-    if (action === 'detached_dom' || action === 'heap_retainers') {
-      return this.analyzeHeapSnapshot(tabId, {
-        mode: action,
-        targetFilter: args.targetFilter || args.className || args.constructorName || '',
-        maxRetainers: Number(args.maxRetainers || 15),
-      });
+    const targetFilter = args.targetFilter || args.className || args.constructorName || '';
+    const max = Number(args.maxRetainers || 15);
+    if (action === 'heap_retainers') return this.analyzeHeapSnapshot(tabId, { targetFilter, maxRetainers: max });
+    if (action === 'detached_dom') {
+      const found = await this.queryObjects<ReturnType<typeof detachedTrees>>(tabId, 'Node.prototype', detachedTrees.toString(), [targetFilter, max]);
+      return { tabId, action, ...found };
     }
 
-    if (action === 'gc') {
-      await this.session.sendCommand(tabId, 'HeapProfiler.collectGarbage', {});
-    }
-    const [domCounters, perfMetrics] = await Promise.all([
-      this.session
-        .sendCommand<Partial<Pick<MemorySnapshot, 'documents' | 'nodes' | 'jsEventListeners'>>>(
-          tabId,
-          'Memory.getDOMCounters',
-          {}
-        )
-        .catch((): Partial<MemorySnapshot> => ({})),
-      this.tracing.getPerformanceMetrics(tabId).catch((): Record<string, number> => ({})),
-    ]);
+    // Chrome collects all garbage before it looks for objects; nothing is an instance of this class.
+    if (action === 'gc') await this.queryObjects(tabId, '(class {}).prototype', 'function() {}');
+    const perfMetrics = await this.tracing.getPerformanceMetrics(tabId);
 
     const current = {
       usedHeapMB: Number(((perfMetrics.JSHeapUsedSize || 0) / (1024 * 1024)).toFixed(2)),
       totalHeapMB: Number(((perfMetrics.JSHeapTotalSize || 0) / (1024 * 1024)).toFixed(2)),
-      documents: domCounters.documents ?? perfMetrics.Documents ?? 0,
-      nodes: domCounters.nodes ?? perfMetrics.Nodes ?? 0,
-      jsEventListeners: domCounters.jsEventListeners ?? perfMetrics.JSEventListeners ?? 0,
+      documents: perfMetrics.Documents ?? 0,
+      nodes: perfMetrics.Nodes ?? 0,
+      jsEventListeners: perfMetrics.JSEventListeners ?? 0,
       ts: Date.now(),
     };
 
@@ -109,6 +100,29 @@ export class Heap {
     return { tabId, action, current, delta };
   }
 
+  /** Runs `functionDeclaration` in the page with the array of all live objects made from the prototype, then lets them go. */
+  private async queryObjects<T>(tabId: number, prototype: string, functionDeclaration: string, args: unknown[] = []): Promise<T | undefined> {
+    const objectGroup = `nsm_qo_${Date.now()}`;
+    try {
+      const protoEval = await this.session.sendCommand<RemoteResult>(tabId, 'Runtime.evaluate', { expression: prototype, objectGroup });
+      if (protoEval?.exceptionDetails || !protoEval?.result?.objectId) return undefined;
+      const { objects } = await this.session.sendCommand<{ objects: { objectId: string } }>(tabId, 'Runtime.queryObjects', {
+        prototypeObjectId: protoEval.result.objectId,
+        objectGroup,
+      });
+      const { result, exceptionDetails } = await this.session.sendCommand<RemoteResult<T>>(tabId, 'Runtime.callFunctionOn', {
+        objectId: objects.objectId,
+        functionDeclaration,
+        arguments: [{ objectId: objects.objectId }, ...args.map((value) => ({ value }))],
+        returnByValue: true,
+      });
+      if (exceptionDetails) throw new Error(`The page could not look through its objects: ${exceptionDetails.exception?.description || exceptionDetails.text}`);
+      return result?.value;
+    } finally {
+      await this.session.undo(tabId, 'Runtime.releaseObjectGroup', { objectGroup });
+    }
+  }
+
   async countLiveInstances(tabId: number, className = '') {
     const clean = String(className || '').trim();
     if (!clean) {
@@ -120,62 +134,34 @@ export class Heap {
       );
     }
     const segmentsJson = JSON.stringify(clean.split('.'));
-    const objectGroup = `nsm_qo_${Date.now()}`;
-    await this.session.sendCommand(tabId, 'HeapProfiler.collectGarbage', {}).catch(() => {});
-    try {
-      const protoEval = await this.session.sendCommand<RemoteResult>(tabId, 'Runtime.evaluate', {
-        expression: `(() => {
-          const parts = ${segmentsJson};
-          let cur = globalThis;
-          for (const part of parts) {
-            if (cur == null) return null;
-            cur = cur[part];
-          }
-          if (typeof cur === 'function' && cur.prototype) return cur.prototype;
-          if (cur && typeof cur === 'object') return cur;
-          return null;
-        })()`,
-        objectGroup,
-        returnByValue: false,
-      });
-
-      if (protoEval?.exceptionDetails || !protoEval?.result?.objectId) {
-        throw new Error(`Constructor or prototype '${clean}' not found in global scope`);
-      }
-
-      const queried = await this.session.sendCommand<{ objects: { objectId: string } }>(tabId, 'Runtime.queryObjects', {
-        prototypeObjectId: protoEval.result.objectId,
-        objectGroup,
-      });
-
-      const countEval = await this.session.sendCommand<RemoteResult<{ count: number; sampleKeys: string[] }>>(tabId, 'Runtime.callFunctionOn', {
-        objectId: queried.objects.objectId,
-        functionDeclaration: `function() {
-          return {
-            count: Array.isArray(this) ? this.length : 0,
-            sampleKeys: Array.isArray(this) && this[0] && typeof this[0] === 'object'
-              ? Object.keys(this[0]).slice(0, 15)
-              : [],
-          };
-        }`,
-        returnByValue: true,
-      });
-
-      return {
-        tabId,
-        action: 'count_instances',
-        className: clean,
-        liveInstances: countEval?.result?.value?.count ?? 0,
-        sampleKeys: countEval?.result?.value?.sampleKeys || [],
-      };
-    } finally {
-      await this.session.undo(tabId, 'Runtime.releaseObjectGroup', { objectGroup });
-    }
+    const found = await this.queryObjects<{ count: number; sampleKeys: string[] }>(
+      tabId,
+      `(() => {
+        const parts = ${segmentsJson};
+        let cur = globalThis;
+        for (const part of parts) {
+          if (cur == null) return null;
+          cur = cur[part];
+        }
+        if (typeof cur === 'function' && cur.prototype) return cur.prototype;
+        if (cur && typeof cur === 'object') return cur;
+        return null;
+      })()`,
+      `function(found) {
+        return { count: found.length, sampleKeys: found[0] && typeof found[0] === 'object' ? Object.keys(found[0]).slice(0, 15) : [] };
+      }`
+    );
+    if (!found) throw new Error(`Constructor or prototype '${clean}' not found in global scope`);
+    return { tabId, action: 'count_instances', className: clean, liveInstances: found.count, sampleKeys: found.sampleKeys };
   }
 
-  async analyzeHeapSnapshot(tabId: number, { mode = 'heap_retainers', targetFilter = '', maxRetainers = 15 } = {}) {
+  async analyzeHeapSnapshot(tabId: number, { targetFilter = '', maxRetainers = 15 } = {}) {
     await this.session.ensureAttached(tabId);
-    await this.session.sendCommand(tabId, 'HeapProfiler.enable', {}).catch(() => {});
+    await this.session.sendCommand(tabId, 'HeapProfiler.enable', {}).catch((err: Error) => {
+      throw new Error(
+        `heap_retainers needs the V8 heap profiler, and Chrome does not open it to extensions (${err.message}). Use detached_dom and count_instances here, and the Memory panel of DevTools for retaining paths.`
+      );
+    });
     await this.session.sendCommand(tabId, 'HeapProfiler.collectGarbage', {}).catch(() => {});
 
     this.heapChunks.set(tabId, { byteLength: 0, chunkCount: 0, chunks: [] });
@@ -196,7 +182,7 @@ export class Heap {
       });
       return {
         tabId,
-        action: mode,
+        action: 'heap_retainers',
         snapshotMB: Number((hc.byteLength / (1024 * 1024)).toFixed(2)),
         ...analysis,
       };

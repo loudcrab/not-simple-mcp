@@ -1,3 +1,4 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import type { RunningCall } from '../running-call.ts';
@@ -7,9 +8,30 @@ export class WorkflowTools {
   constructor(private readonly ctx: ToolContext) {}
 
   async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId, call }: SessionCall) {
-    const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'workflow_recorder', null, args, { call });
+    const tabId = await this.ownTab(sessionId, args);
+    const perm = await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'workflow_recorder', null, args, { call });
     assertAllowed(perm);
-    return this.handleWorkflowRecorder(sessionId, args, call);
+    const out = await this.handleWorkflowRecorder(sessionId, { ...args, tabId }, call);
+    if (!('activeRecordings' in out && out.activeRecordings)) return out;
+    return { ...out, activeRecordings: out.activeRecordings.filter((r) => r.sessionId === sessionId) };
+  }
+
+  /** The tab an agent may record or replay in: one of its session. The person's own panel does not come through here. */
+  private async ownTab(sessionId: string, args: ToolArgs<'workflow_recorder'>): Promise<number | undefined> {
+    const tabId = args.tabId == null ? undefined : Number(args.tabId);
+    const action = args.action || 'list';
+    if (['pause', 'resume', 'stop'].includes(action)) {
+      const own = this.ctx.workflows.getActiveRecordings().find((r) => r.sessionId === sessionId && (tabId === undefined || r.tabId === tabId));
+      if (own) return own.tabId;
+      if (tabId === undefined) throw new Error('No active workflow recording in this session');
+    }
+    if (action === 'start' && tabId === undefined) {
+      throw new NsmError('INVALID_ARGS', 'tabId is required to start a recording: a tab of this session, see tabs_context_mcp');
+    }
+    if (tabId !== undefined && ['start', 'pause', 'resume', 'stop', 'run'].includes(action)) {
+      await this.ctx.tabGroups.assertTabConfinement(sessionId, tabId);
+    }
+    return tabId;
   }
 
   async handleWorkflowRecorder(sessionId: string, args: ToolArgs<'workflow_recorder'>, call?: RunningCall) {
@@ -77,6 +99,7 @@ export class WorkflowTools {
       return this.ctx.workflows.startRecording(targetTabId, {
         name: args.name,
         skipSensitiveInputs: args.skipSensitiveInputs !== false,
+        sessionId,
       });
     }
 

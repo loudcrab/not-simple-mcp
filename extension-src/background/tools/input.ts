@@ -7,7 +7,6 @@ import {
   fillControl,
   hitTest,
   labelTargets,
-  middleOfPage,
   type PageFile,
   type PressKey,
   putFiles,
@@ -17,14 +16,16 @@ import {
   resolveRef,
   scrollAtPoint,
   type TargetPointer,
+  visibleSize,
   watchDrag,
 } from '../../page/input.ts';
+import { forAgent, timesTooLarge } from '../cdp/image.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage } from '../in-page.ts';
+import { runInPage, runIsolated } from '../in-page.ts';
 import { assertNoQuestion } from '../page-questions.ts';
-import { holderOf, inTab } from '../running-call.ts';
+import { holderOf, inTab, type RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
-import type { ToolContext } from './context.ts';
+import { onlyForFile, screenshotForAgent, type ToolContext } from './context.ts';
 import { pickElement, TARGETS } from './find.ts';
 import { type Instruction, parseInstruction } from './instruction.ts';
 import { isKeyName, type KeyPress, parseKeys, parseModifiers } from './keys.ts';
@@ -55,7 +56,6 @@ const POINTS_AT = new Set(['left_click', 'double_click', 'triple_click', 'middle
 /** The key among these that can press a button or send a form. */
 const pressKey = (keys = ''): PressKey => (/\b(?:enter|return)\b/i.test(keys) ? 'Enter' : /\bspace(?:bar)?\b/i.test(keys) ? 'Space' : null);
 
-/** Pixels of a screenshot are CSS pixels of the visible page, and so are the coordinates of mouse events. */
 function pointOf(coordinate: number[] | undefined): [number, number] {
   if (!Array.isArray(coordinate) || coordinate.length < 2) throw new Error('coordinate must be [x, y]');
   return [Math.round(coordinate[0]), Math.round(coordinate[1])];
@@ -112,7 +112,38 @@ export class InputTools {
     }
   }
 
-  async aim(name: string, tabId: number, args: Record<string, unknown>): Promise<Aim> {
+  /**
+   * What an agent read from a picture, as CSS pixels of the visible page: the tools and mouse events know no others. The picture
+   * may have been smaller than the page, and only the agent knows which one it looked at, so it says so with cssPerPixel. The
+   * size of the picture would not do: windows of 1920x1080 and 3840x2160 give the same one.
+   */
+  private async inCssPixels(tabId: number, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const points = ['coordinate', 'start_coordinate', 'region'].filter((name) => Array.isArray(args[name]));
+    if (points.length === 0) return args;
+    let size = await runIsolated(tabId, visibleSize).catch(() => null);
+    if (!size) {
+      const [tab, zoom] = await Promise.all([chrome.tabs.get(tabId), chrome.tabs.getZoom(tabId)]);
+      size = [(tab.width || 1280) / zoom, (tab.height || 800) / zoom];
+    }
+    const now = timesTooLarge(size[0], size[1]);
+    if (args.cssPerPixel == null && now > 1) {
+      throw new NsmError('INVALID_ARGS',
+        `InvalidArgsError: cssPerPixel is required here: this page is ${size.map(Math.round).join('x')} CSS pixels, and its screenshot is ${now} times smaller. Send cssPerPixel: ${now} with what you read from a screenshot, or cssPerPixel: 1 with CSS pixels (boxes of read_page, x and y of other results).`
+      );
+    }
+    const given = Number(args.cssPerPixel ?? 1);
+    // The page and the picture round their size separately, which can move the number by one hundredth.
+    if (given !== 1 && !(Math.abs(given - now) < 0.015)) {
+      throw new NsmError('INVALID_ARGS',
+        `InvalidArgsError: cssPerPixel ${given} does not belong to a screenshot of this page as it is now: that has ${now}. The page has another size than before, or the picture shows something else. Take a new screenshot and read the point from it.`
+      );
+    }
+    return { ...args, ...Object.fromEntries(points.map((name) => [name, (args[name] as number[]).map((n) => Math.round(Number(n) * given))])) };
+  }
+
+  async aim(name: string, tabId: number, rawArgs: Record<string, unknown>): Promise<Aim> {
+    // Before anybody is asked for permission: a call without a known target is not worth a question.
+    const args = ['computer', 'upload_image', 'file_upload'].includes(name) ? await this.inCssPixels(tabId, rawArgs) : rawArgs;
     try {
       if (name === 'smart_act') {
         const smartAct = await this.understand(tabId, args as ToolArgs<'smart_act'>);
@@ -343,6 +374,7 @@ export class InputTools {
       return { action: 'wait', duration: sec };
     }
 
+    const fullSize = onlyForFile(args);
     if (action === 'screenshot') {
       const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png' });
       const imageId = this.ctx.images.add(shot);
@@ -351,8 +383,7 @@ export class InputTools {
         imageId,
         viewportWidth: shot.viewportWidth,
         viewportHeight: shot.viewportHeight,
-        base64: shot.base64,
-        mimeType: 'image/png',
+        ...(await screenshotForAgent(shot, fullSize)),
       };
     }
 
@@ -371,12 +402,13 @@ export class InputTools {
       };
       const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png', clip, scale: 2 });
       const shown = shot.region ?? clip;
+      const picture = await forAgent(shot.base64, { scale: 2, fullSize });
+      const more = picture.cssPerPixel > 0.5 ? ' Zoom into a smaller region to see more detail.' : '';
       return {
         action: 'zoom',
         region: [shown.x, shown.y, shown.x + shown.width, shown.y + shown.height],
-        coordinates: `To click something at (x, y) in this picture, send [${shown.x} + x / 2, ${shown.y} + y / 2].`,
-        base64: shot.base64,
-        mimeType: 'image/png',
+        coordinates: `To click something at (x, y) in this picture, send coordinate [${shown.x} + x * ${picture.cssPerPixel}, ${shown.y} + y * ${picture.cssPerPixel}] and cssPerPixel: 1.${more}`,
+        ...picture,
       };
     }
 
@@ -550,7 +582,7 @@ export class InputTools {
     }
 
     if (action === 'scroll') {
-      const [x, y] = args.coordinate ? pointOf(args.coordinate) : ((await runInPage(tabId, middleOfPage).catch(() => null)) ?? [100, 100]);
+      const [x, y] = args.coordinate ? pointOf(args.coordinate) : ((await runIsolated(tabId, visibleSize).catch(() => null))?.map((side) => Math.round(side / 2)) ?? [100, 100]);
       await this.assertUsable(tabId, x, y);
       const dir = args.scroll_direction || 'down';
       const ticks = Number(args.scroll_amount ?? 3);
@@ -590,7 +622,9 @@ export class InputTools {
           : null;
 
       await this.ctx.cdp.sendCommand(tabId, 'Input.insertText', { text });
-      await this.ctx.gif.record(tabId, { label: `Type "${text.slice(0, 28)}"` });
+      // Inside a frame of another page the field is not known: it may be a password.
+      const shown = focusCheck?.hasEditableFocus && focusCheck.tag !== 'input[password]';
+      await this.ctx.gif.record(tabId, { label: shown ? `Type "${text.slice(0, 28)}"` : `Type ${text.length} characters` });
 
       const out: { action: string; length: number; noFocusWarning?: string; focusedElement?: string } = {
         action: 'type',
@@ -661,11 +695,10 @@ export class InputTools {
     });
   }
 
-  async handleFileUpload(tabId: number, args: ToolArgs<'file_upload'>) {
-    const files = args.files;
-    if (!Array.isArray(files) || files.length === 0) {
-      throw new Error('files array ([{ name, mimeType, base64 }]) is required for file_upload');
-    }
+  /** The contents come only now, when the user has allowed the call. */
+  async handleFileUpload(tabId: number, args: ToolArgs<'file_upload'>, call?: RunningCall) {
+    const files = args.files ?? (args.paths?.length && call?.readFiles ? await call.race(call.readFiles(args.paths)) : []);
+    if (files.length === 0) throw new NsmError('INVALID_ARGS', 'InvalidArgsError: file_upload: paths is required');
     return this.injectFilesIntoPage(tabId, files, { ref: args.ref, coordinate: args.coordinate });
   }
 

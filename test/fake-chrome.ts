@@ -43,6 +43,7 @@ export function installFakeChrome() {
   const fake = {
     tabs: {
       get: async (id: number) => ({ ...mustGet(id) }),
+      getZoom: async () => 1,
       query: async ({ lastFocusedWindow, ...q }: Partial<Tab> & { lastFocusedWindow?: boolean }) =>
         [...tabs.values()].filter(
           (t) => (!lastFocusedWindow || t.windowId === focusedWindow) && Object.entries(q).every(([k, v]) => t[k as keyof Tab] === v)
