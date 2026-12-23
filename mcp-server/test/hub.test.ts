@@ -126,6 +126,25 @@ describe('an HTTP session', () => {
   });
 });
 
+describe('the first call after the start of the hub', () => {
+  const late = async (act: () => Promise<Json>) => {
+    const { key } = await pair({ id: 'brw_a' });
+    await restartHub();
+    const answer = act();
+    await sleep(2500);
+    await browser({ id: 'brw_a', secret: key });
+    return soon(answer);
+  };
+
+  test('waits for a paired browser, which looks for the hub every five seconds', async () => {
+    assert.equal((await late(() => call('tabs_context_mcp'))).from, 'brw_a');
+  });
+
+  test('also when it asks which browsers there are', async () => {
+    assert.equal((await late(() => call('browser_targets', { action: 'list' }))).connectedCount, 1);
+  });
+});
+
 describe('pairing', () => {
   test('a code pairs once, the key connects from then on, also after a restart of the hub', async () => {
     const first = await pair({ id: 'brw_a', label: 'Work' });

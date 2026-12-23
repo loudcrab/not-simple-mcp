@@ -29,6 +29,8 @@ import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing } from './s
 const PING_EVERY_MS = 15_000;
 /** A browser that lost its hub needs a moment to find the new one. */
 const CONNECT_WAIT_MS = 2000;
+/** The same for a hub that has just started: a paired browser looks for it every 5 seconds. */
+const START_WAIT_MS = 8000;
 const CALL_TIMEOUT_MS = 95_000;
 const MAX_CALL_TIMEOUT_MS = 620_000;
 
@@ -117,6 +119,7 @@ function nextFrame(ws: WebSocket): Promise<RawData> {
 export class BrowserLinks {
   /** See HelloChallenge: there is one of these objects for each time a hub takes the port. */
   readonly listenId = newNonce();
+  private readonly since = Date.now();
   private readonly peers = new Map<string, Peer>();
   private readonly pending = new Map<string, PendingCall>();
   private readonly codes = new Map<string, PairingCode>();
@@ -409,9 +412,15 @@ export class BrowserLinks {
 
   // ─── calls ──────────────────────────────────────────────────────────────────
 
+  private async anyBrowser() {
+    if (this.connected().length > 0) return;
+    const comes = Object.keys(loadPairings()?.browsers ?? {}).length > 0;
+    const end = Math.max(Date.now() + CONNECT_WAIT_MS, comes ? this.since + START_WAIT_MS : 0);
+    while (this.connected().length === 0 && Date.now() < end) await sleep(50);
+  }
   async call(sessionId: string, tool: string, args: Args, { timeoutMs = callTimeoutMs(tool, args), signal }: CallOptions = {}): Promise<unknown> {
     for (const ended of this.away.values()) ended.delete(sessionId);
-    for (const end = Date.now() + CONNECT_WAIT_MS; this.connected().length === 0 && Date.now() < end; ) await sleep(50);
+    await this.anyBrowser();
     const peer = this.target(sessionId, args.browserId);
     const prepared = prepareCall(tool, args, { legacy: peer.legacy });
     const paths = new Set<string>();
@@ -468,6 +477,7 @@ export class BrowserLinks {
   async targets(sessionId: string, args: Args): Promise<unknown> {
     const action = args.action || 'list';
     const label = String(args.label || '').trim();
+    await this.anyBrowser();
     if (action === 'list') {
       const browsers = this.list(sessionId);
       return { connectedCount: browsers.length, selectedBrowserId: browsers.find((b) => b.selected)?.browserId ?? null, browsers };
