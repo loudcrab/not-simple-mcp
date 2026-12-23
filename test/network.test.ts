@@ -220,6 +220,25 @@ test('a request that Chrome does not let a rule answer ends as failed, and the l
   ]);
 });
 
+test('the reason of a refusal goes with the next answer, and a request the page has given up is no refusal', async () => {
+  let isRefusing = true;
+  let isGone = false;
+  const { rule, list, ask } = await mocked((method) => {
+    if (isGone) return 'Invalid InterceptionId.';
+    return isRefusing && method === 'Fetch.fulfillRequest' ? 'Invalid header' : undefined;
+  });
+  await rule({ urlPattern: '*', body: 'x' });
+  const refused = async () => {
+    await ask('api');
+    return (await list())[0].refused;
+  };
+  assert.equal(await refused(), 'Invalid header');
+  isRefusing = false;
+  assert.equal(await refused(), undefined);
+  isGone = true;
+  assert.equal(await refused(), undefined);
+});
+
 test('extra headers replace those of the same name, a rule replaces them, and one that Chrome refuses does not leave the page waiting', async () => {
   const { rule, ask, call, tabId } = await mocked((method, params) =>
     method === 'Fetch.continueRequest' && params.headers?.some((h: { name: string }) => h.name === 'Connection') ? 'Unsafe header: Connection' : undefined

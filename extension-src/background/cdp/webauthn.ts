@@ -101,6 +101,10 @@ export class WebAuthn {
         isUserVerified: args.isUserVerified !== false,
         automaticPresenceSimulation: args.automaticPresenceSimulation !== false,
       },
+    }).catch(async (err: unknown) => {
+      this.webAuthnAuthenticators.delete(tabId);
+      await this.session.undo(tabId, 'WebAuthn.disable');
+      throw err;
     });
 
     const record = {

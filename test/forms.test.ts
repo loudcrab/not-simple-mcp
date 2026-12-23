@@ -120,6 +120,20 @@ test('an editor with a model of its own gets the text and the emptying as an eve
   assert.deepEqual([model, editor.textContent], ['', '']);
 });
 
+test('a line end of Windows is one line break, in an editor and in the length of a text', async () => {
+  const { fill, field } = form();
+  let model = '';
+  field('rich').addEventListener('beforeinput', (event) => {
+    event.preventDefault();
+    model = field('rich').textContent = (event as unknown as InputEvent).data ?? '';
+  });
+  await fill('rich', 'one\r\ntwo\rthree');
+  assert.equal(model, 'one\ntwo\nthree');
+  field('t').maxLength = 3;
+  assert.equal((await fill('t', 'a\r\nb')).value, undefined);
+  assert.equal(field('t').value, 'a\nb');
+});
+
 test('an editor that keeps its text is an error, for emptying too', async () => {
   const { fill, field } = form();
   field('rich').textContent = 'fixed';
