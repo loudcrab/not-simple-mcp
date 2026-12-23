@@ -207,6 +207,15 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
   const getLabel = (el: Element) => hideProtected(readLabel(el));
 
+  /** A field without a name is told by its place among the others. */
+  window.__nsmFieldName = (el) => {
+    const attrs = ['placeholder', 'title', 'name'].map((attr) => el.getAttribute(attr)?.trim());
+    const name = labelledByText(el) || el.getAttribute('aria-label')?.trim() || labelTextOf(el) || attrs.find(Boolean) || idOf(el);
+    if (name) return hideProtected(name).replace(/\s+/g, ' ');
+    const others = (el.getRootNode() as Document | ShadowRoot).querySelectorAll('input, textarea, select, [contenteditable]');
+    return `<${el.tagName.toLowerCase()}> ${[...others].indexOf(el) + 1}`;
+  };
+
   function readLabel(el: Element): string {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';

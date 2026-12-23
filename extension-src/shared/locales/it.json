@@ -294,6 +294,7 @@
   "ask_adopt": "Dai all’agente la tua scheda «{title}» ({site})",
   "ask_close_tab": "Chiudi la tua scheda «{title}» ({site})",
   "ask_risky": "Azione rischiosa su {place}: «{what}»",
+  "ask_typing": "Azione rischiosa su {place}: scrittura in «{field}». Un permesso più lungo vale per qualsiasi testo in questo campo.",
   "ask_input": "Input ({act}) su {place}",
   "ask_unseen_field": "digitazione, Invio e Spazio in un campo che l’estensione non può vedere ({site})",
   "ask_every_site": "tutti i siti",

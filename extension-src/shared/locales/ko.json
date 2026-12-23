@@ -294,6 +294,7 @@
   "ask_adopt": "내 탭 ‘{title}’ ({site})을 에이전트에게 넘기기",
   "ask_close_tab": "내 탭 ‘{title}’ ({site}) 닫기",
   "ask_risky": "위험한 동작 ({place}): ‘{what}’",
+  "ask_typing": "위험한 동작 ({place}): ‘{field}’에 입력. 더 긴 허용은 이 입력란의 모든 텍스트에 적용됩니다.",
   "ask_input": "입력 ({act}): {place}",
   "ask_unseen_field": "확장 프로그램이 볼 수 없는 입력란에서의 입력, Enter, Space ({site})",
   "ask_every_site": "모든 사이트",

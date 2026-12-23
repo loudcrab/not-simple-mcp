@@ -294,6 +294,7 @@
   "ask_adopt": "あなたのタブ「{title}」({site}) をエージェントに渡す",
   "ask_close_tab": "あなたのタブ「{title}」({site}) を閉じる",
   "ask_risky": "危険な操作 ({place}): 「{what}」",
+  "ask_typing": "危険な操作 ({place}): 「{field}」への入力。長い許可は、この欄のどのテキストにも有効です。",
   "ask_input": "入力 ({act}): {place}",
   "ask_unseen_field": "拡張機能から見えない入力欄での入力、Enter、Space ({site})",
   "ask_every_site": "すべてのサイト",

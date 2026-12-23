@@ -118,6 +118,8 @@ export interface PermissionContext {
   agentName?: string;
   targetLabel?: string;
   isSensitiveField?: boolean;
+  pressed?: Aim['pressed'];
+  fields?: Aim['fields'];
   unseenIn?: string;
   script?: Userscript;
   /** The person has just answered for this site, for this one call. */
@@ -180,6 +182,10 @@ const actsOnPage = (name: ToolName, args: RawArgs) =>
 /** Code of the agent in the page, as that of `javascript_tool` is. */
 const runsUserscript = (name: string, args: RawArgs) =>
   name === 'userscript_manager' && args.action === 'run_now' && typeof args.tabId === 'number';
+
+/** What the person was asked about, whichever way the page draws it. */
+const askedAbout = ({ targetLabel, pressed, fields }: Aim) => (pressed || fields ? JSON.stringify([pressed, fields]) : targetLabel);
+const shownAs = ({ targetLabel, fields }: Aim) => targetLabel ?? fields?.map((field) => field?.name ?? '').join(', ') ?? '';
 
 /** Works while the page is stuck behind a dialog. */
 const WORKS_BEHIND_DIALOG = new Set<ToolName>(['handle_dialog', 'read_console_messages', 'read_network_requests']);
@@ -385,17 +391,28 @@ export class ToolDispatcher {
       name,
       target,
       args,
-      { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField, unseenIn: aim.unseenIn, script: aim.script, answeredSite: led ? siteOf(tab.url) : undefined }
+      {
+        agentName,
+        call,
+        note,
+        targetLabel: aim.targetLabel,
+        isSensitiveField: aim.isSensitiveField,
+        pressed: aim.pressed,
+        fields: aim.fields,
+        unseenIn: aim.unseenIn,
+        script: aim.script,
+        answeredSite: led ? siteOf(tab.url) : undefined,
+      }
     );
     assertAllowed(perm);
     if (goesTo) permissions.settleSite(sessionId, tabId, goesTo, { leaving: true });
     if (perm.decision && perm.decision !== 'auto') {
       // The person took their time: they may have taken the tab back, and the page may show something else by now.
       ({ tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId));
-      const { targetLabel: asked, script } = aim;
-      aim = { ...(await this.deps.aim(name, tabId, wanted)), script };
-      if (!aim.error && aim.targetLabel !== asked) {
-        throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The user was asked about "${asked}", and the page shows "${aim.targetLabel ?? ''}" there now. Nothing was done. Look at the page and repeat the call.`);
+      const asked = aim;
+      aim = { ...(await this.deps.aim(name, tabId, wanted)), script: asked.script };
+      if (!aim.error && askedAbout(aim) !== askedAbout(asked)) {
+        throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The user was asked about "${shownAs(asked)}", and the page shows "${shownAs(aim)}" there now. Nothing was done. Look at the page and repeat the call.`);
       }
     }
     call.throwIfStopped();

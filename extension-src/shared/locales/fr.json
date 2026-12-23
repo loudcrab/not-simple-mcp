@@ -294,6 +294,7 @@
   "ask_adopt": "Confier à l’agent votre onglet « {title} » ({site})",
   "ask_close_tab": "Fermer votre onglet « {title} » ({site})",
   "ask_risky": "Action risquée sur {place} : « {what} »",
+  "ask_typing": "Action risquée sur {place} : saisie dans « {field} ». Une autorisation plus longue vaut pour tout texte dans ce champ.",
   "ask_input": "Saisie ({act}) sur {place}",
   "ask_unseen_field": "saisie, Entrée et Espace dans un champ que l’extension ne peut pas voir ({site})",
   "ask_every_site": "tous les sites",

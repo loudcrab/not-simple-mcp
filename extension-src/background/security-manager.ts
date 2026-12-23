@@ -244,14 +244,14 @@ export class SecurityManager {
     return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url) });
   }
 
-  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subject: string, known: boolean): 'allow' | 'ask' | 'block' {
+  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subjects: string[], known: boolean): 'allow' | 'ask' | 'block' {
     const { preset, confirmNewDomains } = this.settings;
     if (tier === 'blocked') return 'block';
     const sensitive = tier === 'sensitive';
     // A tab of the person is theirs to give in every mode.
     const takesTab = toolName === 'tabs_manage_mcp' && sensitive;
     if (preset === 'autopilot' && !takesTab) return 'allow';
-    if (domains.every((domain) => this.grants.has(sessionId, subject, domain))) return 'allow';
+    if (domains.every((domain) => subjects.every((subject) => this.grants.has(sessionId, subject, domain)))) return 'allow';
     if (preset === 'strict_ask') return tier === 'safe_read' && known ? 'allow' : 'ask';
     if (sensitive) return 'ask';
     const needsKnownSite = confirmNewDomains && (tier === 'interact' || opensPages(toolName, args));
@@ -273,7 +273,7 @@ export class SecurityManager {
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
     const { tier, code, reason, summary, detailPreview, covers } = classify(this.settings, toolName, args, { ...context, urls });
-    const subject = covers === undefined ? toolName : await printOf(covers);
+    const subjects = covers === undefined ? [toolName] : await Promise.all(covers.map(printOf));
     const agentName = context.agentName || this.nameOf(sessionId);
     const { note } = context;
     const logRefusal = (asked: string[], decision: string, why: string) => {
@@ -290,14 +290,14 @@ export class SecurityManager {
     };
 
     const unknown = domains.filter((domain) => withoutWww(domain) !== context.answeredSite && !this.isDomainAllowed(sessionId, domain));
-    const verdict = this.decide(sessionId, toolName, args, tier, domains, subject, unknown.length === 0);
+    const verdict = this.decide(sessionId, toolName, args, tier, domains, subjects, unknown.length === 0);
     if (verdict === 'block') return refuse(domains, 'blocked_policy', reason, code || 'SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
     if (verdict === 'allow') {
       // Whoever switched off the question about new sites has answered it. Autopilot is no answer.
       if (toolName === 'navigate' && unknown.length > 0 && this.settings.preset !== 'autopilot') await this.approvePlanDomains(sessionId, unknown);
       return allow('auto');
     }
-    const onlyTheSiteIsNew = unknown.length > 0 && this.decide(sessionId, toolName, args, tier, domains, subject, true) === 'allow';
+    const onlyTheSiteIsNew = unknown.length > 0 && this.decide(sessionId, toolName, args, tier, domains, subjects, true) === 'allow';
     if (onlyTheSiteIsNew && (await this.grants.takeVisits(sessionId, unknown))) return allow('allow_once');
 
     // Asked on every surface at once: the page, the popup, the side panel, a notification.
@@ -313,10 +313,12 @@ export class SecurityManager {
       })
       .finally(() => this.tabGroupManager?.markAnswered(sessionId).catch(() => {}));
 
-    const grant = { sessionId, subject };
-    if (decision === 'allow_hour') await this.grants.add({ ...grant, expiresAt: Date.now() + HOUR_MS }, asked);
+    const keep = async (expiresAt: number | null) => {
+      for (const subject of subjects) await this.grants.add({ sessionId, subject, expiresAt }, asked);
+    };
+    if (decision === 'allow_hour') await keep(Date.now() + HOUR_MS);
     else if (decision === 'allow_session' || decision === 'allow_domain') {
-      await this.grants.add({ ...grant, expiresAt: null }, asked);
+      await keep(null);
       // The action is allowed all the same: only the next session has to ask again.
       if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.own.allowedDomains, ...asked] }).catch(console.error);
     } else if (decision !== 'allow_once') {

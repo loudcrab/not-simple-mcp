@@ -294,6 +294,7 @@
   "ask_adopt": "Berikan tab Anda \"{title}\" ({site}) kepada agen",
   "ask_close_tab": "Tutup tab Anda \"{title}\" ({site})",
   "ask_risky": "Tindakan berisiko di {place}: \"{what}\"",
+  "ask_typing": "Tindakan berisiko di {place}: mengetik di \"{field}\". Izin yang lebih lama berlaku untuk teks apa pun di kolom ini.",
   "ask_input": "Masukan ({act}) di {place}",
   "ask_unseen_field": "mengetik, Enter, dan Spasi di kolom yang tidak dapat dilihat ekstensi ({site})",
   "ask_every_site": "semua situs",

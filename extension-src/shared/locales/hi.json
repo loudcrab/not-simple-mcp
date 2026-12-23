@@ -294,6 +294,7 @@
   "ask_adopt": "एजेंट को अपना टैब \"{title}\" ({site}) दें",
   "ask_close_tab": "आपका टैब \"{title}\" ({site}) बंद करें",
   "ask_risky": "{place} पर जोखिम वाली कार्रवाई: \"{what}\"",
+  "ask_typing": "{place} पर जोखिम वाली कार्रवाई: \"{field}\" में लिखना। लंबी अनुमति इस फ़ील्ड के हर टेक्स्ट के लिए होती है।",
   "ask_input": "{place} पर इनपुट ({act})",
   "ask_unseen_field": "ऐसे फ़ील्ड में टाइपिंग, Enter और Space जिसे एक्सटेंशन नहीं देख सकता ({site})",
   "ask_every_site": "सभी साइटें",

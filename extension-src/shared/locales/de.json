@@ -294,6 +294,7 @@
   "ask_adopt": "Dem Agenten Ihren Tab „{title}“ ({site}) geben",
   "ask_close_tab": "Ihren Tab „{title}“ ({site}) schließen",
   "ask_risky": "Riskante Aktion auf {place}: „{what}“",
+  "ask_typing": "Riskante Aktion auf {place}: Eingabe in „{field}“. Eine längere Erlaubnis gilt für jeden Text in diesem Feld.",
   "ask_input": "Eingabe ({act}) auf {place}",
   "ask_unseen_field": "Tippen, Eingabe- und Leertaste in einem Feld, das die Erweiterung nicht sehen kann ({site})",
   "ask_every_site": "alle Websites",

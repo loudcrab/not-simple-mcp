@@ -4,6 +4,8 @@ import type { ErrorCode } from '../../../protocol/errors.ts';
 import { isToolName, TOOLS } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
+import { isSecretName, REDACTED } from '../../shared/sensitive.ts';
+import type { Aim } from '../tools/input.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
 import { blockedBy, closedFor, siteRule } from './policy.ts';
@@ -28,7 +30,7 @@ export interface ActionArgs {
   engine?: string;
   expression?: string;
   extraHeaders?: Record<string, unknown>;
-  fields?: { selector?: string; value?: unknown }[];
+  fields?: FieldArgs[];
   filename?: string;
   headers?: Record<string, unknown>;
   imageId?: string;
@@ -58,12 +60,23 @@ export interface ActionArgs {
   value?: unknown;
 }
 
+interface FieldArgs {
+  ref?: string;
+  selector?: string;
+  query?: string;
+  label?: string;
+  value?: unknown;
+}
+
 export interface ActionContext {
   /** Every address the call reaches. */
   urls?: string[];
   /** What the page calls the element the call acts on. */
   targetLabel?: string;
   isSensitiveField?: boolean;
+  /** See `Aim`. */
+  pressed?: Aim['pressed'];
+  fields?: Aim['fields'];
   /** The page or frame of a field the extension cannot see. */
   unseenIn?: string;
   /** Says it better than the tool and the site would. */
@@ -83,8 +96,8 @@ export interface Classification {
   reason: string;
   summary: string;
   detailPreview: string;
-  /** Set when an answer is always needed: what a longer one holds for. In full, where the question may cut it. */
-  covers?: string;
+  /** Set when an answer is always needed: what a longer one holds for, each on its own. In full, where the question may cut it. */
+  covers?: string[];
 }
 
 const INPUT_TOOLS = new Set(['computer', 'smart_act', 'form_input']);
@@ -120,12 +133,32 @@ const MAX_DETAIL = 600;
 const shorten = (text: string) =>
   text.length <= MAX_DETAIL ? text : `${text.slice(0, MAX_DETAIL)}\n… ${t('ask_more', { n: text.length - MAX_DETAIL })}`;
 
-/** Every argument on a line of its own, as the agent gave it: what has an effect must be in the question. */
-const listed = (args: ActionArgs) =>
-  Object.entries(args)
+const cut = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** What the agent calls a field that the page has not named. */
+const asCalled = ({ query, label, selector, ref }: FieldArgs) => query || label || selector || ref || '';
+/** Where an agent may have written what goes into a field. */
+const HOLDS_INPUT = new Set(['text', 'value', 'instruction', 'promptText']);
+
+/**
+ * Every argument on a line of its own, as the agent gave it: what has an effect must be in the question. Only the value of a
+ * secret field is for that field alone, neither for the screen nor for the log.
+ */
+function listed(args: ActionArgs, { fields = [], isSensitiveField = false }: ActionContext = {}): string {
+  return Object.entries(args)
     .filter(([name, value]) => name !== 'tabId' && name !== 'action' && value != null)
+    .flatMap(([name, value]) => {
+      if (name === 'fields' && Array.isArray(value)) {
+        return (value as FieldArgs[]).map((given, i) => {
+          const called = fields[i]?.name || asCalled(given);
+          return [called, (fields[i]?.isSecret ?? isSecretName(called)) ? REDACTED : given.value];
+        });
+      }
+      return [[name, isSensitiveField && HOLDS_INPUT.has(name) ? REDACTED : value]];
+    })
     .map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
     .join('\n');
+}
 
 const blocked = (reason: string, detailPreview: string): Classification => ({ tier: 'blocked', reason, summary: reason, detailPreview });
 
@@ -134,12 +167,12 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   const site = [...new Set(urls.map(hostOf).filter(Boolean))].join(', ');
   const place = site || t('ask_page');
   // An answer holds for exactly what was asked, unless the question itself speaks of more.
-  const ask = (reason: string, summary: string, detail: unknown, covers = `${summary}\n${detail}`): Classification => ({
+  const ask = (reason: string, summary: string, detail: unknown, covers: string | string[] = `${summary}\n${detail}`): Classification => ({
     tier: 'sensitive',
     reason,
     summary,
     detailPreview: shorten(String(detail ?? '')),
-    covers,
+    covers: [covers].flat(),
   });
 
   // Answers for the page are mocks, whichever tool brings them.
@@ -260,12 +293,16 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     const fields = Array.isArray(args.fields) ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`) : [];
     const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, args.promptText, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
     if (context.isSensitiveField || isDangerous(words)) {
-      // The value of a secret field is for that field alone, neither for the screen nor for the log.
-      const shown = context.isSensitiveField ? context.targetLabel || args.selector || args.ref || '' : words;
-      const what = context.unseenIn ? shown : shown.trim().slice(0, 60);
-      const detail = `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || (context.isSensitiveField ? shown : args.instruction || args.ref || '')}"`;
-      return ask('Potentially irreversible or financial action detected', t('ask_risky', { place, what }), detail, context.unseenIn ? `typing in ${context.unseenIn}` : `${detail}\n${words}`);
-
+      const { presses, typings, covers } = inQuestion(args, context, `${toolName} ${act}\n${context.targetLabel}\n${words}`);
+      const what = presses.join(', ') || context.targetLabel || (context.isSensitiveField ? args.selector || args.ref || '' : words);
+      const summary = context.unseenIn
+        ? t('ask_risky', { place, what: context.targetLabel })
+        : typings.length && !presses.length
+          ? t('ask_typing', { place, field: typings.map((name) => cut(name)).join(', ') })
+          : t('ask_risky', { place, what: [...what ? [cut(what.trim())] : [], ...typings.map((name) => cut(name))].join(', ') });
+      const target = context.pressed?.filter(Boolean).join(' | ') || context.targetLabel;
+      const detail = `tool=${toolName} action=${act || 'input'}${target ? ` target="${target}"` : ''}\n${listed(args, context)}`;
+      return ask('Potentially irreversible or financial action detected', summary, detail, covers);
     }
   }
 
@@ -289,6 +326,31 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   }
 
   return { tier: 'safe_read', reason: `Read-only / safe action (${toolName})`, summary: toolName, detailPreview: '' };
+}
+
+/**
+ * What a question about input is about, and what a longer answer holds for: this button, whichever tool presses it and
+ * whatever was typed before, or this field, whatever is typed into it. `exactly` stands for a call that has neither.
+ */
+function inQuestion(args: ActionArgs, { pressed = [], fields = [], unseenIn }: ActionContext, exactly: string): { presses: string[]; typings: string[]; covers: string[] } {
+  if (unseenIn) return { presses: [], typings: [], covers: [`typing in ${unseenIn}`] };
+  const given: FieldArgs[] = Array.isArray(args.fields) ? args.fields : [args];
+  const typed = fields.flatMap((field, i) => {
+    if (field?.isTicked) return [];
+    const { selector = '', value = args.text ?? args.instruction } = given[i] ?? {};
+    const name = field ? field.name : asCalled(given[i] ?? {});
+    // Which field it will be shows only when it is there: until then the answer is for this value.
+    const cover = field ? `${field.isSecret ? 'a secret' : 'typing'} in ${name}` : `typing in what the agent calls ${name}\n${value}`;
+    return [{ name, cover, isSecret: field?.isSecret, isRisky: field?.isSecret || isDangerous(`${name} ${selector} ${value}`) }];
+  });
+  const isDrag = args.action === 'left_click_drag';
+  const all = isDrag && pressed.length ? [pressed.join(' | ')] : pressed;
+  const risky = all.filter(isDangerous);
+  const risks = typed.filter(({ isRisky }) => isRisky);
+  const typings = risky.length ? typed.filter(({ isSecret }) => isSecret) : risks.length ? risks : typed;
+  const presses = risky.length ? risky : typings.length || !all.every(Boolean) ? [] : all;
+  const covers = [...presses.map((name) => `${isDrag ? 'dragging' : 'pressing'} ${name}`), ...typings.map(({ cover }) => cover)];
+  return { presses, typings: typings.map(({ name }) => name), covers: covers.length ? covers : [exactly] };
 }
 
 const SCRIPT_ACTIONS = new Set(['create', 'update', 'run_now', 'delete', 'on', 'off']);

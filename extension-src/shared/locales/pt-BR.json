@@ -294,6 +294,7 @@
   "ask_adopt": "Dar ao agente sua guia “{title}” ({site})",
   "ask_close_tab": "Fechar sua guia “{title}” ({site})",
   "ask_risky": "Ação arriscada em {place}: “{what}”",
+  "ask_typing": "Ação arriscada em {place}: digitar em “{field}”. Uma permissão mais longa vale para qualquer texto neste campo.",
   "ask_input": "Entrada ({act}) em {place}",
   "ask_unseen_field": "digitação, Enter e Espaço em um campo que a extensão não consegue ver ({site})",
   "ask_every_site": "todos os sites",

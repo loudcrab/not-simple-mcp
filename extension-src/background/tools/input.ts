@@ -53,6 +53,9 @@ export interface Aim {
   /** What the page calls them. */
   targetLabel?: string;
   isSensitiveField?: boolean;
+  /** The whole names of what is pressed and of the fields that are written into, see `labelTargets`. */
+  pressed?: string[];
+  fields?: ReturnType<typeof labelTargets>['fields'];
   /** The button or link that lies on the one to be clicked and takes the click: `targetLabel` names it instead. */
   coveredBy?: string;
   /** The page or frame of a field the extension cannot see. */
@@ -164,7 +167,8 @@ export class InputTools {
         const { keys } = smartAct;
         if (keys !== undefined) return { args, smartAct, ...(await this.labelOf(tabId, [], pressKey(keys))) };
         const { act, match: { ref } } = smartAct;
-        return { args, smartAct, ...(await this.labelOf(tabId, [act === 'hover' || rolesFor(act) ? { ref } : await this.landing(tabId, { ref })])) };
+        if (act === 'hover') return { args, smartAct, ...(await this.labelOf(tabId, [{ ref }])), pressed: undefined };
+        return { args, smartAct, ...(await this.labelOf(tabId, [rolesFor(act) ? { ref, typed: true } : await this.landing(tabId, { ref })])) };
       }
       if (name === 'handle_dialog') {
         const dialog = args.action === 'respond' && args.accept !== false ? this.ctx.cdp.getOpenDialog(tabId) : null;
@@ -174,7 +178,7 @@ export class InputTools {
       if (name === 'form_input') {
         const form = args as FormArgs;
         const fields = form.fields?.length ? await this.findFields(tabId, form.fields) : undefined;
-        const targets: TargetPointer[] = (fields ?? [form]).map(({ ref, selector }) => ({ ref, selector }));
+        const targets: TargetPointer[] = (fields ?? [form]).map(({ ref, selector }) => ({ ref, selector, typed: true }));
         if (form.submitRef) targets.push(await this.landing(tabId, { ref: form.submitRef }));
         else if (form.submitKey) await this.assertFocusStays(tabId, parseKeys(form.submitKey), true);
         return { args: fields ? { ...args, fields } : args, ...(await this.labelOf(tabId, targets, form.submitRef ? null : pressKey(form.submitKey))) };
@@ -188,8 +192,8 @@ export class InputTools {
         if (POINTS_AT.has(action)) return { args, ...(await this.labelOf(tabId, [ref ? await this.landing(tabId, args as ComputerArgs) : { point: coordinate }])) };
         if (action === 'type') {
           // The words on a field say nothing about typing in it, a password does.
-          const label = await this.labelOf(tabId, [{ focused: true }]);
-          return label.isSensitiveField ? { args, ...label } : { args };
+          const label = await this.labelOf(tabId, [{ focused: true, typed: true }]);
+          return label.isSensitiveField ? { args, ...label } : { args, fields: label.fields };
         }
         if (action === 'key') {
           const keys = parseKeys(text ?? '', modifiers);
@@ -216,8 +220,8 @@ export class InputTools {
   }
 
   /** A page that cannot be asked has no labels, and that alone does not stop the call. */
-  private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField' | 'unseenIn' | 'coveredBy'>> {
-    const named = targets.filter(({ ref, selector, point, focused }) => ref || selector || point || focused);
+  private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField' | 'pressed' | 'fields' | 'unseenIn' | 'coveredBy'>> {
+    const named = targets.filter(({ ref, selector, point, focused, typed }) => ref || selector || point || focused || typed);
     if (named.length === 0 && !key) return {};
     await ensureAccessibilityScript(tabId);
     const label = await runInPage(tabId, labelTargets, named, key).catch(notNamed);

@@ -294,6 +294,7 @@
   "ask_adopt": "Dar al agente tu pestaña \"{title}\" ({site})",
   "ask_close_tab": "Cerrar tu pestaña \"{title}\" ({site})",
   "ask_risky": "Acción de riesgo en {place}: \"{what}\"",
+  "ask_typing": "Acción de riesgo en {place}: escribir en \"{field}\". Un permiso más largo vale para cualquier texto en este campo.",
   "ask_input": "Entrada ({act}) en {place}",
   "ask_unseen_field": "escribir, Enter y espacio en un campo que la extensión no puede ver ({site})",
   "ask_every_site": "todos los sitios",
