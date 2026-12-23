@@ -179,7 +179,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       markdown = textOf(root, true).replace(/\n{3,}/g, '\n\n').trim();
     } else {
       const SKIP_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary']);
-      const SKIP_TAGS = new Set(['nav', 'footer', 'aside', 'script', 'style', 'noscript', 'svg', 'button']);
+      const SKIP_TAGS = new Set(['nav', 'footer', 'aside', 'script', 'style', 'noscript', 'svg']);
 
       function tableToMd(tbl: Element) {
         const rows: string[][] = [];
@@ -205,19 +205,28 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       /** Filled for a whole list at its first item. */
       const itemNumbers = new Map<Element, number>();
 
+      /** `\v` stands on both sides of what the page shows on a line of its own. Blocks lie in each other, and all that end at one place end one line. */
+      const breakLines = (text: string) => text.trim().replace(/(?<!\s)\s*\v\s*/g, (gap) => (gap.split('\n').length > 2 ? '\n\n' : '\n'));
+
       function nodeToMd(node: Node): string {
-        if (!node) return '';
         if (node.nodeType === Node.TEXT_NODE) {
           return (node.textContent || '').replace(/\s+/g, ' ');
         }
         if (node.nodeType !== Node.ELEMENT_NODE) return '';
+        const text = elementToMd(node as Element);
+        const { display } = window.getComputedStyle(node as Element);
+        if (display === 'table-cell') return `${text} `;
+        return /^(?:inline|contents|ruby|none|$)/.test(display) ? text : `\v${text}\v`;
+      }
 
-        const el = node as Element;
+      function elementToMd(el: Element): string {
         const tag = el.tagName.toLowerCase();
         if (SKIP_TAGS.has(tag) || isHidden(el)) return '';
+        // What stands on both sides of a button is not one word.
+        if (tag === 'button') return ' ';
         if (window.__nsmIsSensitive?.(el)) return ' [REDACTED] ';
         const role = (el.getAttribute('role') || '').toLowerCase();
-        if (SKIP_ROLES.has(role) && node !== root) return '';
+        if (SKIP_ROLES.has(role) && el !== root) return '';
 
         if (tag === 'table') return tableToMd(el);
         if (tag === 'br') return '\n';
@@ -239,7 +248,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
 
         if (/^h[1-6]$/.test(tag)) {
           const lvl = '#'.repeat(Number(tag[1]));
-          const txt = inner().trim();
+          const txt = breakLines(inner()).replace(/\s*\n\s*/g, ' ');
           return txt ? `\n\n${lvl} ${txt}\n\n` : '';
         }
         if (tag === 'a') {
@@ -258,13 +267,13 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
           return txt ? ` *${txt}* ` : '';
         }
         if (tag === 'blockquote') {
-          const txt = inner().trim();
+          const txt = breakLines(inner());
           return txt
             ? '\n\n' + txt.split('\n').map((l: string) => `> ${l.trim()}`).join('\n') + '\n\n'
             : '';
         }
         if (tag === 'li') {
-          const txt = inner().trim();
+          const txt = breakLines(inner());
           const list = el.parentElement as HTMLOListElement;
           let marker = '- ';
           if (list?.tagName === 'OL') {
@@ -292,7 +301,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         return inner();
       }
 
-      markdown = nodeToMd(root)
+      markdown = breakLines(nodeToMd(root))
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
