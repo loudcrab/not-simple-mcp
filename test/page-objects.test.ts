@@ -61,3 +61,27 @@ test('scrolling and the contrast check end when the way up is a circle', { timeo
   await browser.call('computer', { action: 'scroll', coordinate: [20, 15], scroll_direction: 'down', scroll_amount: 1 });
   assert.ok(browser.page.window.scrollY > 0);
 });
+
+test('the source of a React component is the file its stack names, and the answer says why there is no line', async () => {
+  const stack = (...frames: string[]) => Object.assign(new Error('react-stack-top-frame'), { stack: ['Error: react-stack-top-frame', ...frames].join('\n    at ') });
+  const jsx = 'exports.jsxDEV (http://localhost:5173/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=1f2e:250:20)';
+  const seen = async (button: object, component: object = {}) => {
+    const { source, sourceDetail, sourceNote, componentStack } = await inspect((b) => { b[KEY] = { type: 'button', ...button, return: { type: Save, memoizedProps: {}, ...component } }; });
+    return { source, line: sourceDetail?.lineNumber, sourceNote, componentStack };
+  };
+
+  const vite = await seen({ _debugStack: stack(jsx, 'Save (http://localhost:5173/src/Save.tsx?t=17:4:25)', 'Object.react_stack_bottom_frame (http://localhost:5173/node_modules/.vite/deps/react-dom_client.js:9:1)') }, { _debugStack: stack(jsx, 'http://localhost:5173/src/main.tsx:15:68') });
+  assert.deepEqual([vite.source, vite.line, vite.componentStack], ['/src/Save.tsx', null, ['Save (/src/main.tsx)']]);
+  assert.match(vite.sourceNote, /line.*compiled/);
+  const next = await seen({ _debugStack: stack('Save (webpack-internal:///(app-pages-browser)/./src/app/(shop)/page.tsx:12:7)') });
+  assert.equal(next.source, 'webpack-internal:///(app-pages-browser)/./src/app/(shop)/page.tsx');
+
+  for (const nothing of [{}, { _debugStack: stack(jsx) }, { _debugStack: 'text' }, { _debugStack: { stack: 5 } }]) {
+    const { source, sourceNote } = await seen(nothing);
+    assert.equal(source, null);
+    assert.match(sourceNote, /production build.*name of the component/);
+    assert.doesNotMatch(sourceNote, /\b1[6-9]\b/, 'no version is blamed');
+  }
+  const exact = await seen({ _debugSource: { fileName: 'src/Save.tsx', lineNumber: 12, columnNumber: 5 }, _debugStack: stack('Save (http://localhost:5173/src/Other.tsx:4:25)') });
+  assert.deepEqual([exact.source, exact.sourceNote], ['src/Save.tsx:12:5', undefined]);
+});

@@ -7,6 +7,8 @@ declare global {
     componentName: string;
     source: string | null;
     sourceDetail?: { fileName: string; lineNumber: number | null; columnNumber: number | null; formatted: string } | null;
+    /** Why the source has no line, or is not known. */
+    sourceNote?: string;
     componentStack?: string[];
     props?: unknown;
     hooksCount?: number;
