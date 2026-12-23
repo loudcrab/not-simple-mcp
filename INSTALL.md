@@ -93,6 +93,7 @@ Authorization: Bearer <key>
 - An HTTP client that you set up by hand sends the key with every request to whoever has the port. Where programs of other accounts run, use the MCP server over stdio.
 - The pairing code is part of the command line, and other programs can see it there while `setup` runs, on macOS and Linux those of other accounts too. It works once.
 - `file_upload` reads files from the disk only for a paired browser.
+- Tools do not read or write the known places of keys and sign-in files, and do not write scripts and settings into the folders from which agents and editors start things. **These lists are a help and not a border:** they cannot name every such place, and an agent that may run commands on this computer does not need the tools for it.
 - An extension of version 2.4 or older still connects on a computer that used it before, until the first pairing. After that only paired browsers connect.
 
 To pair again, take a new code from the extension and run `setup --pair <code>`.
