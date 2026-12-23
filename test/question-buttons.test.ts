@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PageMessage } from '../extension-src/shared/messages.ts';
 import { openCards } from './cards.ts';
-import { openExtensionPage, stateOf } from './extension-page.ts';
+import '../extension-src/shared/i18n.ts';
+import { languagePack, openExtensionPage, stateOf } from './extension-page.ts';
 
 const who = { agentName: 'agent', accentColor: '#1d9bf0' };
 const permission = (requestId: string) => ({ type: 'SHOW_PERMISSION_PROMPT', requestId, agentName: 'agent', toolName: 'computer' }) as PageMessage;
@@ -99,3 +100,26 @@ for (const name of ['approval', 'popup', 'sidepanel'])
     await press();
     assert.deepEqual(answered(), ['r1', 'r2']);
   });
+
+test('the answers stand in one order with the refusal at the end, and both places say when the time is over', async () => {
+  const page = await openPageWithClock();
+  await page.show(permission('r1'));
+  const window = await openExtensionPage('approval', { reply: () => ({ ...stateOf({}), pendingApprovals: [{ requestId: 'r1', agentName: 'agent', toolName: 'computer', domain: 'shop.example', riskTier: 'sensitive' }] }) });
+  const texts = (buttons: Iterable<Element>) => [...buttons].map((b) => b.textContent);
+  const inWindow = texts(window.document.querySelectorAll('.nsm-approval-btns button'));
+  assert.deepEqual(texts(page.all('.nsm-perm-actions button')), ['Show the question', 'Deny']);
+  assert.deepEqual(inWindow, ['Allow once', 'Allow for 1 hour', 'Allow for this session', 'Always allow on this site', 'Deny']);
+  for (const place of [window.document.querySelector('.nsm-approval-card'), page.all('.nsm-perm-actions')[0].parentElement]) assert.match(place!.textContent!, /refused after 90 seconds/);
+});
+
+test('every answer that allows says so in every language', () => {
+  const verbs = {
+    en: 'allow', ru: 'разреш', de: 'erlaub', es: 'permitir', 'es-419': 'permitir', fr: 'autoriser', hi: 'अनुमति', id: 'izinkan', it: 'consenti', ja: '許可', ko: '허용', 'pt-BR': 'permitir',
+  };
+  for (const [lang, verb] of Object.entries(verbs)) {
+    const pack = languagePack(lang) ?? (globalThis.NsmI18n.DICT as Record<string, Record<string, string>>)[lang];
+    for (const key of ['allow_once', 'allow_hour', 'allow_session', 'allow_domain']) assert.ok(pack[key].toLowerCase().includes(verb), `${lang} ${key}: ${pack[key]}`);
+    assert.equal(new Set(['allow_once', 'allow_hour', 'allow_session', 'allow_domain'].map((key) => pack[key])).size, 4, lang);
+    assert.ok(!pack.deny_btn.toLowerCase().includes(verb), `${lang}: ${pack.deny_btn}`);
+  }
+});

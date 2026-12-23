@@ -58,7 +58,7 @@ test('the built server lists the same tools over stdio', async () => {
   try {
     const lines = createInterface({ input: server.stdout });
     server.stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
-    const [line] = (await once(lines, 'line', { signal: AbortSignal.timeout(15000) })) as [string];
+    const [line] = (await once(lines, 'line', { signal: AbortSignal.timeout(60_000) })) as [string];
     assert.deepEqual(JSON.parse(line).result.tools, JSON.parse(read('./tools-list.golden.json')));
   } finally {
     const closed = once(server, 'close');

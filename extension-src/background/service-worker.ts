@@ -10,7 +10,7 @@ import { UserscriptManager } from './userscript-manager.ts';
 import { BrowserToolExecutor } from './tools.ts';
 import { createUiApi, routeMessages } from './ui-api.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
-import { clearNotification, notifySchedules, parseAgentNotification, showAgentState, showTab } from './notifications.ts';
+import { clearNotification, notifySchedules, parseAgentNotification, showAgentState, showSession, showTab } from './notifications.ts';
 import { ApprovalWindow } from './own-windows.ts';
 import { loadPageMarks, registerPageMarkListeners } from './page-marks.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
@@ -212,10 +212,21 @@ async function dropOldGifs() {
   await chrome.storage.local.remove(keys.filter((key) => key.startsWith('nsmGif_')));
 }
 
+/** The language of the browser, or the nearest one there is: Portuguese of Brazil for that of Portugal. */
+function browserLanguage() {
+  const own = chrome.i18n.getUILanguage();
+  const base = (lang: string) => lang.split('-')[0];
+  const known = Object.keys(i18n.LANGUAGES);
+  return known.find((lang) => lang === own) ?? known.find((lang) => base(lang) === base(own)) ?? 'en';
+}
+
 chrome.runtime.onInstalled.addListener(({ reason, previousVersion = '' }) => {
   bootstrap()
-    // A new version may have new texts in the chosen language.
-    .then(async () => (await chrome.storage.local.get('nsmUiPack')).nsmUiPack && i18n.setLang(i18n.getLang()))
+    .then(async () => {
+      if (reason === 'install') await i18n.setLang(browserLanguage());
+      // A new version may have new texts in the chosen language.
+      else if ((await chrome.storage.local.get('nsmUiPack')).nsmUiPack) await i18n.setLang(i18n.getLang());
+    })
     .catch(console.error);
   dropOldGifs().catch(console.error);
   // Before version 3 nothing had to be paired, and without pairing no agent works.
@@ -292,13 +303,7 @@ chrome.notifications?.onClicked?.addListener(async (notifId) => {
   const tabId = agent?.tabId ?? approval?.tabId;
   if (tabId && (await showTab(tabId))) return;
   const sessionId = agent?.sessionId ?? approval?.sessionId;
-  if (!sessionId) return;
-  await tabGroupManager.init();
-  const session = tabGroupManager.sessions.get(sessionId);
-  if (!session) return;
-  if (session.lastTabId && (await showTab(session.lastTabId))) return;
-  const [tab] = await tabGroupManager.getSessionTabsWithShared(session);
-  if (tab?.id) await showTab(tab.id);
+  if (sessionId) await showSession(tabGroupManager, sessionId);
 });
 
 bootstrap().catch(console.error);

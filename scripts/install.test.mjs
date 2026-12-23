@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
+import { freePort } from '../mcp-server/test/hub-helpers.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // CI has an 8.3 short path in TEMP, PowerShell reports the long one.
@@ -17,15 +17,6 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const untracked = () => spawnSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).stdout;
 const before = untracked();
 after(() => assert.equal(untracked(), before, 'the installer tests left files in the repository'));
-
-/** Setup looks for a hub, and must not find the one of this computer. */
-async function freePort() {
-  const server = createServer().listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
-  server.close();
-  return port;
-}
 
 const GEMINI = '.gemini/config/mcp_config.json';
 const CURSOR = '.cursor/mcp.json';
@@ -58,7 +49,8 @@ async function setup(name, files = {}, { sources = true } = {}) {
     fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
     fs.writeFileSync(path.join(home, rel), text);
   }
-  return { home, repo, stub, port: await freePort() };
+  // Setup looks for a hub, and must find neither the one of this computer nor one of the other tests, whose ports end at 26000.
+  return { home, repo, stub, port: await freePort(26_000) };
 }
 
 const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH');

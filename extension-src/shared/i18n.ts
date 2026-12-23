@@ -37,7 +37,7 @@ declare global {
   const DICT: I18n['DICT'] = {
     en: {
       opt_us_edit_btn: 'Edit',
-      sp_wf_steps: '{n} steps',
+      sp_wf_steps: 'Steps: {n}',
       sp_wf_left_out: 'secrets left out: {n}',
       sp_audit_sub: '{agent} on {domain}',
       setup_first_title: 'Connect your agent',
@@ -94,10 +94,12 @@ declare global {
       test_sound_btn: 'Play',
       sessions_label: 'Tab groups',
       cleanup_btn: 'Clear done',
-      cleanup_title: 'Close unpinned completed groups',
+      cleanup_title: 'Close unpinned groups that are finished or idle',
       no_sessions: 'No agent tab groups yet',
       new_group_btn: 'New group',
       test_cursor_btn: 'Test cursor',
+      test_cursor_failed: 'The test cursor does not reach this page. Open an ordinary web page, or reload this one.',
+      no_answer: 'The extension does not answer. Reload it at chrome://extensions.',
       hub_label: 'Hub address',
       reconnect_btn: 'Reconnect',
       pin_title: 'Keep this group',
@@ -107,10 +109,11 @@ declare global {
 
       // Approval actions
       allow_once: 'Allow once',
-      allow_hour: 'For 1 hour',
-      allow_session: 'This session',
-      allow_domain: 'Whole site',
+      allow_hour: 'Allow for 1 hour',
+      allow_session: 'Allow for this session',
+      allow_domain: 'Always allow on this site',
       deny_btn: 'Deny',
+      approval_timeout: 'Without an answer it is refused after 90 seconds.',
       risk_confirm: 'Confirm',
       page_perm_desc: 'The agent asks for your permission. The question is in the window of the extension, outside of this page.',
       page_perm_show: 'Show the question',
@@ -124,6 +127,7 @@ declare global {
       protected_field: 'Value',
       protected_show: 'Show',
       protected_fill: 'Fill in',
+      protected_over: 'Nothing was filled in: the page has changed, or five minutes are over. The agent can ask again.',
       managed_note: 'Set by your administrator',
       managed_blocked: 'Also blocked by your administrator:',
       audit_title: 'Activity',
@@ -145,9 +149,10 @@ declare global {
       opt_sec_level_title: 'Security mode',
       opt_preset_smart_desc: 'Asks before JavaScript, file uploads, storage access, risky clicks and new sites.',
       opt_preset_strict_desc: 'Asks before every navigation, click and sensitive read.',
-      opt_preset_auto_desc: 'Never asks. Blocked sites and browser pages stay off limits.',
+      opt_preset_auto_desc: 'Never asks, and sensitive sites such as banks are open too. Blocked sites and browser pages stay off limits.',
       opt_granular_title: 'Confirmations in smart guard',
       opt_protect_sensitive: 'Protect sensitive sites (banking, email, password managers, crypto)',
+      opt_protect_sensitive_note: 'Agents and userscripts stay out of these sites, unless you allow one yourself or choose "{autopilot}": {sites}',
       opt_confirm_dangerous: 'Confirm clicks and input with risky words (Pay, Delete, Transfer, Send) in the twelve languages of the extension. The list helps, it is not complete.',
       opt_confirm_js: 'Confirm JavaScript execution (javascript_tool)',
       opt_confirm_upload: 'Confirm file and image uploads (file_upload, upload_image)',
@@ -159,6 +164,7 @@ declare global {
       opt_confirm_new_domain: 'Ask before opening a new untrusted domain',
       opt_allow_file_urls: 'Allow file:// pages',
       opt_allowlist_title: 'Allowed sites, one per line (*.example.com works)',
+      opt_allowlist_note: 'The answer "{always}" adds the site here, for every agent, until you delete the line. "{session}" ends when Chrome closes or with "{stop}".',
       opt_blocklist_title: 'Blocked sites, one per line (*.example.com and example.com/admin work)',
 
       // Interactive In-Tab UI & Sound Settings (Options)
@@ -244,6 +250,7 @@ declare global {
       page_note_placeholder: 'Comment for the agent, Enter pins it',
       page_note_pin: 'Pin note',
       page_trace_title: 'Download the trace as JSONL',
+      page_trace_calls: 'Calls: {n}',
       page_handoff_badge: 'Your turn',
       page_handoff_default_title: 'Your step',
       page_handoff_default_desc: 'Finish this step on the page (sign in, 2FA or a check), then press Continue.',
@@ -366,7 +373,7 @@ declare global {
     },
     ru: {
       opt_us_edit_btn: 'Изменить',
-      sp_wf_steps: 'шагов: {n}',
+      sp_wf_steps: 'Шагов: {n}',
       sp_wf_left_out: 'секретов не записано: {n}',
       sp_audit_sub: '{agent} на {domain}',
       setup_first_title: 'Подключите агента',
@@ -423,10 +430,12 @@ declare global {
       test_sound_btn: 'Проиграть',
       sessions_label: 'Группы вкладок',
       cleanup_btn: 'Убрать завершённые',
-      cleanup_title: 'Закрыть незакреплённые завершённые группы',
+      cleanup_title: 'Закрыть незакреплённые группы, которые закончили работу или простаивают',
       no_sessions: 'Групп вкладок пока нет',
       new_group_btn: 'Новая группа',
       test_cursor_btn: 'Тест курсора',
+      test_cursor_failed: 'Тест курсора на этой странице не работает. Откройте обычный сайт или обновите эту страницу.',
+      no_answer: 'Расширение не отвечает. Перезагрузите его на chrome://extensions.',
       hub_label: 'Адрес хаба',
       reconnect_btn: 'Подключить',
       pin_title: 'Оставить группу',
@@ -435,11 +444,12 @@ declare global {
       close_group_title: 'Закрыть группу',
 
       // Approval actions
-      allow_once: 'Разрешить раз',
-      allow_hour: 'На 1 час',
-      allow_session: 'На сессию',
-      allow_domain: 'Весь сайт',
+      allow_once: 'Разрешить один раз',
+      allow_hour: 'Разрешить на 1 час',
+      allow_session: 'Разрешить на эту сессию',
+      allow_domain: 'Всегда разрешать на этом сайте',
       deny_btn: 'Запретить',
+      approval_timeout: 'Без ответа через 90 секунд будет запрещено.',
       risk_confirm: 'Запрос',
       page_perm_desc: 'Агент просит разрешение. Вопрос открыт в окне расширения, вне этой страницы.',
       page_perm_show: 'Показать вопрос',
@@ -453,6 +463,7 @@ declare global {
       protected_field: 'Значение',
       protected_show: 'Показать',
       protected_fill: 'Вставить',
+      protected_over: 'Ничего не вставлено: страница изменилась или прошло пять минут. Агент может спросить ещё раз.',
       managed_note: 'Задано администратором',
       managed_blocked: 'Ещё заблокировано администратором:',
       audit_title: 'История',
@@ -474,9 +485,10 @@ declare global {
       opt_sec_level_title: 'Режим безопасности',
       opt_preset_smart_desc: 'Спрашивает перед JavaScript, загрузкой файлов, доступом к хранилищу, рискованными кликами и новыми сайтами.',
       opt_preset_strict_desc: 'Спрашивает перед каждым переходом, кликом и чтением важных данных.',
-      opt_preset_auto_desc: 'Ничего не спрашивает. Закрыты только заблокированные сайты и страницы браузера.',
+      opt_preset_auto_desc: 'Ничего не спрашивает, открыты и чувствительные сайты, например банки. Закрыты только заблокированные сайты и страницы браузера.',
       opt_granular_title: 'Что спрашивает умный режим',
       opt_protect_sensitive: 'Защищать чувствительные сайты (банки, почта, менеджеры паролей, биржи)',
+      opt_protect_sensitive_note: 'Агенты и скрипты не попадут на эти сайты, пока вы сами не разрешите сайт или не выберете режим «{autopilot}»: {sites}',
       opt_confirm_dangerous: 'Спрашивать при кликах и вводе с опасными словами (Оплатить, Удалить, Перевести) на двенадцати языках расширения. Список помогает, но он не полный.',
       opt_confirm_js: 'Подтверждать выполнение JS-кода (javascript_tool)',
       opt_confirm_upload: 'Подтверждать загрузку файлов и изображений (file_upload, upload_image)',
@@ -488,6 +500,7 @@ declare global {
       opt_confirm_new_domain: 'Спрашивать при первом открытии нового домена',
       opt_allow_file_urls: 'Разрешить страницы file://',
       opt_allowlist_title: 'Разрешённые сайты, по одному в строке (можно *.example.com)',
+      opt_allowlist_note: 'Ответ «{always}» добавляет сайт сюда: для всех агентов, пока вы не удалите строку. «{session}» действует, пока вы не закроете Chrome или не нажмёте «{stop}».',
       opt_blocklist_title: 'Заблокированные сайты, по одному в строке (можно *.example.com и example.com/admin)',
 
       // Interactive In-Tab UI & Sound Settings (Options)
@@ -500,7 +513,7 @@ declare global {
       widget_handoff_title: 'Передача человеку',
       widget_handoff_desc: 'Панель паузы для ручного входа, 2FA или проверки',
       widget_mock_title: 'QA-моки сети',
-      widget_mock_desc: 'Быстрое переключение network_intercept прямо на сайте',
+      widget_mock_desc: 'Плавающие готовые ответы network_intercept (200 / 500 / задержка)',
       widget_prog_title: 'Прогресс и пауза',
       widget_prog_desc: 'Список шагов с кнопками Пауза, Пропустить и Стоп',
       opt_notify_title: 'Уведомления',
@@ -573,6 +586,7 @@ declare global {
       page_note_placeholder: 'Комментарий для агента, Enter закрепит',
       page_note_pin: 'Закрепить',
       page_trace_title: 'Скачать запись в JSONL',
+      page_trace_calls: 'Вызовов: {n}',
       page_handoff_badge: 'Ваш ход',
       page_handoff_default_title: 'Ваш шаг',
       page_handoff_default_desc: 'Выполните действие на странице (вход, 2FA или проверку) и нажмите «Продолжить».',
@@ -700,6 +714,8 @@ declare global {
   const listeners = new Set<LangListener>();
   let storageBound = false;
 
+  // The keys of the manifest and of copying have Command there.
+  const isMac = globalThis.navigator?.platform.startsWith('Mac');
   const normalizeLang = (lang: unknown): Lang => (Object.hasOwn(LANGUAGES, String(lang)) ? (lang as Lang) : 'en');
 
   function use(lang: unknown, loaded?: Texts | null) {
@@ -710,7 +726,7 @@ declare global {
   /** In one pass, so a value that looks like a placeholder stays as it is. */
   function t(key: string, vars: Record<string, unknown> = {}) {
     const text = texts[key] ?? DICT.en[key] ?? key;
-    return text.replace(/\{(\w+)\}/g, (all, name) => (Object.hasOwn(vars, name) ? String(vars[name] ?? '') : all));
+    return (isMac ? text.replaceAll('Ctrl+', 'Cmd+') : text).replace(/\{(\w+)\}/g, (all, name) => (Object.hasOwn(vars, name) ? String(vars[name] ?? '') : all));
   }
 
   function applyDom(root: ParentNode = document) {

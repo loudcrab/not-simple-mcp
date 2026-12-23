@@ -26,3 +26,16 @@ for (const page of ['popup', 'sidepanel', 'options', 'gif_viewer']) {
     assert.deepEqual(ids.filter((id) => !html.includes(`id="${id}"`)), []);
   });
 }
+
+test('white text stands on a colour it can be read on', () => {
+  const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), 'utf8');
+  const styles = ['shared/design-system.css', 'options.html', 'content/agent-visual-indicator.ts'].map(read).join('\n');
+  const light = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const valueOf = (colour: string) => /#\w{6}/.exec(colour)?.[0] ?? new RegExp(`${/--[\w-]+/.exec(colour)![0]}: (#\\w{6})`).exec(styles)![1];
+  const backs = [...styles.matchAll(/\{([^{}]*)\}/g)].map(([, rule]) => rule).filter((rule) => /[^-]color: #ffffff/.test(rule)).map((rule) => valueOf(/background: ([^;]+);/.exec(rule)![1]));
+  assert.ok(backs.length > 2);
+  for (const back of backs) assert.ok(1.05 / (light(back) + 0.05) >= 4.5, back);
+});

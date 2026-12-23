@@ -144,3 +144,35 @@ test('a script on a blank page cannot lead to a new site unasked', async () => {
   assert.match((await answer('deny')).summary, /blank page → far\.test/);
   await assert.rejects(running, /DomainTransitionPausedError/);
 });
+
+test('after "Stop all" an agent asks again for what was allowed for the session', async () => {
+  const script = () => call(session, 'javascript_tool', { tabId, text: '1' }).catch(() => {});
+  const first = script();
+  await answer('allow_session');
+  await first;
+  await script();
+  assert.deepEqual(questions(), [], 'it holds for the session');
+  await ask({ type: 'UI_EMERGENCY_STOP' });
+  const next = script();
+  await answer('deny');
+  await next;
+});
+
+test('a link of a page does not open a blocked site in the group of the agent', async (t) => {
+  t.after(() => ask({ type: 'UI_UPDATE_SECURITY', settings: { blockedDomains: [] } }));
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { blockedDomains: ['blocked.example'] } });
+  const open = async (url: string) => (await ask({ type: 'OPEN_BG_TAB_FROM_GUARD', url }, { tab: tabs.get(tabId), url: 'https://shop.example/' })).ok;
+  const before = openUrls();
+  for (const url of ['https://blocked.example/x', 'https://accounts.google.com/', 'javascript:alert(1)']) assert.equal(await open(url), false, url);
+  assert.deepEqual(openUrls(), before);
+  assert.equal(await open('https://shop.example/next'), true);
+});
+
+test('"New group" of the popup opens a group and asks nobody: the person has just pressed it', async () => {
+  const before = openUrls().length;
+  assert.equal((await ask({ type: 'UI_NEW_GROUP' })).ok, true);
+  assert.deepEqual(questions(), []);
+  assert.deepEqual(openUrls().slice(before), ['https://example.com']);
+  const { sessions } = (await ask({ type: 'UI_GET_STATE' })) as { sessions: { sessionId: string; status: string; tabCount: number }[] };
+  assert.equal(sessions.at(-1)?.tabCount, 1);
+});

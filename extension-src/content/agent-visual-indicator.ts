@@ -143,6 +143,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const style = document.createElement('style');
     style.textContent = `
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; }
+      }
       @keyframes nsm-ripple {
         0% { transform: translate(-50%, -50%) scale(0.3); opacity: 0.9; }
         100% { transform: translate(-50%, -50%) scale(2.3); opacity: 0; }
@@ -260,7 +263,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         top: -24px;
         left: -2px;
         background: var(--nsm-accent, #1d9bf0);
-        color: #ffffff;
+        color: #0f1419;
         font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace;
         font-size: 12px;
         padding: 2px 8px;
@@ -398,7 +401,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       .nsm-btn-ui.accent {
         background: var(--nsm-accent, #1d9bf0);
         border-color: var(--nsm-accent, #1d9bf0);
-        color: #ffffff;
+        color: #0f1419;
       }
       .nsm-btn-ui.accent:hover { filter: brightness(0.92); }
       .nsm-btn-ui.danger { border-color: #67070f; color: #f4212e; }
@@ -433,6 +436,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         grid-template-columns: 1fr 1fr;
         gap: 8px;
       }
+      .nsm-perm-actions .nsm-btn-ui { padding: 4px 8px; }
 
 
       #nsm-ui-ask {
@@ -738,7 +742,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       send({ type: 'PERMISSION_PROMPT_DENY', requestId: msg.requestId });
     });
     actions.append(show, deny);
-    permissionBanner.append(head, el('div', 'nsm-desc', tr('page_perm_desc')), actions);
+    permissionBanner.append(head, el('div', 'nsm-desc', `${tr('page_perm_desc')} ${tr('approval_timeout')}`), actions);
     permissionBanner.classList.add('visible');
   }
 
@@ -1958,7 +1962,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         if (msg.visible === false) {
           tracePill.classList.remove('visible');
         } else {
-          tracePill.textContent = `${msg.spanCount || 0} spans${msg.lastDurationMs !== undefined ? ` · ${msg.lastDurationMs}ms` : ''}`;
+          tracePill.textContent = `${tr('page_trace_calls', { n: msg.spanCount || 0 })}${msg.lastDurationMs !== undefined ? ` · ${msg.lastDurationMs}ms` : ''}`;
           tracePill.classList.add('visible');
         }
       }

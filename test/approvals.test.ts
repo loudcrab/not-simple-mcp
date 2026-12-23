@@ -62,3 +62,15 @@ test('a question of the policy is on the page, and an answer from any surface se
   assert.equal((await checked).allowed, true);
   assert.deepEqual(sent.map((m) => [m.type, m.requestId]), [['SHOW_PERMISSION_PROMPT', requestId], ['HIDE_PERMISSION_PROMPT', requestId]]);
 });
+
+test('a question nobody answers is refused after 90 seconds, not allowed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let answer = '';
+  void new Approvals().ask(question).then((given) => (answer = given));
+  t.mock.timers.tick(89_999);
+  await tick();
+  assert.equal(answer, '');
+  t.mock.timers.tick(1);
+  await tick();
+  assert.equal(answer, 'deny_timeout');
+});

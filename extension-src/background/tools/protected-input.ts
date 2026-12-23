@@ -64,12 +64,14 @@ export class ProtectedInput {
       form: { ...page, ref: field.ref, label: field.label, agentName: session.agentName || session.baseTitle || session.sessionId },
     };
     this.forms.set(requestId, open);
+    let isExplained = false;
     try {
       const answer = this.answers.wait(requestId, ANSWER_TIMEOUT_MS, 'timeout', call);
       const url = `protected-input.html?id=${requestId}`;
       open.windowId = (await chrome.windows.create({ url, type: 'popup', width: 440, height: 440, focused: true }))?.id;
       const outcome = await this.ctx.tabGroups.whileWaiting(session.sessionId, tabId, answer);
       call.throwIfStopped();
+      isExplained = outcome === 'timeout' || outcome === 'page_changed';
       if (outcome === 'closed') throw new NsmError('PERMISSION_DENIED', 'PermissionDeniedError: The person closed the form. Nothing was filled in.');
       if (outcome === 'timeout') throw new NsmError('TIMEOUT', 'TimeoutError: Nobody filled in the form in 5 minutes.');
       if (outcome === 'page_changed') throw new NsmError('CANCELLED', 'CancelledError: The page or the field changed, so nothing was filled in. Find the field again.');
@@ -77,7 +79,8 @@ export class ProtectedInput {
     } finally {
       this.forms.delete(requestId);
       this.answers.answer(requestId, 'closed');
-      if (open.windowId !== undefined) await chrome.windows.remove(open.windowId).catch(() => {});
+      // The window itself tells the person that nothing was filled in, and waits for "Close".
+      if (open.windowId !== undefined && !isExplained) await chrome.windows.remove(open.windowId).catch(() => {});
     }
   }
 

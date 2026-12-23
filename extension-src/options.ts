@@ -1,10 +1,11 @@
 
 import type { AuditItem } from './background/security-manager.ts';
+import { SENSITIVE_SITES } from './background/security/policy.ts';
 import type { UserscriptTools } from './background/tools/userscripts.ts';
 import type { Userscript } from './background/userscript-manager.ts';
 import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind, UiMessage } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { ask, byId, errorOf, getState, inputById, mayDeleteFlow, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, errorOf, getState, inputById, markChosen, mayDeleteFlow, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
@@ -49,13 +50,10 @@ const scriptOf = (reply: ScriptReply | object): Userscript | null =>
   'result' in reply && 'script' in reply.result ? reply.result.script : null;
 
 function activateStudioTab(tabName: string | null) {
-  const targetBtn = document.querySelector(`.rail-item[data-tab="${tabName}"]`);
   const targetPanel = byId(`tab-${tabName}`);
-  if (!targetBtn || !targetPanel) return;
-  document.querySelectorAll('.rail-item').forEach((b) => b.classList.remove('active'));
-  document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
-  targetBtn.classList.add('active');
-  targetPanel.classList.add('active');
+  if (!targetPanel) return;
+  document.querySelectorAll('.rail-item').forEach((b) => markChosen(b, b.getAttribute('data-tab') === tabName));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p === targetPanel));
 }
 
 document.querySelectorAll('.rail-item').forEach((btn) => {
@@ -88,7 +86,7 @@ async function act(message: UiMessage) {
 function setActivePreset(preset: string | null) {
   selectedPreset = (preset || 'smart_guard') as SecurityPreset;
   document.querySelectorAll('#sec-preset-cards [data-preset]').forEach((card) => {
-    card.classList.toggle('active', card.getAttribute('data-preset') === selectedPreset);
+    markChosen(card, card.getAttribute('data-preset') === selectedPreset);
   });
 }
 
@@ -108,7 +106,7 @@ function lock(control: HTMLInputElement | HTMLButtonElement, isLocked: boolean, 
 function setActiveTone(tone: string | null) {
   selectedTone = tone || 'chime';
   document.querySelectorAll('#snd-tone-grid [data-tone]').forEach((card) => {
-    card.classList.toggle('active', card.getAttribute('data-tone') === selectedTone);
+    markChosen(card, card.getAttribute('data-tone') === selectedTone);
   });
 }
 
@@ -242,6 +240,8 @@ async function refreshLists() {
 async function showLists(state: UiState) {
   showUpdate(state);
   showBridge(state);
+  byId('sec-sensitive-note').textContent = t('opt_protect_sensitive_note', { autopilot: t('preset_autopilot'), sites: SENSITIVE_SITES.join(', ') });
+  byId('sec-allowlist-note').textContent = t('opt_allowlist_note', { always: t('allow_domain'), session: t('allow_session'), stop: t('emergency_stop_btn') });
 
   const mgmtBtn = inputById('opt-grant-mgmt-btn');
   if (mgmtBtn) {

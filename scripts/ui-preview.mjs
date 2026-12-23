@@ -32,7 +32,11 @@ const base = {
   name: 'Not Simple MCP', version: '3.0.0', extensionId: 'preview',
   securitySettings, ownBlockedDomains: securitySettings.blockedDomains, lockedSettings: { switches: [], presets: [], blockedDomains: [] },
   soundSettings: { enabled: true, volume: 0.6 }, permissionMode: 'smart_guard', lifecycleSettings: { defaultLifecycle: 'auto', idleCollapseMinutes: 10 },
-  workflows: [{ id: 'w1', name: 'checkout', stepCount: 12, startUrl: 'https://shop.example.com' }], activeRecordings: [], schedules: [],
+  workflows: [{ id: 'w1', name: 'checkout', stepCount: 12, startUrl: 'https://shop.example.com' }], activeRecordings: [],
+  schedules: [
+    { id: 's1', workflowId: 'w1', workflowName: 'checkout', intervalMinutes: 1440, dailyAt: '09:00', lastRunAt: now - 3_600_000, lastStatus: 'ok' },
+    { id: 's2', workflowId: 'w1', workflowName: 'checkout', intervalMinutes: 30, paused: true, lastRunAt: now - 7_200_000, lastStatus: 'error: The page has no button "Pay"' },
+  ],
   userscripts: [
     { id: 'u1', name: 'Hide cookie banners', enabled: true, matchesCurrentTab: true, matches: ['*://*/*'], runAt: 'document_idle', world: 'USER_SCRIPT', version: '1.0' },
     { id: 'u2', name: 'Dense GitHub diff', enabled: false, matchesCurrentTab: false, matches: ['https://github.com/*'], runAt: 'document_end', world: 'MAIN', version: '0.3' },
@@ -69,18 +73,28 @@ const packOf = (lang) => {
   const file = path.join(ROOT, 'shared/locales', `${path.basename(lang)}.json`);
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 };
-/** The window for a password asks for this. `site=http://…` shows the warning about a site without https. */
+/** The window for a password asks for this. `site=http://…` shows the warning about a site without https, `over` the end without an answer. */
 const form = (site) => ({ tabId: 1, documentId: 'd1', ref: 'ref_7', origin: site || 'https://accounts.example.com', agentName: 'claude-review', label: 'Password' });
 
 const stub = ({ searchParams: query }) => `(() => {
-  const state = ${JSON.stringify(STATES[query.get('state')] || STATES.online)};
+  const state = ${JSON.stringify(STATES[query.get('state')] || (query.has('updated') ? STATES.unpaired : STATES.online))};
   const store = ${JSON.stringify({ nsmUiLang: query.get('lang') || 'en', nsmUiPack: packOf(query.get('lang') || 'en') })};
+  if (${query.has('over')}) {
+    const later = setInterval;
+    window.setInterval = (fn) => later(fn, 50);
+  }
   const reply = (msg) => {
     if (msg?.type === 'UI_GET_STATE') return state;
-    if (msg?.type === 'UI_GET_PROTECTED_INPUT') return ${JSON.stringify({ form: form(query.get('site')) })};
+    if (msg?.type === 'UI_GET_PROTECTED_INPUT') {
+      const isOver = ${query.has('over')} && window.wasAsked;
+      window.wasAsked = true;
+      return { form: isOver ? null : ${JSON.stringify(form(query.get('site')))} };
+    }
     if (msg?.type === 'UI_GET_AUDIT_LOG') return { entries: state.auditLog, auditLog: state.auditLog };
     return { ok: true };
   };
+  // tab=workflows opens that tab of the settings.
+  addEventListener('load', () => document.querySelector('[data-tab="' + ${JSON.stringify(query.get('tab') || '')} + '"]')?.click());
   const maybeCb = (v, cb) => { if (typeof cb === 'function') { cb(v); return undefined; } return Promise.resolve(v); };
   const noopEvent = { addListener() {}, removeListener() {} };
   const listeners = [];

@@ -332,6 +332,7 @@ export type UiMessage =
   | { type: 'UI_UPDATE_LIFECYCLE'; settings: Partial<LifecycleSettings> }
   | { type: 'UI_TOGGLE_PIN_SESSION' | 'UI_FOCUS_SESSION' | 'UI_CLOSE_SESSION_GROUP'; sessionId: string }
   | { type: 'UI_CLEANUP_COMPLETED' }
+  | { type: 'UI_NEW_GROUP' }
   | { type: 'UI_EMERGENCY_STOP' }
   | { type: 'UI_GET_AUDIT_LOG'; limit?: number; sessionId?: string; riskTier?: string }
   | { type: 'UI_CLEAR_AUDIT_LOG' }

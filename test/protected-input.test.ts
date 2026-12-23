@@ -371,16 +371,25 @@ test('it is bound to the document, the site and the element: when one changes no
   for (const [what, change] of changes) {
     page = openPage(HTML, `${SITE}/login`, undefined, { bare: true });
     tabId = (await call(me, 'tabs_create_mcp')).createdTabId as number;
-    const { result, submit } = await askForValue();
+    const { result, submit, form, text, windowId } = await askForValue();
     await fire('webNavigation.onCommitted', { tabId, frameId: 7, documentId: 'a frame' });
     assert.equal(windowTabs().length, 1, 'a frame of the page changes nothing');
     await change();
     await settle();
-    assert.equal(windowTabs().length, /page|address|closed/.test(what) ? 0 : 1, `${what}: the window`);
-    await submit(VALUE);
+    (form.document.getElementById('value') as HTMLInputElement).value = VALUE;
+    await form.tick();
+    const isNoticed = /page|address|closed/.test(what);
+    assert.equal((form.document.getElementById('form') as HTMLElement).hidden, isNoticed, what);
+    if (!isNoticed) await submit(VALUE);
     assert.match(String(await result), /CancelledError: The page or the field changed/, what);
+    assert.match(text('over-text'), /Nothing was filled in/, `${what}: the window says so`);
+    assert.equal((form.document.getElementById('over') as HTMLElement).hidden, false, what);
+    assert.equal((form.document.getElementById('value') as HTMLInputElement).value, '', what);
+    assert.equal(windowTabs().length, 1, `${what}: the window stays until the person closes it`);
+    form.document.getElementById('close')!.click();
+    assert.ok(form.isClosed(), what);
+    await closeWindow(windowId);
     assert.ok([...page.document.querySelectorAll('input')].every((el) => el.value !== VALUE), what);
-    assert.equal(windowTabs().length, 0, what);
   }
   assertNoLeak(everything(), 'a failed filling');
 });

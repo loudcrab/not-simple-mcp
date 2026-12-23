@@ -3,6 +3,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildSync } from 'esbuild';
 import type { PageMessage } from '../extension-src/shared/messages.ts';
+import { openCards } from './cards.ts';
 import { openPage } from './page.ts';
 
 const SCRIPT = path.join(import.meta.dirname, '../extension-src/content/agent-visual-indicator.ts');
@@ -47,4 +48,10 @@ test('a script cannot press the buttons of a question', async () => {
   for (const button of buttons()) button.click();
   assert.deepEqual(sent.map((m) => m.type).filter((type) => /PERMISSION_PROMPT|ASK_RESPONSE/.test(type)), ['TAB_ASK_RESPONSE']);
 
+});
+
+test('the trace pill speaks the chosen language', async () => {
+  const cards = await openCards({ lang: 'ru' });
+  await cards.show({ type: 'UPDATE_TRACE_PILL', visible: true, spanCount: 3, lastDurationMs: 12 } as PageMessage);
+  assert.ok(cards.button('Вызовов: 3 · 12ms') ?? cards.all('*').find((el) => el.textContent === 'Вызовов: 3 · 12ms'));
 });

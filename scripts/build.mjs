@@ -30,7 +30,7 @@ const zodNotice = { js: '/*! Includes zod, MIT License, Copyright (c) Colin McDo
 await esbuild.build({
   ...common,
   banner: zodNotice,
-  entryPoints: ['index', 'hub'].map((name) => path.join(hub, 'src', `${name}.ts`)),
+  entryPoints: [path.join(hub, 'src/index.ts')],
   outdir: path.join(hub, 'dist'),
   format: 'esm',
   platform: 'node',
