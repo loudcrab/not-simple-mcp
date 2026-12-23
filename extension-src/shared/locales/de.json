@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "Lesezeichen löschen: {what}",
   "ask_extension_reload": "Erweiterung neu laden: {what}",
   "ask_adopt": "Dem Agenten Ihren Tab „{title}“ ({site}) geben",
+  "ask_close_tab": "Ihren Tab „{title}“ ({site}) schließen",
   "ask_risky": "Riskante Aktion auf {place}: „{what}“",
   "ask_input": "Eingabe ({act}) auf {place}",
   "ask_every_site": "alle Websites",

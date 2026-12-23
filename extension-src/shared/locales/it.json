@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "Elimina un preferito: {what}",
   "ask_extension_reload": "Ricarica un’estensione: {what}",
   "ask_adopt": "Dai all’agente la tua scheda «{title}» ({site})",
+  "ask_close_tab": "Chiudi la tua scheda «{title}» ({site})",
   "ask_risky": "Azione rischiosa su {place}: «{what}»",
   "ask_input": "Input ({act}) su {place}",
   "ask_every_site": "tutti i siti",

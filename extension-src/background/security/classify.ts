@@ -247,6 +247,10 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     return ask('Adopting an existing user tab into agent session group', context.summary || toolName, `tabId=${args.tabId}`);
   }
 
+  if (toolName === 'tabs_manage_mcp' && act === 'close_tabs') {
+    return ask('Closing a tab of the user', context.summary || toolName, `tabId=${args.tabId}`);
+  }
+
   if (settings.confirmDangerousClicks && (INPUT_TOOLS.has(toolName) || context.targetLabel) && (toolName !== 'computer' || PRESSES.has(String(act)))) {
     const fields = Array.isArray(args.fields) ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`) : [];
     const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, ...fields].filter((w) => w !== undefined && w !== null).join(' ');

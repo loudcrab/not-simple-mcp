@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "북마크 삭제: {what}",
   "ask_extension_reload": "확장 프로그램 새로고침: {what}",
   "ask_adopt": "내 탭 ‘{title}’ ({site})을 에이전트에게 넘기기",
+  "ask_close_tab": "내 탭 ‘{title}’ ({site}) 닫기",
   "ask_risky": "위험한 동작 ({place}): ‘{what}’",
   "ask_input": "입력 ({act}): {place}",
   "ask_every_site": "모든 사이트",

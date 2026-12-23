@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "Hapus bookmark: {what}",
   "ask_extension_reload": "Muat ulang ekstensi: {what}",
   "ask_adopt": "Berikan tab Anda \"{title}\" ({site}) kepada agen",
+  "ask_close_tab": "Tutup tab Anda \"{title}\" ({site})",
   "ask_risky": "Tindakan berisiko di {place}: \"{what}\"",
   "ask_input": "Masukan ({act}) di {place}",
   "ask_every_site": "semua situs",

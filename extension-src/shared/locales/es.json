@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "Eliminar un marcador: {what}",
   "ask_extension_reload": "Recargar una extensión: {what}",
   "ask_adopt": "Dar al agente tu pestaña «{title}» ({site})",
+  "ask_close_tab": "Cerrar tu pestaña «{title}» ({site})",
   "ask_risky": "Acción de riesgo en {place}: «{what}»",
   "ask_input": "Entrada ({act}) en {place}",
   "ask_every_site": "todos los sitios",

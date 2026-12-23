@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "Supprimer un favori : {what}",
   "ask_extension_reload": "Recharger une extension : {what}",
   "ask_adopt": "Confier à l’agent votre onglet « {title} » ({site})",
+  "ask_close_tab": "Fermer votre onglet « {title} » ({site})",
   "ask_risky": "Action risquée sur {place} : « {what} »",
   "ask_input": "Saisie ({act}) sur {place}",
   "ask_every_site": "tous les sites",

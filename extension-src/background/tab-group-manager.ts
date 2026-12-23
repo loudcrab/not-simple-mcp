@@ -221,6 +221,12 @@ export class TabGroupManager {
     } catch {}
   }
 
+  /** One of the session that the person shared or that was taken over from them. */
+  async isTabOfPerson(sessionId: string, tabId: number) {
+    const { isShared } = await this.assertTabConfinement(sessionId, tabId);
+    return isShared || !(await this.isAgentOpenedTab(tabId));
+  }
+
   async isAgentOpenedTab(tabId: number) {
     try {
       const key = `sessionOpenedTab.${tabId}` as const;
@@ -1009,10 +1015,9 @@ export class TabGroupManager {
       const forceCloseShared = Boolean(actionParams.forceCloseShared);
       const toClose: number[] = [];
       for (const id of rawToClose) {
-        const { isShared } = await this.assertTabConfinement(sessionId, id);
-        if (!forceCloseShared && (isShared || !(await this.isAgentOpenedTab(id)))) {
+        if ((await this.isTabOfPerson(sessionId, id)) && !forceCloseShared) {
           throw new Error(
-            `Tab ${id} was shared by the user or taken over from them. Do not close such tabs unless explicitly requested (pass forceCloseShared=true).`
+            `Tab ${id} was shared by the user or taken over from them. Close it only when they want it gone: with forceCloseShared=true they are asked.`
           );
         }
         toClose.push(id);

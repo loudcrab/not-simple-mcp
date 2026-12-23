@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "Excluir um favorito: {what}",
   "ask_extension_reload": "Recarregar uma extensão: {what}",
   "ask_adopt": "Dar ao agente sua guia “{title}” ({site})",
+  "ask_close_tab": "Fechar sua guia “{title}” ({site})",
   "ask_risky": "Ação arriscada em {place}: “{what}”",
   "ask_input": "Entrada ({act}) em {place}",
   "ask_every_site": "todos os sites",

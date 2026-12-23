@@ -292,6 +292,7 @@
   "ask_bookmark_delete": "बुकमार्क हटाएँ: {what}",
   "ask_extension_reload": "एक्सटेंशन फिर से लोड करें: {what}",
   "ask_adopt": "एजेंट को अपना टैब \"{title}\" ({site}) दें",
+  "ask_close_tab": "आपका टैब \"{title}\" ({site}) बंद करें",
   "ask_risky": "{place} पर जोखिम वाली कार्रवाई: \"{what}\"",
   "ask_input": "{place} पर इनपुट ({act})",
   "ask_every_site": "सभी साइटें",

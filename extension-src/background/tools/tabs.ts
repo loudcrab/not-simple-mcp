@@ -10,7 +10,7 @@ import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
 
 const { t } = globalThis.NsmI18n;
-const adoptionAsked = ({ title, url = '' }: chrome.tabs.Tab) => t('ask_adopt', { title: title || url, site: hostOf(url) || url });
+const aboutTab = (question: 'ask_adopt' | 'ask_close_tab', { title, url = '' }: chrome.tabs.Tab) => t(question, { title: title || url, site: hostOf(url) || url });
 
 interface ListedTab {
   title: string;
@@ -80,10 +80,16 @@ export class TabTools {
     if (args.action === 'adopt_tab') {
       const tab = await this.userTab(sessionId, args.tabId);
       if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
-      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, note, summary: adoptionAsked(tab) });
+      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, note, summary: aboutTab('ask_adopt', tab) });
       assertAllowed(perm);
     }
-    await this.ctx.permissions.loadSettings();
+    if (args.action === 'close_tabs' && args.forceCloseShared) {
+      for (const tabId of args.tabIds ?? (args.tabId === undefined ? [] : [args.tabId])) {
+        if (!(await this.ctx.tabGroups.isTabOfPerson(sessionId, tabId))) continue;
+        const summary = aboutTab('ask_close_tab', await chrome.tabs.get(tabId));
+        assertAllowed(await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'tabs_manage_mcp', null, { ...args, tabId }, { call, note, summary }));
+      }
+    }
     return this.withoutClosed(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
   }
 
@@ -156,7 +162,7 @@ export class TabTools {
       // Chrome allows no banner on this page: the popup, the side panel and a notification ask instead.
       const ask = { action: 'adopt_tab', tabId: targetTabId };
       const perm = await this.ctx.permissions
-        .checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call, summary: adoptionAsked(targetTab) })
+        .checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call, summary: aboutTab('ask_adopt', targetTab) })
         .catch(() => null);
 
       this.tabAsks.answer(requestId, perm?.allowed ? 'allow' : 'deny');
