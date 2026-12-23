@@ -150,6 +150,16 @@ test('set_storage needs a value, and an empty one is a value', async () => {
   }
 });
 
+test('close_tabs without a tab is an error and closes nothing', async () => {
+  const { b, tabId } = await tab();
+  const second = await b.openTab('https://b.example/');
+  const close = (args: object) => b.call('tabs_manage_mcp', { action: 'close_tabs', ...args });
+  for (const args of [{}, { tabIds: [] }]) await assert.rejects(close(args), /close_tabs needs tabId or tabIds/);
+  assert.deepEqual([b.tabs.has(tabId), b.tabs.has(second)], [true, true]);
+  await close({ tabId: second });
+  assert.deepEqual([b.tabs.has(tabId), b.tabs.has(second)], [true, false]);
+});
+
 test('form_input with one field and a list of fields fills nothing and says why', async () => {
   const { call, document } = await tab('<title>x</title><input name="a"><input name="b">');
   const fields = [{ selector: '[name=b]', value: '2' }];
