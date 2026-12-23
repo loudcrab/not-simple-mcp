@@ -14,6 +14,12 @@ export function generateTree(
   return window.__generateAccessibilityTree(filter, depth, maxChars, rootRef, options);
 }
 
+/** What the server answered to the page that is shown; nothing for pages that did not come from one. */
+export function httpStatus() {
+  const [entry] = (performance.getEntriesByType?.('navigation') ?? []) as PerformanceNavigationTiming[];
+  return entry?.responseStatus || undefined;
+}
+
 /** Addresses of the visible frames, which no reading function looks into. */
 export function listFrames() {
   return window.__nsmFrames?.() ?? [];

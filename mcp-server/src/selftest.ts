@@ -899,6 +899,7 @@ async function testV22GuardFallbackAndTracing() {
     documentElement: makeMockEl('html'),
     title: 'Shadow Test',
     querySelector: () => null,
+    querySelectorAll: () => [],
   };
   mockDoc.body.children = [customWidget];
   (MockElement.prototype as any).attachShadow = function (_init: any) {
