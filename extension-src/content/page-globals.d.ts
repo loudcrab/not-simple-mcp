@@ -37,6 +37,8 @@ declare global {
     tag?: string;
     /** Far outside the visible part of the page. */
     offscreen?: true;
+    /** Refs of the listed elements around it that have the same name. */
+    within?: string[];
   }
 
   /** What a read left out, so that an agent does not take a part of the page for all of it. */

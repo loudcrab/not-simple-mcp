@@ -25,11 +25,23 @@ test('an element is acted on only when every word stands on it', () => {
   }
 });
 
-test('equal matches are listed, and the first of them is taken', () => {
-  const items = [item('button', 'Delete', { ref: 'a' }), item('button', 'Delete', { ref: 'b' }), item('button', 'Delete everything', { ref: 'c' }), item('generic', 'Delete', { ref: 'd' })];
-  const { match, alsoMatched } = pickElement(items, 'Delete');
-  assert.deepEqual([match.ref, alsoMatched.map((m) => m.ref)], ['a', ['b']]);
-  assert.throws(() => pickElement([item('button', 'Delete row'), item('button', 'Delete all')], 'Delete'), /fits 2 elements.*"Delete row".*"Delete all"/);
+test('of several that fit equally well none is taken, and each is listed with what is around it', () => {
+  const row = (n: number, extra: Partial<NsmFindItem> = {}) => item('button', 'Delete', { ref: `ref_${n}`, containerText: `Order ${n} Delete`, ...extra });
+  const text = item('generic', 'Delete', { ref: 'text' });
+  const refuses = (items: NsmFindItem[], target: string, said: RegExp) => assert.throws(() => pickElement(items, target), said, target);
+  refuses([row(1), row(2, { offscreen: true }), text], 'Delete', /fits 2 elements.*\[ref_1\] in "Order 1 Delete"; .*\[ref_2\] in "Order 2 Delete"\..*longer.*ref/);
+  refuses([1, 2, 3, 4, 5, 6, 7].map((n) => row(n)), 'the Delete button', /fits 7 elements.*\[ref_5\][^;]*; and 2 more\./);
+  refuses([item('button', 'Delete row'), item('button', 'Delete all')], 'Delete', /fits 2 elements.*"Delete row".*"Delete all"/);
+  refuses([item('link', 'Open order', { ref: 'a' }), item('link', 'Open order', { ref: 'b' })], 'open', /fits 2 elements/);
+
+  const pick = (items: NsmFindItem[], target: string) => pickElement(items, target).match.ref;
+  // The very name before a part of a longer one, and what was named by its kind before the rest.
+  assert.equal(pick([item('button', 'Delete everything'), text, row(1)], 'Delete'), 'ref_1');
+  assert.equal(pick([item('link', 'Sign in', { ref: 'link' }), item('button', 'Sign in', { ref: 'button' })], 'the Sign in button'), 'button');
+  // One element twice, and a button inside a link of the same name, are one thing to click.
+  assert.equal(pick([row(1), row(1)], 'Delete'), 'ref_1');
+  assert.equal(pick([item('link', 'Buy', { ref: 'out' }), item('button', 'Buy', { ref: 'in', within: ['out'] })], 'Buy'), 'out');
+  assert.equal(pick([item('link', 'Buy', { ref: 'out', offscreen: true }), item('button', 'Buy', { ref: 'in', within: ['out'] })], 'Buy'), 'in');
 });
 
 test('find lists what is missing, and does not return what only looks alike', () => {
@@ -91,6 +103,24 @@ test('a refused action is an error with the way to go on, and nothing is clicked
   assert.deepEqual(clicks(), []);
   await say('check News', { value: true });
   assert.equal((document.getElementById('ok') as HTMLInputElement).checked, true);
+});
+
+test('one of several equal buttons is clicked by its ref only, and a field is not filled by a name that two have', async () => {
+  const { act: say, call, clicks, document } = act(`<table>${[1, 2, 3].map((n) => `<tr><td>Order ${n}</td><td><button>Delete</button></td></tr>`).join('')}</table>
+    <a href="#"><span role="button">Buy</span></a><div role="menuitem"><a href="#">Profile</a></div>
+    <form aria-label="Log in"><input aria-label="Email"></form><form aria-label="News"><input aria-label="Email"></form>`);
+  const refusal = await say('click Delete').catch((err: Error) => err.message);
+  assert.match(refusal, /fits 3 elements.*in "Order 1 ?Delete".*in "Order 3 ?Delete"/);
+  await assert.rejects(say('click Email'), /fits 2 elements/);
+  await assert.rejects(call('form_input', { fields: [{ query: 'Email', value: 'a@b.example' }] }), /fits 2 elements/);
+  assert.deepEqual([...document.querySelectorAll('input')].map((el) => el.value), ['', '']);
+  assert.deepEqual(clicks(), []);
+
+  const [, , third] = refusal.match(/ref_\d+/g) ?? [];
+  await call('computer', { action: 'left_click', ref: third });
+  await say('click Buy');
+  await say('click Profile');
+  assert.equal(clicks().length, 3);
 });
 
 test('a recorded click is found again by its label, however long the name', async () => {

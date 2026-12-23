@@ -417,6 +417,8 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
       const items: NsmFindItem[] = [];
       const refSignatures: Record<string, string> = {};
       const containerTexts = new Map<Element, string>();
+      /** The listed elements around the one that is read. */
+      const around: NsmFindItem[] = [];
       let totalChars = 0;
       let truncated = false;
       let visitedNodes = 0;
@@ -475,6 +477,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
         if (depth > maxDepth || (truncated && !snapshotMapMode)) return;
         if (!el || !el.tagName) return;
 
+        const outer = around.length;
         const shouldInclude = includeElement(el) || (depth === 0 && rootRefId !== null);
         if (shouldInclude) {
           const role = getRole(el);
@@ -531,15 +534,19 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
           line = line.slice(0, head) + box + line.slice(head);
           if (!truncated) lines.push(line);
           if (findDataMode) {
-            const meta = extractFindMetadata(el, containerTexts);
-            items.push({
+            const name = !isNamed ? '' : label.replace(/\s+/g, ' ').slice(0, 100);
+            const within = around.filter((item) => name && item.name === name).map((item) => item.ref);
+            const item: NsmFindItem = {
               ref,
               role,
-              name: !isNamed ? '' : label.replace(/\s+/g, ' ').slice(0, 100),
+              name,
               value: itemValue,
               ...(isNear(el) ? {} : { offscreen: true }),
-              ...meta,
-            });
+              ...(within.length ? { within } : {}),
+              ...extractFindMetadata(el, containerTexts),
+            };
+            items.push(item);
+            around.push(item);
           }
 
           totalChars += line.length + 1;
@@ -558,6 +565,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
             traverse(childEls[i], shouldInclude ? depth + 1 : depth);
           }
         }
+        around.length = outer;
       }
 
       // Clean dead WeakRefs

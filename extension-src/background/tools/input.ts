@@ -228,8 +228,8 @@ export class InputTools {
       return { instruction, action: 'key', result: await this.read.maybeAttachActionSnapshot(tabId, includeSnapshot, result) };
     }
 
-    const { act, value, match, alsoMatched } = smartAct;
-    const out = { instruction, matched: match, ...(alsoMatched.length ? { alsoMatched } : {}) };
+    const { act, value, match } = smartAct;
+    const out = { instruction, matched: match };
     if (rolesFor(act)) {
       return { ...out, action: 'form_input', result: await this.handleFormInput(session, tabId, { ref: match.ref, value, includeSnapshot }) };
     }

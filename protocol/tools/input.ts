@@ -20,7 +20,7 @@ export const find = defineTool({
 export const smart_act = defineTool({
   name: 'smart_act',
   description:
-    'Act on an element by its name in 1 step: "click Submit", "fill Search with mcp tools", "hover Profile". Every word of the name has to be on the element: otherwise nothing is done and the error lists the nearest ones. Supports includeSnapshot="diff" to return resulting DOM delta immediately.',
+    'Act on an element by its name in 1 step: "click Submit", "fill Search with mcp tools", "hover Profile". Every word of the name has to be on the element, and only one element may fit: otherwise nothing is done and the error lists the nearest ones. Supports includeSnapshot="diff" to return resulting DOM delta immediately.',
   scope: 'tab',
   risk: 'interact',
   params: {

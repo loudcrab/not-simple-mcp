@@ -70,6 +70,9 @@ function oneTypo(a: string, b: string) {
 type Spot = 'label' | 'id' | 'value' | 'begins' | 'typo' | 'context';
 const SPOT_SCORE: Record<Spot, number> = { label: 22, id: 16, value: 14, begins: 12, typo: 10, context: 6 };
 
+/** What is on the screen comes first, but fits no better. */
+const OFFSCREEN = 3;
+
 interface Ranked {
   match: FindMatch;
   item: NsmFindItem;
@@ -110,7 +113,7 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
     let score = exact ? 100 : 0;
     if (!exact && phrases.some((phrase) => labels.some((text) => ` ${text} `.includes(` ${phrase} `)))) score += 40;
     if (isControl(item)) score += 12;
-    if (item.offscreen) score -= 3;
+    if (item.offscreen) score -= OFFSCREEN;
 
     let whole = exact || words.length > 0;
     let found = exact ? 1 : 0;
@@ -171,24 +174,31 @@ export function scoreFindItems(items: NsmFindItem[], query: string): FindMatch[]
   return rank(items, query).map(({ match }) => match);
 }
 
-const listed = ({ match }: Ranked) =>
-  `${match.role} "${match.name.slice(0, 60)}" [${match.ref}]${match.missing ? `, not on it: ${match.missing.join(', ')}` : ''}`;
+const listed = ({ match, item: { containerText: around } }: Ranked) =>
+  `${match.role} "${match.name.slice(0, 60)}" [${match.ref}]${around && around !== match.name ? ` in "${around.slice(0, 100)}"` : ''}${match.missing ? `, not on it: ${match.missing.join(', ')}` : ''}`;
+
+const fitOf = ({ match }: Ranked) => match.score + (match.offscreen ? OFFSCREEN : 0);
+/** One element, or one inside the other under the same name: a click on either is the same click. */
+const isSame = ({ item: a }: Ranked, { item: b }: Ranked) => a.ref === b.ref || Boolean(a.within?.includes(b.ref) || b.within?.includes(a.ref));
 
 /**
  * The element an instruction means. An action on a wrong element cannot be taken back, so every word has to stand on the
- * element itself; otherwise the error names the nearest candidates.
+ * element itself, and no other may fit equally well; otherwise the error names the nearest candidates.
  */
-export function pickElement(items: NsmFindItem[], target: string, roles?: string[]): { item: NsmFindItem; match: FindMatch; alsoMatched: FindMatch[] } {
+export function pickElement(items: NsmFindItem[], target: string, roles?: string[]): { item: NsmFindItem; match: FindMatch } {
   const fits = roles ? items.filter((item) => roles.includes(item.role)) : items;
   const ranked = rank(fits, target);
   const whole = ranked.filter((one) => one.whole);
   const best = whole[0];
   if (best) {
-    const rivals = whole.filter((one) => one !== best && one.exact === best.exact && isControl(one.item) === isControl(best.item));
-    const onlyKind = !best.exact && wordsOf(target).every((word) => ROLE_WORDS.has(word) || EMPTY_WORDS.has(word));
-    const isClear = best.exact || rivals.every((one) => !onlyKind && one.match.name === best.match.name);
-    if (isClear) return { item: best.item, match: best.match, alsoMatched: rivals.slice(0, 5).map((one) => one.match) };
-    throw new Error(`"${target}" fits ${rivals.length + 1} elements, name the one you mean: ${[best, ...rivals].slice(0, 5).map(listed).join('; ')}.`);
+    const equal = [best];
+    for (const one of whole) {
+      const isRival = one.exact === best.exact && isControl(one.item) === isControl(best.item) && (fitOf(one) === fitOf(best) || (!best.exact && one.match.name !== best.match.name));
+      if (isRival && !equal.some((other) => isSame(one, other))) equal.push(one);
+    }
+    if (equal.length === 1) return { item: best.item, match: best.match };
+    const more = equal.length > 5 ? `; and ${equal.length - 5} more` : '';
+    throw new Error(`"${target}" fits ${equal.length} elements, name the one you mean: ${equal.slice(0, 5).map(listed).join('; ')}${more}. Use a longer phrase if their names differ, or a ref with computer or form_input.`);
   }
   const near = ranked.length ? ranked : rank(items, target);
   const candidates = near.length
