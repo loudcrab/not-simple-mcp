@@ -153,6 +153,78 @@ test('get_page_text reads all articles of a list, and says what is outside the o
   assert.match(out.notShown, /Only <article> was read: about 16 characters/);
 });
 
+/** A closed root with everything that can stand in one, an open one inside it, and one that is not shown. */
+function withShadow() {
+  const browser = openBrowser(`<p>Outside</p><my-card><b slot="name">Slotted name</b></my-card><div style="display:none"><x-gone></x-gone></div>
+    <table><tr><td>Cup</td><td><x-price></x-price></td></tr></table>`);
+  const { document } = browser.page;
+  const fill = (selector: string, html: string, mode: ShadowRootMode = 'open', root: ParentNode = document) => {
+    const shadow = (root.querySelector(selector) as Element).attachShadow({ mode });
+    shadow.innerHTML = html;
+    return shadow;
+  };
+  const card = fill('my-card', `Direct text<h2>Card head</h2><p>Total 42 EUR</p><slot name="name"></slot>
+    <p style="display:none">hidden 1</p><div style="opacity:0">hidden 2</div><div style="display:contents"><p>In contents</p></div>
+    <p style="font-family: text-security-disc">secret-1</p><p>Code <b style="font-family: text-security-disc">secret-2</b></p>
+    <a href="/more">More of it</a><x-in></x-in>`, 'closed');
+  fill('x-in', '<p>Deep text</p><table><tr><td>Deep cell</td></tr></table>', 'open', card);
+  fill('x-price', '<span>12 EUR</span>');
+  const gone = fill('x-gone', 'hidden 3<p>hidden 4</p>');
+  // jsdom has no layout: nothing in a part that is not shown has a size.
+  for (const el of [gone.host, ...gone.children]) Object.defineProperties(el, { offsetWidth: { value: 0 }, offsetHeight: { value: 0 } });
+  return browser;
+}
+
+test('text in shadow roots is read, without what is masked or not shown there', async () => {
+  const { call } = withShadow();
+  const seen = ['Outside', 'Slotted name', 'Direct text', 'Card head', 'Total 42 EUR', 'In contents', 'More of it', 'Deep text', 'Deep cell', '12 EUR'];
+  const extract = (mode: 'markdown' | 'text' | 'all', more: object = {}) => call('extract_markdown', { mode, ...more });
+  const texts: Record<string, string> = { get_page_text: (await call('get_page_text', {})).text, markdown: (await extract('markdown')).markdown, text: (await extract('text')).markdown };
+  for (const [way, text] of Object.entries(texts)) {
+    assert.deepEqual(seen.filter((part) => !text.includes(part)), [], way);
+    assert.equal(text.split('Slotted name').length, 2, `${way}: what is shown through a slot is there once`);
+    assert.doesNotMatch(text, /hidden \d|secret-\d/, way);
+    assert.match(text, /Code +\[REDACTED\]/, way);
+  }
+  assert.match(texts.markdown, /## Card head[\s\S]*\| Cup \| 12 EUR \|/);
+
+  const { links, tables, metadata, extractedFields } = await extract('all', { cssSelectors: { card: 'my-card', head: 'h2', price: 'td:last-child' } });
+  assert.deepEqual(links, [{ text: 'More of it', url: 'https://a.example/more' }]);
+  assert.deepEqual(tables, [[['Cup', '12 EUR']], [['Deep cell']]]);
+  assert.deepEqual(metadata.headings, [{ level: 'h2', text: 'Card head' }]);
+  assert.match(extractedFields.card, /Total 42 EUR[\s\S]*Deep text/);
+  assert.deepEqual([extractedFields.head, extractedFields.price], ['Card head', '12 EUR']);
+});
+
+test('wait_for finds text in shadow roots, and does not confirm what is masked or not shown there', async () => {
+  const { call } = withShadow();
+  const wait = (text: string) => call('wait_for', { text, timeoutMs: 200 }).then((out) => out.matched, () => false);
+  for (const text of ['Total 42', 'Direct text', 'Deep text', 'Outside']) assert.equal(await wait(text), true, text);
+  for (const text of ['secret-1', 'secret-2', 'hidden 1', 'hidden 3', 'hidden 4']) assert.equal(await wait(text), false, text);
+});
+
+test('a page that is written in shadow roots alone gives their text', async () => {
+  const { call, page } = openBrowser('<my-app></my-app>');
+  (page.document.querySelector('my-app') as Element).attachShadow({ mode: 'open' }).innerHTML = '<main>The whole app</main>';
+  assert.equal((await call('get_page_text', {})).text, 'The whole app');
+  assert.equal((await call('extract_markdown', { mode: 'markdown' })).markdown, 'The whole app');
+});
+
+test('a list of articles is read whole, and an article with its comments is one article', async () => {
+  const read = async (html: string) => {
+    const { call } = openBrowser(html);
+    return [(await call('get_page_text', {})).text, (await call('extract_markdown', { mode: 'markdown' })).markdown, (await call('extract_markdown', { mode: 'text' })).markdown] as string[];
+  };
+  for (const text of await read('<article>About cats</article><article>About dogs</article>')) assert.match(text, /cats[\s\S]*dogs/);
+  const [, markdown] = await read('<main><article>About cats</article><article>About dogs</article></main>');
+  assert.equal(markdown, 'About cats\n\nAbout dogs');
+  const post = '<header>Menu</header><div>Cookies</div><article><h1>Post</h1><section><article>First comment</article><article>Second comment</article></section></article><div>Ads</div>';
+  for (const text of await read(post)) {
+    assert.match(text, /Post[\s\S]*First comment[\s\S]*Second comment/);
+    assert.doesNotMatch(text, /Menu|Cookies|Ads/);
+  }
+});
+
 test('find looks at the whole page, but not at what cannot be scrolled to', async () => {
   const { call } = openBrowser('<a id="skip" href="#x">Skip to checkout</a><button id="low">Checkout</button>', {
     layout: { '#skip': [-9999, 0, 50, 20], '#low': [0, 9000, 50, 20] },

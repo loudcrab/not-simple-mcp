@@ -67,6 +67,63 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
       .filter((frame) => isVisible(frame) && frame.offsetWidth > 1 && frame.offsetHeight > 1)
       .map((frame) => (/^https?:/.test(frame.src) ? frame.src.replace(/[?#].*$/, '').slice(0, 100) : 'a frame without an address'));
 
+  /** Something of it is on the page. innerText of what is not drawn is all of its text. */
+  function isDrawn(el: Element): boolean {
+    for (const up of upFrom(el)) {
+      const { display, opacity } = window.getComputedStyle(up);
+      if (display === 'none' || opacity === '0') return false;
+      // It has no box itself, so the one around it tells.
+      if (display === 'contents') continue;
+      const { offsetWidth, offsetHeight } = up as HTMLElement;
+      return offsetWidth > 0 || offsetHeight > 0 || up.getClientRects().length > 0;
+    }
+    const { host } = el.getRootNode() as Partial<ShadowRoot>;
+    return Boolean(host && isDrawn(host));
+  }
+
+  /** The shadow roots in `root` and of itself, each before those inside it. */
+  function* shadowRootsIn(root: Document | ShadowRoot | Element): Generator<ShadowRoot> {
+    const own = root.nodeType === Node.ELEMENT_NODE ? [root as Element] : [];
+    for (const el of [...own, ...root.querySelectorAll('*')]) {
+      const shadow = shadowRootOf(el);
+      if (!shadow) continue;
+      yield shadow;
+      yield* shadowRootsIn(shadow);
+    }
+  }
+  window.__nsmShadowRoots = () => [...shadowRootsIn(document)];
+
+  const drawnIn = (root: ShadowRoot) =>
+    [...root.childNodes].filter((node) => (node.nodeType === Node.ELEMENT_NODE ? isDrawn(node as Element) : node.nodeType === Node.TEXT_NODE && isDrawn(root.host)));
+
+  window.__nsmTexts = (el) => {
+    const inShadow = [...shadowRootsIn(el)].flatMap((root) =>
+      drawnIn(root).map((node): [Element, string] => (node.nodeType === Node.TEXT_NODE ? [root.host, (node as Text).data] : [node as Element, (node as HTMLElement).innerText || '']))
+    );
+    return [[el, el.innerText || ''] as [Element, string], ...inShadow].filter(([, text]) => text.trim());
+  };
+  window.__nsmTextOf = (el, texts = window.__nsmTexts(el)) => texts.map(([from, text]) => redactText(from, text)).join('\n');
+
+  window.__nsmDrawnNodes = (el) => {
+    const inSlot = el.tagName === 'SLOT' ? (el as HTMLSlotElement).assignedNodes() : [];
+    if (inSlot.length) return inSlot;
+    const shadow = shadowRootOf(el);
+    return shadow ? drawnIn(shadow) : [...el.childNodes];
+  };
+
+  window.__nsmMainPart = () => {
+    // Articles inside an article are its comments. Several others are a list of them: the first one is not the page.
+    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article'));
+    return (
+      (articles.length === 1 && articles[0]) ||
+      document.querySelector<HTMLElement>('main') ||
+      document.querySelector<HTMLElement>('[role="main"]') ||
+      document.body ||
+      document.documentElement
+    );
+  };
+
+  window.__nsmWithLabels = withLabels;
   window.__nsmIsSensitive = isSensitiveField;
   window.__nsmRedactText = redactText;
   window.__nsmHideProtected = hideProtected;

@@ -202,7 +202,10 @@ export class NavigationTools {
       }
 
       if (ok && (selector || text)) {
-        const checkRes = await runInPage(tabId, meetsCondition, selector, state, text).catch(() => false);
+        // The page can have changed since the last look.
+        const checkRes = await (text ? ensureAccessibilityScript(tabId) : Promise.resolve())
+          .then(() => runInPage(tabId, meetsCondition, selector, state, text))
+          .catch(() => false);
         if (typeof checkRes === 'object') throw new Error(checkRes.error);
         if (!checkRes) ok = false;
       }

@@ -115,6 +115,18 @@ declare global {
     __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
+    /** Every shadow root of the page, closed ones too, each before those inside it. */
+    __nsmShadowRoots: () => ShadowRoot[];
+    /** What is written in an element: its innerText, and after it the text in the shadow roots inside, each with the element it was read from. Secrets are in it. */
+    __nsmTexts: (el: HTMLElement) => [Element, string][];
+    /** The same as one text, without secrets. */
+    __nsmTextOf: (el: HTMLElement, texts?: [Element, string][]) => string;
+    /** The labels of the page are collected once while `read` looks at many elements. */
+    __nsmWithLabels: <T>(read: () => T) => T;
+    /** The children of an element as they are drawn: those of its shadow root, and what was put into a slot. */
+    __nsmDrawnNodes: (el: Element) => Node[];
+    /** The part of the page to read when nobody has named one: its only article, or `main`, or all of it. */
+    __nsmMainPart: () => HTMLElement;
     __nsmElementAt?: (x: number, y: number) => Element | null;
     /** `text` read from `root` without what its sensitive elements hold. */
     __nsmRedactText?: (root: Element, text: string) => string;

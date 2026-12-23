@@ -55,9 +55,13 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
 
   /** The rendered text without what is masked like a password. */
   function textOf(el: HTMLElement | null | undefined, orMarkup = false) {
-    const raw = el?.innerText || (orMarkup && el?.textContent) || '';
-    return (el && window.__nsmRedactText?.(el, raw)) ?? raw;
+    if (!el) return '';
+    return window.__nsmTextOf(el) || (orMarkup && window.__nsmRedactText?.(el, el.textContent || '')) || '';
   }
+
+  const roots = [document, ...window.__nsmShadowRoots()];
+  /** Shadow roots of the page are looked into as well. */
+  const findAll = (sel: string) => roots.flatMap((root) => [...root.querySelectorAll<HTMLElement>(sel)]);
 
   function toAbs(href: string | null) {
     try {
@@ -99,7 +103,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       '';
     const selection = String(window.getSelection?.() || '').trim();
     metadata.selection = window.__nsmRedactText?.(document.body, selection) ?? selection;
-    metadata.headings = first('headings', [...document.querySelectorAll<HTMLElement>('h1, h2, h3')], 40)
+    metadata.headings = first('headings', findAll('h1, h2, h3'), 40)
       .map((h) => ({ level: h.tagName.toLowerCase(), text: textOf(h).trim().slice(0, 140) }))
       .filter((h) => h.text);
 
@@ -120,6 +124,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
       let nodes: HTMLElement[];
       try {
         nodes = [...document.querySelectorAll<HTMLElement>(String(sel))];
+        if (!nodes.length) nodes = findAll(String(sel));
       } catch {
         return { error: `cssSelectors.${key}: '${sel}' is not a valid CSS selector.` };
       }
@@ -134,10 +139,10 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
   let links: { text: string; url: string }[] = [];
   if (m === 'links' || m === 'all') {
     const seen = new Set();
-    document.querySelectorAll<HTMLElement>('a[href]').forEach((a) => {
+    findAll('a[href]').forEach((a) => {
       const href = toAbs(a.getAttribute('href'));
       if (!href || href.startsWith('javascript:') || href.startsWith('mailto:') || seen.has(href)) return;
-      if (lPat && !href.toLowerCase().includes(lPat) && !(a.innerText || '').toLowerCase().includes(lPat)) {
+      if (lPat && !href.toLowerCase().includes(lPat) && !textOf(a).toLowerCase().includes(lPat)) {
         return;
       }
       seen.add(href);
@@ -152,7 +157,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
   // 4. Tables
   const tables: string[][][] = [];
   if (m === 'tables' || m === 'all') {
-    document.querySelectorAll<HTMLElement>('table').forEach((tbl) => {
+    findAll('table').forEach((tbl) => {
       if (isHidden(tbl)) return;
       const rows: string[][] = [];
       tbl.querySelectorAll('tr').forEach((tr) => {
@@ -168,12 +173,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
   // 5. Markdown Converter
   let markdown = '';
   if (m === 'markdown' || m === 'all' || m === 'text') {
-    const root =
-      document.querySelector<HTMLElement>('article') ||
-      document.querySelector<HTMLElement>('main') ||
-      document.querySelector<HTMLElement>('[role="main"]') ||
-      document.body ||
-      document.documentElement;
+    const root = window.__nsmMainPart();
 
     if (m === 'text') {
       markdown = textOf(root, true).replace(/\n{3,}/g, '\n\n').trim();
@@ -235,7 +235,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
           return '`' + (window.__nsmRedactText?.(el, el.textContent || '') ?? el.textContent ?? '').trim() + '`';
         }
 
-        const inner = () => Array.from(node.childNodes).map(nodeToMd).join('');
+        const inner = () => window.__nsmDrawnNodes(el).map(nodeToMd).join('');
 
         if (/^h[1-6]$/.test(tag)) {
           const lvl = '#'.repeat(Number(tag[1]));
@@ -285,15 +285,14 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         if (tag === 'ul' || tag === 'ol') {
           return `\n${inner()}\n`;
         }
-        if (['p', 'section', 'article', 'div'].includes(tag)) {
-          const txt = inner();
-          if (tag === 'p') return txt.trim() ? `\n\n${txt.trim()}\n\n` : '';
-          return txt;
+        if (tag === 'p' || tag === 'article') {
+          const txt = inner().trim();
+          return txt ? `\n\n${txt}\n\n` : '';
         }
         return inner();
       }
 
-      markdown = nodeToMd(root)
+      markdown = window.__nsmWithLabels(() => nodeToMd(root))
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();
@@ -428,8 +427,7 @@ export function extractSerp(eng: string, limit: number) {
 }
 
 export function previewForSearch(toks: string[]) {
-  const raw = document.body?.innerText || '';
-  const bodyText = (window.__nsmRedactText?.(document.body, raw) ?? raw).replace(/\s+/g, ' ');
+  const bodyText = window.__nsmTextOf(document.body).replace(/\s+/g, ' ');
   const headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3'))
     .map((h) => window.__nsmRedactText?.(h, h.innerText) ?? h.innerText)
     .join(' | ');

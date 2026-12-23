@@ -35,6 +35,20 @@ test('extract_markdown counts a list once, however long it is', async () => {
   assert.ok(large < Math.max(small, 1) * 8, `4 times the items cost ${(large / small).toFixed(1)} times the work`);
 });
 
+test('wait_for reads a page that came while it waited, also before the script of the extension is there', async () => {
+  const waitFor = async (text: string) => {
+    const b = openBrowser({ sites: (url) => (url.endsWith('/done') ? '<p>Order 7</p><p style="font-family: text-security-disc">secret-1</p>' : '<p>Please wait</p>') });
+    const tabId = await b.openTab('https://a.example/');
+    const waited = b.call('wait_for', { tabId, text, timeoutMs: 900 }).then(({ matched }) => matched, () => false);
+    await new Promise((r) => setTimeout(r, 200));
+    await b.fake.tabs.update(tabId, { url: 'https://a.example/done' });
+    b.pageOf(tabId).run(() => void Object.assign(window, { __generateAccessibilityTree: undefined, __nsmRedactText: undefined, __nsmTexts: undefined }));
+    return waited;
+  };
+  assert.equal(await waitFor('Order 7'), true);
+  assert.equal(await waitFor('secret-1'), false);
+});
+
 test('extract_markdown numbers a list as the browser shows it', async () => {
   const { call } = await tab('<main><ol start="5"><li>a</li><li value="9">b</li><li>c<ol><li>d</li><li>e</li></ol></li></ol><ol reversed><li>x</li><li>y</li></ol><ul><li>z</li></ul></main>');
   const { markdown } = await call('extract_markdown', { mode: 'markdown' });
