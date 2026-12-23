@@ -8,7 +8,7 @@
   "scripts": {
     "build": "npm --prefix mcp-server run build && node scripts/build.mjs",
     "zip": "node scripts/zip.mjs",
-    "test": "npm --prefix mcp-server test",
+    "test": "npm --prefix mcp-server test && node --test scripts/install.test.mjs",
     "check": "npm run build && npm run zip && npm test",
     "start": "node mcp-server/dist/index.js",
     "hub": "node mcp-server/dist/index.js --hub-only"

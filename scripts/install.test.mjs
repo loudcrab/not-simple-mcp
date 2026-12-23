@@ -1,0 +1,162 @@
+// Runs install.ps1 from a temp copy against temp HOME folders, with npm stubbed. Windows only.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { after, describe, test } from 'node:test';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-install-'));
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const GEMINI = '.gemini/config/mcp_config.json';
+const CURSOR = '.cursor/mcp.json';
+const DONE = 'ЗАВЕРШЕНА';
+const hasShell = (shell) => spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).status === 0;
+
+function setup(name, files = {}, { sources = true } = {}) {
+  const dir = path.join(tmp, name);
+  const home = path.join(dir, 'home');
+  const repo = path.join(dir, 'repo');
+  const stub = path.join(dir, 'stub');
+  for (const d of [home, repo, stub]) fs.mkdirSync(d, { recursive: true });
+  for (const f of ['install.ps1', 'skill', 'scripts']) {
+    fs.cpSync(path.join(root, f), path.join(repo, f), { recursive: true });
+  }
+  if (sources) fs.mkdirSync(path.join(repo, 'extension-src'));
+  fs.writeFileSync(
+    path.join(stub, 'npm.cmd'),
+    '@echo off\r\necho %*>>"%~dp0npm.log"\r\nif "%*"=="%NPM_STUB_FAIL%" exit /b 1\r\nexit /b 0\r\n'
+  );
+  // The real npm.ps1 loses arguments when called from a function, so calling it is an error here too.
+  fs.writeFileSync(path.join(stub, 'npm.ps1'), 'exit 1\n');
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  }
+  return { home, repo, stub };
+}
+
+function install(shell, { home, repo, stub }, failingNpm = '') {
+  const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH');
+  const script = path.join(repo, 'install.ps1');
+  const res = spawnSync(
+    shell,
+    // The Set-Clipboard stand-in keeps the clipboard of whoever runs the tests.
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+      `[Console]::OutputEncoding = [Text.Encoding]::UTF8; function Set-Clipboard {}; & '${script}'; exit $LASTEXITCODE`],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, USERPROFILE: home, HOME: home, NPM_STUB_FAIL: failingNpm, [pathKey]: `${stub};${process.env[pathKey]}` },
+    }
+  );
+  const log = path.join(stub, 'npm.log');
+  return {
+    code: res.status,
+    out: res.stdout + res.stderr,
+    npm: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split(/\r?\n/).map((l) => l.trim()) : [],
+  };
+}
+
+const read = (home, rel) => fs.readFileSync(path.join(home, rel), 'utf8');
+const snapshot = (dir) =>
+  Object.fromEntries(
+    fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((d) => d.isFile())
+      .map((d) => path.join(d.parentPath, d.name))
+      .map((f) => [path.relative(dir, f), fs.readFileSync(f, 'hex')])
+      .filter(([rel]) => !rel.startsWith('AppData')) // PowerShell's own startup cache
+  );
+const backups = (home, rel) =>
+  fs.readdirSync(path.dirname(path.join(home, rel))).filter((f) => f.startsWith(path.basename(rel)) && f.endsWith('.bak'));
+
+for (const shell of ['powershell', 'pwsh']) {
+  const skip = process.platform !== 'win32' ? 'Windows only' : !hasShell(shell) && `${shell} is not installed`;
+  describe(`install.ps1 in ${shell}`, { skip }, () => {
+    test('keeps other servers and top-level keys, backs up, and a second run changes nothing', () => {
+      const config = {
+        theme: 'тёмная',
+        since: '2026-01-02T03:04:05Z',
+        mcpServers: {
+          one: { command: 'one', args: ['a'], env: { DEEP: { a: { b: { c: [1] } } } } },
+          two: { url: 'http://127.0.0.1:1/?a=1&b=2', args: [] },
+          'not-simple-mcp': { command: 'old', args: [], env: { NSM_REQUIRE_TOKEN: '1' }, disabled: false },
+        },
+        last: [{ x: null }],
+      };
+      const original = JSON.stringify(config);
+      const s = setup(`${shell}-keep`, { [GEMINI]: original, [CURSOR]: '\uFEFF' + original });
+      const first = install(shell, s);
+      assert.equal(first.code, 0, first.out);
+      assert.ok(first.out.includes(DONE), first.out);
+      for (const rel of [GEMINI, CURSOR]) {
+        const next = JSON.parse(read(s.home, rel));
+        const { 'not-simple-mcp': ours, ...others } = next.mcpServers;
+        const { 'not-simple-mcp': _, ...before } = config.mcpServers;
+        assert.deepEqual(others, before);
+        assert.deepEqual({ ...next, mcpServers: null }, { ...config, mcpServers: null });
+        assert.deepEqual(ours, {
+          command: 'node',
+          args: [path.join(s.repo, 'mcp-server/dist/index.js').replaceAll('\\', '/')],
+          env: { NSM_PORT: '18991', NSM_REQUIRE_TOKEN: '1' },
+          disabled: false,
+        });
+        const [backup, ...more] = backups(s.home, rel);
+        assert.equal(more.length, 0);
+        assert.equal(
+          read(s.home, path.join(path.dirname(rel), backup)),
+          rel === CURSOR ? '\uFEFF' + original : original
+        );
+      }
+      const before = snapshot(s.home);
+      for (const [file, hex] of Object.entries(before)) {
+        if (!file.endsWith('.bak')) assert.ok(!hex.startsWith('efbbbf'), `BOM in ${file}`);
+      }
+      const second = install(shell, s);
+      assert.equal(second.code, 0, second.out);
+      assert.deepEqual(snapshot(s.home), before);
+    });
+
+    test('leaves a config it cannot parse untouched, says so and still updates the other one', () => {
+      const broken = '{ "mcpServers": { "one": {} }, // comment\n';
+      const s = setup(`${shell}-broken`, { [GEMINI]: broken, [CURSOR]: '{"mcpServers":{"one":{}}}' });
+      const res = install(shell, s);
+      assert.equal(read(s.home, GEMINI), broken);
+      assert.deepEqual(backups(s.home, GEMINI), []);
+      assert.deepEqual(Object.keys(JSON.parse(read(s.home, CURSOR)).mcpServers), ['one', 'not-simple-mcp']);
+      assert.notEqual(res.code, 0);
+      assert.ok(res.out.includes('mcp_config.json') && res.out.includes('не изменён'), res.out);
+      assert.ok(!res.out.includes(DONE), res.out);
+    });
+
+    test('fills an empty config and creates a missing one', () => {
+      const s = setup(`${shell}-empty`, { [CURSOR]: '' });
+      const res = install(shell, s);
+      assert.equal(res.code, 0, res.out);
+      for (const rel of [GEMINI, CURSOR]) {
+        assert.deepEqual(Object.keys(JSON.parse(read(s.home, rel)).mcpServers), ['not-simple-mcp']);
+      }
+    });
+
+    test('stops before touching the profile when an npm step fails', () => {
+      for (const [i, step] of ['--prefix mcp-server install', 'run build', 'test'].entries()) {
+        const s = setup(`${shell}-npm${i}`, { [GEMINI]: '{}' });
+        const before = snapshot(s.home);
+        const res = install(shell, s, step);
+        assert.notEqual(res.code, 0, step);
+        assert.ok(!res.out.includes(DONE), res.out);
+        assert.equal(res.npm.at(-1), step);
+        assert.deepEqual(snapshot(s.home), before);
+      }
+    });
+
+    test('builds only the server when the bundle has no extension sources', () => {
+      const s = setup(`${shell}-bundle`, {}, { sources: false });
+      const res = install(shell, s);
+      assert.equal(res.code, 0, res.out);
+      assert.deepEqual(res.npm, ['--prefix mcp-server install', '--prefix mcp-server run build']);
+    });
+  });
+}

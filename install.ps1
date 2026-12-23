@@ -5,6 +5,16 @@ $HomeDir = $env:USERPROFILE
 $McpEntry = ($RootDir + "\mcp-server\dist\index.js") -replace "\\", "/"
 $ExtensionDir = Join-Path $RootDir "extension"
 
+# $ErrorActionPreference не останавливает скрипт на ошибках внешних программ
+# npm.cmd, а не npm: npm.ps1 разбирает строку вызова и теряет аргументы внутри функции
+function Invoke-Npm {
+    npm.cmd @args
+    if ($LASTEXITCODE -ne 0) { throw "npm $args завершился с кодом $LASTEXITCODE. Установка остановлена, настройки не изменены." }
+}
+
+# Set-Content -Encoding UTF8 в PowerShell 5.1 добавляет BOM
+function Write-Utf8($Path, $Text) { [IO.File]::WriteAllText($Path, "$Text`n") }
+
 Write-Host "==============================================================" -ForegroundColor Cyan
 Write-Host "  Not Simple MCP v2.4 — Установщик (MCP + Skill + Extension)" -ForegroundColor Cyan
 Write-Host "==============================================================" -ForegroundColor Cyan
@@ -16,9 +26,14 @@ Write-Host ""
 Write-Host "[1/4] Установка зависимостей, сборка и проверка mcp-server..." -ForegroundColor Yellow
 Push-Location $RootDir
 try {
-    npm --prefix mcp-server install
-    npm run build
-    npm test
+    Invoke-Npm --prefix mcp-server install
+    if (Test-Path "extension-src") {
+        Invoke-Npm run build
+        Invoke-Npm test
+    } else {
+        # В архиве extension/ уже собрана, а исходников для сборки и тестов нет
+        Invoke-Npm --prefix mcp-server run build
+    }
 } finally {
     Pop-Location
 }
@@ -36,7 +51,7 @@ $NsmConfig = @{
     mcpServerEntry = $McpEntry
     extensionDir   = ($ExtensionDir -replace "\\", "/")
 } | ConvertTo-Json -Depth 4
-Set-Content -Path (Join-Path $TargetScriptsDir "nsm-config.json") -Value $NsmConfig -Encoding UTF8
+Write-Utf8 (Join-Path $TargetScriptsDir "nsm-config.json") $NsmConfig
 
 # 3. Установка глобального правила использования реального Chrome
 Write-Host "[3/4] Установка глобального правила real-chrome-browser.md..." -ForegroundColor Yellow
@@ -48,7 +63,7 @@ $RuleContent = @"
 - При любой задаче, связанной с браузером (сёрч в интернете, открыть URL, протестировать страницу, прокликать флоу, проверить DOM/консоль/сеть, сделать скриншоты или GIF/WebM) — **всегда используй реальный Google Chrome пользователя** через расширение **Not Simple MCP** (`not-simple-mcp` MCP или скилл `not-simple-mcp` / мост `http://127.0.0.1:18991`).
 - Никогда не запускай отдельный инстанс Chrome с временным `--user-data-dir` и не используй сторонние headless-браузеры вместо живого Chrome пользователя.
 "@
-Set-Content -Path (Join-Path $RulesDir "real-chrome-browser.md") -Value $RuleContent -Encoding UTF8
+Write-Utf8 (Join-Path $RulesDir "real-chrome-browser.md") $RuleContent
 
 # 4. Регистрация MCP-сервера в mcp_config.json (без затирания существующих серверов)
 Write-Host "[4/4] Регистрация MCP-сервера not-simple-mcp в конфигурациях..." -ForegroundColor Yellow
@@ -59,35 +74,10 @@ if (Test-Path (Join-Path $HomeDir ".cursor")) {
     $McpTargets += (Join-Path $HomeDir ".cursor\mcp.json")
 }
 
-foreach ($cfgPath in $McpTargets) {
-    $parent = Split-Path -Parent $cfgPath
-    New-Item -ItemType Directory -Force -Path $parent | Out-Null
-
-    $jsonObj = @{ mcpServers = @{} }
-    if (Test-Path $cfgPath) {
-        try {
-            $raw = Get-Content $cfgPath -Raw -Encoding UTF8
-            if ($raw -and $raw.Trim().Length -gt 0) {
-                $parsed = $raw | ConvertFrom-Json -AsHashtable
-                if ($parsed) { $jsonObj = $parsed }
-            }
-        } catch {}
-    }
-    if (-not $jsonObj.ContainsKey("mcpServers") -or $null -eq $jsonObj["mcpServers"]) {
-        $jsonObj["mcpServers"] = @{}
-    }
-
-    $jsonObj["mcpServers"]["not-simple-mcp"] = @{
-        command = "node"
-        args    = @($McpEntry)
-        env     = @{
-            NSM_PORT = "18991"
-        }
-    }
-
-    $outJson = $jsonObj | ConvertTo-Json -Depth 10
-    Set-Content -Path $cfgPath -Value $outJson -Encoding UTF8
-    Write-Host "  ✔ Обновлён: $cfgPath" -ForegroundColor Green
+node (Join-Path $RootDir "scripts\register-mcp.mjs") $McpEntry @McpTargets
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "`nУстановка не закончена: исправьте указанный выше файл и запустите установщик ещё раз." -ForegroundColor Red
+    exit 1
 }
 
 try {
