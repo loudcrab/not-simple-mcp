@@ -96,7 +96,8 @@ export class TabTools {
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, { ...args, domains }, { call, note });
     assertAllowed(perm);
     note.about = domains.join(', ');
-    await this.ctx.permissions.approvePlanDomains(sessionId, domains);
+    const isOnce = perm.decision === 'allow_once';
+    if (isOnce) await this.ctx.permissions.approvePlanOnce(sessionId, domains);
     this.ctx.traces.recordSpan({
       sessionId,
       tool: 'update_plan',
@@ -105,7 +106,7 @@ export class TabTools {
       status: 'ok',
     });
 
-    return { status: 'plan_approved', sessionId, domains, approach: args.approach || '', approvedAt: Date.now() };
+    return { status: 'plan_approved', sessionId, domains, approach: args.approach || '', approvedAt: Date.now(), ...(isOnce && { note: 'The user allowed it once: each of these sites opens one time without another question.' }) };
   }
 
   /** The tab the agent asks for, and no other instead of it. */

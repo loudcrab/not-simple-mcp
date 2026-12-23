@@ -281,6 +281,8 @@ export class SecurityManager {
       if (toolName === 'navigate' && unknown.length > 0 && this.settings.preset !== 'autopilot') await this.approvePlanDomains(sessionId, unknown);
       return allow('auto');
     }
+    const onlyTheSiteIsNew = unknown.length > 0 && this.decide(sessionId, toolName, args, tier, domains, subject, true) === 'allow';
+    if (onlyTheSiteIsNew && (await this.grants.takeVisits(sessionId, unknown))) return allow('allow_once');
 
     // Asked on every surface at once: the page, the popup, the side panel, a notification.
     await this.tabGroupManager?.markWaitingForAck(sessionId).catch(() => {});
@@ -419,11 +421,15 @@ export class SecurityManager {
     await localStore.remove('nsmAuditLog');
   }
 
-  /** The sites of an approved plan need no answer of their own. */
+  /** The agent may open these sites until the browser closes. */
   async approvePlanDomains(sessionId: string, domains: string[]) {
     await this.grants.add({ sessionId, subject: '', expiresAt: null }, domains);
   }
 
+  /** An answer for longer opens the sites of a plan as long as it lasts. */
+  async approvePlanOnce(sessionId: string, domains: string[]) {
+    await this.grants.allowVisits(sessionId, domains);
+  }
 
   async checkUnexpectedDomainTransition(
     sessionId: string,

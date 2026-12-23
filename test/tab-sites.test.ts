@@ -203,3 +203,52 @@ test('the answers of a tab survive a restart of the service worker', async () =>
   await after.init();
   assert.deepEqual(after.sessions.get('s')?.answeredSites?.[tabId], ['new.example']);
 });
+
+/** The agent has its plan answered, visits the new site and comes back to it later. */
+async function planned(decision: ApprovalDecision) {
+  const env = await browser(decision);
+  await env.call('update_plan', { domains: ['new.example'], approach: 'read' });
+  env.person.answers = 'deny';
+  assert.match(await env.outcome('navigate', { url: NEW }), /navigated/);
+  assert.equal(env.questions.length, 1);
+  const comeBack = async () => {
+    await env.outcome('navigate', { url: A });
+    return /navigated/.test(await env.outcome('navigate', { url: `${NEW}later` }));
+  };
+  return { ...env, comeBack };
+}
+
+test('"Allow once" for a plan is one visit, which lasts until the tab leaves the site', async () => {
+  const { comeBack, outcome } = await planned('allow_once');
+  assert.match(await outcome('get_page_text'), new RegExp(TEXT));
+  assert.equal(await comeBack(), false);
+});
+
+test('a plan allowed for an hour ends after an hour, also for a tab that stays there', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { comeBack, outcome, questions } = await planned('allow_hour');
+  assert.equal(await comeBack(), true);
+  assert.equal(questions.length, 1);
+  t.mock.timers.tick(61 * 60_000);
+  assert.match(await outcome('get_page_text'), /DomainTransitionPausedError/);
+  assert.equal(await comeBack(), false);
+});
+
+test('a plan that was allowed once opens each of its sites one time', async () => {
+  const { call, person, questions } = await browser('allow_once');
+  const plan = await call<{ note?: string }>('update_plan', { domains: ['new.example', 'www.other.example'], approach: 'read' });
+  assert.match(plan.note ?? '', /once/);
+  person.answers = 'deny';
+  const statuses = async (...urls: string[]) => (await call<{ pages: { status: string }[] }>('parallel_extract', { urls })).pages.map((p) => p.status);
+  assert.ok(!(await statuses(NEW, 'https://other.example/')).includes('blocked'));
+  assert.equal(questions.length, 1);
+  assert.deepEqual(await statuses(NEW, 'https://other.example/'), ['blocked', 'blocked']);
+});
+
+test('a plan in Autopilot opens nothing for later', async () => {
+  const { call, permissions, outcome, questions } = await browser('deny', { preset: 'autopilot' });
+  await call('update_plan', { domains: ['new.example'], approach: 'read' });
+  await permissions.setPreset('smart_guard');
+  await outcome('navigate', { url: NEW });
+  assert.equal(questions.length, 1);
+});
