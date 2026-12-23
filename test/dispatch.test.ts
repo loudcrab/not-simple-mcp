@@ -45,7 +45,7 @@ function harness({ allowed = true, handler = async (): Promise<unknown> => ({ ok
     permissions: {
       checkToolPermission: async (_s, _t, _n, url) => {
         log.push(`permission ${url}`);
-        return allowed ? { allowed } : { allowed, error: 'PermissionDeniedError: no' };
+        return allowed ? { allowed } : { allowed, code: 'PERMISSION_DENIED', error: 'PermissionDeniedError: no' };
       },
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
       extractDomain: () => 'a.example',
@@ -76,6 +76,7 @@ test('a refused call never reaches the handler', async () => {
   let ran = false;
   const { dispatcher } = harness({ allowed: false, handler: async () => (ran = true) });
   await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 7 }), /PermissionDeniedError: no/);
+  await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 7 }), { code: 'PERMISSION_DENIED', name: 'PermissionDeniedError' });
   assert.equal(ran, false);
 });
 

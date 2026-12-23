@@ -1,7 +1,9 @@
 // Not Simple MCP — Enterprise Security, Action Risk Confirmation Queue & Audit Log Engine
 
+import type { ErrorCode } from '../../protocol/errors.ts';
 import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
-import type { AuditEntry, PermissionResult } from './dispatch.ts';
+import type { AuditEntry, PermissionResult, TransitionResult } from './dispatch.ts';
+import { localStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
 /** The arguments of any tool that the risk rules look at. */
@@ -51,6 +53,8 @@ interface ActionContext {
 }
 
 interface Classification {
+  /** Set when the refusal is not a security rule. */
+  code?: ErrorCode;
   tier: RiskTierName;
   reason: string;
   summary: string;
@@ -64,12 +68,6 @@ type Approval = Omit<PermissionPromptPayload, 'type'> & {
 };
 
 export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
-
-interface SecurityStorage {
-  nsmSecuritySettings?: Partial<SecuritySettings>;
-  nsmAuditLog?: AuditItem[];
-  nsmUiLang?: string;
-}
 
 export const SENSITIVE_SITE_PRESET = [
   '*.chase.com',
@@ -169,7 +167,7 @@ export class SecurityManager {
   async setUiLang(lang: string) {
     this.uiLang = lang === 'ru' ? 'ru' : 'en';
     try {
-      await chrome.storage?.local?.set({ nsmUiLang: this.uiLang });
+      await localStore.set({ nsmUiLang: this.uiLang });
     } catch {}
     return this.uiLang;
   }
@@ -179,33 +177,27 @@ export class SecurityManager {
     if (this.loadPromise) return this.loadPromise;
     this.loadPromise = (async () => {
       try {
-        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-          const data = await chrome.storage.local.get<SecurityStorage>([
-            'nsmSecuritySettings',
-            'nsmAuditLog',
-            'nsmUiLang',
-          ]);
+        const data = await localStore.get('nsmSecuritySettings', 'nsmAuditLog', 'nsmUiLang');
 
-          if (data.nsmUiLang === 'ru' || data.nsmUiLang === 'en') {
-            this.uiLang = data.nsmUiLang;
-          }
+        if (data.nsmUiLang === 'ru' || data.nsmUiLang === 'en') {
+          this.uiLang = data.nsmUiLang;
+        }
 
-          if (data.nsmSecuritySettings && typeof data.nsmSecuritySettings === 'object') {
-            this.settings = {
-              ...DEFAULT_SECURITY_SETTINGS,
-              ...data.nsmSecuritySettings,
-              allowedDomains: Array.isArray(data.nsmSecuritySettings.allowedDomains)
-                ? data.nsmSecuritySettings.allowedDomains
-                : [...DEFAULT_SECURITY_SETTINGS.allowedDomains],
-              blockedDomains: Array.isArray(data.nsmSecuritySettings.blockedDomains)
-                ? data.nsmSecuritySettings.blockedDomains
-                : [],
-            };
-          }
+        if (data.nsmSecuritySettings && typeof data.nsmSecuritySettings === 'object') {
+          this.settings = {
+            ...DEFAULT_SECURITY_SETTINGS,
+            ...data.nsmSecuritySettings,
+            allowedDomains: Array.isArray(data.nsmSecuritySettings.allowedDomains)
+              ? data.nsmSecuritySettings.allowedDomains
+              : [...DEFAULT_SECURITY_SETTINGS.allowedDomains],
+            blockedDomains: Array.isArray(data.nsmSecuritySettings.blockedDomains)
+              ? data.nsmSecuritySettings.blockedDomains
+              : [],
+          };
+        }
 
-          if (Array.isArray(data.nsmAuditLog)) {
-            this.auditLog = data.nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
-          }
+        if (Array.isArray(data.nsmAuditLog)) {
+          this.auditLog = data.nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
         }
       } catch {}
       this.loaded = true;
@@ -230,7 +222,7 @@ export class SecurityManager {
         : this.settings.blockedDomains,
     };
     try {
-      await chrome.storage?.local?.set({ nsmSecuritySettings: this.settings });
+      await localStore.set({ nsmSecuritySettings: this.settings });
     } catch {}
     return this.settings;
   }
@@ -381,6 +373,7 @@ export class SecurityManager {
       if (!this.settings.enableInteractiveTabUi) {
         return {
           tier: 'blocked',
+          code: 'FEATURE_DISABLED',
           reason:
             'FeatureDisabledError: Interactive in-tab UI overlays are disabled. Enable "Interactive In-Tab UI" in the Not Simple MCP Popup, Side Panel, or Options studio.',
           summary: ru ? 'Интерактивный UI во вкладках отключён' : 'Interactive in-tab UI is disabled',
@@ -814,6 +807,7 @@ export class SecurityManager {
       return {
         allowed: false,
         tier: 'blocked',
+        code: classification.code || 'SECURITY_BLOCKED',
         error: `SecurityBlockedError: ${classification.reason}`,
       };
     }
@@ -948,6 +942,7 @@ export class SecurityManager {
     return {
       allowed: false,
       tier: classification.tier,
+      code: 'PERMISSION_DENIED',
       error: `PermissionDeniedError: User denied '${toolName}' on '${domain || 'browser'}' (${decision}).`,
     };
   }
@@ -1024,9 +1019,7 @@ export class SecurityManager {
     if (this.auditPersistTimer) return;
     this.auditPersistTimer = setTimeout(() => {
       this.auditPersistTimer = null;
-      try {
-        chrome.storage?.local?.set({ nsmAuditLog: this.auditLog }).catch?.(() => {});
-      } catch {}
+      localStore.set({ nsmAuditLog: this.auditLog }).catch(() => {});
     }, 600);
   }
 
@@ -1044,7 +1037,7 @@ export class SecurityManager {
   async clearAuditLog() {
     this.auditLog = [];
     try {
-      await chrome.storage?.local?.remove('nsmAuditLog');
+      await localStore.remove('nsmAuditLog');
     } catch {}
   }
 
@@ -1064,7 +1057,7 @@ export class SecurityManager {
     fromUrl: string,
     toUrl: string,
     agentName = ''
-  ): Promise<{ ok: boolean; error?: string; fromDomain?: string; toDomain?: string; approved?: boolean }> {
+  ): Promise<TransitionResult> {
     await this.loadSettings();
     const fromDomain = this.extractDomain(fromUrl);
     const toDomain = this.extractDomain(toUrl);
@@ -1085,6 +1078,7 @@ export class SecurityManager {
       });
       return {
         ok: false,
+        code: 'DOMAIN_TRANSITION_BLOCKED',
         error: `DomainTransitionBlockedError: Navigation from '${fromDomain}' redirected to blocked destination '${toDomain}' (${blocked}).`,
       };
     }
@@ -1115,10 +1109,11 @@ export class SecurityManager {
     if (!perm.allowed) {
       return {
         ok: false,
+        code: 'DOMAIN_TRANSITION_PAUSED',
         error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain}' to unapproved domain '${toDomain}'.`,
       };
     }
     this.allowDomainForSession(sessionId, toDomain);
-    return { ok: true, fromDomain, toDomain, approved: true };
+    return { ok: true, fromDomain, toDomain };
   }
 }

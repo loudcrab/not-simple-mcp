@@ -1,6 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { handleChromeContext } from '../audits-and-inspect.ts';
-import type { SessionCall } from '../dispatch.ts';
+import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { handleParallelExtract, handleSemanticTabSearch, handleWebSearch } from '../research-engine.ts';
 import type { ToolContext } from './context.ts';
 
@@ -17,7 +17,7 @@ export class ResearchTools {
         args.customUrlTemplate || `https://${args.engine || 'duckduckgo'}.com`,
         args
       );
-      if (!perm.allowed) throw new Error(perm.error);
+      assertAllowed(perm);
       const res = await handleWebSearch(this.ctx.tabGroups, this.ctx.permissions, sessionId, args);
       this.ctx.permissions.recordAudit({
         sessionId,
@@ -61,14 +61,14 @@ export class ResearchTools {
         action: 'list_all_tabs',
         query: args.query,
       });
-      if (!perm.allowed) throw new Error(perm.error);
+      assertAllowed(perm);
     }
     return handleSemanticTabSearch(this.ctx.tabGroups, sessionId, args);
   }
 
   async runChromeContext(args: ToolArgs<'chrome_context'>, { sessionId, startTs }: SessionCall) {
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, null, 'chrome_context', null, args);
-    if (!perm.allowed) throw new Error(perm.error);
+    assertAllowed(perm);
     const res = await handleChromeContext(args);
     this.ctx.permissions.recordAudit({
       sessionId,

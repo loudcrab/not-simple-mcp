@@ -1,5 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import type { SessionCall } from '../dispatch.ts';
+import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { formatUserScript } from '../userscript-manager.ts';
 import type { ToolContext } from './context.ts';
 
@@ -19,7 +19,7 @@ export class UserscriptTools {
       targetTabUrl,
       args
     );
-    if (!perm.allowed) throw new Error(perm.error);
+    assertAllowed(perm);
     const res = await this.handleUserscriptManager(args, targetTabUrl);
     this.ctx.permissions.recordAudit({
       sessionId,

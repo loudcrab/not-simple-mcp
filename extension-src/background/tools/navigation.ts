@@ -1,3 +1,4 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
@@ -184,7 +185,7 @@ export class NavigationTools {
       await new Promise((r) => setTimeout(r, 150));
     }
 
-    throw new Error(`wait_for timed out after ${timeoutMs}ms`);
+    throw new NsmError('TIMEOUT', `wait_for timed out after ${timeoutMs}ms`);
   }
 
   async handleDialog(tabId: number, args: ToolArgs<'handle_dialog'>) {

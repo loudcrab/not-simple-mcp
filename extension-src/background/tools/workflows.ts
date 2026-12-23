@@ -1,5 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import type { SessionCall } from '../dispatch.ts';
+import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import type { ToolContext } from './context.ts';
 
 export class WorkflowTools {
@@ -7,7 +7,7 @@ export class WorkflowTools {
 
   async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId }: SessionCall) {
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'workflow_recorder', null, args);
-    if (!perm.allowed) throw new Error(perm.error);
+    assertAllowed(perm);
     return this.handleWorkflowRecorder(sessionId, args);
   }
 

@@ -11,7 +11,7 @@ This bundle includes everything needed to control your real Google Chrome browse
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   The installer compiles `mcp-server`, runs the automated verification suite, installs the global `not-simple-mcp` skill and real-Chrome usage rule, registers `not-simple-mcp` in your `mcp_config.json`, and copies the `extension/` folder path to your clipboard.
+   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), installs the global `not-simple-mcp` skill and real-Chrome usage rule, registers `not-simple-mcp` in your `mcp_config.json` and Cursor `mcp.json` (other servers stay, a `.bak` copy is made first, a file with invalid JSON is left as is), and copies the `extension/` folder path to your clipboard.
 3. Open `chrome://extensions/` in Google Chrome, enable **Developer mode**, click **Load unpacked**, and paste the extension path (`Ctrl+V`).
 4. Open **Details** on the **Not Simple MCP** card in `chrome://extensions/` and enable **"Allow User Scripts"** (required by Chrome Manifest V3 for persistent `.user.js` automation scripts).
 5. *(Recommended)* Click the **Not Simple MCP** toolbar icon and click the auto-pair token button (`🔗`) to bind the extension with your local Hub on `127.0.0.1:18991`.

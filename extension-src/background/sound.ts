@@ -1,5 +1,6 @@
 import type { SoundKind, SoundSettings } from '../shared/messages.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
+import { localStore } from './storage.ts';
 import { askOffscreen } from './to-page.ts';
 
 const DEFAULT_SOUND_SETTINGS: SoundSettings = {
@@ -18,7 +19,7 @@ export async function loadSoundSettings(): Promise<SoundSettings> {
   if (loaded) return settings;
   loaded = true;
   try {
-    const res = await chrome.storage.local.get<{ nsmSoundSettings?: Partial<SoundSettings> }>('nsmSoundSettings');
+    const res = await localStore.get('nsmSoundSettings');
     if (res.nsmSoundSettings && typeof res.nsmSoundSettings === 'object') {
       settings = { ...DEFAULT_SOUND_SETTINGS, ...res.nsmSoundSettings };
     }
@@ -33,7 +34,7 @@ export async function saveSoundSettings(partial: Partial<SoundSettings> = {}): P
     ...partial,
     volume: partial.volume !== undefined ? Math.max(0, Math.min(1, Number(partial.volume))) : settings.volume,
   };
-  await chrome.storage.local.set({ nsmSoundSettings: settings }).catch(() => {});
+  await localStore.set({ nsmSoundSettings: settings }).catch(() => {});
   return settings;
 }
 

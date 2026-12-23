@@ -2,8 +2,10 @@
 // Handles multi-agent session confinement, color-coded Tab Groups, live status badges (⌛/🔔/✅/📌),
 // lifecycle policies (auto | ephemeral | keep), isolated windows, child-tab auto-adoption & idle sweep.
 
+import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { installClickGuard } from '../page/click-guard.ts';
+import { localStore, sessionStore } from './storage.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
 import { KeyedLock } from './keyed-lock.ts';
 
@@ -28,7 +30,7 @@ export interface AgentSession {
 
 /** Sessions written by an older version lack the later fields. */
 type LaterField = 'lifecycle' | 'isolatedWindow' | 'agentName' | 'sharedTabIds';
-type StoredSession = Omit<AgentSession, LaterField> & Partial<Pick<AgentSession, LaterField>>;
+export type StoredSession = Omit<AgentSession, LaterField> & Partial<Pick<AgentSession, LaterField>>;
 
 interface GroupOptions {
   createIfEmpty?: boolean;
@@ -69,21 +71,11 @@ const stayedOpenNote = (tabIds: number[]) =>
         message: `Not closed because of unsaved changes: ${tabIds.join(', ')}. Ask the user, or discard them with navigate force=true and close again.`,
       };
 
-export class TabConfinementError extends Error {
-  readonly tabId: number;
-  readonly sessionId: string;
-  readonly groupId: number | null;
-
-  constructor(tabId: number, sessionId: string, groupId: number | null) {
-    super(
-      `TabConfinementError: Tab ${tabId} does not belong to session '${sessionId}' (expected groupId=${groupId}). Call tabs_context_mcp or tabs_create_mcp first.`
-    );
-    this.name = 'TabConfinementError';
-    this.tabId = tabId;
-    this.sessionId = sessionId;
-    this.groupId = groupId;
-  }
-}
+const confinementError = (tabId: number, sessionId: string, groupId: number | null) =>
+  new NsmError(
+    'TAB_CONFINEMENT',
+    `TabConfinementError: Tab ${tabId} does not belong to session '${sessionId}' (expected groupId=${groupId}). Call tabs_context_mcp or tabs_create_mcp first.`
+  );
 
 export const GROUP_COLORS: GroupColor[] = ['blue', 'cyan', 'purple', 'green', 'orange', 'red', 'pink', 'grey'];
 
@@ -144,7 +136,6 @@ export class TabGroupManager {
       await this.loadLifecycleSettings();
       await this.restoreFromStorage();
       this.initialized = true;
-      this.registerListeners();
 
       try {
         if (chrome.alarms?.create) {
@@ -163,8 +154,8 @@ export class TabGroupManager {
 
   async loadLifecycleSettings() {
     try {
-      const data = await chrome.storage?.local?.get<{ nsmLifecycleSettings?: Partial<LifecycleSettings> }>('nsmLifecycleSettings');
-      if (data?.nsmLifecycleSettings && typeof data.nsmLifecycleSettings === 'object') {
+      const data = await localStore.get('nsmLifecycleSettings');
+      if (data.nsmLifecycleSettings && typeof data.nsmLifecycleSettings === 'object') {
         this.lifecycleSettings = {
           ...DEFAULT_LIFECYCLE_SETTINGS,
           ...data.nsmLifecycleSettings,
@@ -180,15 +171,15 @@ export class TabGroupManager {
       ...partial,
     };
     try {
-      await chrome.storage?.local?.set({ nsmLifecycleSettings: this.lifecycleSettings });
+      await localStore.set({ nsmLifecycleSettings: this.lifecycleSettings });
     } catch {}
     return this.lifecycleSettings;
   }
 
   async restoreFromStorage() {
     try {
-      const data = await chrome.storage?.session?.get<{ nsmSessions?: Record<string, StoredSession> }>(['nsmSessions']);
-      const stored = data?.nsmSessions;
+      const data = await sessionStore.get('nsmSessions');
+      const stored = data.nsmSessions;
       if (stored && typeof stored === 'object') {
         for (const [sessionId, info] of Object.entries(stored)) {
           try {
@@ -215,29 +206,27 @@ export class TabGroupManager {
 
   async persistToStorage() {
     try {
-      await chrome.storage?.session?.set({ nsmSessions: Object.fromEntries(this.sessions) });
+      await sessionStore.set({ nsmSessions: Object.fromEntries(this.sessions) });
     } catch {}
   }
 
   async markAgentOpenedTab(tabId: number) {
     try {
-      await chrome.storage?.session?.set({ [`sessionOpenedTab.${tabId}`]: true });
+      await sessionStore.set({ [`sessionOpenedTab.${tabId}` as const]: true });
     } catch {}
   }
 
   async isAgentOpenedTab(tabId: number) {
     try {
-      const key = `sessionOpenedTab.${tabId}`;
-      const res = await chrome.storage?.session?.get(key);
-      return Boolean(res && res[key]);
+      const key = `sessionOpenedTab.${tabId}` as const;
+      return Boolean((await sessionStore.get(key))[key]);
     } catch {
       return false;
     }
   }
 
+  /** Call at the top level: the event may be what woke the service worker, so each handler loads the sessions first. */
   registerListeners() {
-    if (typeof chrome === 'undefined') return;
-
     // 1. Auto-adopt child tabs created with openerTabId in a managed group
     chrome.tabs?.onCreated?.addListener(async (tab) => {
       try {
@@ -245,6 +234,7 @@ export class TabGroupManager {
         const opener = await chrome.tabs.get(tab.openerTabId).catch(() => null);
         if (!opener || !opener.groupId || opener.groupId === -1) return;
 
+        await this.init();
         const session = this.findSessionByGroupId(opener.groupId);
         if (!session) return;
 
@@ -268,6 +258,7 @@ export class TabGroupManager {
         const srcTab = await chrome.tabs.get(sourceTabId).catch(() => null);
         if (!srcTab || !srcTab.groupId || srcTab.groupId === -1) return;
 
+        await this.init();
         const session = this.findSessionByGroupId(srcTab.groupId);
         if (!session) return;
 
@@ -289,6 +280,7 @@ export class TabGroupManager {
 
     // 3. Clean up session when its tab group is removed by user
     chrome.tabGroups?.onRemoved?.addListener(async (group) => {
+      await this.init();
       const session = this.findSessionByGroupId(group.id);
       if (session) {
         this.clearCompletionTimer(session.sessionId);
@@ -301,7 +293,9 @@ export class TabGroupManager {
     // 4. Periodic idle sweep alarm
     chrome.alarms?.onAlarm?.addListener((alarm) => {
       if (alarm.name === IDLE_SWEEP_ALARM) {
-        this.sweepIdleGroups().catch(() => {});
+        this.init()
+          .then(() => this.sweepIdleGroups())
+          .catch(() => {});
       }
     });
   }
@@ -626,7 +620,7 @@ export class TabGroupManager {
         if (!tab.shared && (await this.isAgentOpenedTab(tab.id))) own.push(tab.id);
       }
       if (own.length > 1) {
-        throw new Error(`tabId is required: the session has several tabs (${own.join(', ')}).`);
+        throw new NsmError('INVALID_ARGS', `InvalidArgsError: navigate: tabId is required, the session has several tabs (${own.join(', ')}).`);
       }
       return own[0] ?? (await this.createTabInSession(sessionId)).createdTabId;
     });
@@ -644,7 +638,7 @@ export class TabGroupManager {
 
   /**
    * Verifies that `tabId` belongs to `sessionId`'s group.
-   * Throws `TabConfinementError` if not.
+   * Throws TAB_CONFINEMENT if not.
    */
   async assertTabConfinement(sessionId = 'default', tabId: number) {
     await this.init();
@@ -668,12 +662,12 @@ export class TabGroupManager {
     }
 
     if (!session) {
-      throw new TabConfinementError(tabId, sessionId, null);
+      throw confinementError(tabId, sessionId, null);
     }
 
     const isShared = Array.isArray(session.sharedTabIds) && session.sharedTabIds.includes(tabId);
     if (tab.groupId !== session.groupId && !isShared) {
-      throw new TabConfinementError(tabId, session.sessionId, session.groupId);
+      throw confinementError(tabId, session.sessionId, session.groupId);
     }
 
     session.lastActivityAt = Date.now();

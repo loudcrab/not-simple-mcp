@@ -2,11 +2,13 @@
 // Combines official MV3 chrome.userScripts execution (with GM_* API bridge), persistent Custom CSS
 // injection (chrome.scripting.insertCSS), and pre-bundled Declarative DOM Rules (hide/remove/click/fill/attr/storage).
 
+import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { applyDomRules, type DomRule } from '../page/dom-rules.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { runInPage } from './in-page.ts';
+import { localStore } from './storage.ts';
 import type { SecurityManager } from './security-manager.ts';
 
 type RunAt = 'document_start' | 'document_end' | 'document_idle';
@@ -400,13 +402,15 @@ function isLoopbackOrLinkLocalHost(hostname = '') {
   return false;
 }
 
+/** What each script saved with GM_setValue, by script id. */
+export type GmValues = Record<string, Record<string, unknown>>;
+
 export class UserscriptManager {
   private readonly securityManager: SecurityManager | null;
   private readonly scripts = new Map<string, Userscript>();
-  private gmValues: Record<string, Record<string, unknown>> = {};
+  private gmValues: GmValues = {};
   private loaded = false;
   private initPromise: Promise<void> | null = null;
-  private listenersBound = false;
   private syncQueue: Promise<unknown> = Promise.resolve();
 
   constructor({ securityManager }: { securityManager?: SecurityManager } = {}) {
@@ -430,24 +434,18 @@ export class UserscriptManager {
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
       try {
-        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-          const data = await chrome.storage.local.get<{
-            nsmUserscripts?: Userscript[];
-            nsmUserscriptValues?: Record<string, Record<string, unknown>>;
-          }>(['nsmUserscripts', 'nsmUserscriptValues']);
-          if (Array.isArray(data?.nsmUserscripts)) {
-            for (const s of data.nsmUserscripts) {
-              if (s && s.id) this.scripts.set(s.id, s);
-            }
+        const data = await localStore.get('nsmUserscripts', 'nsmUserscriptValues');
+        if (Array.isArray(data.nsmUserscripts)) {
+          for (const s of data.nsmUserscripts) {
+            if (s && s.id) this.scripts.set(s.id, s);
           }
-          if (data?.nsmUserscriptValues && typeof data.nsmUserscriptValues === 'object') {
-            this.gmValues = data.nsmUserscriptValues;
-          }
+        }
+        if (data.nsmUserscriptValues && typeof data.nsmUserscriptValues === 'object') {
+          this.gmValues = data.nsmUserscriptValues;
         }
       } catch {}
 
       this.loaded = true;
-      this.bindRuntimeListeners();
       await this.syncRegisteredUserScripts();
     })();
     try {
@@ -457,10 +455,8 @@ export class UserscriptManager {
     }
   }
 
-  bindRuntimeListeners() {
-    if (this.listenersBound || typeof chrome === 'undefined') return;
-    this.listenersBound = true;
-
+  /** Call at the top level: a message or a navigation may be what woke the service worker. */
+  registerListeners() {
     // Handle GM_* RPC calls coming from USER_SCRIPT world
     chrome.runtime?.onUserScriptMessage?.addListener((msg, sender, sendResponse) => {
       if (!msg || !msg.__nsmGmRpc || !msg.scriptId) return false;
@@ -611,7 +607,7 @@ export class UserscriptManager {
 
   async persist() {
     try {
-      await chrome.storage?.local?.set({
+      await localStore.set({
         nsmUserscripts: Array.from(this.scripts.values()),
       });
     } catch {}
@@ -619,7 +615,7 @@ export class UserscriptManager {
 
   async persistValues() {
     try {
-      await chrome.storage?.local?.set({
+      await localStore.set({
         nsmUserscriptValues: this.gmValues,
       });
     } catch {}
@@ -759,14 +755,14 @@ export class UserscriptManager {
     for (const pat of matches) {
       const low = String(pat || '').toLowerCase();
       if (low.startsWith('chrome://') || low.startsWith('chrome-extension://') || low.startsWith('devtools://')) {
-        throw new Error(`SecurityBlockedError: Userscript match pattern '${pat}' targets a protected browser scheme.`);
+        throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Userscript match pattern '${pat}' targets a protected browser scheme.`);
       }
       const hostMatch = low.match(/^(?:\*|https?):\/\/([^/]+)/);
       const host = hostMatch ? hostMatch[1].replace(/^\*\./, '') : '';
       if (host && host !== '*') {
         const blocked = this.securityManager.isDomainBlocked(host);
         if (blocked) {
-          throw new Error(`SecurityBlockedError: Userscript cannot target protected/blocked domain '${host}' (${blocked}).`);
+          throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Userscript cannot target protected/blocked domain '${host}' (${blocked}).`);
         }
       }
     }
@@ -959,10 +955,10 @@ export class UserscriptManager {
       const tabUrl = tab?.url || '';
       if (this.securityManager && tabUrl) {
         const bs = this.securityManager.isBlockedScheme(tabUrl);
-        if (bs) throw new Error(`SecurityBlockedError: Cannot execute userscript on protected scheme '${bs}'`);
+        if (bs) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Cannot execute userscript on protected scheme '${bs}'`);
         const td = this.securityManager.extractDomain(tabUrl);
         const bd = this.securityManager.isDomainBlocked(td);
-        if (bd) throw new Error(`SecurityBlockedError: Cannot execute userscript on protected domain '${td}' (${bd})`);
+        if (bd) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Cannot execute userscript on protected domain '${td}' (${bd})`);
       }
     }
 

@@ -1,6 +1,7 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { PageMessage } from '../../shared/messages.ts';
-import type { SessionCall } from '../dispatch.ts';
+import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
@@ -31,7 +32,7 @@ export class TabTools {
         targetUrl,
         { url: targetUrl }
       );
-      if (!perm.allowed) throw new Error(perm.error);
+      assertAllowed(perm);
     }
     await this.ctx.tabGroups.markRunning(sessionId);
     try {
@@ -63,14 +64,14 @@ export class TabTools {
   async runTabsManage(args: ToolArgs<'tabs_manage_mcp'>, { sessionId }: SessionCall) {
     if (args.action === 'adopt_tab') {
       const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args);
-      if (!perm.allowed) throw new Error(perm.error);
+      assertAllowed(perm);
     }
     return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
   }
 
   async runUpdatePlan(args: ToolArgs<'update_plan'>, { sessionId, startTs }: SessionCall) {
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, args);
-    if (!perm.allowed) throw new Error(perm.error);
+    assertAllowed(perm);
     const plan = this.ctx.permissions.approvePlanDomains(sessionId, args.domains || [], args.approach || '');
     this.ctx.traces.recordSpan({
       sessionId,
@@ -107,12 +108,12 @@ export class TabTools {
 
     const blockedScheme = this.ctx.permissions.isBlockedScheme(targetTab.url || '');
     if (blockedScheme) {
-      throw new Error(`SecurityBlockedError: Tab #${targetTab.id} uses protected scheme '${blockedScheme}'.`);
+      throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Tab #${targetTab.id} uses protected scheme '${blockedScheme}'.`);
     }
     const domain = this.ctx.permissions.extractDomain(targetTab.url || '');
     const blockedDomain = this.ctx.permissions.isDomainBlocked(domain);
     if (blockedDomain) {
-      throw new Error(`SecurityBlockedError: Tab #${targetTab.id} domain '${domain}' is blocked (${blockedDomain}).`);
+      throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Tab #${targetTab.id} domain '${domain}' is blocked (${blockedDomain}).`);
     }
 
     if (this.ctx.permissions.getSettings().preset === 'autopilot') {
@@ -163,7 +164,7 @@ export class TabTools {
     await tellPage(targetTabId, { type: 'HIDE_TAB_ASK' });
 
     if (decision !== 'allow') {
-      throw new Error(`TabShareDeclinedError: User declined sharing tab #${targetTab.id} (${decision}).`);
+      throw new NsmError('TAB_SHARE_DECLINED', `TabShareDeclinedError: User declined sharing tab #${targetTab.id} (${decision}).`);
     }
 
     const { tab } = await this.ctx.tabGroups.grantSharedTab(sessionId, targetTabId, {
