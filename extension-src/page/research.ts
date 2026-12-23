@@ -190,6 +190,9 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         return '\n\n' + lines.join('\n') + '\n\n';
       }
 
+      /** Filled for a whole list at its first item. */
+      const itemNumbers = new Map<Element, number>();
+
       function nodeToMd(node: Node): string {
         if (!node) return '';
         if (node.nodeType === Node.TEXT_NODE) {
@@ -253,14 +256,16 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
           const list = el.parentElement as HTMLOListElement;
           let marker = '- ';
           if (list?.tagName === 'OL') {
-            const items = [...list.children].filter((item) => item.tagName === 'LI') as HTMLLIElement[];
-            let number = list.reversed && !list.hasAttribute('start') ? items.length : list.start;
-            for (const item of items) {
-              if (item.hasAttribute('value')) number = item.value;
-              if (item === el) break;
-              number += list.reversed ? -1 : 1;
+            if (!itemNumbers.has(el)) {
+              const items = [...list.children].filter((item) => item.tagName === 'LI') as HTMLLIElement[];
+              let number = list.reversed && !list.hasAttribute('start') ? items.length : list.start;
+              for (const item of items) {
+                if (item.hasAttribute('value')) number = item.value;
+                itemNumbers.set(item, number);
+                number += list.reversed ? -1 : 1;
+              }
             }
-            marker = `${number}. `;
+            marker = `${itemNumbers.get(el)}. `;
           }
           // What follows inside the item, a nested list too, is indented under its text.
           return txt ? `\n${marker}${txt.replace(/\n/g, `\n${' '.repeat(marker.length)}`)}` : '';

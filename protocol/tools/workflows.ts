@@ -31,7 +31,6 @@ export const workflow_recorder = defineTool({
     workflowId: z.string().optional(),
     name: z.string().optional(),
     testName: z.string().describe('Test title when action="export_playwright".').optional(),
-    framework: z.enum(['playwright', 'vitest']).optional(),
     savePath: z.string().describe('Optional local disk path to save generated .spec.ts file.').optional(),
     overwrite,
     skipSensitiveInputs: z.boolean().describe('Skip recording password/card/token inputs (default: true).').optional(),

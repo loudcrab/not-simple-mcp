@@ -523,18 +523,13 @@ export class WorkflowManager {
     return { deleted: wf.id, name: wf.name };
   }
 
-  toPlaywrightSpec(wf: Workflow, { testName = '', framework = 'playwright' } = {}) {
-    const title = String(testName || wf.name || 'Recorded flow').replace(/'/g, "\\'");
-    const importLine =
-      framework === 'vitest'
-        ? `import { test, expect } from 'vitest';`
-        : `import { test, expect } from '@playwright/test';`;
-
+  toPlaywrightSpec(wf: Workflow, { testName = '' } = {}) {
     const buildLocatorCode = (s: WorkflowStep) => {
       const sel = String(s.selector || '');
-      const tid = sel.match(/\[data-(?:testid|test-id|qa|cy)="([^"]+)"\]/i);
+      const tid = sel.match(/\[data-(testid|test-id|qa|cy)="([^"]+)"\]/i);
       if (tid) {
-        return `page.getByTestId(${JSON.stringify(tid[1])})`;
+        // The only one of them that getByTestId looks at.
+        return tid[1].toLowerCase() === 'testid' ? `page.getByTestId(${JSON.stringify(tid[2])})` : `page.locator(${JSON.stringify(sel)})`;
       }
       const aria = sel.match(/\[aria-label="([^"]+)"\]/i);
       if (aria) {
@@ -558,9 +553,9 @@ export class WorkflowManager {
     };
 
     const lines = [
-      importLine,
+      `import { test, expect } from '@playwright/test';`,
       '',
-      `test('${title}', async ({ page }) => {`,
+      `test(${JSON.stringify(String(testName || wf.name || 'Recorded flow'))}, async ({ page }) => {`,
     ];
 
     const steps = wf.steps || [];

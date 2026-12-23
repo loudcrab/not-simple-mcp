@@ -70,12 +70,11 @@ export class WorkflowTools {
       if (!wf) throw new Error(`Workflow '${args.workflowId || args.name}' not found`);
       const specCode = this.ctx.workflows.toPlaywrightSpec(wf, {
         testName: args.testName || wf.name,
-        framework: args.framework || 'playwright',
       });
       return {
         workflowId: wf.id,
         name: wf.name,
-        framework: args.framework || 'playwright',
+        framework: 'playwright',
         textContent: specCode,
         specCode,
       };
