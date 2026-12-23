@@ -5,7 +5,7 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import '../shared/i18n.ts';
 import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../page/workflow-recorder.ts';
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
-import { REDACTED } from '../shared/sensitive.ts';
+import { isSecretName, REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
@@ -252,6 +252,8 @@ export interface Recording {
   paused: boolean;
   startedAt: number;
   steps: WorkflowStep[];
+  /** Pages that did not let the recorder in, and why. */
+  notRecorded?: string[];
 }
 
 /** What a replay needs from the tools. */
@@ -285,11 +287,20 @@ function describeStep(s: WorkflowStep): string {
   return s.type === 'key' ? `Press ${s.key}` : `Navigate to ${s.url}`;
 }
 
-/** Earlier versions could save this word in place of a secret, and a replay typed it. */
-function withoutRedactedWord(s: WorkflowStep): WorkflowStep {
-  if (s?.type !== 'input' || s.value !== REDACTED) return s;
-  const step = { ...s, value: undefined, leftOut: true };
-  return { ...step, description: describeStep(step) };
+/**
+ * Earlier versions recorded this word in place of a secret, which a replay typed, and called a field without a label by its
+ * value. Only a recorded step has a time: what an agent has saved is its own, and so is a {{variable}} it has put in.
+ */
+function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
+  const redacted = new Set(steps.filter((s) => s?.value === REDACTED).map((s) => s.selector));
+  return steps.map((s) => {
+    const isField = s?.type === 'input' || (s?.type === 'click' && ['input', 'textarea'].includes(s.tag || ''));
+    const isNamed = Boolean(s?.ts) && isSecretName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, ''));
+    if (!isField || s.leftOut || typeof s.value === 'boolean' || !(isNamed || redacted.has(s.selector))) return s;
+    const isValue = s.value === REDACTED || (isNamed && s.type === 'input' && !/^\{\{\w+\}\}$/.test(String(s.value)));
+    const step = { ...s, label: undefined, ...(isValue ? { value: undefined, leftOut: true } : {}) };
+    return { ...step, description: describeStep(step) };
+  });
 }
 
 /** What a replay cannot do, because the recording has left a secret out. */
@@ -348,7 +359,7 @@ export class WorkflowManager {
     for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
     if (Array.isArray(data.nsmWorkflows)) {
       for (const wf of data.nsmWorkflows) {
-        if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: (wf.steps || []).map(withoutRedactedWord) });
+        if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: withoutSecrets(wf.steps || []) });
       }
     }
     if (Array.isArray(data.nsmWorkflowSchedules)) {
@@ -448,12 +459,18 @@ export class WorkflowManager {
     await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !url) return;
-    this.injectRecorderListeners(tabId).catch(() => {});
+    const injected = this.injectRecorderListeners(tabId).catch(async (err: Error) => {
+      // A page on the way to another one is no loss.
+      if ((await chrome.tabs.get(tabId).catch(() => null))?.url !== url) return;
+      rec.notRecorded = [...new Set([...(rec.notRecorded ?? []), `${url} (${err.message})`])];
+      await this.keepRecordings();
+    });
     const last = rec.steps[rec.steps.length - 1];
     if (!last || last.url !== url) {
       rec.steps.push({ type: 'navigate', url, ts: Date.now(), description: `Navigate to ${url}` });
       await this.keepRecordings();
     }
+    await injected;
   }
 
   async pauseRecording(tabId: number, paused = true) {
@@ -485,7 +502,8 @@ export class WorkflowManager {
     if (save !== false) await this.change(() => this.workflows.set(wf.id, wf));
     this.activeRecordings.delete(tabId);
     await this.keepRecordings();
-    return { status: 'stopped', saved: save !== false, workflow: wf };
+    const note = rec.notRecorded && `Not in this workflow, because the page did not let the recorder in: what was done on ${rec.notRecorded.join(', ')}`;
+    return { status: 'stopped', saved: save !== false, ...(note ? { note } : {}), workflow: wf };
   }
 
   getActiveRecordings() {
@@ -588,7 +606,7 @@ export class WorkflowManager {
         if (loc) {
           lines.push(`  await ${loc}.click();`);
         } else if (Array.isArray(s.coordinate)) {
-          lines.push(`  await page.mouse.click(${s.coordinate[0]}, ${s.coordinate[1]});`);
+          lines.push(`  await page.mouse.click(${Number(s.coordinate[0])}, ${Number(s.coordinate[1])});`);
         }
       } else if (s.leftOut) {
         lines.push(`  // ${String(s.description).replace(/\s+/g, ' ')}`);

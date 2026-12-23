@@ -286,7 +286,7 @@ export class InputTools {
   }
 
   async handleFormInput(session: SessionInfo, tabId: number, args: Omit<ToolArgs<'form_input'>, 'tabId'>) {
-    if (args.fields?.length && (args.ref || args.selector || args.value !== undefined)) {
+    if (args.fields?.length && (args.ref || args.selector || (args.value ?? '') !== '')) {
       throw new NsmError('INVALID_ARGS', 'form_input takes fields, or ref / selector with value, not both. Nothing was filled: put every field into fields.');
     }
     const submitKeys = args.submitKey ? parseKeys(args.submitKey) : [];

@@ -1,6 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { NsmError } from '../../../protocol/errors.ts';
-import type { NetworkEntry } from '../cdp/page-log.ts';
+import { isRedirect, type NetworkEntry } from '../cdp/page-log.ts';
 import { redactHeaders } from '../cdp/secrets.ts';
 import type { ToolContext } from './context.ts';
 
@@ -9,13 +9,12 @@ function brief(requests: NetworkEntry[]) {
   const room = Math.max(500, Math.floor(50_000 / requests.length));
   const cut = (text: string) => (text.length > room ? `${text.slice(0, room)}...[cut in the list, see read_network_body]` : text);
   const cutAll = (headers: Record<string, string>) => Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, cut(value)]));
-  return requests.map((r) => ({
-    ...r,
-    url: cut(r.url),
-    requestHeaders: cutAll(r.requestHeaders),
-    responseHeaders: cutAll(r.responseHeaders),
-    postData: r.postData && cut(r.postData),
-  }));
+  return requests.map((r) =>
+    // Nothing else has the rest of it.
+    isRedirect(r)
+      ? r
+      : { ...r, url: cut(r.url), requestHeaders: cutAll(r.requestHeaders), responseHeaders: cutAll(r.responseHeaders), postData: r.postData && cut(r.postData) }
+  );
 }
 
 export class NetworkTools {

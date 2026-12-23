@@ -138,7 +138,8 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
     if (typeof stack !== 'string') return null;
     for (const frame of stack.slice(0, 5000).split('\n')) {
       const url = /(?:\(|at )(\S+):\d+:\d+\)?$/.exec(frame)?.[1];
-      if (!url || url.includes('/node_modules/')) continue;
+      // Turbopack writes the path into the name of its file: node_modules_next_dist_….js.
+      if (!url || /\/node_modules[/_]/.test(url)) continue;
       const file = textOf(url.replace(/^https?:\/\/[^/]+/, '').replace(/[?#].*$/, ''));
       return { fileName: file, lineNumber: null, columnNumber: null, formatted: file };
     }

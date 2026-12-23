@@ -328,3 +328,38 @@ test('an icon that is a control or a picture with a name is on the list, once', 
     }
   }
 });
+
+test('an exported test clicks at numbers', async () => {
+  const { specCode } = await exported([{ type: 'click', coordinate: ['1e2', 34] }], 't');
+  assert.match(specCode, /page\.mouse\.click\(100, 34\);/);
+});
+
+test('fields are filled also when the parameters that are not used come empty', async () => {
+  for (const empty of [{ value: '' }, { ref: '', selector: '', value: '' }, { value: null }]) {
+    const { call, document } = await tab('<title>x</title><input name="a">');
+    await call('form_input', { ...empty, fields: [{ selector: '[name=a]', value: '1' }] });
+    assert.equal(document.querySelector('[name=a]').value, '1', JSON.stringify(empty));
+  }
+});
+
+test('close_tabs with an empty list closes the tab in tabId', async () => {
+  const { b } = await tab();
+  const second = await b.openTab('https://b.example/');
+  await b.call('tabs_manage_mcp', { action: 'close_tabs', tabId: second, tabIds: [] });
+  assert.equal(b.tabs.has(second), false);
+});
+
+test('a picture without a name is not on the list, a control without one is', async () => {
+  const { call, window } = await tab('<title>x</title><svg role="img"><path d=""></path></svg><svg role="graphics-symbol"></svg><svg role="img" aria-label="Paid"></svg><svg role="button"></svg>');
+  window.SVGElement.prototype.getClientRects = () => [{}];
+  const { pageContent } = await call('read_page');
+  assert.deepEqual(pageContent.match(/\b(?:img|graphics-symbol|button)\b.*/g)?.map((line: string) => line.split(' ')[0]), ['img', 'button'], pageContent);
+});
+
+test('extract_markdown is an error when the page gives no answer', async () => {
+  const { b, call } = await tab('<title>x</title><main><p>Text</p></main>');
+  const scripting: Any = b.fake.scripting;
+  const run = scripting.executeScript;
+  scripting.executeScript = async (injection: Any) => (/extract/i.test(injection.func?.name ?? '') ? [{ result: undefined }] : run(injection));
+  await assert.rejects(call('extract_markdown'), /Failed to extract page content/);
+});

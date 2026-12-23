@@ -64,43 +64,50 @@ export interface Emulated {
 
 /** `emulated` has an entry for a tab while anything is emulated on it. */
 export async function emulateEnvironment(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>>, emulated: Map<number, Emulated>) {
+  await session.ensureAttached(tabId);
+  const isReset = opts.preset === 'reset';
+  if (isReset) await reset(session, tabId, emulated);
   const applied: string[] = [];
   try {
-    return await emulate(session, tabId, opts, emulated, applied);
+    await emulate(session, tabId, opts, emulated, applied);
   } catch (err) {
-    if (applied.length) (err as Error).message += `. Already set: ${applied.join(', ')}.`;
+    if (isReset) (err as Error).message += '. What was set before this call was reset';
+    // Without an entry the debugger has left, and everything has gone with it.
+    if (applied.length && emulated.has(tabId)) (err as Error).message += `. Already set: ${applied.join(', ')}.`;
     throw err;
   }
+  if (!applied.length && !isReset) throw wrongArgument('Nothing to emulate: pass a preset or at least one setting');
+  return { tabId, ...(isReset ? { reset: true } : {}), ...(applied.length ? { applied } : {}) };
+}
+
+async function reset(session: CdpSession, tabId: number, emulated: Map<number, Emulated>) {
+  const steps: [method: string, params: Record<string, unknown>][] = [
+    ['Emulation.clearDeviceMetricsOverride', {}],
+    ['Emulation.setTouchEmulationEnabled', { enabled: false }],
+    ['Network.emulateNetworkConditions', NETWORK_PRESETS.none],
+    ['Emulation.setCPUThrottlingRate', { rate: 1 }],
+    ['Emulation.setEmulatedMedia', { features: [] }],
+    ['Emulation.clearGeolocationOverride', {}],
+    ['Emulation.setTimezoneOverride', { timezoneId: '' }],
+    ['Emulation.setLocaleOverride', { locale: '' }],
+    ['Emulation.setUserAgentOverride', { userAgent: '' }],
+  ];
+  // Also when Chrome refuses a part: a later call must not bring anything back.
+  if (emulated.has(tabId)) emulated.set(tabId, {});
+  const failed: string[] = [];
+  await Promise.all(steps.map(([method, params]) => session.sendCommand(tabId, method, params).catch((err: Error) => failed.push(`${method}: ${err.message}`))));
+  if (failed.length) throw new Error(`Not everything was reset: ${failed.join('; ')}`);
+  emulated.delete(tabId);
 }
 
 async function emulate(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>>, emulated: Map<number, Emulated>, applied: string[]) {
-  await session.ensureAttached(tabId);
-  const kept = emulated.get(tabId) ?? {};
-  const add = (setting: string) => {
+  // Asked at the moment of use: the debugger may leave in the middle of a call, and Chrome then drops everything.
+  const kept = () => emulated.get(tabId) ?? {};
+  const add = (setting: string, values: Emulated = {}) => {
+    if (!emulated.has(tabId)) applied.length = 0;
     applied.push(setting);
-    emulated.set(tabId, kept);
+    emulated.set(tabId, { ...kept(), ...values });
   };
-
-  if (opts.preset === 'reset') {
-    const steps: [method: string, params: Record<string, unknown>][] = [
-      ['Emulation.clearDeviceMetricsOverride', {}],
-      ['Emulation.setTouchEmulationEnabled', { enabled: false }],
-      ['Network.emulateNetworkConditions', NETWORK_PRESETS.none],
-      ['Emulation.setCPUThrottlingRate', { rate: 1 }],
-      ['Emulation.setEmulatedMedia', { features: [] }],
-      ['Emulation.clearGeolocationOverride', {}],
-      ['Emulation.setTimezoneOverride', { timezoneId: '' }],
-      ['Emulation.setLocaleOverride', { locale: '' }],
-      ['Emulation.setUserAgentOverride', { userAgent: '' }],
-    ];
-    // Also when Chrome refuses a part: a later call must not bring anything back.
-    if (emulated.has(tabId)) emulated.set(tabId, {});
-    const failed: string[] = [];
-    await Promise.all(steps.map(([method, params]) => session.sendCommand(tabId, method, params).catch((err: Error) => failed.push(`${method}: ${err.message}`))));
-    if (failed.length) throw new Error(`Not everything was reset: ${failed.join('; ')}`);
-    emulated.delete(tabId);
-    return { reset: true, tabId };
-  }
 
   const vp = opts.preset ? VIEWPORT_PRESETS[opts.preset] : undefined;
   if (vp || opts.width || opts.height || opts.deviceScaleFactor || opts.mobile != null || opts.touch != null) {
@@ -139,13 +146,12 @@ async function emulate(session: CdpSession, tabId: number, opts: Partial<ToolArg
   }
 
   if (opts.colorScheme || opts.reducedMotion != null) {
-    const media = { ...kept.media };
+    const media = { ...kept().media };
     if (opts.colorScheme) media['prefers-color-scheme'] = opts.colorScheme;
     if (opts.reducedMotion != null) media['prefers-reduced-motion'] = opts.reducedMotion ? 'reduce' : 'no-preference';
     const features = Object.entries(media).map(([name, value]) => ({ name, value }));
     await session.sendCommand(tabId, 'Emulation.setEmulatedMedia', { features });
-    kept.media = media;
-    add(`media=${JSON.stringify(features)}`);
+    add(`media=${JSON.stringify(features)}`, { media });
   }
 
   if (opts.geolocation) {
@@ -168,17 +174,14 @@ async function emulate(session: CdpSession, tabId: number, opts: Partial<ToolArg
   const locale = opts.locale?.replace(/_/g, '-');
   if (locale) {
     await setLocale(session, tabId, locale);
-    add(`locale=${locale} (navigator.language and Accept-Language from the next page load)`);
+    add(`locale=${locale}`);
   }
 
   if (opts.userAgent || locale) {
-    const userAgent = opts.userAgent || kept.userAgent || '';
-    const acceptLanguage = locale || kept.acceptLanguage;
+    const userAgent = opts.userAgent || kept().userAgent || '';
+    const acceptLanguage = locale || kept().acceptLanguage;
     await session.sendCommand(tabId, 'Emulation.setUserAgentOverride', { userAgent, ...(acceptLanguage ? { acceptLanguage } : {}) });
-    Object.assign(kept, { userAgent, acceptLanguage });
-    if (opts.userAgent) add('userAgent=custom');
+    const set = [...(opts.userAgent ? ['userAgent=custom'] : []), ...(locale ? [`navigator.language and Accept-Language=${locale} from the next page load`] : [])];
+    add(set.join(', '), { userAgent, acceptLanguage });
   }
-
-  if (!applied.length) throw wrongArgument('Nothing to emulate: pass a preset or at least one setting');
-  return { tabId, applied };
 }

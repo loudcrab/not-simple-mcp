@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { WorkflowManager } from '../extension-src/background/workflow-manager.ts';
 import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
 import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
 import { openBrowser } from './sites.ts';
@@ -330,4 +331,71 @@ test('a secret is left out of every recording, and an older one that has the wor
     assert.match(out.note ?? '', /secret/);
     for (const action of ['to_batch', 'export_playwright', 'get']) assert.doesNotMatch(JSON.stringify(await call('workflow_recorder', { action, workflowId })), /REDACTED|made-up/, action);
   }
+});
+
+test('a recording of an earlier version is loaded without the names that are values, and a workflow of an agent stays as it is', async () => {
+  const env = browser();
+  const { call, areas, save, workflows } = env;
+  const recorded = { url: SITE, ts: 1, coordinate: [5, 5], label: 'made-up-1' };
+  const typed = { ...recorded, type: 'input', value: '[REDACTED]', description: 'Fill "made-up-1" with "[REDACTED]"' };
+  const clicked = { ...recorded, type: 'click', tag: 'input', description: 'Click "made-up-1"' };
+  const steps = [
+    { type: 'navigate', url: SITE, ts: 1 },
+    { ...clicked, selector: '#password' },
+    { ...typed, selector: '#password' },
+    // Known as a secret only by the other step.
+    { ...clicked, selector: '#field_7' },
+    { ...typed, selector: '#field_7' },
+    { ...typed, selector: '#pin > div > input:nth-of-type(2)', value: 'made-up-1' },
+    { ...recorded, type: 'click', tag: 'button', selector: '#reset-password', label: 'Reset password' },
+    { ...recorded, type: 'input', selector: '#remember-password', label: 'on', value: true },
+    { ...recorded, type: 'input', selector: '#city', label: 'City', value: 'Riga' },
+    // Put in by an agent in place of what was left out.
+    { ...recorded, type: 'input', selector: '#token', label: 'Token', value: '{{token}}' },
+  ];
+  areas.local.nsmWorkflows = [{ id: 'old', name: 'Old', startUrl: SITE, steps }];
+  const tabId = await env.openTab(SITE);
+  for (const args of [{ action: 'get' }, { action: 'to_batch' }, { action: 'export_playwright' }, { action: 'run', tabId, variables: { token: 'x' } }]) {
+    const shown = JSON.stringify(await call('workflow_recorder', { ...args, workflowId: 'old' }));
+    assert.doesNotMatch(shown, /made-up/, args.action);
+  }
+  const kept = workflows.workflows.get('old')?.steps ?? [];
+  assert.deepEqual(kept.map((s) => [s.leftOut, s.label]).slice(1), [
+    [undefined, undefined], [true, undefined], [undefined, undefined], [true, undefined], [true, undefined],
+    [undefined, 'Reset password'], [undefined, 'on'], [undefined, 'City'], [undefined, undefined],
+  ]);
+  assert.deepEqual([kept[7].value, kept[9].value], [true, '{{token}}']);
+
+  // The service worker starts again.
+  const own = [{ type: 'input', selector: '#password', label: 'Password', value: 'of-the-agent' }, { type: 'input', selector: '#password', label: 'Password', leftOut: true, ts: 1 }];
+  const id = await save(own);
+  const again = new WorkflowManager();
+  await again.init();
+  assert.deepEqual(again.workflows.get(id)?.steps, own);
+});
+
+test('a recording that could not go on after a change of the page says where, when it is stopped', async () => {
+  const { call, openTab, fake, tabs, workflows } = browser();
+  const tabId = await openTab(SITE);
+  const { executeScript } = fake.scripting;
+  const goTo = async (url: string, { isClosed = false, leavesAtOnce = false } = {}) => {
+    Object.assign(tabs.get(tabId) as object, { url });
+    if (isClosed) fake.scripting.executeScript = async () => { throw new Error('Cannot access contents of the page.'); };
+    const done = workflows.onTabNavigated(tabId, url);
+    if (leavesAtOnce) Object.assign(tabs.get(tabId) as object, { url: SITE });
+    await done;
+    fake.scripting.executeScript = executeScript;
+  };
+  const record = async (...pages: Parameters<typeof goTo>[]) => {
+    await call('workflow_recorder', { action: 'start', tabId });
+    for (const page of pages) await goTo(...page);
+    return call<{ note?: string; workflow: { steps: { url: string }[] } }>('workflow_recorder', { action: 'stop', tabId });
+  };
+  const closed = 'https://closed.example/';
+  const { note, workflow } = await record([closed, { isClosed: true }], [`${SITE}next`]);
+  assert.match(note ?? '', /https:\/\/closed\.example\/.*Cannot access contents/);
+  assert.doesNotMatch(note ?? '', /next/);
+  assert.deepEqual(workflow.steps.map((s) => s.url).slice(1), [closed, `${SITE}next`]);
+  assert.equal((await record([`${SITE}next`])).note, undefined);
+  assert.equal((await record([closed, { isClosed: true, leavesAtOnce: true }])).note, undefined, 'a page on the way to another one');
 });
