@@ -290,7 +290,7 @@ export class TabUiOverlayManager {
     const sessionId = session?.sessionId || 'default';
     await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
     if (this.tabGroupManager) {
-      await this.tabGroupManager.markWaitingForAck(sessionId).catch(() => {});
+      await this.tabGroupManager.markWaitingForAck(sessionId, tabId).catch(() => {});
     }
     this.playOffscreenSound('action_required');
 
@@ -345,7 +345,7 @@ export class TabUiOverlayManager {
     const sessionId = session?.sessionId || 'default';
     await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
     if (this.tabGroupManager) {
-      await this.tabGroupManager.markWaitingForAck(sessionId).catch(() => {});
+      await this.tabGroupManager.markWaitingForAck(sessionId, tabId).catch(() => {});
     }
     this.playOffscreenSound('action_required');
 
@@ -411,7 +411,7 @@ export class TabUiOverlayManager {
       mockState.blockingRequestId = requestId;
       await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
       if (this.tabGroupManager) {
-        await this.tabGroupManager.markWaitingForAck(sessionId).catch(() => {});
+        await this.tabGroupManager.markWaitingForAck(sessionId, tabId).catch(() => {});
       }
       this.playOffscreenSound('action_required');
     }

@@ -269,6 +269,7 @@ export class InputTools {
         'double_click',
         'triple_click',
         'middle_click',
+        'long_press',
         'hover',
       ].includes(action)
     ) {
@@ -292,13 +293,14 @@ export class InputTools {
       }
 
       const modifiers = parseModifiers(args.modifiers);
+      const holdSec = action === 'long_press' ? Math.min(10, Math.max(0.1, Number(args.duration || 1))) : 0;
 
       await tellPage(tabId, {
         type: 'CURSOR_ACTION',
         action,
         x,
         y,
-        label: action === 'hover' ? 'Hover' : 'Click',
+        label: action === 'hover' ? 'Hover' : action === 'long_press' ? 'Hold' : 'Click',
         accentColor: session.accentColor || '#38bdf8',
         agentName: session.agentName || session.baseTitle,
       });
@@ -332,6 +334,7 @@ export class InputTools {
               clickCount: c,
               modifiers,
             });
+            if (holdSec) await new Promise((r) => setTimeout(r, holdSec * 1000));
             await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
               type: 'mouseReleased',
               x,
@@ -344,7 +347,8 @@ export class InputTools {
         }
       } catch (err) {
         // Once the button went down the page may have acted on it: a second click would repeat the action.
-        if (pressed) throw err;
+        // The page-side fallback presses and releases at once, which is not a long press.
+        if (pressed || holdSec) throw err;
         await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action);
       }
 
@@ -360,7 +364,8 @@ export class InputTools {
         ref: string | undefined;
         occlusionWarning?: string;
         occludedBy?: object;
-      } = { action, x, y, ref: args.ref };
+        duration?: number;
+      } = { action, x, y, ref: args.ref, ...(holdSec ? { duration: holdSec } : {}) };
       if (occlusionInfo) {
         clickOut.occlusionWarning = `Target [${args.ref}] at (${x},${y}) appeared covered by <${occlusionInfo.tagName}${occlusionInfo.id ? '#' + occlusionInfo.id : ''}> [${occlusionInfo.ref || ''}] (z-index=${occlusionInfo.zIndex}).`;
         clickOut.occludedBy = occlusionInfo;

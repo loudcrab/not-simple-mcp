@@ -12,6 +12,7 @@ import type {
   Sticker,
   StickerSessionResult,
 } from '../shared/messages.ts';
+import { redactText } from '../shared/sensitive.ts';
 
 declare global {
   interface Window {
@@ -417,6 +418,10 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         gap: 8px;
       }
 
+      .nsm-perm-actions > :last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+      }
+
       #nsm-ui-ask {
         width: 440px;
         max-width: calc(100vw - 32px);
@@ -715,6 +720,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const actions = el('div', 'nsm-perm-actions');
     const btns = [
       ['allow_once', 'accent', tr('allow_once')],
+      ['allow_hour', '', tr('allow_hour')],
       ['allow_session', '', tr('allow_session')],
       ['allow_domain', '', tr('allow_domain')],
       ['deny', 'danger', tr('deny_btn')],
@@ -1486,7 +1492,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           id: elNode.id || '',
           className: typeof elNode.className === 'string' ? elNode.className.slice(0, 160) : '',
           selector: buildCssPath(elNode),
-          text: (elNode.innerText || elNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240),
+          text: redactText(elNode, elNode.innerText || elNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240),
           ariaLabel: elNode.getAttribute?.('aria-label') || '',
           placeholder: elNode.getAttribute?.('placeholder') || '',
           href: elNode.getAttribute?.('href') || '',
@@ -1696,7 +1702,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           tagName: target.tagName.toLowerCase(),
           elementId: target.id || '',
           className: typeof target.className === 'string' ? target.className.slice(0, 120) : '',
-          text: String(target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+          text: redactText(target, target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
           coordinate: [Math.round(e.clientX), Math.round(e.clientY)],
           rect: {
             x: Math.round(r.left),

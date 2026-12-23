@@ -1,4 +1,6 @@
 // Not Simple MCP v2.3 — Accessibility Tree, Stable Element Ref Engine, Framework Fiber Inspector & Hit-Test Guard (MAIN world)
+import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shared/sensitive.ts';
+
 (function () {
   if (!window.__nsmElementMap) {
     window.__nsmElementMap = {};
@@ -51,33 +53,8 @@
     }
   }
 
-  const SENSITIVE_AUTOCOMPLETE = new Set([
-    'cc-number',
-    'cc-csc',
-    'cc-exp',
-    'cc-exp-month',
-    'cc-exp-year',
-    'new-password',
-    'current-password',
-    'one-time-code',
-  ]);
-  const SENSITIVE_NAME_RE =
-    /(?:^|[\s_\-.])(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|bearer|credit[_-]?card|card[_-]?num(?:ber)?|cc[_-]?num|cvv|cvc|csc|ssn|social[_-]?sec|pin[_-]?code|security[_-]?code)(?:$|[\s_\-.])/i;
-  const CC_DIGITS_RE = /^(?:\d[ -]*?){13,19}$/;
-
-  function isSensitiveField(el: Element) {
-    const tag = el.tagName ? el.tagName.toLowerCase() : '';
-    if (tag !== 'input' && tag !== 'textarea') return false;
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'password' || type === 'hidden') return true;
-    const ac = (el.getAttribute('autocomplete') || '').toLowerCase().trim();
-    if (ac && SENSITIVE_AUTOCOMPLETE.has(ac)) return true;
-    const idName = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('aria-label') || ''}`;
-    if (SENSITIVE_NAME_RE.test(idName)) return true;
-    const val = ((el as HTMLInputElement).value || '').trim();
-    if (val && CC_DIGITS_RE.test(val)) return true;
-    return false;
-  }
+  window.__nsmIsSensitive = isSensitiveField;
+  window.__nsmRedactText = redactText;
 
   function getOrAssignRef(el: Element): string {
     const existing = window.__nsmElementReverseMap.get(el);
@@ -143,7 +120,7 @@
     if (tag === 'select') {
       const { options, selectedIndex } = el as HTMLSelectElement;
       const selected = el.querySelector('option[selected]') || options?.[selectedIndex];
-      if (selected && selected.textContent) return selected.textContent.trim();
+      if (selected && selected.textContent) return isMaskedByStyle(el) ? REDACTED : selected.textContent.trim();
     }
     const ariaLabel = el.getAttribute('aria-label');
     if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
@@ -156,7 +133,7 @@
     if (el.id) {
       const lbl = queryLabelFor(el, el.id);
       if (lbl && lbl.textContent && lbl.textContent.trim()) {
-        return lbl.textContent.trim();
+        return redactText(lbl, lbl.textContent).trim();
       }
     }
     if (tag === 'input') {
@@ -172,13 +149,13 @@
         directText += node.textContent;
       }
     }
-    if (directText.trim()) return directText.trim().slice(0, 120);
+    if (directText.trim()) return isMaskedByStyle(el) ? REDACTED : directText.trim().slice(0, 120);
     if (
       ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'label', 'option'].includes(
         tag
       )
     ) {
-      const txt = ((el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+      const txt = redactText(el, (el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
       if (txt) return txt.slice(0, 140);
     }
     return '';
@@ -272,7 +249,7 @@
     let labelText = '';
     if (id) {
       const lbl = queryLabelFor(el, id);
-      if (lbl) labelText = (lbl.textContent || '').trim();
+      if (lbl) labelText = redactText(lbl, lbl.textContent || '').trim();
     }
     if (!labelText) {
       const parentLabel = el.closest('label');
@@ -281,14 +258,14 @@
         clone
           .querySelectorAll('input, select, textarea, button')
           .forEach((n) => n.remove());
-        labelText = (clone.textContent || '').trim();
+        labelText = redactText(parentLabel, clone.textContent || '').trim();
       }
     }
     let containerText = '';
     const container = el.closest('li, tr, [role="listitem"], [role="row"], fieldset, article, section');
     if (container && container !== el) {
       const txt = (container.textContent || '').trim().replace(/\s+/g, ' ');
-      if (txt.length < 220) containerText = txt;
+      if (txt.length < 220) containerText = redactText(container, txt);
     }
     const testId =
       el.getAttribute('data-testid') ||
@@ -371,6 +348,15 @@
       return out;
     }
     return String(val);
+  }
+
+  /** A controlled input keeps what was typed in its props as well. */
+  function propsFor(el: Element, props: object): unknown {
+    const out = summarizePropValue(props) as Record<string, unknown>;
+    if (isSensitiveField(el)) {
+      for (const key of Object.keys(out)) if (/value$/i.test(key)) out[key] = REDACTED;
+    }
+    return out;
   }
 
   interface FiberType {
@@ -457,7 +443,7 @@
         if (name && !/^(?:Context|Provider|Consumer|Fragment|Suspense|StrictMode)$/.test(name)) {
           if (!primaryComponent) {
             primaryComponent = name;
-            primaryProps = summarizePropValue(cur.memoizedProps || cur.pendingProps || {}, 0);
+            primaryProps = propsFor(el, cur.memoizedProps || cur.pendingProps || {});
             // Count hooks chain
             let hs: unknown = cur.memoizedState;
             let hg = 0;
@@ -533,7 +519,7 @@
           componentName: v3.type?.name || v3.type?.__name || 'VueComponent',
           source: v3.type?.__file ? String(v3.type.__file).replace(/\\/g, '/') : null,
           componentStack: stack,
-          props: summarizePropValue(v3.props || {}, 0),
+          props: propsFor(el, v3.props || {}),
         };
       }
       if (vueEl.__vue__) {
@@ -542,7 +528,7 @@
           framework: 'vue2',
           componentName: v2.$options?.name || v2.$options?._componentTag || 'Vue2Component',
           source: v2.$options?.__file || null,
-          props: summarizePropValue(v2.$props || {}, 0),
+          props: propsFor(el, v2.$props || {}),
         };
       }
       vueEl = vueEl.parentElement;
@@ -731,7 +717,7 @@
           let line = `${'  '.repeat(depth)}${role}`;
           if (label) {
             const cleanLabel = sensitive
-              ? '[REDACTED]'
+              ? REDACTED
               : label.replace(/\s+/g, ' ').slice(0, 120).replace(/"/g, '\\"');
             line += ` "${cleanLabel}"`;
           }

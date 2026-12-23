@@ -7,7 +7,9 @@ import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import os from 'node:os';
-import { NotSimpleMcpCoordinator, preprocessToolArguments, postprocessToolResult } from './hub.js';
+import { finishCall, prepareCall } from './files.ts';
+import { NotSimpleMcpCoordinator } from './hub.ts';
+import { loadHubKey } from './state.ts';
 import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,11 +71,7 @@ async function testToolSchemas() {
 
 async function testFileUploadPreprocessing() {
   const iconPath = path.join(EXT_OUT, 'icons', 'icon-16.png');
-  const processed = preprocessToolArguments('file_upload', {
-    tabId: 101,
-    ref: 'ref_4',
-    paths: [iconPath],
-  });
+  const processed = prepareCall('file_upload', { tabId: 101, ref: 'ref_4', paths: [iconPath] }, { inlineFiles: true }) as any;
   assert.ok(Array.isArray(processed.files), 'files array should be attached');
   assert.equal(processed.files.length, 1);
   assert.equal(processed.files[0].name, 'icon-16.png');
@@ -112,13 +110,12 @@ async function testHubSecurityAndFailover() {
   });
   assert.equal(wsRejected, true, 'WebSocket upgrade must reject web http/https Origins');
 
-  // Security check 3: Allow chrome-extension:// origin on /api/pair-info
-  const pairResp = await fetch(`http://127.0.0.1:${TEST_PORT}/api/pair-info`, {
-    headers: { Origin: 'chrome-extension://abcdefghijklmnop' },
-  });
-  assert.equal(pairResp.status, 200);
-  const pairData = (await pairResp.json()) as any;
-  assert.equal(pairData.token, primaryHub.getBridgeToken());
+  // Security check 3: the extension may read the status, and nobody is given a key
+  const asExtension = { headers: { Origin: 'chrome-extension://abcdefghijklmnop' } };
+  const statusResp = await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`, asExtension);
+  assert.equal(statusResp.status, 200);
+  const pairResp = await fetch(`http://127.0.0.1:${TEST_PORT}/api/pair-info`, asExtension);
+  assert.equal(pairResp.status, 403);
 
   // Connect simulated Extension WS
   const sessionGroups = new Map<string, { groupId: number; tabIds: number[] }>();
@@ -185,9 +182,9 @@ async function testHubSecurityAndFailover() {
 
   let extWs = await connectMockExtension();
 
-  const ctxA = await primaryHub.callExtensionTool('session_A', 'tabs_context_mcp', { displayName: 'Alpha' });
+  const ctxA = (await primaryHub.callExtensionTool('session_A', 'tabs_context_mcp', { displayName: 'Alpha' })) as any;
   const tabA = ctxA.tabs[0].tabId;
-  const ctxB = await secondaryClient.callExtensionTool('session_B', 'tabs_context_mcp', { displayName: 'Beta' });
+  const ctxB = (await secondaryClient.callExtensionTool('session_B', 'tabs_context_mcp', { displayName: 'Beta' })) as any;
   const tabB = ctxB.tabs[0].tabId;
   assert.notEqual(ctxA.groupId, ctxB.groupId);
 
@@ -205,10 +202,10 @@ async function testHubSecurityAndFailover() {
   assert.equal(secondaryClient.isPrimaryHub, true, 'Secondary client should promote to Primary Hub after primary dies');
 
   extWs = await connectMockExtension();
-  const navB = await secondaryClient.callExtensionTool('session_B', 'navigate', {
+  const navB = (await secondaryClient.callExtensionTool('session_B', 'navigate', {
     tabId: tabB,
     url: 'https://example.org',
-  });
+  })) as any;
   assert.equal(navB.status, 'navigated');
   console.log('✔ [5/8] Automatic Hub Leader-Election Failover verified');
 
@@ -562,40 +559,40 @@ async function testInteractiveTabUiAndI18n() {
 }
 
 async function testSavePathAndJavaScriptToolLimits() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-savepath-'));
+  // The hub returns the real path, and TEMP may be a short 8.3 name.
+  const tmpDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-savepath-')));
   try {
     const outPng = path.join(tmpDir, 'shots', 'crop.png');
     const sampleBytes = Buffer.from('not-simple-mcp-png-payload');
-    const stripped = preprocessToolArguments('computer', {
-      tabId: 7,
-      action: 'zoom',
-      region: [0, 0, 100, 100],
-      savePath: outPng,
-    });
+    const stripped = prepareCall(
+      'computer',
+      { tabId: 7, action: 'zoom', region: [0, 0, 100, 100], savePath: outPng },
+      { inlineFiles: true }
+    );
     assert.equal('savePath' in stripped, false, 'savePath should stay local to Node coordinator');
 
-    const gifPre = preprocessToolArguments('gif_creator', {
+    const gifPre = prepareCall('gif_creator', {
       tabId: 7,
       action: 'export',
       savePath: path.join(tmpDir, 'rec.gif'),
     });
     assert.equal(gifPre.includeBase64, true, 'gif_creator with savePath must request base64 from extension');
 
-    const post = postprocessToolResult(
+    const post = finishCall(
       'computer',
       { tabId: 7, action: 'zoom', savePath: outPng },
       { ok: true, mimeType: 'image/png', width: 200, height: 200, base64: sampleBytes.toString('base64') }
-    );
+    ) as any;
     assert.equal('base64' in post, false, 'base64 must be omitted from MCP context by default when savePath is set');
     assert.equal(post.savedTo, path.resolve(outPng));
     assert.equal(post.byteLength, sampleBytes.length);
     assert.deepEqual(fs.readFileSync(outPng), sampleBytes);
 
-    const postKeep = postprocessToolResult(
+    const postKeep = finishCall(
       'capture_page',
-      { tabId: 7, savePath: outPng, includeBase64: true },
+      { tabId: 7, savePath: outPng, includeBase64: true, overwrite: true },
       { ok: true, mimeType: 'image/png', base64: sampleBytes.toString('base64') }
-    );
+    ) as any;
     assert.equal(typeof postKeep.base64, 'string', 'includeBase64: true preserves base64 alongside savedTo');
 
     const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
@@ -827,7 +824,7 @@ async function testV22GuardFallbackAndTracing() {
   assert.equal(exported.totalToolTimeMs, 240);
   const tmpTraceFile = path.join(os.tmpdir(), `nsm-trace-test-${Date.now()}.jsonl`);
   try {
-    const savedTrace = postprocessToolResult('session_trace', { savePath: tmpTraceFile }, exported);
+    const savedTrace = finishCall('session_trace', { savePath: tmpTraceFile }, exported) as any;
     assert.equal(savedTrace.savedTo, path.resolve(tmpTraceFile));
     assert.ok(fs.readFileSync(tmpTraceFile, 'utf-8').includes('"tool":"navigate"'));
   } finally {
@@ -1011,19 +1008,19 @@ async function testMultiBrowserHubRouting() {
   await new Promise((r) => setTimeout(r, 80));
 
   try {
-    const listRes = await hub.callExtensionTool('s_multi', 'browser_targets', { action: 'list' });
+    const listRes = (await hub.callExtensionTool('s_multi', 'browser_targets', { action: 'list' })) as any;
     assert.equal(listRes.connectedCount, 2);
 
-    await hub.callExtensionTool('s_multi', 'browser_targets', {
+    void (await hub.callExtensionTool('s_multi', 'browser_targets', {
       action: 'select',
       label: 'Personal Brave',
-    });
-    const routed = await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {});
+    })) as any;
+    const routed = (await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {})) as any;
     assert.equal(routed.handledBy, 'brw_personal');
 
-    const oneShotOverride = await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {
+    const oneShotOverride = (await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {
       browserId: 'brw_work',
-    });
+    })) as any;
     assert.equal(oneShotOverride.handledBy, 'brw_work');
   } finally {
     wsWork.close();
@@ -1319,11 +1316,11 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
     assert.match(tmOut, /==UserScript==/);
     assert.match(tmOut, /@match\s+\*:\/\/\*\.example\.com\/app\/\*/);
     const exportPath = path.join(tmpDir, 'dark-header.user.js');
-    const savedExport = postprocessToolResult(
+    const savedExport = finishCall(
       'userscript_manager',
       { savePath: exportPath },
       { scriptId: created.script.id, textContent: tmOut }
-    );
+    ) as any;
     assert.equal(savedExport.savedTo, path.resolve(exportPath));
     assert.ok(fs.readFileSync(exportPath, 'utf-8').includes('Dark Header Tweaker'));
 
@@ -1439,11 +1436,11 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
   assert.match(specTs, /await page\.goto\("https:\/\/portal\.example\.com\/login"\);/);
   const tmpSpec = path.join(os.tmpdir(), `nsm-pw-${Date.now()}.spec.ts`);
   try {
-    const savedSpec = postprocessToolResult(
+    const savedSpec = finishCall(
       'workflow_recorder',
       { savePath: tmpSpec },
       { textContent: specTs }
-    );
+    ) as any;
     assert.equal(savedSpec.savedTo, path.resolve(tmpSpec));
     assert.ok(fs.readFileSync(tmpSpec, 'utf-8').includes('Portal Login E2E'));
   } finally {
@@ -1557,19 +1554,19 @@ async function testStreamableHttpMcpEndpoint() {
     // 1. Reject evil web Origin AND chrome-extension:// Origin on /mcp and /api/tool
     const badOrigin = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.attacker.example' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, Origin: 'https://evil.attacker.example' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
     });
     assert.equal(badOrigin.status, 403);
     const extOriginOnMcp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'chrome-extension://abcdefghijklmnop' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, Origin: 'chrome-extension://abcdefghijklmnop' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
     });
     assert.equal(extOriginOnMcp.status, 403, '/mcp must reject chrome-extension:// Origin');
     const extOriginOnApiTool = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/api/tool`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'chrome-extension://abcdefghijklmnop' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, Origin: 'chrome-extension://abcdefghijklmnop' },
       body: JSON.stringify({ tool: 'tabs_context_mcp' }),
     });
     assert.equal(extOriginOnApiTool.status, 403, '/api/tool must reject chrome-extension:// Origin');
@@ -1577,7 +1574,7 @@ async function testStreamableHttpMcpEndpoint() {
     // 2. Initialize Streamable HTTP MCP session
     const initResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}` },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -1594,7 +1591,7 @@ async function testStreamableHttpMcpEndpoint() {
     // 3. Notification returns 202 Accepted
     const notifResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': mcpSid },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
     });
     assert.equal(notifResp.status, 202);
@@ -1602,7 +1599,7 @@ async function testStreamableHttpMcpEndpoint() {
     // 4. tools/list returns 47 tools
     const listResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': mcpSid },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     });
     const listBody = (await listResp.json()) as any;
@@ -1611,7 +1608,7 @@ async function testStreamableHttpMcpEndpoint() {
     // 5. tools/call executes through Hub to Extension and preserves sessionId
     const callResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': mcpSid },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 3,
@@ -1628,7 +1625,7 @@ async function testStreamableHttpMcpEndpoint() {
     // 6. DELETE /mcp terminates session cleanly
     const delResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'DELETE',
-      headers: { 'Mcp-Session-Id': mcpSid },
+      headers: { Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
     });
     assert.equal(delResp.status, 200);
   } finally {
@@ -1640,6 +1637,11 @@ async function testStreamableHttpMcpEndpoint() {
 }
 
 async function runAll() {
+  // Keys and tokens of the hub go to a home folder of their own; its old token lets the mock extensions in.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-selftest-'));
+  process.env.HOME = process.env.USERPROFILE = home;
+  fs.mkdirSync(path.join(home, '.not-simple-mcp'));
+  fs.writeFileSync(path.join(home, '.not-simple-mcp', 'bridge-token'), 'a'.repeat(32));
   console.log('=== Running Not Simple MCP v2.4 Self-Test Suite (15 Suites) ===');
   await testCursorMotionScript();
   await testToolSchemas();

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Not Simple MCP v2.3 — Portable CLI & Health Doctor for driving the user's real Google Chrome via Hub :18991
+// Not Simple MCP — Portable CLI & Health Doctor for driving the user's real Google Chrome via Hub :18991
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,14 +29,38 @@ function resolveMcpServerEntry() {
   return candidate;
 }
 
-async function getHubStatus() {
+const STATE_DIR = path.join(os.homedir(), '.not-simple-mcp');
+
+function hubKey() {
   try {
-    const resp = await fetch(`${HUB_URL}/api/status`);
-    if (!resp.ok) return null;
-    return await resp.json();
+    return fs.readFileSync(path.join(STATE_DIR, 'hub-key'), 'utf-8').split('\n')[0].trim();
+  } catch {
+    return '';
+  }
+}
+const authorization = () => ({ Authorization: `Bearer ${hubKey()}` });
+
+/** null when nothing answers. The key goes only to a hub that has proved it knows the key. */
+async function getHubStatus() {
+  const nonce = randomBytes(32).toString('hex');
+  const read = async (headers) => (await fetch(`${HUB_URL}/api/status`, { headers })).json();
+  try {
+    const status = await read({ 'x-nsm-nonce': nonce });
+    const proof = createHmac('sha256', hubKey()).update(JSON.stringify(['nsm-status-proof', nonce])).digest('hex');
+    if (status.proof !== proof) return { ...status, stranger: true };
+    return await read(authorization());
   } catch {
     return null;
   }
+}
+
+function assertGenuine(status) {
+  if (!status?.stranger) return;
+  throw new Error(
+    `The program at ${HUB_URL} does not know this hub's key` +
+      (status.version ? ` (Not Simple MCP ${status.version}, process ${status.hubPid}).` : '.') +
+      ' Restart the agents that were open before the update; the newest hub then takes over.'
+  );
 }
 
 async function ensureHubRunning(waitForExtensionMs = 8000) {
@@ -45,9 +70,12 @@ async function ensureHubRunning(waitForExtensionMs = 8000) {
     if (!fs.existsSync(entry)) {
       throw new Error(`MCP server entry not found at ${entry}. Run 'npm run build' first.`);
     }
+    fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+    const log = fs.openSync(path.join(STATE_DIR, 'hub.log'), 'a', 0o600);
     const proc = spawn(process.execPath, [entry, '--hub-only'], {
       detached: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', log],
+      windowsHide: true,
     });
     proc.unref();
 
@@ -62,6 +90,8 @@ async function ensureHubRunning(waitForExtensionMs = 8000) {
   if (!status) {
     throw new Error(`Failed to start or reach Not Simple MCP Hub at ${HUB_URL}`);
   }
+
+  assertGenuine(status);
 
   if (!status.extensionConnected && waitForExtensionMs > 0) {
     const start = Date.now();
@@ -78,8 +108,6 @@ async function ensureHubRunning(waitForExtensionMs = 8000) {
 async function runDoctor(asJson = false) {
   const entry = resolveMcpServerEntry();
   const entryExists = fs.existsSync(entry);
-  const tokenPath = path.join(os.homedir(), '.not-simple-mcp', 'bridge-token');
-  const tokenFileExists = fs.existsSync(tokenPath);
 
   let status = null;
   let hubError = null;
@@ -89,14 +117,15 @@ async function runDoctor(asJson = false) {
     hubError = err && err.message ? err.message : String(err);
   }
 
-  let pairOk = false;
-  try {
-    const pr = await fetch(`${HUB_URL}/api/pair-info`);
-    if (pr.ok) {
-      const pd = await pr.json();
-      pairOk = Boolean(pd && pd.ok && typeof pd.token === 'string' && pd.token.length >= 16);
-    }
-  } catch {}
+  const oldConnections = (status?.browsers || []).filter((b) => !b.paired).map((b) => b.label);
+  const paired = (status?.pairedBrowsers || []).map((b) => b.label);
+  const pairing = status?.pairingFileDamaged
+    ? 'DAMAGED (pair again: not-simple-mcp setup --pair <code>)'
+    : oldConnections.length > 0
+      ? `NOT DONE, connected the old way: ${oldConnections.join(', ')} (update the extension, then: not-simple-mcp setup --pair <code>)`
+      : paired.length > 0
+        ? `OK (${paired.join(', ')})`
+        : 'NOT DONE (not-simple-mcp setup --pair <code from the extension>)';
 
   let streamableHttp = {
     available: false,
@@ -105,10 +134,10 @@ async function runDoctor(asJson = false) {
     toolsCount: 0,
     note: '',
   };
-  try {
+  if (status) try {
     const initResp = await fetch(`${HUB_URL}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authorization() },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -127,6 +156,7 @@ async function runDoctor(asJson = false) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...authorization(),
           ...(sid ? { 'Mcp-Session-Id': sid } : {}),
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
@@ -143,7 +173,7 @@ async function runDoctor(asJson = false) {
       if (sid) {
         await fetch(`${HUB_URL}/mcp`, {
           method: 'DELETE',
-          headers: { 'Mcp-Session-Id': sid },
+          headers: { ...authorization(), 'Mcp-Session-Id': sid },
         }).catch(() => {});
       }
     } else if (initResp.status === 404) {
@@ -157,14 +187,13 @@ async function runDoctor(asJson = false) {
   }
 
   const report = {
-    ok: Boolean(entryExists && status && pairOk),
+    ok: Boolean(entryExists && status && !status.pairingFileDamaged && oldConnections.length === 0 && paired.length > 0),
     cliVersion: '2.4.0',
     nodeVersion: process.version,
     hubUrl: HUB_URL,
     mcpServerEntry: entry,
     mcpServerEntryExists: entryExists,
-    bridgeTokenFileExists: tokenFileExists,
-    pairEndpointOk: pairOk,
+    pairing,
     hubRunning: Boolean(status),
     hubVersion: status?.version || null,
     hubPid: status?.hubPid || null,
@@ -181,7 +210,7 @@ async function runDoctor(asJson = false) {
     console.log(`Not Simple MCP Doctor v${report.cliVersion}`);
     console.log(`  Node.js            : ${report.nodeVersion}`);
     console.log(`  MCP Server Entry   : ${entryExists ? 'OK' : 'MISSING'} (${entry})`);
-    console.log(`  Bridge Token       : ${pairOk ? 'OK' : 'FAILED'} (${tokenPath})`);
+    console.log(`  Pairing            : ${pairing}`);
     console.log(
       `  Primary Hub        : ${
         status ? `ONLINE (v${status.version}, PID ${status.hubPid}) at ${HUB_URL}` : `OFFLINE (${hubError})`
@@ -205,6 +234,12 @@ async function runDoctor(asJson = false) {
   return report;
 }
 
+function makeAbsolute(toolArgs) {
+  if (typeof toolArgs?.savePath === 'string') toolArgs.savePath = path.resolve(toolArgs.savePath);
+  if (Array.isArray(toolArgs?.paths)) toolArgs.paths = toolArgs.paths.map((p) => path.resolve(String(p)));
+  for (const step of Array.isArray(toolArgs?.steps) ? toolArgs.steps : []) makeAbsolute(step?.arguments || step?.args);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0] || 'status';
@@ -225,7 +260,7 @@ async function main() {
     const tool = args[1];
     if (!tool) {
       console.error(
-        'Usage: nsm-cli.mjs call <toolName> [jsonArgs] [--session <id>] [--browser <idOrLabel>] [--save <path>] [--args-file <path>]'
+        'Usage: nsm-cli.mjs call <toolName> [jsonArgs] [--session <id>] [--browser <idOrLabel>] [--save <path>] [--overwrite] [--args-file <path>]'
       );
       process.exit(1);
     }
@@ -234,6 +269,7 @@ async function main() {
     let sessionId = process.env.NSM_SESSION_ID || 'nsm-default';
     let browserId = process.env.NSM_BROWSER_ID || '';
     let savePath = null;
+    let overwrite = false;
 
     for (let i = 2; i < args.length; i++) {
       if (args[i] === '--session' && args[i + 1]) {
@@ -242,6 +278,8 @@ async function main() {
         browserId = args[++i];
       } else if (args[i] === '--save' && args[i + 1]) {
         savePath = args[++i];
+      } else if (args[i] === '--overwrite') {
+        overwrite = true;
       } else if (args[i] === '--args-file' && args[i + 1]) {
         rawJson = fs.readFileSync(path.resolve(args[++i]), 'utf-8');
       } else if (!args[i].startsWith('--')) {
@@ -252,42 +290,26 @@ async function main() {
     const toolArgs = JSON.parse(rawJson);
     if (browserId && !toolArgs.browserId) toolArgs.browserId = browserId;
     if (savePath && !toolArgs.savePath) toolArgs.savePath = savePath;
+    if (overwrite) toolArgs.overwrite = true;
+    // The hub runs in another folder, so relative paths are made absolute here.
+    makeAbsolute(toolArgs);
 
     await ensureHubRunning(8000);
 
     const resp = await fetch(`${HUB_URL}/api/tool`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authorization() },
       body: JSON.stringify({ sessionId, tool, arguments: toolArgs }),
     });
 
     const data = await resp.json();
     if (!data.ok) {
       console.error(`Error: ${data.error}`);
+      if (data.result) console.log(JSON.stringify(data.result, null, 2));
       process.exit(1);
     }
 
     const result = data.result;
-    if (savePath && result && !result.savedTo) {
-      const resolvedOut = path.resolve(savePath);
-      if (typeof result.base64 === 'string') {
-        fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
-        fs.writeFileSync(resolvedOut, Buffer.from(result.base64, 'base64'));
-        delete result.base64;
-        result.savedTo = resolvedOut;
-      } else if (typeof result.textContent === 'string') {
-        fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
-        fs.writeFileSync(resolvedOut, result.textContent, 'utf-8');
-        delete result.textContent;
-        result.savedTo = resolvedOut;
-      } else if (typeof result.jsonl === 'string') {
-        fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
-        fs.writeFileSync(resolvedOut, result.jsonl, 'utf-8');
-        delete result.jsonl;
-        result.savedTo = resolvedOut;
-      }
-    }
-
     console.log(JSON.stringify(result, null, 2));
     process.exit(0);
   }

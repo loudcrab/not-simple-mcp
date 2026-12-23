@@ -64,7 +64,7 @@ export const HelloProof = z.object({
 });
 
 export const ToolResult = z.discriminatedUnion('success', [
-  z.object({ type: z.literal('TOOL_RESULT'), requestId, success: z.literal(true), result: z.unknown() }),
+  z.object({ type: z.literal('TOOL_RESULT'), requestId, success: z.literal(true), /** JSON drops undefined. */ result: z.unknown().optional() }),
   z.object({
     type: z.literal('TOOL_RESULT'),
     requestId,
@@ -169,7 +169,7 @@ export const ForwardToolResult = z.object({
   type: z.literal('FORWARD_TOOL_RESULT'),
   requestId,
   success: z.boolean(),
-  result: z.unknown(),
+  result: z.unknown().optional(),
   error: z.string().optional(),
   errorName: z.string().optional(),
 });

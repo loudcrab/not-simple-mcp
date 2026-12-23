@@ -1,7 +1,7 @@
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 
 export type RiskTierName = 'safe_read' | 'interact' | 'sensitive' | 'blocked';
-export type ApprovalDecision = 'allow_once' | 'allow_session' | 'allow_domain' | 'deny';
+export type ApprovalDecision = 'allow_once' | 'allow_hour' | 'allow_session' | 'allow_domain' | 'deny';
 export type SoundKind = 'action_required' | 'complete' | 'error';
 export type OverlayTarget = 'all' | 'ask' | 'handoff' | 'mock_switcher' | 'progress';
 export type ProgressAction = 'pause' | 'resume' | 'skip' | 'cancel';
@@ -267,6 +267,7 @@ export interface SoundSettings {
   onActionRequired: boolean;
   onComplete: boolean;
   onError: boolean;
+  systemNotifications: boolean;
 }
 
 export type Lifecycle = 'auto' | 'ephemeral' | 'keep';

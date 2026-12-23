@@ -48,18 +48,18 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 10. `semantic_tab_search`: `{ query, scope?: "session"|"all_tabs", limit? }`
 
 ### Navigation, Incremental DOM Diffs & High-Velocity Interaction
-11. `navigate`: `{ tabId, url, force?, relaxCoop?, ignoreCache?, initScript?, clearInitScripts? }`
+11. `navigate`: `{ tabId?, url, force?, relaxCoop?, ignoreCache?, initScript?, clearInitScripts? }`
 12. `wait_for`: `{ tabId, selector?, state?: "visible"|"attached"|"hidden", text?, urlPattern?, networkIdle?, idleMs?, timeoutMs? }`
 13. `read_page`: `{ tabId, filter?: "all"|"interactive", depth?, max_chars?, ref_id?, boxes?, diff? }`
 14. `find`: `{ tabId, query }`
 15. `smart_act`: `{ tabId, instruction, value?, includeSnapshot?: "none"|"diff"|"interactive"|"all" }`
 16. `form_input`: `{ tabId, ref?, selector?, value?, fields?: [{ ref?, selector?, value }], submitKey?, submitRef?, includeSnapshot? }`
-17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
+17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"long_press"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
 18. `javascript_tool`: `{ tabId, text }`
 19. `execute_page_tool`: `{ tabId, action?: "list"|"call", toolName?, arguments? }`
 20. `get_page_text`: `{ tabId, max_chars? }`
 21. `handle_dialog`: `{ tabId, action: "set_policy"|"respond"|"get_last", accept?, promptText? }`
-22. `browser_batch`: `{ tabId, steps: [{ tool, arguments }], stopOnError?, screenshotOnFailure? }`
+22. `browser_batch`: `{ tabId, steps: [{ tool, tabId?, arguments }], stopOnError?, screenshotOnFailure? }`
 23. `tab_ui_overlay`: `{ tabId, action: "ask"|"handoff"|"mock_switcher"|"progress"|"get_state"|"dismiss", title?, description?, instructions?, fields?, presets?, steps?, timeoutSec?, blocking? }`
 24. `pick_from_page`: `{ mode?: "element"|"region"|"get_last", tabId?, prompt?, includeCrop?, timeoutSec?, savePath? }`
 25. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, framework?, variables?, intervalMinutes?, dailyAt?, savePath? }`

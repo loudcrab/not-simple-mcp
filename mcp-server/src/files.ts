@@ -1,0 +1,215 @@
+// Which local files a tool call may read (file_upload) and write (savePath).
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ToolDef } from '../../protocol/define.ts';
+import { NsmError } from '../../protocol/errors.ts';
+import type { PageFile } from '../../protocol/messages.ts';
+import { TOOLS, isToolName } from '../../protocol/tools/index.ts';
+
+export type Args = Record<string, unknown>;
+
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+const MIME_MAP: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.webm': 'video/webm',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+  '.json': 'application/json',
+  '.txt': 'text/plain',
+  '.csv': 'text/csv',
+  '.html': 'text/html',
+  '.ts': 'text/typescript',
+  '.js': 'text/javascript',
+  '.zip': 'application/zip',
+};
+
+const SAVE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.pdf', '.webm', '.gif', '.json', '.jsonl', '.txt', '.md', '.js', '.ts']);
+const PRIVATE_DIRS =
+  /\/(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.git|\.not-simple-mcp|gcloud|user data|library\/(keychains|launchagents)|microsoft\/(credentials|protect|vault)|programs\/startup|autostart)\//i;
+const PRIVATE_FILES =
+  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)[^.]*|.*\.(pem|key|pfx|p12|ppk|jks|keystore|kdbx)|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|[._]netrc|\.git-credentials|\.?credentials(\.json)?)$/i;
+
+const deny = (message: string) => new NsmError('FILE_ACCESS', message);
+
+/** Follows links in the part of the path that exists. */
+function realPath(target: string): string {
+  try {
+    return fs.realpathSync.native(target);
+  } catch (err) {
+    const parent = path.dirname(target);
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || parent === target) throw deny(`Cannot resolve ${target}`);
+    return path.join(realPath(parent), path.basename(target));
+  }
+}
+
+function checkedPath(raw: string): string {
+  if (!path.isAbsolute(raw)) throw deny(`Use an absolute path: '${raw}' is relative to the hub's folder, not to yours`);
+  const target = path.resolve(raw);
+  if (process.platform === 'win32') {
+    // Network and device paths, alternate streams, and names Windows would silently shorten.
+    if (!/^[a-z]:\\/i.test(target) || target.slice(2).includes(':') || /[. ](\\|$)/.test(target)) {
+      throw deny(`Not a plain local path: ${raw}`);
+    }
+  }
+  const real = realPath(target);
+  if (process.platform === 'win32' && !/^[a-z]:\\/i.test(real)) throw deny(`Not a local path: ${raw}`);
+  if (PRIVATE_DIRS.test(real.split(path.sep).join('/')) || PRIVATE_FILES.test(path.basename(real))) {
+    throw deny(`${raw} is a place for keys, credentials or autostart entries, tools may not use it`);
+  }
+  return real;
+}
+
+function sizeOf(raw: string): number {
+  const real = checkedPath(raw);
+  const stat = fs.statSync(real, { throwIfNoEntry: false });
+  if (!stat) throw deny(`Local file not found: ${real}`);
+  if (!stat.isFile()) throw deny(`Not a file: ${real}`);
+  return stat.size;
+}
+
+export function checkUpload(paths: string[]) {
+  const total = paths.reduce((sum, p) => sum + sizeOf(p), 0);
+  if (total > MAX_UPLOAD_BYTES) {
+    throw new NsmError('TOO_LARGE', `The files take ${total} bytes together, the limit is ${MAX_UPLOAD_BYTES}`);
+  }
+}
+
+export function readUpload(paths: string[]): PageFile[] {
+  checkUpload(paths);
+  return paths.map((p) => ({
+    name: path.basename(p),
+    mimeType: MIME_MAP[path.extname(p).toLowerCase()] || 'application/octet-stream',
+    base64: fs.readFileSync(checkedPath(p)).toString('base64'),
+  }));
+}
+
+export function checkSave(raw: string, overwrite: boolean): string {
+  const target = checkedPath(raw);
+  if (!SAVE_EXTENSIONS.has(path.extname(target).toLowerCase())) {
+    throw deny(`savePath must end in ${[...SAVE_EXTENSIONS].join(', ')}`);
+  }
+  const stat = fs.statSync(target, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw deny(`Not a file: ${target}`);
+  if (stat && !overwrite) throw deny(`${target} already exists. Choose another savePath or pass overwrite: true`);
+  return target;
+}
+
+// ─── a call and the calls inside browser_batch ──────────────────────────────
+
+interface Step extends Args {
+  tool?: string;
+  name?: string;
+  arguments?: Args;
+  args?: Args;
+}
+const stepsOf = (tool: string, args: Args) => (tool === 'browser_batch' && Array.isArray(args.steps) ? (args.steps as Step[]) : []);
+const stepTool = (step: Step) => String(step?.tool || step?.name || '');
+const stepArgs = (step: Step): Args => step?.arguments || step?.args || {};
+export const toolDef = (name: string): ToolDef | undefined => (isToolName(name) ? TOOLS[name] : undefined);
+
+/** Applies `change` to the arguments of the call and of every nested step. */
+export function mapCalls(tool: string, args: Args, change: (tool: string, args: Args) => Args): Args {
+  const own = change(tool, args);
+  const steps = stepsOf(tool, own);
+  if (steps.length === 0) return own;
+  return {
+    ...own,
+    steps: steps.map((step) => {
+      if (!step || typeof step !== 'object') return step;
+      const { args: _alias, ...rest } = step;
+      return { ...rest, arguments: mapCalls(stepTool(step), stepArgs(step), change) };
+    }),
+  };
+}
+
+const savePathOf = (args: Args) => (typeof args.savePath === 'string' ? args.savePath.trim() : '');
+export const uploadPathsOf = (tool: string, args: Args) =>
+  tool === 'file_upload' && !args.files && Array.isArray(args.paths) ? args.paths.map(String) : [];
+
+/** Relative paths belong to the process that received the call, so it makes them absolute. */
+export const absolutePaths = (tool: string, args: Args, cwd: string) =>
+  mapCalls(tool, args, (name, own) => {
+    const paths = uploadPathsOf(name, own);
+    return {
+      ...own,
+      ...(savePathOf(own) ? { savePath: path.resolve(cwd, savePathOf(own)) } : {}),
+      ...(paths.length > 0 ? { paths: paths.map((p) => path.resolve(cwd, p)) } : {}),
+    };
+  });
+
+/**
+ * Checks every path before the call leaves the hub and asks for the data savePath needs. An extension
+ * that cannot request files after the user's permission gets their contents here.
+ */
+export const prepareCall = (tool: string, args: Args, { inlineFiles = false } = {}) =>
+  mapCalls(tool, args, (name, own) => {
+    let next = own;
+    const savePath = savePathOf(own);
+    if (savePath) {
+      checkSave(savePath, own.overwrite === true);
+      const { includeBase64: _asked, savePath: _path, overwrite, ...rest } = own;
+      next = {
+        ...rest,
+        ...(toolDef(name)?.savePathNeedsBase64 ? { includeBase64: true } : {}),
+        ...(inlineFiles ? {} : { savePath, ...(overwrite === undefined ? {} : { overwrite }) }),
+      };
+    }
+    const paths = uploadPathsOf(name, own);
+    if (paths.length === 0) return next;
+    checkUpload(paths);
+    return inlineFiles ? { ...next, files: readUpload(paths) } : next;
+  });
+
+const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+function save(args: Args, result: Record<string, unknown>): Record<string, unknown> {
+  const { base64, textContent, jsonl } = result;
+  let data: Buffer;
+  if (typeof base64 === 'string') data = Buffer.from(base64, 'base64');
+  else if (typeof textContent === 'string') data = Buffer.from(textContent, 'utf8');
+  else if (typeof jsonl === 'string') data = Buffer.from(jsonl, 'utf8');
+  else return { ...result, saveError: 'This result has nothing to save, savePath was not written' };
+
+  let savedTo: string;
+  try {
+    savedTo = checkSave(savePathOf(args), args.overwrite === true);
+    fs.mkdirSync(path.dirname(savedTo), { recursive: true });
+    fs.writeFileSync(savedTo, data, { flag: args.overwrite === true ? 'w' : 'wx' });
+  } catch (err) {
+    // The action itself is done, so it must not look failed.
+    return { ...result, saveError: `Done, but not saved: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const out: Record<string, unknown> = { ...result, savedTo, byteLength: data.length };
+  if (args.includeBase64 === true) return out;
+  delete out.base64;
+  if (typeof jsonl === 'string' && jsonl.length > 4000) {
+    out.jsonlPreview = jsonl.slice(0, 1500) + '\n...[saved to disk]';
+    delete out.jsonl;
+  }
+  if (typeof textContent === 'string' && textContent.length > 4000) {
+    out.textPreview = textContent.slice(0, 1500) + '\n...[saved to disk]';
+    delete out.textContent;
+  }
+  return out;
+}
+
+/** Writes savePath files, those of batch steps included. `args` are the ones the agent sent. */
+export function finishCall(tool: string, args: Args, result: unknown): unknown {
+  if (!isObject(result)) return result;
+  if (savePathOf(args)) return save(args, result);
+  const steps = stepsOf(tool, args);
+  if (steps.length === 0 || !Array.isArray(result.results)) return result;
+  return {
+    ...result,
+    results: result.results.map((entry: unknown) => {
+      if (!isObject(entry) || entry.status !== 'ok') return entry;
+      const step = steps[Number(entry.step) - 1];
+      return step ? { ...entry, result: finishCall(stepTool(step), stepArgs(step), entry.result) } : entry;
+    }),
+  };
+}
