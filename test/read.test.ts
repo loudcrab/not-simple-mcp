@@ -155,10 +155,10 @@ test('get_page_text reads all articles of a list, and says what is outside the o
 
 /** A closed root with everything that can stand in one, an open one inside it, and one that is not shown. */
 function withShadow() {
-  const browser = openBrowser(`<p>Outside</p><my-card><b slot="name">Slotted name</b></my-card><div style="display:none"><x-gone></x-gone></div>
+  const browser = openBrowser(`<p>Outside</p><my-card><b slot="name">Slotted name</b></my-card><div style="display:none"><x-gone></x-gone></div><other-panel></other-panel>
     <table><tr><td>Cup</td><td><x-price></x-price></td></tr></table>`);
   const { document } = browser.page;
-  // A closed root is read in a component of the page only.
+  // A closed root is read in a component of the page only: a panel of another extension is not one.
   browser.page.window.eval(`customElements.define('my-card', class extends HTMLElement {})`);
   const fill = (selector: string, html: string, mode: ShadowRootMode = 'open', root: ParentNode = document) => {
     const shadow = (root.querySelector(selector) as Element).attachShadow({ mode });
@@ -170,6 +170,7 @@ function withShadow() {
     <p style="font-family: text-security-disc">secret-1</p><p>Code <b style="font-family: text-security-disc">secret-2</b></p>
     <a href="/more">More of it</a><x-in></x-in>`, 'closed');
   fill('x-in', '<p>Deep text</p><table><tr><td>Deep cell</td></tr></table>', 'open', card);
+  fill('other-panel', '<h2>hidden 5</h2><a href="/panel">hidden 5</a><p>hidden 5</p>', 'closed');
   fill('x-price', '<span>12 EUR</span>');
   const gone = fill('x-gone', 'hidden 3<p>hidden 4</p>');
   // jsdom has no layout: what is not shown has no size, and what only holds others has none of its own.
@@ -202,7 +203,7 @@ test('wait_for finds text in shadow roots, and does not confirm what is masked o
   const { call } = withShadow();
   const wait = (text: string) => call('wait_for', { text, timeoutMs: 200 }).then((out) => out.matched, () => false);
   for (const text of ['Total 42', 'Direct text', 'Deep text', 'Outside']) assert.equal(await wait(text), true, text);
-  for (const text of ['secret-1', 'secret-2', 'hidden 1', 'hidden 3', 'hidden 4']) assert.equal(await wait(text), false, text);
+  for (const text of ['secret-1', 'secret-2', 'hidden 1', 'hidden 3', 'hidden 4', 'hidden 5']) assert.equal(await wait(text), false, text);
 });
 
 test('a page that is written in shadow roots alone gives their text', async () => {
