@@ -32,6 +32,7 @@ export class CaptureTools {
         imageId,
         width: elShot.width,
         height: elShot.height,
+        ...(elShot.truncated ? { truncated: true, note: `Only ${elShot.shownWidth}x${elShot.shownHeight} of the element fits in one picture. Lower scale, or use zoom.` } : {}),
         omitBackground: elShot.omitBackground,
         base64: elShot.base64,
         mimeType: 'image/png',
@@ -48,6 +49,13 @@ export class CaptureTools {
       imageId,
       viewportWidth: shot.viewportWidth,
       viewportHeight: shot.viewportHeight,
+      ...(shot.page
+        ? {
+            ...shot.page,
+            coordinates:
+              'Pixels of the page from its top. To act on something in this picture, scroll it into view and subtract the scroll position, or use find or read_page for a ref.',
+          }
+        : {}),
       base64: shot.base64,
       mimeType: args.format === 'jpeg' ? 'image/jpeg' : 'image/png',
     };

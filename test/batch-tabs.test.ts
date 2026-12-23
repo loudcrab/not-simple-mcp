@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach } from 'node:test';
+import { installCanvas, Screen } from './screen.ts';
 import { settle, startWorker } from './worker.ts';
 
 const SECRET = 'https://mail.example/inbox?of=person';
+const screen = new Screen();
+const PICTURE = Buffer.from(screen.capture({})).toString('base64');
+installCanvas();
 const commands: { tabId: number; method: string }[] = [];
 let onCommand: (tabId: number, method: string) => unknown = () => ({});
 const { ask, call, tabs, toPages, fire } = await startWorker(({ fake }) => {
   fake.debugger.sendCommand = (async ({ tabId }: { tabId: number }, method: string) => {
     commands.push({ tabId, method });
-    return method === 'Page.captureScreenshot' ? { data: 'cGljdHVyZQ==' } : onCommand(tabId, method);
+    if (method === 'Page.getLayoutMetrics') return screen.layoutMetrics();
+    return method === 'Page.captureScreenshot' ? { data: PICTURE } : onCommand(tabId, method);
   }) as never;
 });
 
@@ -43,7 +48,8 @@ test('a step on a tab of another agent or of the person tells nothing about that
     const out = await batch(first, [{ ...shot, tabId }, { tool: 'read_console_messages' }], { stopOnError: false });
     assert.deepEqual(out.results.map((r) => r.status), ['error', 'ok']);
     assert.match(String(out.results[0].error), /TabConfinementError/);
-    assert.doesNotMatch(JSON.stringify(out), /mail\.example|cGljdHVyZQ/);
+    assert.doesNotMatch(JSON.stringify(out), /mail\.example/);
+    assert.ok(!JSON.stringify(out).includes(PICTURE));
     assert.equal(out.failureScreenshot, undefined);
     assert.deepEqual(commands.filter((c) => c.tabId === tabId), []);
     assert.deepEqual(toPages.filter((m) => m.tabId === tabId), []);
@@ -61,7 +67,8 @@ test('a tab that is taken away during its step tells nothing after that', async 
   const out = await batch(first, [{ tool: 'computer', tabId: second, arguments: { action: 'type', text: 'x' } }]);
   Object.assign(tab, { groupId, url });
   assert.match(String(out.results[0].error), /gone/);
-  assert.doesNotMatch(JSON.stringify(out), /mail\.example|cGljdHVyZQ/);
+  assert.doesNotMatch(JSON.stringify(out), /mail\.example/);
+  assert.ok(!JSON.stringify(out).includes(PICTURE));
 });
 
 test('a failed step on another own tab shows that tab', async () => {
@@ -71,7 +78,7 @@ test('a failed step on another own tab shows that tab', async () => {
   };
   const out = await batch(first, [{ tool: 'computer', tabId: second, arguments: { action: 'type', text: 'x' } }]);
   assert.deepEqual([out.results[0].tabId, out.results[0].urlAtFailure], [second, 'https://b.example/']);
-  assert.equal(out.base64, 'cGljdHVyZQ==');
+  assert.equal(out.base64, PICTURE);
   assert.deepEqual(commands.filter((c) => c.method === 'Page.captureScreenshot').map((c) => c.tabId), [second]);
 });
 

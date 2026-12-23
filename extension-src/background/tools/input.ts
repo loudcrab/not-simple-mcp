@@ -33,6 +33,12 @@ interface TargetArgs {
   fields?: { ref?: string; selector?: string }[];
 }
 
+/** Pixels of a screenshot are CSS pixels of the visible page, and so are the coordinates of mouse events. */
+function pointOf(coordinate: number[] | undefined): [number, number] {
+  if (!Array.isArray(coordinate) || coordinate.length < 2) throw new Error('coordinate must be [x, y]');
+  return [Math.round(coordinate[0]), Math.round(coordinate[1])];
+}
+
 interface MouseButton {
   x: number;
   y: number;
@@ -222,7 +228,7 @@ export class InputTools {
       return [data.x, data.y, data.label || args.ref];
     }
     if (Array.isArray(args.coordinate) && args.coordinate.length >= 2) {
-      const [x, y] = this.ctx.cdp.scaleCoordinateToViewport(tabId, args.coordinate);
+      const [x, y] = pointOf(args.coordinate);
       return [x, y, `${x},${y}`];
     }
     throw new Error('Either coordinate: [x, y] or ref: "ref_N" is required for this action');
@@ -273,19 +279,20 @@ export class InputTools {
       if (!Array.isArray(region) || region.length < 4) {
         throw new Error('region: [x0, y0, x1, y1] is required for zoom');
       }
-      const [x0, y0] = this.ctx.cdp.scaleCoordinateToViewport(tabId, [region[0], region[1]]);
-      const [x1, y1] = this.ctx.cdp.scaleCoordinateToViewport(tabId, [region[2], region[3]]);
+      const [x0, y0] = pointOf([region[0], region[1]]);
+      const [x1, y1] = pointOf([region[2], region[3]]);
       const clip = {
         x: Math.min(x0, x1),
         y: Math.min(y0, y1),
         width: Math.max(10, Math.abs(x1 - x0)),
         height: Math.max(10, Math.abs(y1 - y0)),
-        scale: 2,
       };
-      const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png', clip });
+      const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png', clip, scale: 2 });
+      const shown = shot.region ?? clip;
       return {
         action: 'zoom',
-        region,
+        region: [shown.x, shown.y, shown.x + shown.width, shown.y + shown.height],
+        coordinates: `To click something at (x, y) in this picture, send [${shown.x} + x / 2, ${shown.y} + y / 2].`,
         base64: shot.base64,
         mimeType: 'image/png',
       };
@@ -406,7 +413,7 @@ export class InputTools {
       if (args.start_ref) {
         [sx, sy] = await this.resolveActionCoordinates(tabId, { ref: args.start_ref });
       } else if (Array.isArray(args.start_coordinate)) {
-        [sx, sy] = this.ctx.cdp.scaleCoordinateToViewport(tabId, args.start_coordinate);
+        [sx, sy] = pointOf(args.start_coordinate);
       } else {
         throw new Error('Provide start_ref or start_coordinate for left_click_drag');
       }
@@ -414,7 +421,7 @@ export class InputTools {
       if (args.ref) {
         [ex, ey] = await this.resolveActionCoordinates(tabId, { ref: args.ref });
       } else if (Array.isArray(args.coordinate)) {
-        [ex, ey] = this.ctx.cdp.scaleCoordinateToViewport(tabId, args.coordinate);
+        [ex, ey] = pointOf(args.coordinate);
       } else {
         throw new Error('Provide ref or coordinate for left_click_drag destination');
       }
@@ -467,7 +474,7 @@ export class InputTools {
 
     if (action === 'scroll') {
       const [x, y] = args.coordinate
-        ? this.ctx.cdp.scaleCoordinateToViewport(tabId, args.coordinate)
+        ? pointOf(args.coordinate)
         : [640, 400];
       const dir = args.scroll_direction || 'down';
       const ticks = Number(args.scroll_amount || 3);

@@ -27,7 +27,7 @@ const HTML = `
     </form>
   </main>`;
 
-const page = openPage(HTML, 'https://a.example/', { bare: true });
+const page = openPage(HTML, 'https://a.example/', undefined, { bare: true });
 const at = (selector: string) => page.document.querySelector(selector) as HTMLElement;
 // jsdom drops this property. In Chrome what is inside the element inherits it.
 const styleOf = page.window.getComputedStyle.bind(page.window);
