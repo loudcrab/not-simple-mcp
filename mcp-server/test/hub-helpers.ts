@@ -14,10 +14,12 @@ export type Json = Record<string, unknown>;
 export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 const ORIGIN = `chrome-extension://${EXTENSION_ID}`;
 
-/** Moves ~ for this process. The hub never sees the real one. */
+/** Moves ~ for this process, and the folders of agents that do not go by ~. Nothing here sees the real ones. */
 export function tempHome({ oldToken = true } = {}): string {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-hub-')));
   process.env.HOME = process.env.USERPROFILE = home;
+  process.env.CODEX_HOME = path.join(home, '.codex');
+  delete process.env.CLAUDE_CONFIG_DIR;
   if (oldToken) {
     fs.mkdirSync(path.join(home, '.not-simple-mcp'));
     fs.writeFileSync(path.join(home, '.not-simple-mcp', 'bridge-token'), 'a'.repeat(32));

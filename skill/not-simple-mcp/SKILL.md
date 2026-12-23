@@ -13,15 +13,19 @@ description: >-
 
 ## 1. Connection, Streamable HTTP `/mcp`, Multi-Browser Routing & CLI Doctor
 
-1. **Via the `not-simple-mcp` MCP Server** (Stdio `mcp-server/dist/index.js` or **Streamable HTTP** `http://127.0.0.1:18991/mcp`).
-2. **Via the portable CLI & Doctor** [`nsm-cli.mjs`](./scripts/nsm-cli.mjs) (auto-starts Hub on `127.0.0.1:18991`):
+1. **Via the `not-simple-mcp` MCP server** (stdio). This is the usual way: if its tools are in your list, use them.
+2. **Via the command line** [`nsm-cli.mjs`](./scripts/nsm-cli.mjs), in the `scripts` folder next to this file:
    ```powershell
-   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs doctor
-   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs status
-   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs call web_search '{"query":"react 19 compiler","engine":"duckduckgo","openTopN":3}' --session research
-   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs call userscript_manager '{"action":"list"}'
-   node ~/.gemini/config/skills/not-simple-mcp/scripts/nsm-cli.mjs call workflow_recorder '{"action":"export_playwright","name":"checkout"}' --save ./e2e/checkout.spec.ts
+   node <this folder>/scripts/nsm-cli.mjs doctor
+   node <this folder>/scripts/nsm-cli.mjs status
+   node <this folder>/scripts/nsm-cli.mjs call web_search '{"query":"react 19 compiler","engine":"duckduckgo","openTopN":3}' --session research
+   node <this folder>/scripts/nsm-cli.mjs call userscript_manager '{"action":"list"}'
+   node <this folder>/scripts/nsm-cli.mjs call workflow_recorder '{"action":"export_playwright","name":"checkout"}' --save ./e2e/checkout.spec.ts
    ```
+   - It uses the hub that is running on `127.0.0.1:18991`. Without one, the command is the hub until it ends and waits a few seconds for the browser. For many calls, keep `nsm-cli.mjs --hub-only` running as a background task of your own and stop it when you are done.
+   - Where the shell spoils quotes in JSON (PowerShell 5.1, cmd.exe), write the arguments to a file and pass `--args-file <file>`.
+   - **Streamable HTTP** `http://127.0.0.1:18991/mcp` needs `Authorization: Bearer <first line of ~/.not-simple-mcp/hub-key>`. Never print this key.
+   - **Not paired or not connected?** Run `doctor` and tell the user what it says. Pairing needs a one-time code from the user's extension: `nsm-cli.mjs setup --pair <code>`.
 3. **Multi-Browser Routing (`browser_targets` & `--browser`)**:
    - Connect multiple Chrome/Edge/Brave profiles simultaneously to `:18991` and route via `browser_targets` (`list` | `select` | `rename`) or `browserId`.
 
