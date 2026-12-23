@@ -36,7 +36,7 @@ export interface HubPipe {
   close(): void;
 }
 
-/** The hub listens on 127.0.0.1 only: any other computer is a mistake, and on ::1 the port may belong to anybody. */
+/** The hub listens on 127.0.0.1 only. Another computer is a mistake, and on ::1 the port may belong to anybody. */
 export function hubAddress(text: string): URL {
   try {
     const url = new URL(text);
@@ -167,7 +167,7 @@ export async function openNative(signal: AbortSignal): Promise<HubPipe> {
   };
 }
 
-/** Our words and not those of the hub: any program can take the port, and the prompt for the agent repeats the reason. */
+/** Our words and not those of the hub, because every program can take the port, and the prompt for the agent repeats the reason. */
 const REFUSED: Record<RejectReason, (protocol: number, version: string) => string> = {
   unpaired: () => 'The hub does not know this browser, or its list of paired browsers is damaged. Pair it with: not-simple-mcp setup --pair <code from the extension>',
   'code-used': () => 'This pairing code was already used. The extension has a new one.',
