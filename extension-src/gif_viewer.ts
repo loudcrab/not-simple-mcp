@@ -1,19 +1,13 @@
-import { byId, t } from './shared/ui-client.ts';
+import { ask, byId, t } from './shared/ui-client.ts';
 
 (async () => {
   await globalThis.NsmI18n.init();
 
   const content = byId('content');
   try {
-    const params = new URLSearchParams(location.search);
-    const gifId = params.get('id');
-    const storageKey = gifId ? `nsmGif_${gifId}` : 'exportedGifData';
-
-    const result = await chrome.storage.local.get<Record<string, { base64?: string; filename?: string } | undefined>>(storageKey);
-    const data = result[storageKey];
-    if (!data || !data.base64 || !data.filename) {
-      throw new Error(t('gif_not_found'));
-    }
+    const reply = await ask({ type: 'UI_TAKE_GIF', id: new URLSearchParams(location.search).get('id') || '' });
+    const data = reply.ok ? reply.gif : null;
+    if (!data) throw new Error(t('gif_not_found'));
 
     const byteCharacters = atob(data.base64);
     const byteNumbers = new Array<number>(byteCharacters.length);
@@ -35,8 +29,6 @@ import { byId, t } from './shared/ui-client.ts';
     link.append(img);
     content.append(link);
     document.title = data.filename;
-
-    await chrome.storage.local.remove(storageKey);
   } catch (error) {
     const errorDiv = document.createElement('div');
     errorDiv.className = 'error';

@@ -196,13 +196,15 @@ export class TabGroupManager {
 
   async saveLifecycleSettings(partial: Partial<LifecycleSettings> = {}) {
     await this.loadLifecycleSettings();
+    const before = this.lifecycleSettings;
     this.lifecycleSettings = {
       ...this.lifecycleSettings,
       ...partial,
     };
-    try {
-      await localStore.set({ nsmLifecycleSettings: this.lifecycleSettings });
-    } catch {}
+    await localStore.set({ nsmLifecycleSettings: this.lifecycleSettings }).catch((err) => {
+      this.lifecycleSettings = before;
+      throw err;
+    });
     return this.lifecycleSettings;
   }
 

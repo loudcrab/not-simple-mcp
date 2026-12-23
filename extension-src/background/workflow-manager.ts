@@ -293,8 +293,8 @@ export class WorkflowManager {
   private readonly tabGroupManager: TabGroupManager | null;
   private readonly getToolExecutor: () => StepRunner | null;
   readonly activeRecordings = new Map<number, Recording>();
-  readonly workflows = new Map<string, Workflow>();
-  readonly schedules = new Map<string, Schedule>();
+  workflows = new Map<string, Workflow>();
+  schedules = new Map<string, Schedule>();
   private loaded = false;
   private initPromise: Promise<void> | null = null;
 
@@ -336,13 +336,18 @@ export class WorkflowManager {
     }
   }
 
-  async persist() {
-    try {
-      await localStore.set({
-        nsmWorkflows: Array.from(this.workflows.values()),
-        nsmWorkflowSchedules: Array.from(this.schedules.values()),
+  /** Without room on the disk there is no change either: what the agent sees is what a restart will find. */
+  private async change(act: () => void) {
+    const { workflows, schedules } = this;
+    this.workflows = new Map(workflows);
+    this.schedules = new Map(schedules);
+    act();
+    await localStore
+      .set({ nsmWorkflows: [...this.workflows.values()], nsmWorkflowSchedules: [...this.schedules.values()] })
+      .catch((err) => {
+        Object.assign(this, { workflows, schedules });
+        throw err;
       });
-    } catch {}
   }
 
   async startRecording(tabId: number, { name = '', skipSensitiveInputs = true, sessionId = PERSON } = {}) {
@@ -426,8 +431,6 @@ export class WorkflowManager {
     await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
-    this.activeRecordings.delete(tabId);
-
     await runInPage(tabId, stopWorkflowRecorder).catch(() => {});
 
     const wf = {
@@ -440,10 +443,9 @@ export class WorkflowManager {
       steps: rec.steps,
     };
 
-    if (save !== false) {
-      this.workflows.set(wf.id, wf);
-      await this.persist();
-    }
+    // Not saved: the recording stays, for another stop when there is room.
+    if (save !== false) await this.change(() => this.workflows.set(wf.id, wf));
+    this.activeRecordings.delete(tabId);
     return { status: 'stopped', saved: save !== false, workflow: wf };
   }
 
@@ -487,8 +489,7 @@ export class WorkflowManager {
       stepCount: steps.length,
       steps,
     };
-    this.workflows.set(id, wf);
-    await this.persist();
+    await this.change(() => this.workflows.set(id, wf));
     return wf;
   }
 
@@ -496,13 +497,8 @@ export class WorkflowManager {
     await this.init();
     const wf = this.findWorkflow(idOrName);
     if (!wf) throw new Error(`Workflow '${idOrName}' not found`);
-    this.workflows.delete(wf.id);
-    for (const [sid, sc] of Array.from(this.schedules.entries())) {
-      if (sc.workflowId === wf.id) {
-        await this.unscheduleWorkflow(sid);
-      }
-    }
-    await this.persist();
+    for (const sc of [...this.schedules.values()]) if (sc.workflowId === wf.id) await this.unscheduleWorkflow(sc.id);
+    await this.change(() => this.workflows.delete(wf.id));
     return { deleted: wf.id, name: wf.name };
   }
 
@@ -735,8 +731,7 @@ export class WorkflowManager {
       lastRunAt: null,
       lastStatus: null,
     };
-    this.schedules.set(scheduleId, sched);
-    await this.persist();
+    await this.change(() => this.schedules.set(scheduleId, sched));
 
     if (typeof chrome !== 'undefined' && chrome.alarms?.create) {
       await chrome.alarms.create(alarmName, alarmTimes(sched));
@@ -748,11 +743,10 @@ export class WorkflowManager {
     await this.init();
     const sc = this.schedules.get(scheduleId || '');
     if (!sc) throw new Error(`Schedule '${scheduleId}' not found`);
-    this.schedules.delete(sc.id);
+    await this.change(() => this.schedules.delete(sc.id));
     if (typeof chrome !== 'undefined' && chrome.alarms?.clear) {
       await chrome.alarms.clear(sc.alarmName);
     }
-    await this.persist();
     return { unscheduled: scheduleId };
   }
 
@@ -781,7 +775,7 @@ export class WorkflowManager {
         await this.tabGroupManager.closeSessionGroup(sessionId).catch(() => {});
       }
     }
-    await this.persist();
+    await this.change(() => {});
     return true;
   }
 }

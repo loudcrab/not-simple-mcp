@@ -464,6 +464,6 @@ test('Chrome did not save the pairing: it works now and says so', async () => {
   const set = chromeState.fake.storage.local.set;
   chromeState.fake.storage.local.set = async (values) => ('nsmHubKey' in values ? Promise.reject(new Error('QUOTA_BYTES')) : set(values));
   await pairWith(bridge);
-  assert.match(bridge.view().detail, /did not save the pairing: QUOTA_BYTES/);
+  assert.match(bridge.view().detail, /The pairing holds until the browser restarts\. Chrome did not save this: QUOTA_BYTES/);
   assert.equal((await soon(call('tabs_context_mcp'))).from, 'extension');
 });

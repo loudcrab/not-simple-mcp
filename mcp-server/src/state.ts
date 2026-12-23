@@ -38,6 +38,21 @@ function readText(name: string): string | null {
 const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 const icacls = (...args: string[]) => spawnSync(system32('icacls.exe'), args, { windowsHide: true }).status === 0;
 
+/** Tries again while Windows refuses: an antivirus holds a file it has just seen written, another hub holds the lock. */
+function retried<T>(act: () => T, forMs = 1000): T {
+  for (const end = Date.now() + forMs; ; ) {
+    try {
+      return act();
+    } catch (err) {
+      if (Date.now() > end || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+}
+
+/** Two flags of libuv for Windows, EXLOCK and TEMPORARY: nobody else can open the file, and it is gone with its holder, even a killed one. */
+const LOCK = fs.constants.O_CREAT | fs.constants.O_RDWR | 0x10000000 | 0x40;
+
 /**
  * Whether every entry of the folder and its files is for one of `accounts`, and none comes from the parent.
  * undefined when Windows could not say: another process removed a file while it went through them.
@@ -56,7 +71,7 @@ function isPrivate(dir: string, accounts: string[]): boolean | undefined {
 
 /**
  * Leaves the folder to the current user, and on Windows to SYSTEM and Administrators, as in the rest of the
- * profile. New files inherit that. Returns false when others had access until now.
+ * profile. New files inherit that. Returns false when others had access until now and this call has ended it.
  */
 export function secureDir(): boolean {
   const dir = stateDir();
@@ -71,16 +86,41 @@ export function secureDir(): boolean {
   if (!sid) throw new Error('Windows did not name the current user');
   // Windows writes the built-in administrator as LA.
   const accounts = [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])];
+  while (!isPrivate(dir, accounts)) {
+    let waited = false;
+    const lock = retried(() => {
+      try {
+        return fs.openSync(`${dir}.lock`, LOCK, 0o600);
+      } catch (err) {
+        waited = true;
+        throw err;
+      }
+    }, 30_000);
+    try {
+      // After a wait another hub has closed the folder, and all who waited can look at the same time.
+      if (!waited) return closeDir(dir, sid, accounts);
+    } finally {
+      fs.closeSync(lock);
+    }
+  }
+  return true;
+}
+
+/**
+ * One process at a time. A reset opens the folder for a moment, and hubs that start together would see that
+ * and go on opening it for each other. Returns true when there was nothing to do.
+ */
+function closeDir(dir: string, sid: string, accounts: string[]): boolean {
   const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
   let repairs = 0;
   for (let look = 0; look < 8; look++) {
     const answer = isPrivate(dir, accounts);
     if (answer) return repairs === 0;
     if (answer === undefined && look < 4) continue;
-    // This alone is enough for a new folder, and does not disturb other hubs that start now. Entries set on
-    // the folder itself or on its files survive it, so those are reset the next time.
-    if (repairs++ > 0) icacls(dir, '/reset', '/T');
+    // Entries for others that were set on the folder itself survive the next line. Only when they are seen it is reset.
+    if (repairs++ > 0 && answer === false) icacls(dir, '/reset');
     icacls(dir, '/inheritance:r', '/grant:r', ...grants);
+    icacls(path.join(dir, '*'), '/reset', '/T');
   }
   throw new Error(`Could not limit access to ${dir} to the current user`);
 }
@@ -89,17 +129,6 @@ function writeTemp(name: string, text: string): string {
   const temp = file(`${name}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
   fs.writeFileSync(temp, text, { mode: 0o600, flush: true });
   return temp;
-}
-/** An antivirus holds a file it has just seen written, and Windows refuses to move it for that moment. */
-function retried(act: () => void) {
-  for (let left = 40; ; left--) {
-    try {
-      return act();
-    } catch (err) {
-      if (!left || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-    }
-  }
 }
 const move = (from: string, to: string) => retried(() => fs.renameSync(from, to));
 const writeAtomic = (name: string, text: string) => move(writeTemp(name, text), file(name));

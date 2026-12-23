@@ -169,8 +169,15 @@ async function bootstrap() {
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
 }
 
+/** Up to 2.4 a GIF whose page was closed too early stayed in the storage for good. */
+async function dropOldGifs() {
+  const keys = Object.keys(await chrome.storage.local.get(null));
+  await chrome.storage.local.remove(keys.filter((key) => key.startsWith('nsmGif_')));
+}
+
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   bootstrap().catch(console.error);
+  dropOldGifs().catch(console.error);
   if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(console.error);
 });
 

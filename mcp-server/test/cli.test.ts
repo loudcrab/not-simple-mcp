@@ -38,7 +38,6 @@ before(async () => {
 after(async () => {
   ext.close();
   await hub.close();
-  fs.rmSync(home, { recursive: true, force: true });
 });
 
 test('--save writes next to the caller, and the output is JSON', async () => {
@@ -100,5 +99,4 @@ test('without a running hub a command is the hub, for other commands too, and le
   assert.equal(code, 0, out + err);
   assert.match(out, /Primary Hub +: OK, none runs now/);
   assert.ok(await nobody());
-  fs.rmSync(own, { recursive: true, force: true });
 });

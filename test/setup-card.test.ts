@@ -71,12 +71,16 @@ test('an update of the state leaves the card alone when nothing has changed in i
   assert.equal(page.prompt().selectionStart, 3);
 });
 
-test('the settings: an address the hub cannot have is shown as an error and not as saved', async () => {
+test('the settings page says "saved" only when every part was saved', async () => {
   const page = await openPage('options', { health: 'connected', paired: true });
   const { document, chrome } = page.window as unknown as { document: Document; chrome: { runtime: { sendMessage(m: { type: string }): Promise<unknown> } } };
   const real = chrome.runtime.sendMessage;
-  chrome.runtime.sendMessage = async (message) => (message.type === 'UI_SAVE_BRIDGE' ? { ok: false, error: 'Not an address' } : real(message));
-  document.getElementById('btn-save-all')!.click();
-  await page.settle();
-  assert.equal(document.getElementById('saved-toast')!.textContent, 'Not an address');
+  const save = async (failing = '') => {
+    chrome.runtime.sendMessage = async (message) => (message.type === failing ? { ok: false, error: `No: ${failing}` } : real(message));
+    document.getElementById('btn-save-all')!.click();
+    await page.settle();
+    return document.getElementById('saved-toast')!.textContent;
+  };
+  assert.equal(await save(), 'Settings saved');
+  for (const part of ['UI_UPDATE_SECURITY', 'UI_UPDATE_SOUND', 'UI_UPDATE_LIFECYCLE', 'UI_SAVE_BRIDGE']) assert.equal(await save(part), `No: ${part}`);
 });

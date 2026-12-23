@@ -130,6 +130,10 @@ export class BrowserToolExecutor {
     );
   }
 
+  takeGif(gifId: string) {
+    return this.ctx.gif.take(gifId);
+  }
+
   cleanupTab(tabId: number) {
     this.dispatcher.forgetTab(tabId);
     this.read.forgetSnapshot(tabId);
