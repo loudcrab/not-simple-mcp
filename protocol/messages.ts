@@ -21,9 +21,9 @@ import * as z from 'zod';
  * connection breaks between the hub's saving of the key and HELLO_OK: a second use of the code would let
  * whoever has seen it take the place of the browser.
  *
- * Calls: every TOOL_CALL gets exactly one TOOL_RESULT, a cancelled one included. The extension keeps a
- * result until RESULT_ACK (at most RESULT_TTL_MS) and after a reconnect sends the kept ones again right
- * after HELLO_OK. The hub fails the calls that HELLO_PROOF.calls does not mention, because the service
+ * Calls: every TOOL_CALL gets exactly one TOOL_RESULT, a cancelled one included. Only a call that ran past
+ * expiresAt gets none: the hub counts the same time and has told the agent. The extension keeps a result until
+ * RESULT_ACK (at most RESULT_TTL_MS) and after a reconnect sends the kept ones again right after HELLO_OK. The hub fails the calls that HELLO_PROOF.calls does not mention, because the service
  * worker has restarted, and gives a lost connection RECONNECT_GRACE_MS to come back. For every call in that
  * list it no longer waits for, itself restarted for example, it sends CANCEL_CALL 'timeout' after HELLO_OK;
  * for a finished call that changes nothing. RENAME_BROWSER counts as a call in all of this.

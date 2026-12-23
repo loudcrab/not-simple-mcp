@@ -20,6 +20,13 @@ export class NoSocket {
   close() {}
 }
 
+/** A service worker just ends. Here its long timers would hold the test process. */
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = ((act: () => void, ms = 0, ...rest: []) => {
+  const timer = realSetTimeout(act, ms, ...rest);
+  return ms > 5000 ? timer.unref() : timer;
+}) as typeof setTimeout;
+
 /** Starts the real service worker over a chrome kept in memory. Its state is global, so once per test file. */
 export async function startWorker(prepare: (browser: ReturnType<typeof installFakeChrome>) => void = () => {}) {
   const browser = installFakeChrome();
