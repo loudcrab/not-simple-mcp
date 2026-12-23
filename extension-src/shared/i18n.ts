@@ -74,6 +74,8 @@ declare global {
       open_options_title: 'Settings',
       emergency_stop_title: 'Stop all agents (Ctrl+Shift+X)',
       emergency_stop_btn: 'Stop all',
+      schedules_paused: 'Schedules paused: {n}. Turn them on again in the settings, under "{tab}".',
+      schedules_not_paused: 'The schedules are still on: {reason}',
       lang_toggle_title: 'Interface language',
 
       // Popup & Quick Controls
@@ -281,6 +283,7 @@ declare global {
       sp_no_userscripts: 'No scripts yet. You or an agent can save one for a site.',
       sp_us_on_tab: 'Runs on this tab',
       opt_nav_userscripts: 'Scripts',
+      opt_nav_workflows: 'Recorded flows',
       opt_us_title: 'Site scripts (.user.js)',
       opt_us_api_ok: 'User scripts are on. JavaScript runs on matching pages.',
       opt_us_api_off: 'Turn on "Allow User Scripts" for Not Simple MCP in chrome://extensions, then JavaScript runs on page load. CSS and DOM rules work now.',
@@ -377,6 +380,8 @@ declare global {
       open_options_title: 'Настройки',
       emergency_stop_title: 'Остановить всех агентов (Ctrl+Shift+X)',
       emergency_stop_btn: 'Остановить всех',
+      schedules_paused: 'Расписаний на паузе: {n}. Включить их снова можно в настройках, в разделе «{tab}».',
+      schedules_not_paused: 'Расписания остались включены: {reason}',
       lang_toggle_title: 'Язык интерфейса',
 
       // Popup & Quick Controls
@@ -584,6 +589,7 @@ declare global {
       sp_no_userscripts: 'Скриптов пока нет. Вы или агент можете сохранить скрипт для сайта.',
       sp_us_on_tab: 'На этой вкладке',
       opt_nav_userscripts: 'Скрипты',
+      opt_nav_workflows: 'Записанные сценарии',
       opt_us_title: 'Скрипты для сайтов (.user.js)',
       opt_us_api_ok: 'Пользовательские скрипты включены. JavaScript выполняется на подходящих страницах.',
       opt_us_api_off: 'Включите «Allow User Scripts» для Not Simple MCP в chrome://extensions, тогда JavaScript будет запускаться при загрузке. CSS и DOM-правила работают уже сейчас.',

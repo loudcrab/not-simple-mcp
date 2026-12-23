@@ -22,10 +22,11 @@ export const inputById = (id: string) => document.getElementById(id) as HTMLInpu
 
 export const t = (key: string, vars?: Record<string, unknown>) => globalThis.NsmI18n.t(key, vars);
 
-/** Does what the person has pressed. When that fails, the page says why: the lists are read again and look as if nothing was pressed. */
+/** Does what the person has pressed. When that fails, the page says why: the lists are read again and look as if nothing was pressed. A note says what else was done. */
 export async function perform<M extends UiMessage>(message: M): Promise<Reply<M['type']>> {
   const reply = await ask(message);
   byId('page-error').textContent = errorOf(reply);
+  byId('page-note').textContent = 'note' in reply && typeof reply.note === 'string' ? reply.note : '';
   return reply;
 }
 

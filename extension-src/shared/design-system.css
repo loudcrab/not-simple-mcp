@@ -533,7 +533,8 @@ textarea {
   color: var(--danger);
   overflow-wrap: anywhere;
 }
-.nsm-error:empty {
+.nsm-error:empty,
+.nsm-window-note:empty {
   display: none;
 }
 .nsm-approval-preview {
