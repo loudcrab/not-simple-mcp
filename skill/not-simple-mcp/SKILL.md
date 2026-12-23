@@ -29,7 +29,8 @@ description: >-
 
 ## 2. Parallel Agents, Tab Group Lifecycles & User-Shared Tabs
 
-- Give every concurrent agent a distinct `--session <id>` (`lifecycle`: `"ephemeral"` auto-closes temp tabs, `"keep"` pins with `📌`, `"auto"` marks `✅` and collapses idle groups).
+- Give every concurrent agent a distinct `--session <id>` (`lifecycle`: `"ephemeral"` auto-closes temp tabs, `"keep"` pins with `📌`, `"auto"` collapses idle groups).
+- When the work is done, call **`tabs_manage_mcp`** `{"action":"complete"}`: the group gets `✅` and the person is told that you finished. A pause in calls only makes the group idle.
 - Call **`request_user_tab`** (`{"hint":"Inspect open dashboard"}`) to request access to an already-open personal tab outside your Tab Group (`shared: true`, protected from auto-close).
 - Call **`update_plan`** (`{"domains":[...],"approach":"..."}`) upfront for multi-domain flows.
 

@@ -193,7 +193,7 @@ export class BrowserToolExecutor {
         },
         page_annotate: async (args, { tabId, session }) => {
           await ensureAccessibilityScript(tabId);
-          return handlePageAnnotate(tabId, args, this.stickers.controller(session.accentColor));
+          return handlePageAnnotate(tabId, args, this.stickers.controller(session));
         },
         set_logpoints: (args, { tabId }) => this.diagnostics.handleSetLogpoints(tabId, args),
         wipe_logs: (args, { sessionId, tabId }) => this.diagnostics.handleWipeLogs(sessionId, tabId, args),

@@ -73,7 +73,7 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
       sessions: new Map(),
       assertTabConfinement: async () => ({ tab: await fake.tabs.get(), session: { sessionId: 's' } }),
       markRunning: async () => {},
-      scheduleMarkCompleted: () => {},
+      scheduleIdle: () => {},
       injectMinimizedClickGuardIfNeeded: async () => {},
     } as unknown as TabGroupManager,
     permissionManager: {

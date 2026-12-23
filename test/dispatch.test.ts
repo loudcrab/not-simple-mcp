@@ -41,7 +41,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
       },
       ownTabId: async () => 42,
       markRunning: async () => log.push('running'),
-      scheduleMarkCompleted: () => log.push('completed'),
+      scheduleIdle: () => log.push('completed'),
     },
     permissions: {
       checkToolPermission: async (_s, _t, _n, url) => {

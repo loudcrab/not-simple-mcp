@@ -15,7 +15,7 @@ import {
 } from '../../page/input.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
-import { holderOf } from '../running-call.ts';
+import { holderOf, inTab } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { type KeyPress, parseKeys, parseModifiers } from './keys.ts';
@@ -39,11 +39,50 @@ function pointOf(coordinate: number[] | undefined): [number, number] {
   return [Math.round(coordinate[0]), Math.round(coordinate[1])];
 }
 
+interface MouseButton {
+  x: number;
+  y: number;
+  button: string;
+  clickCount: number;
+  modifiers?: number;
+}
+
+/** Waits, but no longer than the call that holds the tab lives. */
+async function pause(tabId: number, sec: number) {
+  const { promise: over, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, sec * 1000);
+  try {
+    await (holderOf(tabId)?.race(over) ?? over);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class InputTools {
   constructor(
     private readonly ctx: ToolContext,
     private readonly read: ReadTools
   ) {}
+
+  /**
+   * Presses the button, waits for `during` and lets go at the point it returns. A stopped call can send
+   * nothing more, but the button must not stay down in the page: it is let go where it was pressed.
+   */
+  private async holdButton(tabId: number, at: MouseButton, during?: () => Promise<Partial<MouseButton> | void>) {
+    const method = 'Input.dispatchMouseEvent';
+    let released: Promise<unknown> | undefined;
+    const release = (to: object = {}) =>
+      (released ??= this.ctx.cdp.sendRaw(tabId, method, { type: 'mouseReleased', ...at, ...to }));
+    try {
+      await this.ctx.cdp.sendCommand(tabId, method, { type: 'mousePressed', ...at });
+      const to = await during?.();
+      await inTab(tabId, method, () => release(to || {}));
+    } catch (err) {
+      // Not when the person has taken the debugger away: sending would attach it again.
+      if (this.ctx.cdp.attachedTabs.has(tabId)) release().catch(() => {});
+      throw err;
+    }
+  }
 
   async resolveTargetLabelForSecurity(tabId: number, args: TargetArgs) {
     const refs: string[] = [];
@@ -217,8 +256,7 @@ export class InputTools {
 
     if (action === 'wait') {
       const sec = Math.min(30, Math.max(0.1, Number(args.duration || 1)));
-      const pause = new Promise((r) => setTimeout(r, sec * 1000));
-      await (holderOf(tabId)?.race(pause) ?? pause);
+      await pause(tabId, sec);
       return { action: 'wait', duration: sec };
     }
 
@@ -333,22 +371,8 @@ export class InputTools {
 
           for (let c = 1; c <= clickCount; c++) {
             pressed = true;
-            await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-              type: 'mousePressed',
-              x,
-              y,
-              button,
-              clickCount: c,
-              modifiers,
-            });
-            if (holdSec) await new Promise((r) => setTimeout(r, holdSec * 1000));
-            await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-              type: 'mouseReleased',
-              x,
-              y,
-              button,
-              clickCount: c,
-              modifiers,
+            await this.holdButton(tabId, { x, y, button, clickCount: c, modifiers }, async () => {
+              if (holdSec) await pause(tabId, holdSec);
             });
           }
         }
@@ -413,32 +437,19 @@ export class InputTools {
       });
 
       await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy });
-      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mousePressed',
-        x: sx,
-        y: sy,
-        button: 'left',
-        clickCount: 1,
-      });
-
-      const steps = 10;
-      for (let i = 1; i <= steps; i++) {
-        const ix = Math.round(sx + ((ex - sx) * i) / steps);
-        const iy = Math.round(sy + ((ey - sy) * i) / steps);
-        await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-          type: 'mouseMoved',
-          x: ix,
-          y: iy,
-          button: 'left',
-        });
-      }
-
-      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        x: ex,
-        y: ey,
-        button: 'left',
-        clickCount: 1,
+      await this.holdButton(tabId, { x: sx, y: sy, button: 'left', clickCount: 1 }, async () => {
+        const steps = 10;
+        for (let i = 1; i <= steps; i++) {
+          const ix = Math.round(sx + ((ex - sx) * i) / steps);
+          const iy = Math.round(sy + ((ey - sy) * i) / steps);
+          await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: ix,
+            y: iy,
+            button: 'left',
+          });
+        }
+        return { x: ex, y: ey };
       });
 
       if (args.start_ref && typeof chrome !== 'undefined' && chrome.scripting) {
