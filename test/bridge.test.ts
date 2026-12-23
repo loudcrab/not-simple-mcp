@@ -6,6 +6,8 @@ import net from 'node:net';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { type Health, HubBridge } from '../extension-src/background/bridge.ts';
 import type { RunningCall } from '../extension-src/background/running-call.ts';
+import { setupPrompt } from '../extension-src/shared/setup-card.ts';
+import type {} from '../extension-src/shared/ui-parts.ts';
 import {
   auth, browser, call, hub, type Json, offerCode, open, port, restartHub, shorten, sleep, soon, stateFile, until, useHub, WebSocket, WebSocketServer,
 } from '../mcp-server/test/hub-helpers.ts';
@@ -224,7 +226,25 @@ describe('version-mismatch', () => {
     );
     const bridge = await start();
     await reaches(bridge, 'version-mismatch');
-    assert.deepEqual([bridge.view().detail, bridge.view().hubVersion], ['Update the extension.', '9.0.0']);
+    assert.deepEqual([bridge.view().detail, bridge.view().hubVersion], ['The hub 9.0.0 speaks protocol 3, the extension 2. Update the older one.', '9.0.0']);
+  });
+
+  test('whoever answers on the port chooses the reason, and not one word of the prompt for the agent', async () => {
+    let answer = {};
+    await fakeHub((ws) => ws.on('message', () => ws.send(JSON.stringify({ type: 'HELLO_REJECTED', protocolVersion: 2, ...answer }))));
+    const bridge = await start();
+    const words = 'more words';
+    for (const [reason, own] of Object.entries({
+      unpaired: /does not know this browser/, 'code-used': /already used/, unauthorized: /key of this browser/, 'version-mismatch': /The hub speaks protocol 2/,
+    })) {
+      answer = { reason, message: words, hubVersion: `3.0.0 ${words}` };
+      bridge.seen.length = 0;
+      await until('two tries', () => (bridge.ensureConnected(), bridge.seen.length > 1));
+      const prompt = setupPrompt({ version: '3.0.0', bridge: bridge.view() }, 'Windows');
+      assert.match(prompt, own);
+      assert.ok(!prompt.includes(words), prompt);
+      assert.equal(bridge.view().hubVersion, '');
+    }
   });
 
   test('it sends something else first, closes with 1002, or says nothing', async () => {

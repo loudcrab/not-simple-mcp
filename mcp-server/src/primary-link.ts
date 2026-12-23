@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 import { NsmError } from '../../protocol/errors.ts';
 import { newNonce } from '../../protocol/handshake.ts';
 import { ForwardToolResult, MAX_MESSAGE_BYTES, MCP_CLIENT_PATH, parseMessage, type ClientToPrimary } from '../../protocol/messages.ts';
+import { isVersion } from '../../protocol/version.ts';
 import { callTimeoutMs, type CallOptions } from './browsers.ts';
 import { isObject, type Args } from './files.ts';
 import { loadHubKey, statusProof } from './state.ts';
@@ -59,11 +60,14 @@ export async function openHub(port: number): Promise<net.Socket | null> {
 
 export const noHub = (port: number) => new NsmError('NOT_CONNECTED', `No hub answers on port ${port}`);
 
+/** An agent reads it, so of what the program says only a version and a process number get in. */
 function strangerMessage(port: number, { name, version, hubPid }: Record<string, unknown>): string {
-  if (name !== 'not-simple-mcp' || !version) return `Port ${port} is held by a program that is not the Not Simple MCP hub of this user. Close it or set NSM_PORT.`;
-  const end = `${process.platform === 'win32' ? 'taskkill /F /PID' : 'kill'} ${String(hubPid)}`;
+  if (name !== 'not-simple-mcp' || !isVersion(version) || !Number.isSafeInteger(hubPid) || Number(hubPid) <= 0) {
+    return `Port ${port} is held by a program that is not the Not Simple MCP hub of this user. Close it or set NSM_PORT.`;
+  }
+  const end = `${process.platform === 'win32' ? 'taskkill /F /PID' : 'kill'} ${Number(hubPid)}`;
   return (
-    `Port ${port} is held by Not Simple MCP ${String(version)} (process ${String(hubPid)}), which does not know this hub's key. ` +
+    `Port ${port} is held by Not Simple MCP ${version} (process ${Number(hubPid)}), which does not know this hub's key. ` +
     `Close the agents that were open before the update, and if that process still runs, end it: ${end}`
   );
 }

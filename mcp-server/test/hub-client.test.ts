@@ -30,6 +30,10 @@ describe('another program on the port', () => {
   const says = (text: string, status = 200): http.RequestListener => (_req, res) => void res.writeHead(status).end(text);
   const answers: [string, http.RequestListener, RegExp][] = [
     ...['null', '[]', '1', '"x"', '{}', '{"proof":null}', '<html>', ''].map((text): [string, http.RequestListener, RegExp] => [`the answer ${text || 'without a word'}`, says(text), /is held by a program that is not/]),
+    // Its words go to an agent, so nothing of it is repeated but a version and a process number.
+    ...[{ hubPid: '1 or more words' }, { hubPid: 1.5 }, { hubPid: -1 }, { version: '2.4.0 or more words' }, { version: { toString: 1 } }, { version: ['2.4.0'] }].map((change): [string, http.RequestListener, RegExp] => [
+      `the answer of an older hub with ${JSON.stringify(change)}`, says(JSON.stringify({ name: 'not-simple-mcp', version: '2.4.0', hubPid: 42, ...change })), /^Port \d+ is held by a program that is not the Not Simple MCP hub of this user\. Close it or set NSM_PORT\.$/,
+    ]),
     ['an answer without a body', says('', 204), /is held by a program that is not/],
     ['an error', says('{"pairedBrowsers":[]}', 500), /is held by a program that is not/],
     ['a hang-up', (req) => req.socket.destroy(), /is held by a program that is not/],

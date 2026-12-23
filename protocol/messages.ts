@@ -114,6 +114,7 @@ export const RejectReason = z.enum(['unpaired', 'code-used', 'unauthorized', 've
 export const HelloRejected = z.object({
   type: z.literal('HELLO_REJECTED'),
   reason: RejectReason,
+  /** For whoever looks at the frames. The extension shows its own words: any program can take the port and send this. */
   message: z.string(),
   protocolVersion: z.number(),
   hubVersion: z.string(),

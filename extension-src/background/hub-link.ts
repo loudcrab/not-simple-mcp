@@ -12,6 +12,7 @@ import {
   type RejectReason,
 } from '../../protocol/messages.ts';
 import { ChunkJoiner, chunksOf, NATIVE_HOST_NAME, NativeMessage } from '../../protocol/native.ts';
+import { isVersion } from '../../protocol/version.ts';
 
 export class LinkError extends Error {
   constructor(
@@ -166,11 +167,22 @@ export async function openNative(signal: AbortSignal): Promise<HubPipe> {
   };
 }
 
+/** Our words and not those of the hub: any program can take the port, and the prompt for the agent repeats the reason. */
+const REFUSED: Record<RejectReason, (protocol: number, version: string) => string> = {
+  unpaired: () => 'The hub does not know this browser, or its list of paired browsers is damaged. Pair it with: not-simple-mcp setup --pair <code from the extension>',
+  'code-used': () => 'This pairing code was already used. The extension has a new one.',
+  unauthorized: () => 'The hub did not accept the key of this browser. Pair it again.',
+  'version-mismatch': (protocol, version) => `The hub${version} speaks protocol ${protocol}, the extension ${PROTOCOL_VERSION}. Update the older one.`,
+};
+
 async function answer<T extends 'HELLO_CHALLENGE' | 'HELLO_OK'>(pipe: HubPipe, type: T): Promise<Extract<HubToExtension, { type: T }>> {
   const raw = await inTime(pipe.next(), pipe.port);
   if (raw === null) throw new LinkError('no-hub', 'The hub closed the connection.');
   const message = parseMessage(HubToExtension, raw);
-  if (message?.type === 'HELLO_REJECTED') throw new LinkError(message.reason, message.message, message.hubVersion);
+  if (message?.type === 'HELLO_REJECTED') {
+    const version = isVersion(message.hubVersion) ? message.hubVersion : '';
+    throw new LinkError(message.reason, REFUSED[message.reason](message.protocolVersion, version && ` ${version}`), version);
+  }
   if (message?.type !== type) throw new LinkError('version-mismatch', `The program on port ${pipe.port} speaks another protocol than ${PROTOCOL_VERSION}.`);
   return message as Extract<HubToExtension, { type: T }>;
 }
