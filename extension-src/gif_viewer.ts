@@ -1,22 +1,22 @@
-(async () => {
-  const i18n = globalThis.NsmI18n;
-  if (i18n?.init) await i18n.init();
-  const t = (key, vars) => (i18n ? i18n.t(key, vars) : key);
+import { byId, t } from './shared/ui-client.ts';
 
-  const content = document.getElementById('content');
+(async () => {
+  await globalThis.NsmI18n.init();
+
+  const content = byId('content');
   try {
     const params = new URLSearchParams(location.search);
     const gifId = params.get('id');
     const storageKey = gifId ? `nsmGif_${gifId}` : 'exportedGifData';
 
-    const result = await chrome.storage.local.get(storageKey);
+    const result = await chrome.storage.local.get<Record<string, { base64?: string; filename?: string } | undefined>>(storageKey);
     const data = result[storageKey];
     if (!data || !data.base64 || !data.filename) {
       throw new Error(t('gif_not_found'));
     }
 
     const byteCharacters = atob(data.base64);
-    const byteNumbers = new Array(byteCharacters.length);
+    const byteNumbers = new Array<number>(byteCharacters.length);
     for (let i = 0; i < byteCharacters.length; i++) {
       byteNumbers[i] = byteCharacters.charCodeAt(i);
     }
@@ -40,7 +40,7 @@
   } catch (error) {
     const errorDiv = document.createElement('div');
     errorDiv.className = 'error';
-    errorDiv.textContent = error.message;
+    errorDiv.textContent = error instanceof Error ? error.message : String(error);
     content.append(errorDiv);
   }
 })();

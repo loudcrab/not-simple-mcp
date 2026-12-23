@@ -1,4 +1,6 @@
 // Not Simple MCP v2.3 — F12 DevTools Elements ($0) Live Selection Bridge
+import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
+
 (function () {
   if (typeof chrome === 'undefined' || !chrome.devtools?.panels?.elements) return;
 
@@ -38,14 +40,14 @@
   function notifySelectedElement() {
     const tabId = chrome.devtools.inspectedWindow?.tabId;
     if (typeof tabId !== 'number') return;
-    chrome.devtools.inspectedWindow.eval(SYNC_EXPR, (result, exceptionInfo) => {
+    chrome.devtools.inspectedWindow.eval<DevToolsSelection | null>(SYNC_EXPR, (result, exceptionInfo) => {
       if (exceptionInfo || !result) return;
       chrome.runtime
         .sendMessage({
           type: 'DEVTOOLS_SELECTION_UPDATED',
           tabId,
           selection: result,
-        })
+        } satisfies UiMessage)
         .catch(() => {});
     });
   }

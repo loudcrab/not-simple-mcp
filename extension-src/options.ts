@@ -1,0 +1,473 @@
+
+import type { AuditItem } from './background/security-manager.ts';
+import type { UserscriptTools } from './background/tools/userscripts.ts';
+import type { Userscript } from './background/userscript-manager.ts';
+import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind } from './shared/messages.ts';
+import { ask, byId, errorOf, getState, inputById, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
+
+const i18n = globalThis.NsmI18n;
+
+let currentAuditLog: AuditItem[] = [];
+let selectedPreset: SecurityPreset = 'smart_guard';
+let selectedTone = 'chime';
+
+const SECURITY_TOGGLES = [
+  'protectSensitiveSites',
+  'confirmDangerousClicks',
+  'confirmJsExecution',
+  'confirmFileUpload',
+  'confirmNetworkBody',
+  'confirmNetworkMock',
+  'confirmStorageAccess',
+  'confirmWorkspaceRead',
+  'confirmAdoptTab',
+  'confirmNewDomains',
+  'confirmDomainTransition',
+  'allowFileUrls',
+  'enableInteractiveTabUi',
+] as const satisfies (keyof SecuritySettings)[];
+
+const DEFAULT_USERSCRIPT_TEMPLATE = `// ==UserScript==
+// @name         Site Helper Script
+// @namespace    not-simple-mcp
+// @version      1.0.0
+// @match        *://*.example.com/*
+// @run-at       document-idle
+// @grant        GM_addStyle
+// @grant        GM_getValue
+// @grant        GM_setValue
+// ==/UserScript==
+
+console.log('[Not Simple MCP Userscript] Loaded on', location.href);
+`;
+
+type ScriptReply = { result: Awaited<ReturnType<UserscriptTools['handleUserscriptManager']>> };
+const scriptOf = (reply: ScriptReply | object): Userscript | null =>
+  'result' in reply && 'script' in reply.result ? reply.result.script : null;
+
+function activateStudioTab(tabName: string | null) {
+  const targetBtn = document.querySelector(`.rail-item[data-tab="${tabName}"]`);
+  const targetPanel = byId(`tab-${tabName}`);
+  if (!targetBtn || !targetPanel) return;
+  document.querySelectorAll('.rail-item').forEach((b) => b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+  targetBtn.classList.add('active');
+  targetPanel.classList.add('active');
+}
+
+document.querySelectorAll('.rail-item').forEach((btn) => {
+  btn.addEventListener('click', () => activateStudioTab(btn.getAttribute('data-tab')));
+});
+
+function showToast(text: string) {
+  const el = byId('saved-toast');
+  el.textContent = text || t('toast_saved');
+  el.style.display = 'block';
+  setTimeout(() => (el.style.display = 'none'), 2200);
+}
+
+function setActivePreset(preset: string | null) {
+  selectedPreset = (preset || 'smart_guard') as SecurityPreset;
+  document.querySelectorAll('#sec-preset-cards [data-preset]').forEach((card) => {
+    card.classList.toggle('active', card.getAttribute('data-preset') === selectedPreset);
+  });
+}
+
+function setActiveTone(tone: string | null) {
+  selectedTone = tone || 'chime';
+  document.querySelectorAll('#snd-tone-grid [data-tone]').forEach((card) => {
+    card.classList.toggle('active', card.getAttribute('data-tone') === selectedTone);
+  });
+}
+
+document.querySelectorAll('#sec-preset-cards [data-preset]').forEach((card) => {
+  card.addEventListener('click', () => setActivePreset(card.getAttribute('data-preset')));
+});
+
+document.querySelectorAll('#snd-tone-grid [data-tone]').forEach((card) => {
+  card.addEventListener('click', () => {
+    setActiveTone(card.getAttribute('data-tone'));
+    previewSound('action_required');
+  });
+});
+
+inputById('snd-volume').addEventListener('input', () => {
+  byId('snd-volume-label').textContent = `${inputById('snd-volume').value}%`;
+});
+
+function previewSound(kind: SoundKind) {
+  const volume = Number(inputById('snd-volume').value || 65) / 100;
+  ask({
+      type: 'UI_TEST_SOUND',
+      kind,
+      tone: selectedTone,
+      volume,
+    })
+    .catch(() => {});
+}
+
+inputById('btn-prev-action').addEventListener('click', () => previewSound('action_required'));
+inputById('btn-prev-complete').addEventListener('click', () => previewSound('complete'));
+inputById('btn-prev-error').addEventListener('click', () => previewSound('error'));
+
+async function loadState() {
+  const state = await getState();
+  if (!state) return;
+
+  const sec = state.securitySettings;
+  setActivePreset(sec.preset);
+  for (const key of SECURITY_TOGGLES) inputById(`chk-${key}`).checked = Boolean(sec[key]);
+  inputById('sec-allowlist').value = sec.allowedDomains.join('\n');
+  inputById('sec-blocklist').value = sec.blockedDomains.join('\n');
+
+  const snd = state.soundSettings;
+  inputById('snd-enabled').checked = snd.enabled !== false;
+  const volPct = Math.round(snd.volume * 100);
+  inputById('snd-volume').value = String(volPct);
+  byId('snd-volume-label').textContent = `${volPct}%`;
+  setActiveTone(snd.tone || 'chime');
+  inputById('snd-onActionRequired').checked = snd.onActionRequired !== false;
+  inputById('snd-onComplete').checked = snd.onComplete !== false;
+  inputById('snd-onError').checked = snd.onError !== false;
+
+  const life = state.lifecycleSettings;
+  inputById('life-default').value = life.defaultLifecycle || 'auto';
+  inputById('life-timeout').value = String(life.autoIdleTimeoutMinutes || 10);
+  inputById('life-close-disconnect').checked = Boolean(life.closeAutoGroupsOnDisconnect);
+  inputById('life-isolated-win').checked = Boolean(life.defaultIsolatedWindow);
+
+  inputById('opt-bridge-url').value = state.bridgeUrl || 'ws://127.0.0.1:18991/extension';
+
+  const mgmtBtn = inputById('opt-grant-mgmt-btn');
+  if (mgmtBtn) {
+    if (state.managementPermissionGranted) {
+      mgmtBtn.textContent = `✓ ${t('opt_mgmt_perm_ok')}`;
+      mgmtBtn.disabled = true;
+    } else {
+      mgmtBtn.textContent = t('opt_mgmt_perm_btn');
+      mgmtBtn.disabled = false;
+    }
+  }
+
+  renderUserscriptsStudio(state);
+
+  const auditRes = await ask({ type: 'UI_GET_AUDIT_LOG', limit: 250 }).catch(() => null);
+  currentAuditLog = auditRes && 'auditLog' in auditRes ? auditRes.auditLog : state.auditLog;
+  const tbody = byId('opt-audit-rows');
+  tbody.replaceChildren();
+  for (const row of currentAuditLog) {
+    const tr = document.createElement('tr');
+    const c1 = document.createElement('td');
+    c1.className = 'nsm-mono';
+    c1.textContent = new Date(row.ts).toLocaleTimeString();
+    const c2 = document.createElement('td');
+    c2.textContent = row.agentName;
+    const c3 = document.createElement('td');
+    const code = document.createElement('code');
+    code.className = 'nsm-mono';
+    code.textContent = row.tool;
+    c3.append(code);
+    const c4 = document.createElement('td');
+    c4.textContent = row.domain || '—';
+    const c5 = document.createElement('td');
+    c5.textContent = row.riskTier;
+    const c6 = document.createElement('td');
+    c6.className = 'nsm-mono';
+    c6.textContent = `${row.status} (${row.durationMs}ms)`;
+    tr.append(c1, c2, c3, c4, c5, c6);
+    tbody.append(tr);
+  }
+}
+
+wireLanguageSwitch();
+
+inputById('btn-save-all').addEventListener('click', async () => {
+  const splitLines = (id: string) =>
+    inputById(id)
+      .value.split('\n')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+  await ask({
+    type: 'UI_UPDATE_SECURITY',
+    settings: {
+      preset: selectedPreset,
+      ...Object.fromEntries(SECURITY_TOGGLES.map((key) => [key, inputById(`chk-${key}`).checked])),
+      allowedDomains: splitLines('sec-allowlist'),
+      blockedDomains: splitLines('sec-blocklist'),
+    },
+  });
+
+  await ask({
+    type: 'UI_UPDATE_SOUND',
+    settings: {
+      enabled: inputById('snd-enabled').checked,
+      volume: Number(inputById('snd-volume').value || 65) / 100,
+      tone: selectedTone,
+      onActionRequired: inputById('snd-onActionRequired').checked,
+      onComplete: inputById('snd-onComplete').checked,
+      onError: inputById('snd-onError').checked,
+    },
+  });
+
+  await ask({
+    type: 'UI_UPDATE_LIFECYCLE',
+    settings: {
+      defaultLifecycle: inputById('life-default').value as Lifecycle,
+      autoIdleTimeoutMinutes: Number(inputById('life-timeout').value || 10),
+      closeAutoGroupsOnDisconnect: inputById('life-close-disconnect').checked,
+      defaultIsolatedWindow: inputById('life-isolated-win').checked,
+    },
+  });
+
+  await ask({
+    type: 'UI_SAVE_BRIDGE',
+    bridgeUrl: inputById('opt-bridge-url').value.trim(),
+    bridgeToken: inputById('opt-bridge-token').value.trim(),
+  });
+
+  showToast(t('toast_saved'));
+});
+
+inputById('opt-pair-btn').addEventListener('click', async () => {
+  const res = await ask({ type: 'UI_PAIR_BRIDGE' });
+  if ('tokenPreview' in res) {
+    showToast(t('toast_paired', { preview: res.tokenPreview }));
+    await loadState();
+  } else {
+    showToast(t('toast_pair_error', { error: errorOf(res) || 'Hub offline' }));
+  }
+});
+
+inputById('opt-reconnect-btn').addEventListener('click', async () => {
+  await ask({
+    type: 'UI_SAVE_BRIDGE',
+    bridgeUrl: inputById('opt-bridge-url').value.trim(),
+  });
+  showToast(t('toast_reconnecting'));
+});
+
+inputById('opt-clear-audit').addEventListener('click', async () => {
+  await ask({ type: 'UI_CLEAR_AUDIT_LOG' });
+  await loadState();
+  showToast(t('toast_audit_cleared'));
+});
+
+inputById('opt-export-audit').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(currentAuditLog, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `not-simple-mcp-audit-${Date.now()}.json`;
+  a.click();
+});
+
+function renderUserscriptsStudio(state: UiState) {
+  const banner = byId('us-api-banner');
+  if (banner) {
+    banner.className = `opt-banner ${state.userScriptsApiAvailable ? '' : 'warn'}`.trim();
+    banner.setAttribute('role', state.userScriptsApiAvailable ? 'status' : 'alert');
+    banner.textContent = state.userScriptsApiAvailable ? t('opt_us_api_ok') : t('opt_us_api_off');
+  }
+
+  const listEl = byId('us-list');
+  if (!listEl) return;
+  listEl.replaceChildren();
+  if (state.userscripts.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'nsm-empty';
+    empty.textContent = t('sp_no_userscripts');
+    listEl.append(empty);
+    return;
+  }
+
+  for (const s of state.userscripts) {
+    const row = document.createElement('div');
+    row.className = 'nsm-row';
+
+    const left = document.createElement('div');
+    left.className = 'opt-us-left';
+    const sw = document.createElement('label');
+    sw.className = 'nsm-switch';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = Boolean(s.enabled);
+    chk.setAttribute('aria-label', s.name);
+    const track = document.createElement('span');
+    track.className = 'nsm-switch-track';
+    sw.append(chk, track);
+    chk.addEventListener('change', async () => {
+      await ask({
+        type: 'UI_USERSCRIPT_ACTION',
+        payload: { action: 'toggle', scriptId: s.id, enabled: chk.checked },
+      });
+      await loadState();
+    });
+
+    const meta = document.createElement('div');
+    meta.className = 'nsm-row-main';
+    const title = document.createElement('div');
+    title.className = 'nsm-row-title';
+    title.textContent = `${s.name} (v${s.version || '1.0.0'})`;
+    const sub = document.createElement('div');
+    sub.className = 'nsm-row-sub nsm-mono';
+    sub.textContent = (s.matches || []).join(', ');
+    sub.title = `${s.runAt}, ${s.world}`;
+    meta.append(title, sub);
+    left.append(sw, meta);
+
+    const acts = document.createElement('div');
+    acts.className = 'nsm-row-actions';
+
+    const editB = document.createElement('button');
+    editB.type = 'button';
+    editB.className = 'nsm-btn sm';
+    editB.textContent = t('opt_us_edit_btn');
+    editB.addEventListener('click', async () => {
+      const res = await ask({
+        type: 'UI_USERSCRIPT_ACTION',
+        payload: { action: 'get', scriptId: s.id },
+      });
+      const full = scriptOf(res);
+      if (full) showInEditor(full);
+    });
+
+    const delB = document.createElement('button');
+    delB.type = 'button';
+    delB.className = 'nsm-btn danger sm';
+    delB.textContent = t('sp_del_wf_btn');
+    delB.addEventListener('click', async () => {
+      await ask({
+        type: 'UI_USERSCRIPT_ACTION',
+        payload: { action: 'delete', scriptId: s.id },
+      });
+      await loadState();
+    });
+
+    acts.append(editB, delB);
+    row.append(left, acts);
+    listEl.append(row);
+  }
+}
+
+function showInEditor(script: Userscript) {
+  inputById('us-edit-id').value = script.id;
+  inputById('us-edit-name').value = script.name || '';
+  inputById('us-edit-matches').value = (script.matches || []).join(', ');
+  inputById('us-edit-runat').value = script.runAt || 'document_idle';
+  inputById('us-edit-world').value = script.world || 'USER_SCRIPT';
+  inputById('us-edit-js').value = script.js || '';
+  inputById('us-edit-css').value = script.css || '';
+}
+
+function resetUserscriptEditor() {
+  inputById('us-edit-id').value = '';
+  inputById('us-edit-name').value = 'Site Helper Script';
+  inputById('us-edit-matches').value = '*://*.example.com/*';
+  inputById('us-edit-runat').value = 'document_idle';
+  inputById('us-edit-world').value = 'USER_SCRIPT';
+  inputById('us-edit-js').value = DEFAULT_USERSCRIPT_TEMPLATE;
+  inputById('us-edit-css').value = '';
+}
+
+inputById('us-new-btn').addEventListener('click', () => {
+  resetUserscriptEditor();
+});
+
+inputById('us-save-btn').addEventListener('click', async () => {
+  const scriptId = inputById('us-edit-id').value.trim();
+  const name = inputById('us-edit-name').value.trim() || 'Untitled Userscript';
+  const matches = inputById('us-edit-matches')
+    .value.split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const runAt = inputById('us-edit-runat').value;
+  const world = inputById('us-edit-world').value;
+  const js = inputById('us-edit-js').value;
+  const css = inputById('us-edit-css').value;
+
+  const res = await ask({
+    type: 'UI_USERSCRIPT_ACTION',
+    payload: {
+      action: scriptId ? 'update' : 'create',
+      scriptId: scriptId || undefined,
+      name,
+      matches: matches.length ? matches : ['*://*/*'],
+      runAt,
+      world,
+      js,
+      css,
+      enabled: true,
+    },
+  });
+  const saved = scriptOf(res);
+  if (saved) {
+    inputById('us-edit-id').value = saved.id;
+    showToast(t('toast_saved'));
+    await loadState();
+  } else {
+    showToast(errorOf(res) || 'Failed to save userscript');
+  }
+});
+
+inputById('us-export-btn').addEventListener('click', async () => {
+  const scriptId = inputById('us-edit-id').value.trim();
+  if (!scriptId) {
+    const rawJs = inputById('us-edit-js').value || DEFAULT_USERSCRIPT_TEMPLATE;
+    const blob = new Blob([rawJs], { type: 'text/javascript' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'script.user.js';
+    a.click();
+    return;
+  }
+  const res = await ask({
+    type: 'UI_USERSCRIPT_ACTION',
+    payload: { action: 'export_userjs', scriptId },
+  });
+  if ('result' in res && 'filename' in res.result && res.result.userjsSource) {
+    const blob = new Blob([res.result.userjsSource], { type: 'text/javascript' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = res.result.filename || 'script.user.js';
+    a.click();
+  }
+});
+
+inputById('us-import-file').addEventListener('change', async () => {
+  const file = inputById('us-import-file').files?.[0];
+  if (!file) return;
+  const code = await file.text();
+  const res = await ask({
+    type: 'UI_USERSCRIPT_ACTION',
+    payload: { action: 'create', code, enabled: true },
+  });
+  inputById('us-import-file').value = '';
+  const script = scriptOf(res);
+  if (script) {
+    showInEditor(script);
+    showToast(t('toast_saved'));
+    await loadState();
+  } else {
+    showToast(errorOf(res) || 'Import failed');
+  }
+});
+
+inputById('opt-grant-mgmt-btn').addEventListener('click', () => {
+  if (!chrome.permissions?.request) return;
+  chrome.permissions.request({ permissions: ['management'] }, async (granted) => {
+    if (granted) {
+      showToast(t('opt_mgmt_perm_ok'));
+      await loadState();
+    }
+  });
+});
+
+(async () => {
+  resetUserscriptEditor();
+  if (location.hash === '#userscripts') {
+    activateStudioTab('userscripts');
+  }
+  await i18n.init();
+  await loadState();
+})();

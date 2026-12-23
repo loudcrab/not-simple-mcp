@@ -1,4 +1,34 @@
 // Not Simple MCP v2.3 — Offscreen Document (SW Keepalive, WebAudio Synth, GIF Encoder & WebM Screencast Recorder)
+import type { GifFrame, OffscreenMessage, SoundKind } from './shared/messages.ts';
+
+interface GifEncoder {
+  addFrame(source: CanvasRenderingContext2D, options: { copy: boolean; delay: number }): void;
+  on(event: 'finished', done: (blob: Blob) => void): void;
+  render(): void;
+}
+
+declare global {
+  /** Vendored gif.js. */
+  var GIF: new (options: Record<string, unknown>) => GifEncoder;
+}
+
+interface ToneProfile {
+  wave: OscillatorType;
+  patterns: Record<SoundKind, { f: number; delay: number; dur: number }[]>;
+}
+
+interface GifOptions {
+  showClickIndicators?: boolean;
+  showDragPaths?: boolean;
+  showActionLabels?: boolean;
+  showProgressBar?: boolean;
+  showWatermark?: boolean;
+  quality?: number;
+  repeat?: number;
+}
+
+type MessageOf<T extends OffscreenMessage['type']> = Extract<OffscreenMessage, { type: T }>;
+
 (function () {
   // 1. Service Worker Keepalive every 20 seconds
   setInterval(() => {
@@ -6,9 +36,9 @@
   }, 20000);
 
   // 2. Synthesized WebAudio Notification Chime Engine (Configurable Tones & Volume)
-  let audioCtx = null;
+  let audioCtx: AudioContext | null = null;
 
-  const TONE_PROFILES = {
+  const TONE_PROFILES: Record<string, ToneProfile> = {
     chime: {
       wave: 'sine',
       patterns: {
@@ -86,25 +116,16 @@
     },
   };
 
-  function playSound({ kind = 'complete', tone = 'chime', volume = 0.65 } = {}) {
+  function playSound({ kind, tone, volume }: MessageOf<'PLAY_NOTIFICATION_SOUND'>) {
     try {
-      const clampedVol = Math.max(0, Math.min(1, Number(volume ?? 0.65)));
+      const clampedVol = Math.max(0, Math.min(1, volume));
       if (clampedVol <= 0.005) return;
 
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      if (!audioCtx) audioCtx = new Ctx();
+      audioCtx ??= new AudioContext();
       if (audioCtx.state === 'suspended') audioCtx.resume();
 
-      const normKind =
-        kind === 'permission' || kind === 'action_required'
-          ? 'action_required'
-          : kind === 'error'
-            ? 'error'
-            : 'complete';
-
       const profile = TONE_PROFILES[tone] || TONE_PROFILES.chime;
-      const notes = profile.patterns[normKind] || profile.patterns.complete;
+      const notes = profile.patterns[kind] || profile.patterns.complete;
       const peakGain = Math.max(0.02, clampedVol * (profile.wave === 'square' ? 0.22 : 0.48));
       const now = audioCtx.currentTime;
 
@@ -128,8 +149,8 @@
   }
 
   // 3. GIF Overlay Drawing Helpers
-  function loadImage(dataUrl) {
-    return new Promise((resolve, reject) => {
+  function loadImage(dataUrl: string) {
+    return new Promise<HTMLImageElement>((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
       img.onerror = (err) => reject(err);
@@ -137,7 +158,7 @@
     });
   }
 
-  function drawClickIndicator(ctx, x, y) {
+  function drawClickIndicator(ctx: CanvasRenderingContext2D, x: number, y: number) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, 22, 0, Math.PI * 2);
@@ -160,7 +181,7 @@
     ctx.restore();
   }
 
-  function drawDragPath(ctx, start, end) {
+  function drawDragPath(ctx: CanvasRenderingContext2D, start: number[], end: number[]) {
     ctx.save();
     ctx.beginPath();
     ctx.setLineDash([6, 4]);
@@ -183,7 +204,7 @@
     ctx.restore();
   }
 
-  function drawActionLabel(ctx, text, width, height) {
+  function drawActionLabel(ctx: CanvasRenderingContext2D, text: string, width: number, height: number) {
     if (!text) return;
     ctx.save();
     ctx.font = 'bold 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -209,7 +230,7 @@
     ctx.restore();
   }
 
-  function drawProgressBar(ctx, index, total, width, height) {
+  function drawProgressBar(ctx: CanvasRenderingContext2D, index: number, total: number, width: number, height: number) {
     if (total <= 1) return;
     ctx.save();
     const progress = (index + 1) / total;
@@ -220,7 +241,7 @@
     ctx.restore();
   }
 
-  function drawWatermark(ctx, width, height) {
+  function drawWatermark(ctx: CanvasRenderingContext2D, width: number, height: number) {
     ctx.save();
     const text = '⚡ Not Simple MCP';
     ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -239,8 +260,7 @@
     ctx.restore();
   }
 
-  async function generateGif(payload) {
-    const { frames = [], options = {} } = payload;
+  async function generateGif({ frames, options }: { frames: GifFrame[]; options: GifOptions }) {
 
     if (!frames.length) {
       throw new Error('No recorded frames available to generate GIF.');
@@ -263,9 +283,9 @@
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
 
-    const gif = new window.GIF({
+    const gif = new GIF({
       workers: 2,
       quality,
       width,
@@ -299,7 +319,7 @@
       gif.addFrame(ctx, { copy: true, delay: f.delay || 850 });
     }
 
-    return new Promise((resolve, reject) => {
+    return new Promise<object>((resolve, reject) => {
       gif.on('finished', (blob) => {
         const reader = new FileReader();
         reader.onloadend = () => {
@@ -320,8 +340,21 @@
     });
   }
 
+  interface ScreencastSession {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    stream: MediaStream;
+    recorder: MediaRecorder;
+    chunks: Blob[];
+    frameCount: number;
+    startedAt: number;
+    drawChain: Promise<void>;
+  }
+
+  const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
+
   // 4. WebM Screencast Video Recorder (CDP Page.screencastFrame -> Canvas -> MediaRecorder)
-  const screencastSessions = new Map();
+  const screencastSessions = new Map<number, ScreencastSession>();
 
   function pickWebmMimeType() {
     if (typeof MediaRecorder === 'undefined') return '';
@@ -335,7 +368,7 @@
     return '';
   }
 
-  function startScreencastEncoder({ tabId, width = 1280, height = 800, fps = 25 }) {
+  function startScreencastEncoder({ tabId, width, height, fps }: MessageOf<'SCREENCAST_START'>) {
     const existing = screencastSessions.get(tabId);
     if (existing) {
       try {
@@ -345,9 +378,9 @@
     }
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(160, Number(width || 1280));
-    canvas.height = Math.max(120, Number(height || 800));
-    const ctx = canvas.getContext('2d');
+    canvas.width = Math.max(160, width);
+    canvas.height = Math.max(120, height);
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
     ctx.fillStyle = '#09090b';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -356,8 +389,8 @@
       throw new Error('MediaRecorder video/webm is not supported in this Chromium build');
     }
 
-    const stream = canvas.captureStream(Math.min(60, Math.max(5, Number(fps || 25))));
-    const chunks = [];
+    const stream = canvas.captureStream(Math.min(60, Math.max(5, fps)));
+    const chunks: Blob[] = [];
     const recorder = new MediaRecorder(stream, {
       mimeType,
       videoBitsPerSecond: 2_800_000,
@@ -368,7 +401,6 @@
     recorder.start(250);
 
     screencastSessions.set(tabId, {
-      tabId,
       canvas,
       ctx,
       stream,
@@ -381,7 +413,7 @@
     return { started: true, tabId, width: canvas.width, height: canvas.height, mimeType };
   }
 
-  function pushScreencastFrame({ tabId, data, format = 'jpeg' }) {
+  function pushScreencastFrame({ tabId, data, format = 'jpeg' }: MessageOf<'SCREENCAST_FRAME'>) {
     const sess = screencastSessions.get(tabId);
     if (!sess || !data) return false;
     const dataUrl = `data:image/${format};base64,${data}`;
@@ -399,7 +431,7 @@
     return true;
   }
 
-  async function stopScreencastEncoder({ tabId }) {
+  async function stopScreencastEncoder({ tabId }: MessageOf<'SCREENCAST_STOP'>) {
     const sess = screencastSessions.get(tabId);
     if (!sess) {
       throw new Error(`No active screencast encoder for tab ${tabId}`);
@@ -407,8 +439,8 @@
     screencastSessions.delete(tabId);
     await sess.drawChain;
 
-    return new Promise((resolve, reject) => {
-      sess.recorder.onstop = () => {
+    return new Promise<object>((resolve, reject) => {
+      const finish = () => {
         try {
           sess.stream.getTracks().forEach((t) => t.stop());
         } catch {}
@@ -430,24 +462,21 @@
         reader.onerror = () => reject(new Error('Failed to encode WebM screencast blob'));
         reader.readAsDataURL(blob);
       };
+      sess.recorder.onstop = finish;
       try {
         if (sess.recorder.state !== 'inactive') sess.recorder.stop();
-        else sess.recorder.onstop();
+        else finish();
       } catch (err) {
         reject(err);
       }
     });
   }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((msg: OffscreenMessage | undefined, _sender, sendResponse) => {
     if (!msg || typeof msg.type !== 'string') return false;
 
     if (msg.type === 'PLAY_NOTIFICATION_SOUND') {
-      playSound({
-        kind: msg.kind || 'complete',
-        tone: msg.tone || 'chime',
-        volume: msg.volume ?? 0.65,
-      });
+      playSound(msg);
       sendResponse({ success: true });
       return false;
     }
@@ -458,7 +487,7 @@
         .catch((err) =>
           sendResponse({
             success: false,
-            error: err && err.message ? err.message : String(err),
+            error: messageOf(err),
           })
         );
       return true;
@@ -469,7 +498,7 @@
         const res = startScreencastEncoder(msg);
         sendResponse({ success: true, ...res });
       } catch (err) {
-        sendResponse({ success: false, error: err?.message || String(err) });
+        sendResponse({ success: false, error: messageOf(err) });
       }
       return false;
     }
@@ -483,7 +512,7 @@
     if (msg.type === 'SCREENCAST_STOP') {
       stopScreencastEncoder(msg)
         .then((res) => sendResponse({ success: true, ...res }))
-        .catch((err) => sendResponse({ success: false, error: err?.message || String(err) }));
+        .catch((err) => sendResponse({ success: false, error: messageOf(err) }));
       return true;
     }
 
@@ -495,7 +524,7 @@
           if (sess.recorder.state !== 'inactive') sess.recorder.stop();
         } catch {}
         try {
-          sess.stream?.getTracks?.().forEach((t) => t.stop());
+          sess.stream.getTracks().forEach((t) => t.stop());
         } catch {}
       }
       sendResponse({ success: true });

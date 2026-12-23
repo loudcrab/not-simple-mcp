@@ -2,9 +2,7 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2024", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
-    "types": ["chrome"],
-    "allowJs": true,
-    "checkJs": false
+    "types": ["chrome"]
   },
-  "include": ["**/*.ts", "**/*.js", "../protocol/**/*"]
+  "include": ["**/*.ts", "../protocol/**/*"]
 }
