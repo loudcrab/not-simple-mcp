@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { HeldState } from '../extension-src/background/cdp/held-state.ts';
 import { ToolDispatcher, type DispatcherDeps, type ToolHandlers } from '../extension-src/background/dispatch.ts';
 import { inTab, type PageDialog, RunningCall, stopCalls, stoppedByUser } from '../extension-src/background/running-call.ts';
 import { TOOLS, type ToolName } from '../protocol/tools/index.ts';
@@ -58,6 +59,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
     aim: async (_name, _tabId, args) => ({ args }),
     openDialog,
     attachDebugger: async () => {},
+    held: () => new HeldState(),
     handlers: { session: {}, tab: { navigate: handler, read_page: handler, ...extra } } as unknown as ToolHandlers,
   };
   return { log, dispatcher: new ToolDispatcher(deps) };

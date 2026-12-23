@@ -109,6 +109,7 @@ export class BrowserToolExecutor {
       aim: (name, tabId, args) => this.input.aim(name, tabId, args),
       openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
       attachDebugger: (tabId) => cdpManager.ensureAttached(tabId),
+      held: () => cdpManager.held,
       handlers: this.buildHandlers(),
     });
   }

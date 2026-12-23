@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { HeldState } from '../extension-src/background/cdp/held-state.ts';
 import { ToolDispatcher, type DispatcherDeps, type ToolHandlers } from '../extension-src/background/dispatch.ts';
 import { BatchTools } from '../extension-src/background/tools/batch.ts';
 import type { ToolContext } from '../extension-src/background/tools/context.ts';
@@ -37,6 +38,7 @@ function setup() {
     aim: async (_name: string, _tabId: number, args: object) => ({ args }),
     openDialog: () => null,
     attachDebugger: async () => {},
+    held: () => new HeldState(),
     handlers: {
       session: {},
       tab: {

@@ -356,10 +356,13 @@ async function testTabGroupManagerLifecycles() {
     await mgr.sweepIdleGroups(1000);
     assert.ok(tabsState.has(keepTabId), 'Keep (pinned 📌) session must survive idle sweep');
 
-    // Auto session gets swept after idle timeout
+    // Auto session gets swept after idle timeout, once its agent has left
     const autoCtx = await mgr.getOrCreateSessionTabContext('s_auto', { displayName: 'AutoTask', lifecycle: 'auto' });
     const autoTabId = autoCtx.tabs[0].tabId;
     mgr.sessions.get('s_auto').lastActivityAt = Date.now() - 99999999;
+    await mgr.sweepIdleGroups(1000);
+    assert.ok(tabsState.has(autoTabId), 'An agent that is only silent keeps its tab');
+    await mgr.handleSessionDisconnected('s_auto');
     await mgr.sweepIdleGroups(1000);
     assert.equal(tabsState.has(autoTabId), false, 'Expired auto session must close on idle sweep');
 

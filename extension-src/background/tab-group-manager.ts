@@ -11,6 +11,7 @@ import { KeyedLock } from './keyed-lock.ts';
 import type { AgentName, AgentState } from './notifications.ts';
 import { runIsolated } from './in-page.ts';
 import { askedInPage } from './page-questions.ts';
+import { hasRunningCall } from './running-call.ts';
 
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
 export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
@@ -31,6 +32,12 @@ export interface AgentSession {
   lastTabId?: number;
   /** It has worked since its end was last reported. */
   hasWorked?: boolean;
+  /** It has left or said that it has finished, and has not called since. Silence alone may mean that it thinks. */
+  agentDone?: boolean;
+  /** The empty tab the group began with: the first page opens in it. */
+  blankTabId?: number;
+  /** What is set on its tabs and goes with the debugger, see HeldState.record. */
+  heldState?: Record<number, string[]>;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -44,6 +51,7 @@ interface GroupOptions {
   displayName?: string;
   color?: GroupColor | null;
   url?: string;
+  active?: boolean;
   lifecycle?: Lifecycle | null;
   isolatedWindow?: boolean | null;
 }
@@ -118,7 +126,9 @@ export class TabGroupManager {
   private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private colorCursor = 0;
   private readonly ownTabQueue = new KeyedLock<string>();
-  private readonly onSessionQuiet: (sessionId: string, tabIds: number[]) => void;
+  private readonly groupQueue = new KeyedLock<string>();
+  private readonly onTabsQuiet: (tabIds: number[], options: { ended: boolean }) => void;
+  private readonly onIdleLimit: (idleMs: number, busyTabs: Set<number>) => void;
   private readonly closeTab: (tabId: number) => Promise<boolean>;
   private readonly onAgentState: (state: AgentState, session: AgentName, tabId?: number) => void;
   lifecycleSettings: LifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
@@ -126,12 +136,15 @@ export class TabGroupManager {
   private initPromise: Promise<void> | null = null;
 
   constructor({
-    onSessionQuiet,
+    onTabsQuiet,
+    onIdleLimit,
     closeTab,
     onAgentState,
   }: {
-    /** No call for a while, or the end: whatever is held on these tabs can go. */
-    onSessionQuiet?: (sessionId: string, tabIds: number[]) => void;
+    /** No call for a while, or the end: then whatever is held on these tabs can go. */
+    onTabsQuiet?: (tabIds: number[], options: { ended: boolean }) => void;
+    /** Every minute: what nobody has used for `idleMs` can go, wherever it is. `busyTabs` belong to agents that have called since. */
+    onIdleLimit?: (idleMs: number, busyTabs: Set<number>) => void;
     /** False when the tab stayed open. */
     closeTab?: (tabId: number) => Promise<boolean>;
     /**
@@ -141,7 +154,8 @@ export class TabGroupManager {
     onAgentState?: (state: AgentState, session: AgentName, tabId?: number) => void;
   } = {}) {
     this.onAgentState = onAgentState || (() => {});
-    this.onSessionQuiet = onSessionQuiet || (() => {});
+    this.onTabsQuiet = onTabsQuiet || (() => {});
+    this.onIdleLimit = onIdleLimit || (() => {});
     this.closeTab = closeTab || ((tabId) => chrome.tabs.remove(tabId).then(() => true));
   }
 
@@ -241,6 +255,10 @@ export class TabGroupManager {
     }
   }
 
+  private async forgetAgentOpenedTab(tabId: number) {
+    await sessionStore.remove(`sessionOpenedTab.${tabId}`).catch(() => {});
+  }
+
   /** Call at the top level: the event may be what woke the service worker, so each handler loads the sessions first. */
   registerListeners() {
     // 1. Auto-adopt child tabs created with openerTabId in a managed group
@@ -302,9 +320,20 @@ export class TabGroupManager {
         this.clearCompletionTimer(session.sessionId);
         this.clearDisconnectTimer(session.sessionId);
         this.sessions.delete(session.sessionId);
+        this.onTabsQuiet(session.sharedTabIds, { ended: true });
         await this.persistToStorage();
       }
     });
+
+    // A tab the person takes out of the group is theirs again.
+    chrome.tabs?.onUpdated?.addListener(async (tabId, { groupId }, tab) => {
+      if (groupId !== -1) return;
+      await this.init();
+      if (this.findSessionByTab(tab)) return;
+      this.onTabsQuiet([tabId], { ended: true });
+      await this.forgetAgentOpenedTab(tabId);
+    });
+    chrome.tabs?.onRemoved?.addListener((tabId) => this.forgetAgentOpenedTab(tabId));
 
     // 4. Periodic idle sweep alarm
     chrome.alarms?.onAlarm?.addListener((alarm) => {
@@ -424,8 +453,8 @@ export class TabGroupManager {
 
   /**
    * Returns all tabs in a session's tab group, or creates a new session tab group if needed.
+   * Only `createIfEmpty: false` can end without a group.
    */
-  /** Only `createIfEmpty: false` can end without a group. */
   async getOrCreateSessionTabContext(
     sessionId?: string,
     options?: Omit<GroupOptions, 'createIfEmpty'> & { createIfEmpty?: true }
@@ -436,23 +465,47 @@ export class TabGroupManager {
   ): Promise<TabContext | EmptyTabContext>;
   async getOrCreateSessionTabContext(
     sessionId = 'default',
+    options: GroupOptions = {}
+  ): Promise<TabContext | EmptyTabContext> {
+    const opened = await this.openSession(sessionId, options);
+    if (opened) return this.formatTabContext(opened.session, opened.tabs);
+    return {
+      sessionId,
+      groupId: null,
+      windowId: null,
+      status: 'uninitialized',
+      lifecycle: options.lifecycle || this.lifecycleSettings.defaultLifecycle || 'auto',
+      tabs: [],
+      message: 'No active tab group for this session. Pass createIfEmpty=true or call tabs_create_mcp.',
+    };
+  }
+
+  /** Two first calls at once must not make two groups. */
+  private async openSession(sessionId: string, options: GroupOptions) {
+    await this.init();
+    return this.groupQueue.run(sessionId, () => this.findOrCreateGroup(sessionId, options));
+  }
+
+  /** Null when there is none and `createIfEmpty` is false. */
+  private async findOrCreateGroup(
+    sessionId: string,
     {
       createIfEmpty = true,
       displayName = 'Not Simple',
       color = null,
       url = 'about:blank',
+      active = false,
       lifecycle = null,
       isolatedWindow = null,
-    }: GroupOptions = {}
-  ): Promise<TabContext | EmptyTabContext> {
-    await this.init();
+    }: GroupOptions
+  ): Promise<{ session: AgentSession; tabs: chrome.tabs.Tab[]; isNew: boolean } | null> {
     this.clearDisconnectTimer(sessionId);
 
     let session = this.sessions.get(sessionId);
     if (session) {
       const allTabs = await this.getSessionTabsWithShared(session);
       if (allTabs.length > 0) {
-        session.lastActivityAt = Date.now();
+        this.noteCall(session);
         if (isLifecycle(lifecycle)) {
           session.lifecycle = lifecycle;
         }
@@ -465,24 +518,13 @@ export class TabGroupManager {
           session.agentName = session.baseTitle;
         }
         await this.updateGroupBadge(session.sessionId, session.status);
-        await this.persistToStorage();
-        return this.formatTabContext(session, allTabs);
+        return { session, tabs: allTabs, isNew: false };
       } else {
         this.sessions.delete(sessionId);
       }
     }
 
-    if (!createIfEmpty) {
-      return {
-        sessionId,
-        groupId: null,
-        windowId: null,
-        status: 'uninitialized',
-        lifecycle: lifecycle || this.lifecycleSettings.defaultLifecycle || 'auto',
-        tabs: [],
-        message: 'No active tab group for this session. Pass createIfEmpty=true or call tabs_create_mcp.',
-      };
-    }
+    if (!createIfEmpty) return null;
 
     const useIsolatedWindow =
       isolatedWindow !== null ? Boolean(isolatedWindow) : Boolean(this.lifecycleSettings.defaultIsolatedWindow);
@@ -508,7 +550,7 @@ export class TabGroupManager {
       newTab = await chrome.tabs.create({
         windowId,
         url: url || 'about:blank',
-        active: false,
+        active,
       });
     }
 
@@ -541,6 +583,7 @@ export class TabGroupManager {
       status: 'idle',
       lifecycle: resolvedLifecycle,
       sharedTabIds: [],
+      ...(url === 'about:blank' ? { blankTabId: newTabId } : {}),
       createdAt: Date.now(),
       lastActivityAt: Date.now(),
     };
@@ -549,7 +592,7 @@ export class TabGroupManager {
 
     await this.injectMinimizedClickGuardIfNeeded(newTabId, windowId);
     const updatedTab = await chrome.tabs.get(newTabId).catch(() => newTab);
-    return this.formatTabContext(session, [updatedTab]);
+    return { session, tabs: [updatedTab], isNew: true };
   }
 
   /**
@@ -566,64 +609,34 @@ export class TabGroupManager {
       isolatedWindow,
     }: Omit<GroupOptions, 'createIfEmpty'> & { active?: boolean } = {}
   ) {
-    await this.init();
-    const ctx = await this.getOrCreateSessionTabContext(sessionId, {
-      createIfEmpty: true,
-      displayName,
-      color,
-      lifecycle,
-      isolatedWindow,
-    });
-
-    // If the group was just created with a blank tab and url was provided, navigate the existing blank tab
-    if (
-      ctx.tabs.length === 1 &&
-      ctx.tabs[0].url === 'about:blank' &&
-      url &&
-      url !== 'about:blank'
-    ) {
-      const tabId = ctx.tabs[0].id;
-      await chrome.tabs.update(tabId, { url, active: Boolean(active) });
-      const updated = await this.waitForTabComplete(tabId, 6000);
-      await this.injectMinimizedClickGuardIfNeeded(tabId, ctx.windowId);
-      const groupTabs = await chrome.tabs.query({ groupId: ctx.groupId });
-      return {
-        createdTabId: tabId,
-        tab: updated ? this.serializeTab(updated) : ctx.tabs[0],
-        ...this.formatTabContext(this.sessions.get(sessionId) as AgentSession, groupTabs),
-      };
+    const opened = await this.openSession(sessionId, { url, active, displayName, color, lifecycle, isolatedWindow });
+    const { session, tabs, isNew } = opened as NonNullable<typeof opened>;
+    const hasPage = Boolean(url) && url !== 'about:blank';
+    const [first] = tabs;
+    let tabId: number;
+    if (isNew || (hasPage && tabs.length === 1 && first.id === session.blankTabId && (first.url || first.pendingUrl) === 'about:blank')) {
+      tabId = first.id as number;
+      // Taken before anything is awaited, or two calls would open their pages in it.
+      delete session.blankTabId;
+      if (!isNew) await chrome.tabs.update(tabId, { url, active: Boolean(active) });
+    } else {
+      const newTab = await chrome.tabs.create({ windowId: session.windowId, url: url || 'about:blank', active: Boolean(active) });
+      tabId = newTab.id as number;
+      await this.markAgentOpenedTab(tabId);
+      await chrome.tabs.group({ tabIds: [tabId], groupId: session.groupId });
     }
 
-    const newTab = await chrome.tabs.create({
-      windowId: ctx.windowId,
-      url: url || 'about:blank',
-      active: Boolean(active),
-    });
-    const newTabId = newTab.id as number;
-    await this.markAgentOpenedTab(newTabId);
+    const tab = hasPage ? await this.waitForTabComplete(tabId, 6000) : null;
+    session.lastActivityAt = Date.now();
+    session.lastTabId = tabId;
+    await this.persistToStorage();
 
-    await chrome.tabs.group({
-      tabIds: [newTabId],
-      groupId: ctx.groupId,
-    });
-
-    if (url && url !== 'about:blank') {
-      await this.waitForTabComplete(newTabId, 6000);
-    }
-
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.lastActivityAt = Date.now();
-      session.lastTabId = newTabId;
-      await this.persistToStorage();
-    }
-
-    await this.injectMinimizedClickGuardIfNeeded(newTabId, ctx.windowId);
-    const groupTabs = await chrome.tabs.query({ groupId: ctx.groupId });
+    await this.injectMinimizedClickGuardIfNeeded(tabId, session.windowId);
+    const groupTabs = await chrome.tabs.query({ groupId: session.groupId });
     return {
-      createdTabId: newTabId,
-      tab: this.serializeTab(newTab),
-      ...this.formatTabContext(session as AgentSession, groupTabs),
+      createdTabId: tabId,
+      tab: this.serializeTab(tab ?? (await chrome.tabs.get(tabId))),
+      ...this.formatTabContext(session, groupTabs),
     };
   }
 
@@ -693,9 +706,14 @@ export class TabGroupManager {
       throw confinementError(tabId, session.sessionId, session.groupId);
     }
 
-    session.lastActivityAt = Date.now();
+    this.noteCall(session);
     session.lastTabId = tabId;
     return { tab, session, isShared };
+  }
+
+  private noteCall(session: AgentSession) {
+    session.lastActivityAt = Date.now();
+    session.agentDone = false;
   }
 
   stripPrefix(title = '') {
@@ -711,7 +729,6 @@ export class TabGroupManager {
     if (!session) return;
 
     session.status = status;
-    session.lastActivityAt = Date.now();
 
     let prefix = '';
     if (status === 'running') prefix = '⌛ ';
@@ -758,7 +775,10 @@ export class TabGroupManager {
     this.clearCompletionTimer(sessionId);
     this.clearDisconnectTimer(sessionId);
     const session = this.sessions.get(sessionId);
-    if (session) session.hasWorked = true;
+    if (session) {
+      session.hasWorked = true;
+      this.noteCall(session);
+    }
     this.onAgentState('running', session ?? { sessionId, agentName: sessionId });
     await this.updateGroupBadge(sessionId, 'running', { collapsed: false });
   }
@@ -790,20 +810,32 @@ export class TabGroupManager {
     await this.updateGroupBadge(sessionId, 'waiting', { collapsed: false });
   }
 
-  /** The session turns idle unless another call comes; an ephemeral one is closed. */
+  /** A call has ended: the session turns idle unless another one comes. */
   scheduleIdle(sessionId: string, delayMs = IDLE_DELAY_MS) {
     this.clearCompletionTimer(sessionId);
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    const effectiveDelay = session.lifecycle === 'ephemeral' ? Math.min(delayMs, 5000) : delayMs;
+    session.lastActivityAt = Date.now();
+    void this.persistToStorage();
     const timer = setTimeout(() => {
       this.completionTimers.delete(sessionId);
-      this.settleSession(sessionId, 'idle').catch(() => {});
-    }, effectiveDelay);
+      // A short call has ended, a longer one goes on.
+      if (hasRunningCall(sessionId)) this.scheduleIdle(sessionId, delayMs);
+      else this.settleSession(sessionId, 'idle').catch(() => {});
+    }, delayMs);
     this.completionTimers.set(sessionId, timer);
   }
 
-  async closeSessionGroup(sessionId: string): Promise<ClosedSession> {
+  /** The person looks at the tab, hears it, has pinned it, or has opened it since the last call of the agent. */
+  private async isUsedByPerson(tab: chrome.tabs.Tab, session: AgentSession): Promise<boolean> {
+    if (tab.pinned || tab.audible || (tab.lastAccessed ?? 0) > session.lastActivityAt) return true;
+    if (!tab.active || !session.isolatedWindow) return tab.active;
+    // In the window of an agent some tab is always in front.
+    return Boolean((await chrome.windows.get(tab.windowId).catch(() => null))?.focused);
+  }
+
+  /** `spareUsed` leaves the tabs a person uses open, outside the group: for every end that nobody has asked for by name. */
+  async closeSessionGroup(sessionId: string, { spareUsed = false } = {}): Promise<ClosedSession> {
     this.clearCompletionTimer(sessionId);
     this.clearDisconnectTimer(sessionId);
     const session = this.sessions.get(sessionId);
@@ -812,7 +844,7 @@ export class TabGroupManager {
     const groupTabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
     const sharedSet = new Set(Array.isArray(session.sharedTabIds) ? session.sharedTabIds : []);
     const tabIds = Array.from(new Set([...groupTabs.map((t) => t.id as number).filter(Boolean), ...sharedSet]));
-    this.onSessionQuiet(sessionId, tabIds);
+    this.onTabsQuiet(tabIds, { ended: true });
 
     let closedTabs = 0;
     let ungroupedTabs = 0;
@@ -824,7 +856,7 @@ export class TabGroupManager {
         ungroupedTabs++;
         continue;
       }
-      const openedByAgent = await this.isAgentOpenedTab(tab.id);
+      const openedByAgent = (await this.isAgentOpenedTab(tab.id)) && !(spareUsed && (await this.isUsedByPerson(tab, session)));
       if (openedByAgent && (await this.closeTab(tab.id).catch(() => true))) {
         closedTabs++;
       } else {
@@ -848,7 +880,7 @@ export class TabGroupManager {
 
   async markCompletedNow(
     sessionId: string,
-    options: { collapseIfInactive?: boolean; forceLifecycle?: Lifecycle | null } = {}
+    options: { collapseIfInactive?: boolean; forceLifecycle?: Lifecycle | null; spareUsed?: boolean } = {}
   ): Promise<ClosedSession | undefined> {
     const session = this.sessions.get(sessionId);
     if (session) session.hasWorked = false;
@@ -858,7 +890,7 @@ export class TabGroupManager {
   private async settleSession(
     sessionId: string,
     status: 'idle' | 'completed',
-    { collapseIfInactive = true, forceLifecycle = null }: { collapseIfInactive?: boolean; forceLifecycle?: Lifecycle | null } = {}
+    { collapseIfInactive = true, forceLifecycle = null, spareUsed = true }: { collapseIfInactive?: boolean; forceLifecycle?: Lifecycle | null; spareUsed?: boolean } = {}
   ): Promise<ClosedSession | undefined> {
     this.clearCompletionTimer(sessionId);
     const session = this.sessions.get(sessionId);
@@ -866,8 +898,8 @@ export class TabGroupManager {
 
     const effectiveLifecycle = forceLifecycle || session.lifecycle || 'auto';
 
-    if (effectiveLifecycle === 'ephemeral') {
-      return this.closeSessionGroup(sessionId);
+    if (effectiveLifecycle === 'ephemeral' && status === 'completed') {
+      return this.closeSessionGroup(sessionId, { spareUsed });
     }
 
     const groupTabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
@@ -878,26 +910,21 @@ export class TabGroupManager {
       collapsed: shouldCollapse ? true : undefined,
     });
 
-    const tabIds = groupTabs.map((t) => t.id as number).filter(Boolean);
-    this.onSessionQuiet(sessionId, tabIds);
+    this.onTabsQuiet((await this.getSessionTabsWithShared(session)).map((t) => t.id as number), { ended: status === 'completed' });
   }
 
   async handleSessionDisconnected(sessionId: string) {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     this.reportFinished(sessionId);
+    session.agentDone = true;
     await this.loadLifecycleSettings();
-
-    if (session.lifecycle === 'ephemeral') {
-      await this.closeSessionGroup(sessionId);
-      return;
-    }
 
     if (session.lifecycle === 'auto' && this.lifecycleSettings.closeAutoGroupsOnDisconnect) {
       this.clearDisconnectTimer(sessionId);
       const timer = setTimeout(() => {
         this.disconnectTimers.delete(sessionId);
-        this.closeSessionGroup(sessionId).catch(() => {});
+        this.closeSessionGroup(sessionId, { spareUsed: true }).catch(() => {});
       }, 15000);
       this.disconnectTimers.set(sessionId, timer);
       return;
@@ -908,14 +935,15 @@ export class TabGroupManager {
     });
   }
 
-  async cleanupCompletedGroups({ includeIdle = true } = {}) {
+  /** The person means everything that is not at work; an agent must not close what another one still thinks about. */
+  async cleanupCompletedGroups({ byAgent = false } = {}) {
     let closedGroups = 0;
     let closedTabs = 0;
     const stayedOpen: number[] = [];
     for (const session of Array.from(this.sessions.values())) {
       if (session.lifecycle === 'keep') continue;
-      if (session.status === 'completed' || (includeIdle && session.status === 'idle')) {
-        const res = await this.closeSessionGroup(session.sessionId);
+      if (session.status === 'completed' || (!byAgent && session.status === 'idle')) {
+        const res = await this.closeSessionGroup(session.sessionId, { spareUsed: byAgent });
         closedGroups++;
         closedTabs += res.closedTabs || 0;
         stayedOpen.push(...(res.stayedOpen || []));
@@ -942,7 +970,7 @@ export class TabGroupManager {
     } = actionParams;
 
     if (action === 'cleanup_completed') {
-      return this.cleanupCompletedGroups();
+      return this.cleanupCompletedGroups({ byAgent: true });
     }
 
     const stayedOpen: number[] = [];
@@ -953,6 +981,7 @@ export class TabGroupManager {
 
     // adopt_tab is the only branch that can run without a session, and it does not read this.
     const session = existing as AgentSession;
+    if (existing) this.noteCall(existing);
 
     if (action === 'close_group') {
       this.reportFinished(sessionId);
@@ -1019,7 +1048,9 @@ export class TabGroupManager {
       }
     } else if (action === 'complete') {
       this.reportFinished(sessionId);
+      session.agentDone = true;
       const res = await this.markCompletedNow(sessionId, {
+        spareUsed: false,
         collapseIfInactive: collapsed !== undefined ? collapsed : true,
         forceLifecycle: lifecycle || null,
       });
@@ -1052,6 +1083,7 @@ export class TabGroupManager {
     } catch {}
   }
 
+  /** Closes what agents have left behind. Of one that is only silent nothing is closed: it may think, or its hub has lost the news of its end. */
   async sweepIdleGroups(maxIdleMs: number | null = null) {
     await this.loadLifecycleSettings();
     const effectiveMaxIdleMs =
@@ -1059,14 +1091,15 @@ export class TabGroupManager {
         ? maxIdleMs
         : Math.max(1, Number(this.lifecycleSettings.autoIdleTimeoutMinutes || 10)) * 60 * 1000;
 
-    const now = Date.now();
-    for (const [sessionId, session] of this.sessions.entries()) {
-      // Pinned ('keep') groups are NEVER auto-swept
-      if (session.lifecycle === 'keep') continue;
-      if (now - session.lastActivityAt < effectiveMaxIdleMs) continue;
-      await this.closeSessionGroup(sessionId);
+    const busyTabs = new Set<number>();
+    for (const session of [...this.sessions.values()]) {
+      if (hasRunningCall(session.sessionId) || Date.now() - session.lastActivityAt < effectiveMaxIdleMs) {
+        for (const tab of await this.getSessionTabsWithShared(session)) busyTabs.add(tab.id as number);
+      } else if (session.agentDone && session.lifecycle !== 'keep') {
+        await this.closeSessionGroup(session.sessionId, { spareUsed: true });
+      }
     }
-    await this.persistToStorage();
+    this.onIdleLimit(effectiveMaxIdleMs, busyTabs);
   }
 
   async listAllSessions() {

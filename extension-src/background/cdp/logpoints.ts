@@ -21,7 +21,7 @@ export class Logpoints {
 
   constructor(session: CdpSession) {
     this.session = session;
-    session.onTabClosed((tabId) => this.logpoints.delete(tabId));
+    session.held.register('logpoints', this.logpoints);
   }
 
   async addLogpoint(
@@ -105,6 +105,7 @@ export class Logpoints {
     const entry = tabMap.get(logpointId);
     if (!entry) throw new Error(`Logpoint '${logpointId}' not found on tab ${tabId}`);
     tabMap.delete(logpointId);
+    if (tabMap.size === 0) this.logpoints.delete(tabId);
     await this.session.sendCommand(tabId, 'Debugger.removeBreakpoint', {
       breakpointId: entry.breakpointId,
     }).catch(() => {});

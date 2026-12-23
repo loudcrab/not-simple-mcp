@@ -67,7 +67,7 @@ interface PendingPrompt {
 
 interface OverlayDeps {
   tabGroupManager?: TabGroupManager;
-  cdpManager?: Pick<CDPDebuggerManager, 'addNetworkRoute' | 'removeNetworkRoute' | 'listNetworkRoutes'>;
+  cdpManager?: Pick<CDPDebuggerManager, 'addNetworkRoute' | 'removeNetworkRoute' | 'listNetworkRoutes'> & Partial<Pick<CDPDebuggerManager, 'onDetached'>>;
   playOffscreenSound?: (kind: SoundKind) => unknown;
 }
 
@@ -148,6 +148,20 @@ export class TabUiOverlayManager {
     this.tabGroupManager = tabGroupManager || null;
     this.cdp = cdpManager || null;
     this.playOffscreenSound = playOffscreenSound || (() => {});
+    // The routes go with the debugger: the switcher must not show them as active.
+    this.cdp?.onDetached?.((tabId) => {
+      const mockState = this.tabMockPresets.get(tabId);
+      if (!mockState?.appliedRouteIds.length) return;
+      Object.assign(mockState, { activePresetId: '__live__', appliedRouteIds: [] });
+      this.syncMockSwitcher(tabId, mockState).catch(() => {});
+    });
+  }
+
+  private syncMockSwitcher(tabId: number, { activePresetId, autoReload, appliedRouteIds }: MockState) {
+    const state = { activePresetId, autoReload, activeRoutesCount: appliedRouteIds.length };
+    const shown = this.persistentOverlays.get(tabId)?.mockSwitcher;
+    if (shown) Object.assign(shown, state);
+    return this.sendToTab(tabId, { type: 'TAB_UI_SYNC_MOCK_SWITCHER', ...state });
   }
 
   getOrCreateOverlayState(tabId: number): OverlayState {
@@ -496,19 +510,7 @@ export class TabUiOverlayManager {
     mockState.activePresetId = target.id;
     mockState.autoReload = Boolean(autoReload);
 
-    const st = this.getOrCreateOverlayState(tabId);
-    if (st.mockSwitcher) {
-      st.mockSwitcher.activePresetId = mockState.activePresetId;
-      st.mockSwitcher.autoReload = mockState.autoReload;
-      st.mockSwitcher.activeRoutesCount = mockState.appliedRouteIds.length;
-    }
-
-    await this.sendToTab(tabId, {
-      type: 'TAB_UI_SYNC_MOCK_SWITCHER',
-      activePresetId: mockState.activePresetId,
-      autoReload: mockState.autoReload,
-      activeRoutesCount: mockState.appliedRouteIds.length,
-    });
+    await this.syncMockSwitcher(tabId, mockState);
 
     if (mockState.autoReload && typeof chrome !== 'undefined' && chrome.tabs?.reload) {
       await chrome.tabs.reload(tabId).catch(() => {});

@@ -2,6 +2,7 @@ import type { ToolDef } from '../../protocol/define.ts';
 import { type ErrorCode, NsmError } from '../../protocol/errors.ts';
 import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
 import { findArgProblems } from '../../protocol/validate.ts';
+import type { HeldState } from './cdp/held-state.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, isHistoryStep, navigationTarget } from './security/address.ts';
@@ -54,6 +55,7 @@ export interface SessionInfo {
   agentName?: string;
   baseTitle?: string;
   accentColor?: string;
+  heldState?: Record<number, string[]>;
 }
 
 export interface SessionCall {
@@ -136,6 +138,7 @@ export interface DispatcherDeps {
   aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
   attachDebugger(tabId: number): Promise<unknown>;
+  held(): HeldState;
   handlers: ToolHandlers;
 }
 
@@ -262,6 +265,7 @@ export class ToolDispatcher {
     keepRunning: boolean
   ): Promise<unknown> {
     const { tabGroupManager, permissions, traceManager, downloadTracker } = this.deps;
+    const held = this.deps.held();
     let { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
     const openDialog = this.deps.openDialog(tabId);
@@ -292,6 +296,7 @@ export class ToolDispatcher {
     await tabGroupManager.markRunning(sessionId);
     const urlBefore = tab.url || '';
     downloadTracker.noteTabAction(tabId);
+    held.recall(tabId, session.heldState?.[tabId]);
 
     const finish = (status: 'ok' | 'error', summary: string, error?: string) => {
       const endTs = Date.now();
@@ -332,6 +337,8 @@ export class ToolDispatcher {
       }
       if (ACTS_ON_PAGE.has(name)) await this.checkDomainTransition(call, tabId, urlBefore, agentName, out);
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
+      const lost = isObject(out) ? held.takeLost(tabId) : [];
+      if (isObject(out) && lost.length) out.notice = `No longer set on this tab, because the debugger has left it since: ${lost.join(', ')}. Set again what you still need.`;
       finish('ok', `${name}${args.action ? '.' + args.action : ''}`);
       return out;
     } catch (err) {
@@ -342,6 +349,8 @@ export class ToolDispatcher {
       finish('error', messageOf(err), messageOf(err));
       throw err;
     } finally {
+      const kept = held.record(tabId);
+      if (kept.length || session.heldState?.[tabId]) session.heldState = { ...session.heldState, [tabId]: kept };
       if (!keepRunning) tabGroupManager.scheduleIdle(sessionId);
     }
   }
