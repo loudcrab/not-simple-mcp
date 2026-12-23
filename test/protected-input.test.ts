@@ -515,6 +515,7 @@ test('a restarted service worker still knows which page holds a value', async ()
 test('the window warns about a site without encryption, and no tool lists it', async () => {
   const { form, result, windowId } = await askForValue();
   assert.equal(form.document.getElementById('insecure')?.hidden, true);
+  assert.equal(form.document.getElementById('insecure')?.getAttribute('role'), 'alert', 'a screen reader says it at once');
   assert.doesNotMatch(JSON.stringify(await call(me, 'chrome_context', { action: 'list_all_tabs' })), /protected-input/);
   await closeWindow(windowId);
   await result;
