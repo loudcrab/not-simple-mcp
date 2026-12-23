@@ -6,7 +6,7 @@ import type { ToolContext } from './context.ts';
 export class UserscriptTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async runUserscriptManager(args: ToolArgs<'userscript_manager'>, { sessionId, startTs }: SessionCall) {
+  async runUserscriptManager(args: ToolArgs<'userscript_manager'>, { sessionId, startTs, call }: SessionCall) {
     let targetTabUrl: string | null = null;
     if (typeof args.tabId === 'number') {
       const asserted = await this.ctx.tabGroups.assertTabConfinement(sessionId, args.tabId);
@@ -17,7 +17,8 @@ export class UserscriptTools {
       args.tabId || null,
       'userscript_manager',
       targetTabUrl,
-      args
+      args,
+      { call }
     );
     assertAllowed(perm);
     const res = await this.handleUserscriptManager(args, targetTabUrl);

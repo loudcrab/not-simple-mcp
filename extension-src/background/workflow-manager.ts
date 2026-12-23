@@ -11,6 +11,7 @@ import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
+import type { RunningCall } from './running-call.ts';
 import { localStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 
@@ -250,7 +251,7 @@ interface Recording {
 
 /** What a replay needs from the tools. */
 interface StepRunner {
-  executeTool(sessionId: string, name: string, args: Record<string, unknown>): Promise<unknown>;
+  executeTool(sessionId: string, name: string, args: Record<string, unknown>, options?: { call?: RunningCall }): Promise<unknown>;
   waitForTabLoad?(tabId: number, timeoutMs: number): Promise<unknown>;
 }
 
@@ -590,7 +591,8 @@ export class WorkflowManager {
       tabId = null,
       startUrl = '',
       variables = {},
-    }: { tabId?: number | null; startUrl?: string; variables?: Record<string, unknown> } = {}
+      call,
+    }: { tabId?: number | null; startUrl?: string; variables?: Record<string, unknown>; call?: RunningCall } = {}
   ) {
     await this.init();
     const wf = this.findWorkflow(idOrName);
@@ -603,7 +605,7 @@ export class WorkflowManager {
       const created = (await executor.executeTool(sessionId, 'tabs_create_mcp', {
         url: startUrl || wf.startUrl || 'about:blank',
         displayName: `Flow: ${wf.name.slice(0, 18)}`,
-      })) as { createdTabId: number };
+      }, { call })) as { createdTabId: number };
       targetTabId = created.createdTabId;
     }
 
@@ -614,6 +616,7 @@ export class WorkflowManager {
 
     const stepResults: object[] = [];
     for (let i = 0; i < wf.steps.length; i++) {
+      call?.throwIfStopped();
       const s = wf.steps[i];
       if (i === 0 && s.type === 'navigate' && !tabId && (startUrl || wf.startUrl)) {
         stepResults.push({ step: 1, type: 'navigate', status: 'ok', url: startUrl || wf.startUrl });
@@ -621,9 +624,9 @@ export class WorkflowManager {
       }
       try {
         if (s.type === 'navigate') {
-          await executor.executeTool(sessionId, 'navigate', { tabId: targetTabId, url: applyVars(s.url) });
+          await executor.executeTool(sessionId, 'navigate', { tabId: targetTabId, url: applyVars(s.url) }, { call });
         } else if (s.type === 'key') {
-          await executor.executeTool(sessionId, 'computer', { tabId: targetTabId, action: 'key', text: s.key });
+          await executor.executeTool(sessionId, 'computer', { tabId: targetTabId, action: 'key', text: s.key }, { call });
         } else if (s.type === 'click') {
           const clickedViaSelector = s.selector
             ? await runInPage(targetTabId, clickBySelector, s.selector).catch(() => false)
@@ -633,13 +636,13 @@ export class WorkflowManager {
               await executor.executeTool(sessionId, 'smart_act', {
                 tabId: targetTabId,
                 instruction: `click ${s.label}`,
-              });
+              }, { call });
             } else if (Array.isArray(s.coordinate)) {
               await executor.executeTool(sessionId, 'computer', {
                 tabId: targetTabId,
                 action: 'left_click',
                 coordinate: s.coordinate,
-              });
+              }, { call });
             }
           }
         } else if (s.type === 'input') {
@@ -652,12 +655,14 @@ export class WorkflowManager {
               tabId: targetTabId,
               instruction: `fill ${s.label}`,
               value: val,
-            });
+            }, { call });
           }
         }
         await executor.waitForTabLoad?.(targetTabId, 4000);
         stepResults.push({ step: i + 1, type: s.type, description: s.description, status: 'ok' });
+        if (call?.dialog) break;
       } catch (err) {
+        call?.throwIfStopped();
         stepResults.push({
           step: i + 1,
           type: s.type,

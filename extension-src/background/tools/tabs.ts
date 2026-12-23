@@ -22,7 +22,7 @@ export class TabTools {
     });
   }
 
-  async runTabsCreate(args: ToolArgs<'tabs_create_mcp'>, { sessionId, startTs }: SessionCall) {
+  async runTabsCreate(args: ToolArgs<'tabs_create_mcp'>, { sessionId, startTs, call }: SessionCall) {
     const targetUrl = args.url || 'about:blank';
     if (targetUrl && targetUrl !== 'about:blank') {
       const perm = await this.ctx.permissions.checkToolPermission(
@@ -30,7 +30,8 @@ export class TabTools {
         null,
         'navigate',
         targetUrl,
-        { url: targetUrl }
+        { url: targetUrl },
+        { call }
       );
       assertAllowed(perm);
     }
@@ -61,16 +62,16 @@ export class TabTools {
     }
   }
 
-  async runTabsManage(args: ToolArgs<'tabs_manage_mcp'>, { sessionId }: SessionCall) {
+  async runTabsManage(args: ToolArgs<'tabs_manage_mcp'>, { sessionId, call }: SessionCall) {
     if (args.action === 'adopt_tab') {
-      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args);
+      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call });
       assertAllowed(perm);
     }
     return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
   }
 
-  async runUpdatePlan(args: ToolArgs<'update_plan'>, { sessionId, startTs }: SessionCall) {
-    const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, args);
+  async runUpdatePlan(args: ToolArgs<'update_plan'>, { sessionId, startTs, call }: SessionCall) {
+    const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, args, { call });
     assertAllowed(perm);
     const plan = this.ctx.permissions.approvePlanDomains(sessionId, args.domains || [], args.approach || '');
     this.ctx.traces.recordSpan({
@@ -83,7 +84,7 @@ export class TabTools {
     return { status: 'plan_approved', sessionId, ...plan };
   }
 
-  async handleRequestUserTab(sessionId: string, args: ToolArgs<'request_user_tab'>) {
+  async handleRequestUserTab(args: ToolArgs<'request_user_tab'>, { sessionId, call }: SessionCall) {
     let targetTab: chrome.tabs.Tab | null = null;
     if (typeof args.tabId === 'number') {
       targetTab = await chrome.tabs.get(args.tabId).catch(() => null);
@@ -138,7 +139,7 @@ export class TabTools {
     await ensureVisualIndicator(targetTabId);
     this.ctx.playSound('action_required');
 
-    const answer = this.tabAsks.wait(requestId, timeoutMs, 'timeout');
+    const answer = this.tabAsks.wait(requestId, timeoutMs, 'timeout', call);
     chrome.tabs
       .sendMessage(targetTabId, {
         type: 'SHOW_TAB_ASK',
@@ -155,7 +156,8 @@ export class TabTools {
           targetTabId,
           'tabs_manage_mcp',
           targetTab.url,
-          { action: 'adopt_tab', tabId: targetTabId }
+          { action: 'adopt_tab', tabId: targetTabId },
+          { call }
         );
         this.tabAsks.answer(requestId, perm.allowed ? 'allow' : 'deny');
       });

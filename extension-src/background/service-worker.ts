@@ -8,6 +8,7 @@ import { UserscriptManager } from './userscript-manager.ts';
 import { BrowserToolExecutor } from './tools.ts';
 import { createUiApi, routeMessages } from './ui-api.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
+import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound } from './sound.ts';
 import { WebSocketBridge } from './ws-bridge.ts';
 
@@ -59,6 +60,7 @@ const toolExecutor: BrowserToolExecutor = new BrowserToolExecutor({
 });
 
 async function emergencyStopAll() {
+  stopCalls(stoppedByUser());
   securityManager.cancelAllPending('emergency_stop');
   await tabUiManager.cancelAll('emergency_stop');
   await cdpManager.detachAll();

@@ -3,6 +3,7 @@ import { type ErrorCode, NsmError } from '../../protocol/errors.ts';
 import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
 import { findArgProblems } from '../../protocol/validate.ts';
 import { KeyedLock } from './keyed-lock.ts';
+import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 
 interface Refusal {
   code: ErrorCode;
@@ -54,6 +55,7 @@ export interface SessionInfo {
 
 export interface SessionCall {
   sessionId: string;
+  call: RunningCall;
   startTs: number;
 }
 
@@ -79,6 +81,14 @@ type RawArgs = Record<string, unknown>;
 type SessionHandler = (args: RawArgs, call: SessionCall) => unknown;
 type TabHandler = (args: RawArgs, call: TabCall) => unknown;
 
+export interface PermissionContext {
+  agentName?: string;
+  targetLabel?: string;
+  isSensitiveField?: boolean;
+  /** A question to the user ends with the call that asked it. */
+  call?: RunningCall;
+}
+
 export interface DispatcherDeps {
   tabGroupManager: {
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
@@ -92,14 +102,15 @@ export interface DispatcherDeps {
       toolName: string,
       url: string | null | undefined,
       args: RawArgs,
-      context?: RawArgs
+      context?: PermissionContext
     ): Promise<PermissionResult>;
     checkUnexpectedDomainTransition(
       sessionId: string,
       tabId: number,
       fromUrl: string,
       toUrl: string,
-      agentName?: string
+      agentName?: string,
+      call?: RunningCall
     ): Promise<TransitionResult>;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
@@ -109,7 +120,8 @@ export interface DispatcherDeps {
     noteTabAction(tabId: number): void;
     getRecentForTab(tabId: number, sinceTs: number): object[];
   };
-  resolveTargetLabel(tabId: number, args: RawArgs): Promise<RawArgs>;
+  resolveTargetLabel(tabId: number, args: RawArgs): Promise<Pick<PermissionContext, 'targetLabel' | 'isSensitiveField'>>;
+  openDialog(tabId: number): PageDialog | null;
   handlers: ToolHandlers;
 }
 
@@ -130,6 +142,9 @@ const MAY_LEAVE_DOMAIN = new Set<ToolName>([
   'execute_page_tool',
 ]);
 
+/** Works while the page is stuck behind a dialog. */
+const WORKS_BEHIND_DIALOG = new Set<ToolName>(['handle_dialog', 'read_console_messages', 'read_network_requests']);
+
 const isObject = (value: unknown): value is RawArgs => Boolean(value) && typeof value === 'object';
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
 
@@ -138,6 +153,19 @@ function permissionUrl(name: ToolName, args: RawArgs, tab: chrome.tabs.Tab): str
   if (name === 'storage_manager') return (args.url as string | undefined) || tab.url;
   return tab.url;
 }
+
+interface ExecuteOptions {
+  skipLock?: boolean;
+  /** Set when the call is already running: a batch step, a workflow step, a call from the hub. */
+  call?: RunningCall;
+}
+
+const shownDialog = ({ type, message, defaultPrompt }: PageDialog) => ({
+  type,
+  message,
+  ...(defaultPrompt ? { defaultPrompt } : {}),
+  next: 'Answer it with handle_dialog, action "respond". Nothing else runs on this tab until then.',
+});
 
 /** validate → confine to the session's tab → permission → per-tab lock → handler → audit and trace. */
 export class ToolDispatcher {
@@ -148,7 +176,24 @@ export class ToolDispatcher {
     this.deps = deps;
   }
 
-  async execute(sessionId: string, name: string, args: RawArgs, { skipLock = false } = {}): Promise<unknown> {
+  async execute(
+    sessionId: string,
+    name: string,
+    args: RawArgs,
+    { skipLock = false, call }: ExecuteOptions = {}
+  ): Promise<unknown> {
+    if (call) return this.dispatch(call, name, args, skipLock);
+    const own = new RunningCall(sessionId);
+    try {
+      return await this.dispatch(own, name, args, skipLock);
+    } finally {
+      own.finish();
+    }
+  }
+
+  private async dispatch(call: RunningCall, name: string, args: RawArgs, skipLock: boolean): Promise<unknown> {
+    const { sessionId } = call;
+    call.throwIfStopped();
     const startTs = Date.now();
     const def: ToolDef | undefined = isToolName(name) ? TOOLS[name] : undefined;
     if (!def || def.scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
@@ -158,29 +203,37 @@ export class ToolDispatcher {
 
     const { session, tab } = this.deps.handlers;
     if (def.scope === 'session' || (name === 'wipe_logs' && args.tabId === undefined)) {
-      return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs });
+      return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs, call });
     }
 
     const tabId = Number(args.tabId);
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
-    const run = () => this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId }, skipLock);
-    return skipLock ? run() : this.tabLock.run(tabId, run);
+    const run = () => {
+      call.throwIfStopped();
+      return this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId, call }, skipLock);
+    };
+    // The call that opened the dialog may still be in the queue's way.
+    if (name === 'handle_dialog') return run();
+    const hold = () => holdTab(tabId, call, run);
+    return skipLock ? hold() : this.tabLock.run(tabId, hold);
   }
 
   private async runInTab(
     name: ToolName,
     handler: TabHandler,
     args: RawArgs,
-    { sessionId, startTs, tabId }: SessionCall & { tabId: number },
+    { sessionId, startTs, tabId, call }: SessionCall & { tabId: number },
     keepRunning: boolean
   ): Promise<unknown> {
     const { tabGroupManager, permissions, traceManager, downloadTracker } = this.deps;
     const { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
+    const openDialog = this.deps.openDialog(tabId);
+    if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
 
     // The label of the clicked or filled element feeds the dangerous-action guard.
     const actsOnTarget = name === 'form_input' || (name === 'computer' && CLICKS.has(String(args.action)));
-    const context = { agentName, ...(actsOnTarget ? await this.deps.resolveTargetLabel(tabId, args) : {}) };
+    const context = { agentName, call, ...(actsOnTarget ? await this.deps.resolveTargetLabel(tabId, args) : {}) };
 
     const perm = await permissions.checkToolPermission(
       sessionId,
@@ -191,6 +244,7 @@ export class ToolDispatcher {
       context
     );
     assertAllowed(perm);
+    call.throwIfStopped();
 
     await tabGroupManager.markRunning(sessionId);
     const urlBefore = tab.url || '';
@@ -225,15 +279,20 @@ export class ToolDispatcher {
     };
 
     try {
-      const out = await handler(args, { sessionId, startTs, tabId, tab, session });
+      const out = await handler(args, { sessionId, startTs, tabId, tab, session, call });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
-      if (MAY_LEAVE_DOMAIN.has(name)) await this.checkDomainTransition(sessionId, tabId, urlBefore, agentName, out);
+      if (MAY_LEAVE_DOMAIN.has(name)) await this.checkDomainTransition(call, tabId, urlBefore, agentName, out);
+      if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       finish('ok', `${name}${args.action ? '.' + args.action : ''}`);
       return out;
     } catch (err) {
+      if (call.dialog) {
+        finish('ok', `${name}: dialog`);
+        return { status: 'dialog_open', dialog: shownDialog(call.dialog) };
+      }
       finish('error', messageOf(err), messageOf(err));
       throw err;
     } finally {
@@ -242,7 +301,7 @@ export class ToolDispatcher {
   }
 
   private async checkDomainTransition(
-    sessionId: string,
+    call: RunningCall,
     tabId: number,
     urlBefore: string,
     agentName: string | undefined,
@@ -252,11 +311,12 @@ export class ToolDispatcher {
     const after = await chrome.tabs?.get?.(tabId).catch(() => null);
     if (!after?.url || !urlBefore || after.url === urlBefore) return;
     const trans = await this.deps.permissions.checkUnexpectedDomainTransition(
-      sessionId,
+      call.sessionId,
       tabId,
       urlBefore,
       after.url,
-      agentName
+      agentName,
+      call
     );
     if (!trans.ok) throw new NsmError(trans.code, trans.error);
     if (trans.toDomain && isObject(out)) out.domainTransition = { from: trans.fromDomain, to: trans.toDomain };

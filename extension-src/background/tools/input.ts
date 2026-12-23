@@ -15,6 +15,7 @@ import {
 } from '../../page/input.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
+import { holderOf } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureAccessibilityScript } from './page-scripts.ts';
@@ -243,7 +244,8 @@ export class InputTools {
 
     if (action === 'wait') {
       const sec = Math.min(30, Math.max(0.1, Number(args.duration || 1)));
-      await new Promise((r) => setTimeout(r, sec * 1000));
+      const pause = new Promise((r) => setTimeout(r, sec * 1000));
+      await (holderOf(tabId)?.race(pause) ?? pause);
       return { action: 'wait', duration: sec };
     }
 
@@ -334,6 +336,7 @@ export class InputTools {
         agentName: session.agentName || session.baseTitle,
       });
 
+      let pressed = false;
       try {
         await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
           type: 'mouseMoved',
@@ -353,6 +356,7 @@ export class InputTools {
             action === 'triple_click' ? 3 : action === 'double_click' ? 2 : 1;
 
           for (let c = 1; c <= clickCount; c++) {
+            pressed = true;
             await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
               type: 'mousePressed',
               x,
@@ -371,7 +375,9 @@ export class InputTools {
             });
           }
         }
-      } catch {
+      } catch (err) {
+        // Once the button went down the page may have acted on it: a second click would repeat the action.
+        if (pressed) throw err;
         await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action);
       }
 

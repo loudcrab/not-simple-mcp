@@ -2,8 +2,10 @@
 
 import type { ErrorCode } from '../../protocol/errors.ts';
 import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
-import type { AuditEntry, PermissionResult, TransitionResult } from './dispatch.ts';
+import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult } from './dispatch.ts';
+import type { RunningCall } from './running-call.ts';
 import { localStore } from './storage.ts';
+import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
 /** The arguments of any tool that the risk rules look at. */
@@ -44,13 +46,7 @@ interface ActionArgs {
   value?: unknown;
 }
 
-interface ActionContext {
-  url?: string;
-  domain?: string;
-  agentName?: string;
-  targetLabel?: string;
-  isSensitiveField?: boolean;
-}
+type ActionContext = PermissionContext & { url?: string; domain?: string };
 
 interface Classification {
   /** Set when the refusal is not a security rule. */
@@ -833,7 +829,7 @@ export class SecurityManager {
 
     const requestId = `perm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-    const decision = await new Promise<string>((resolve) => {
+    const answer = new Promise<string>((resolve) => {
       const timeout = setTimeout(() => {
         this.pendingApprovals.delete(requestId);
         this.broadcastApprovalQueue();
@@ -902,10 +898,19 @@ export class SecurityManager {
       }
     });
 
-    if (typeof chrome !== 'undefined' && chrome.notifications?.clear) {
-      chrome.notifications.clear(requestId, () => {
-        void chrome.runtime?.lastError;
-      });
+    let decision: string;
+    try {
+      decision = await (context.call?.race(answer) ?? answer);
+    } finally {
+      this.pendingApprovals.get(requestId)?.resolve('cancelled');
+      if (typeof chrome !== 'undefined') {
+        chrome.notifications?.clear?.(requestId, () => {
+          void chrome.runtime?.lastError;
+        });
+        if (typeof tabId === 'number' && chrome.tabs) {
+          await tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId });
+        }
+      }
     }
 
     if (this.tabGroupManager) {
@@ -1056,7 +1061,8 @@ export class SecurityManager {
     tabId: number,
     fromUrl: string,
     toUrl: string,
-    agentName = ''
+    agentName = '',
+    call?: RunningCall
   ): Promise<TransitionResult> {
     await this.loadSettings();
     const fromDomain = this.extractDomain(fromUrl);
@@ -1101,6 +1107,7 @@ export class SecurityManager {
       { url: toUrl },
       {
         agentName,
+        call,
         targetLabel: ru
           ? `Переход между доменами: ${fromDomain} → ${toDomain}`
           : `Domain transition: ${fromDomain} → ${toDomain}`,

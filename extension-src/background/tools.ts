@@ -107,6 +107,7 @@ export class BrowserToolExecutor {
       traceManager: ctx.traces,
       downloadTracker: ctx.downloads,
       resolveTargetLabel: (tabId, args) => this.input.resolveTargetLabelForSecurity(tabId, args),
+      openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
       handlers: this.buildHandlers(),
     });
   }
@@ -128,7 +129,7 @@ export class BrowserToolExecutor {
     sessionId = 'default',
     toolName: string,
     args: Record<string, unknown> = {},
-    options: { skipLock?: boolean } = {}
+    options: Parameters<ToolDispatcher['execute']>[3] = {}
   ) {
     return this.dispatcher.execute(sessionId, toolName, args, options);
   }
@@ -157,8 +158,8 @@ export class BrowserToolExecutor {
         workflow_recorder: (args, call) => this.workflows.runWorkflowRecorder(args, call),
         userscript_manager: (args, call) => this.userscripts.runUserscriptManager(args, call),
         session_trace: (args, { sessionId }) => this.diagnostics.handleSessionTrace(sessionId, args),
-        request_user_tab: (args, { sessionId }) => this.tabs.handleRequestUserTab(sessionId, args),
-        pick_from_page: (args, { sessionId }) => this.picker.handlePickFromPage(sessionId, args),
+        request_user_tab: (args, call) => this.tabs.handleRequestUserTab(args, call),
+        pick_from_page: (args, { sessionId, call }) => this.picker.handlePickFromPage(sessionId, args, call),
         wipe_logs: (args, { sessionId }) => this.diagnostics.wipeSessionTraces(sessionId, args),
       },
       tab: {
@@ -201,7 +202,7 @@ export class BrowserToolExecutor {
         upload_image: (args, { tabId }) => this.input.handleUploadImage(tabId, args),
         file_upload: (args, { tabId }) => this.input.handleFileUpload(tabId, args),
         gif_creator: (args, { tabId }) => this.ctx.gif.handle(tabId, args),
-        browser_batch: (args, { sessionId, tabId }) => this.batch.handleBrowserBatch(sessionId, tabId, args),
+        browser_batch: (args, { sessionId, tabId, call }) => this.batch.handleBrowserBatch(sessionId, tabId, args, call),
         tab_ui_overlay: async (args, { tabId, session }) => {
           if (!this.ctx.tabUi) throw new Error('TabUiOverlayManager is not initialized');
           return this.ctx.tabUi.execute(session, tabId, args);
