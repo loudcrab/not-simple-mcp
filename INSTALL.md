@@ -85,7 +85,8 @@ Authorization: Bearer <key>
 
 ## Security: the key and pairing
 
-- `~/.not-simple-mcp` holds the hub key and the keys of paired browsers. Only your user can open it, on Windows also SYSTEM and Administrators. The hub checks this at each start.
+- `~/.not-simple-mcp` holds the hub key and the keys of paired browsers. Only your user can open it, on Windows also SYSTEM and Administrators. The hub checks this when it starts.
+- **Limit:** when the folder cannot be closed to others, no hub starts, and `setup`, `doctor` and the agent say why. This is so when your user folder is on a disk that keeps no access rights (FAT32, exFAT, some network folders), and when a company rule blocks `icacls.exe` or `whoami.exe` on Windows. A hub that already runs goes on.
 - When they connect, the hub and the extension prove to each other that they hold the same key. The key itself is not sent, so another program that takes the port gets nothing.
 - This keeps out web pages, other users of the computer and programs that cannot read your files. **It does not keep out a program that runs as you: it can read the key and then use your browser as an agent does.** Run only programs you trust. The pairing code is part of the command line, and other programs can see it there while `setup` runs. It works once.
 - `file_upload` reads files from the disk only for a paired browser.

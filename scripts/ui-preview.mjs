@@ -77,7 +77,7 @@ const stub = ({ searchParams: query }) => `(() => {
   const store = ${JSON.stringify({ nsmUiLang: query.get('lang') || 'en', nsmUiPack: packOf(query.get('lang') || 'en') })};
   const reply = (msg) => {
     if (msg?.type === 'UI_GET_STATE') return state;
-    if (msg?.type === 'UI_GET_PROTECTED_INPUT') return ${JSON.stringify(form(query.get('site')))};
+    if (msg?.type === 'UI_GET_PROTECTED_INPUT') return ${JSON.stringify({ form: form(query.get('site')) })};
     if (msg?.type === 'UI_GET_AUDIT_LOG') return { entries: state.auditLog, auditLog: state.auditLog };
     return { ok: true };
   };

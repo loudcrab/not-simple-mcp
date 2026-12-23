@@ -36,7 +36,20 @@ function readText(name: string): string | null {
 }
 
 const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
-const icacls = (...args: string[]) => spawnSync(system32('icacls.exe'), args, { windowsHide: true }).status === 0;
+const ASK_COMPANY = 'If a rule of your company blocks this program, ask for it to be allowed.';
+
+/** '' when it worked, otherwise why not, for the person who has to put it right. */
+function icacls(...args: string[]): string {
+  const { error, status } = spawnSync(system32('icacls.exe'), args, { windowsHide: true });
+  if (error) return `Windows did not run icacls.exe (${(error as NodeJS.ErrnoException).code}). ${ASK_COMPANY}`;
+  return status === 0 ? '' : `icacls.exe ended with code ${status}. If the folder belongs to another account, delete it and pair the browser again. ${ASK_COMPANY}`;
+}
+
+const NO_RIGHTS =
+  'Its disk keeps no access rights, as FAT32, exFAT and some network folders do not. Not Simple MCP needs a user folder on a disk that keeps them, such as NTFS.';
+/** The hub does not start then: a key that others can read is worse than none. */
+const notClosed = (dir: string, why: string) =>
+  new Error(`Not Simple MCP does not start, because other accounts could read the keys of your browser in ${dir}. ${why}`);
 
 /** Tries again while Windows refuses: an antivirus holds a file it has just seen written, another hub holds the lock. */
 function retried<T>(act: () => T, forMs = 1000): T {
@@ -60,7 +73,7 @@ const LOCK = fs.constants.O_CREAT | fs.constants.O_RDWR | 0x10000000 | 0x40;
 function isPrivate(dir: string, accounts: string[]): boolean | undefined {
   const saved = path.join(os.tmpdir(), `nsm-acl-${randomBytes(8).toString('hex')}`);
   try {
-    if (!icacls(dir, '/save', saved, '/T')) return undefined;
+    if (icacls(dir, '/save', saved, '/T')) return undefined;
     const lists = fs.readFileSync(saved, 'utf16le').split(/\r?\n/).filter((line) => line.startsWith('D:'));
     const holders = lists.flatMap((list) => [...list.matchAll(/;([^;)]*)\)/g)].map((entry) => entry[1]));
     return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder));
@@ -77,13 +90,20 @@ export function secureDir(): boolean {
   const dir = stateDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32') {
-    const wasPrivate = (fs.statSync(dir).mode & 0o077) === 0;
-    if (!wasPrivate) fs.chmodSync(dir, 0o700);
-    return wasPrivate;
+    const closed = () => (fs.statSync(dir).mode & 0o077) === 0;
+    if (closed()) return true;
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch (err) {
+      throw notClosed(dir, `${(err as Error).message}. If the folder belongs to another account, delete it and pair the browser again.`);
+    }
+    // Some disks accept the change and keep nothing of it.
+    if (!closed()) throw notClosed(dir, NO_RIGHTS);
+    return false;
   }
   const sid = spawnSync(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
     .stdout?.match(/S-1-[\d-]+/)?.[0];
-  if (!sid) throw new Error('Windows did not name the current user');
+  if (!sid) throw notClosed(dir, `whoami.exe did not name the current user. ${ASK_COMPANY}`);
   // Windows writes the built-in administrator as LA.
   const accounts = [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])];
   while (!isPrivate(dir, accounts)) {
@@ -113,16 +133,18 @@ export function secureDir(): boolean {
 function closeDir(dir: string, sid: string, accounts: string[]): boolean {
   const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
   let repairs = 0;
+  let refusal = '';
+  let answer: boolean | undefined;
   for (let look = 0; look < 8; look++) {
-    const answer = isPrivate(dir, accounts);
+    answer = isPrivate(dir, accounts);
     if (answer) return repairs === 0;
     if (answer === undefined && look < 4) continue;
     // Entries for others that were set on the folder itself survive the next line. Only when they are seen it is reset.
     if (repairs++ > 0 && answer === false) icacls(dir, '/reset');
-    icacls(dir, '/inheritance:r', '/grant:r', ...grants);
+    refusal = icacls(dir, '/inheritance:r', '/grant:r', ...grants);
     icacls(path.join(dir, '*'), '/reset', '/T');
   }
-  throw new Error(`Could not limit access to ${dir} to the current user`);
+  throw notClosed(dir, refusal || (answer === undefined ? 'icacls.exe could not read its access rights.' : NO_RIGHTS));
 }
 
 function writeTemp(name: string, text: string): string {
@@ -131,7 +153,6 @@ function writeTemp(name: string, text: string): string {
   return temp;
 }
 const move = (from: string, to: string) => retried(() => fs.renameSync(from, to));
-const writeAtomic = (name: string, text: string) => move(writeTemp(name, text), file(name));
 
 const keyIn = (text: string | null) => {
   const key = text?.split('\n')[0].trim() ?? '';
@@ -191,16 +212,24 @@ export function loadPairings(): Pairings | null {
   }
 }
 
+/** The new pairings.json comes last and whole: when anything here fails, the browsers paired before stay paired. */
 export function savePairing(browserId: string, pairing: Pairing, codeId: string) {
-  writeAtomic('hub-key', `${loadHubKey()}\n`);
+  // Cut in place. Windows can refuse for minutes to replace this file: it was made by a link, and a driver may still hold the first name.
+  const [key, ...rest] = (readText('hub-key') ?? '').split('\n');
+  if (rest.length) retried(() => fs.truncateSync(file('hub-key'), Buffer.byteLength(`${key}\n`)));
+  if (fs.existsSync(file('bridge-token'))) move(file('bridge-token'), file('bridge-token.retired'));
   const known = loadPairings();
   if (known === null) move(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
   const next: Pairings = {
     browsers: { ...known?.browsers, [browserId]: pairing },
     usedCodes: { ...known?.usedCodes, [codeId]: browserId },
   };
-  writeAtomic('pairings.json', JSON.stringify(next, null, 2) + '\n');
-  if (fs.existsSync(file('bridge-token'))) move(file('bridge-token'), file('bridge-token.retired'));
+  const temp = writeTemp('pairings.json', JSON.stringify(next, null, 2) + '\n');
+  try {
+    move(temp, file('pairings.json'));
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 /** The token of hubs up to 2.4, or null when extensions of 2.4 may not connect. */

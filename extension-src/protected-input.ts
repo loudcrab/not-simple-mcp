@@ -5,9 +5,10 @@ const requestId = new URLSearchParams(location.search).get('id') || '';
 const field = inputById('value');
 
 async function start() {
-  const form = await ask({ type: 'UI_GET_PROTECTED_INPUT', requestId }).catch(() => null);
+  const reply = await ask({ type: 'UI_GET_PROTECTED_INPUT', requestId }).catch(() => ({ form: null }));
+  const form = 'form' in reply && reply.form;
   // Closed or answered in the meantime.
-  if (!form || !('ref' in form)) return window.close();
+  if (!form) return window.close();
   const { origin, protocol, hostname } = new URL(form.origin);
   byId('text').textContent = t('protected_text', { agent: form.agentName });
   byId('site').textContent = origin;

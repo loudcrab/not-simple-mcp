@@ -519,7 +519,7 @@ test('the window warns about a site without encryption, and no tool lists it', a
   await closeWindow(windowId);
   await result;
   for (const [origin, hidden] of [['http://bank.example', false], ['http://localhost:3000', true], ['http://127.0.0.1', true], ['http://localhost.evil.example', false]] as const) {
-    const shown = await openExtensionPage('protected-input', { reply: () => ({ origin, ref: 'ref_1', agentName: 'A', label: '' }) });
+    const shown = await openExtensionPage('protected-input', { reply: () => ({ form: { origin, ref: 'ref_1', agentName: 'A', label: '' } }) });
     assert.equal((shown.document.getElementById('insecure') as HTMLElement).hidden, hidden, origin);
     assert.equal(shown.document.getElementById('site')?.textContent, origin);
   }

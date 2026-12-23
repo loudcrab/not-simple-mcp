@@ -33,16 +33,21 @@ async function serve(hubOnly: boolean) {
   const sessionId = process.env.NSM_SESSION_ID || `nsm_${process.pid}_${Math.random().toString(36).slice(2, 6)}`;
   const coordinator = new NotSimpleMcpCoordinator();
   if (!hubOnly) coordinator.setClientIdentity(sessionId, process.env.NSM_AGENT_NAME || '');
-  const info = await coordinator.start();
-
   if (hubOnly) {
+    const info = await coordinator.start();
     console.error(
       `[Not Simple MCP Hub v${HUB_VERSION}] Running in ${info.mode} mode on http://127.0.0.1:${info.port} (MCP HTTP: http://127.0.0.1:${info.port}/mcp)`
     );
     return;
   }
 
-  const rpc = new RpcServer(coordinator.callExtensionTool);
+  // An agent shows a server that ends as broken and does not say why, so this one stays and tells it in every answer.
+  const refusal = await coordinator.start().then(
+    () => null,
+    (err: Error) => Object.assign(err, { message: `${err.message}\nWhen this is solved, restart the agent.` })
+  );
+  if (refusal) console.error(`[Not Simple MCP] ${refusal.message}`);
+  const rpc = new RpcServer(refusal ? () => Promise.reject(refusal) : coordinator.callExtensionTool);
   const lines = readline.createInterface({ input: process.stdin, terminal: false });
   lines.on('line', async (line) => {
     if (!line.trim()) return;
