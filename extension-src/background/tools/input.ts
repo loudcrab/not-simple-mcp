@@ -9,16 +9,19 @@ import {
   labelTargets,
   middleOfPage,
   type PageFile,
+  type PressKey,
   putFiles,
   readDrag,
   recenterRef,
   replayDrag,
   resolveRef,
   scrollAtPoint,
+  type TargetPointer,
   watchDrag,
 } from '../../page/input.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
+import { assertNoQuestion } from '../page-questions.ts';
 import { holderOf, inTab } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
@@ -30,14 +33,27 @@ import type { ReadTools } from './read.ts';
 
 type ComputerArgs = Omit<ToolArgs<'computer'>, 'tabId'>;
 
-/** The arguments that point at an element, whichever tool they came with. */
-interface TargetArgs {
-  ref?: string;
-  submitRef?: string;
-  selector?: string;
-  coordinate?: number[];
-  fields?: { ref?: string; selector?: string }[];
+type FormArgs = Omit<ToolArgs<'form_input'>, 'tabId'>;
+type Field = NonNullable<FormArgs['fields']>[number];
+
+/** What smart_act understood: a key, or an action on the element that carries every word of the instruction. */
+type SmartAct = { act: Instruction['act']; value: Instruction['value'] } & ({ keys: string } | (ReturnType<typeof pickElement> & { keys?: undefined }));
+
+/** What a call is going to act on. It is found before the permission check, so the question and the action mean the same elements. */
+export interface Aim {
+  /** With the found elements in place of the words that named them. */
+  args: Record<string, unknown>;
+  /** What the page calls them. */
+  targetLabel?: string;
+  isSensitiveField?: boolean;
+  smartAct?: SmartAct;
+  /** Why they were not found. It names what is on the page, so the permission check comes first. */
+  error?: unknown;
 }
+
+const POINTS_AT = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'left_click_drag']);
+/** The key among these that can press a button or send a form. */
+const pressKey = (keys = ''): PressKey => (/\b(?:enter|return)\b/i.test(keys) ? 'Enter' : /\bspace(?:bar)?\b/i.test(keys) ? 'Space' : null);
 
 /** Pixels of a screenshot are CSS pixels of the visible page, and so are the coordinates of mouse events. */
 function pointOf(coordinate: number[] | undefined): [number, number] {
@@ -63,6 +79,12 @@ async function pause(tabId: number, sec: number) {
     clearTimeout(timer);
   }
 }
+
+const rolesFor = (act: Instruction['act']) => (act === 'fill' || act === 'check' || act === 'select' ? TARGETS[act] : undefined);
+const notNamed = (err: unknown) => {
+  if (err instanceof NsmError) throw err;
+  return null;
+};
 
 export class InputTools {
   constructor(
@@ -90,26 +112,53 @@ export class InputTools {
     }
   }
 
-  async resolveTargetLabelForSecurity(tabId: number, args: TargetArgs) {
-    const refs: string[] = [];
-    const selectors: string[] = [];
-    if (args.ref) refs.push(args.ref);
-    if (args.submitRef) refs.push(args.submitRef);
-    if (args.selector) selectors.push(args.selector);
-    if (Array.isArray(args.fields)) {
-      for (const f of args.fields) {
-        if (f?.ref) refs.push(f.ref);
-        if (f?.selector) selectors.push(f.selector);
-      }
-    }
-    const coord = Array.isArray(args.coordinate) ? args.coordinate : null;
-    if (refs.length === 0 && selectors.length === 0 && !coord) return { targetLabel: '' };
-
+  async aim(name: string, tabId: number, args: Record<string, unknown>): Promise<Aim> {
     try {
-      return (await runInPage(tabId, labelTargets, refs, selectors, coord)) || { targetLabel: '' };
-    } catch {
-      return { targetLabel: '' };
+      if (name === 'smart_act') {
+        const smartAct = await this.understand(tabId, args as ToolArgs<'smart_act'>);
+        const { keys } = smartAct;
+        return { args, smartAct, ...(await this.labelOf(tabId, keys === undefined ? [{ ref: smartAct.match.ref }] : [], pressKey(keys))) };
+      }
+      if (name === 'form_input') {
+        const form = args as FormArgs;
+        const fields = form.fields?.length ? await this.findFields(tabId, form.fields) : undefined;
+        const targets: TargetPointer[] = (fields ?? [form]).map(({ ref, selector }) => ({ ref, selector }));
+        if (form.submitRef) targets.push({ ref: form.submitRef });
+        return { args: fields ? { ...args, fields } : args, ...(await this.labelOf(tabId, targets, form.submitRef ? null : pressKey(form.submitKey))) };
+      }
+      if (name === 'computer') {
+        const { action, ref, coordinate, start_ref, start_coordinate, text } = args as ComputerArgs;
+        if (POINTS_AT.has(action)) return { args, ...(await this.labelOf(tabId, [{ ref, point: coordinate }, { ref: start_ref, point: start_coordinate }])) };
+        if (action === 'type') {
+          // The words on a field say nothing about typing in it, a password does.
+          const { targetLabel, isSensitiveField } = await this.labelOf(tabId, [{ focused: true }]);
+          return isSensitiveField ? { args, targetLabel, isSensitiveField } : { args };
+        }
+        if (action === 'key') return { args, ...(await this.labelOf(tabId, [], pressKey(text))) };
+      }
+      return { args };
+    } catch (error) {
+      if (error instanceof NsmError) throw error;
+      return { args, error };
     }
+  }
+
+  /** A page that cannot be asked has no labels, and that alone does not stop the call. */
+  private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField'>> {
+    const named = targets.filter(({ ref, selector, point, focused }) => ref || selector || point || focused);
+    if (named.length === 0 && !key) return {};
+    return (await runInPage(tabId, labelTargets, named, key).catch(notNamed)) || {};
+  }
+
+  /** A field that is not there yet may appear when the ones before it are filled: it stays a query. */
+  private async findFields(tabId: number, fields: Field[]): Promise<Field[]> {
+    const found: Field[] = [];
+    for (const field of fields) {
+      const query = field.query || field.label;
+      const match = field.ref || field.selector || !query ? null : await this.pick('form_input', tabId, query, TARGETS.fill).catch(notNamed);
+      found.push(match ? { ...field, ref: match.match.ref } : field);
+    }
+    return found;
   }
 
   /** The one element that carries every word of `target`; an error otherwise. */
@@ -122,27 +171,32 @@ export class InputTools {
     }
   }
 
-  async handleSmartAct(session: SessionInfo, tabId: number, args: ToolArgs<'smart_act'>) {
+  private async understand(tabId: number, args: ToolArgs<'smart_act'>): Promise<SmartAct> {
     const instruction = String(args.instruction || '').trim();
     if (!instruction) throw new Error('instruction is required for smart_act');
     const { act, target, value } = parseInstruction(instruction, args.value);
-    const { includeSnapshot } = args;
+    const keys = act === 'press' ? await this.keysMeant(tabId, target) : null;
+    if (keys) return { act, value, keys };
+    const picked = await this.pick('smart_act', tabId, target, rolesFor(act));
+    const { item, match } = picked;
+    if (act === 'select' && item.tag !== 'select') {
+      throw new Error(`smart_act: ${match.role} "${match.name}" [${match.ref}] is the page's own list. Click it, then click the option in it.`);
+    }
+    return { act, value, ...picked };
+  }
 
-    if (act === 'press') {
-      const keys = await this.keysMeant(tabId, target);
-      if (keys) {
-        const result = await this.handleComputer(session, tabId, { action: 'key', text: keys });
-        return { instruction, action: 'key', result: await this.read.maybeAttachActionSnapshot(tabId, includeSnapshot, result) };
-      }
+  async handleSmartAct(session: SessionInfo, tabId: number, args: ToolArgs<'smart_act'>, { smartAct, error }: Aim) {
+    if (!smartAct) throw error;
+    const { includeSnapshot } = args;
+    const instruction = args.instruction.trim();
+    if (smartAct.keys !== undefined) {
+      const result = await this.handleComputer(session, tabId, { action: 'key', text: smartAct.keys });
+      return { instruction, action: 'key', result: await this.read.maybeAttachActionSnapshot(tabId, includeSnapshot, result) };
     }
 
-    const roles = act === 'fill' || act === 'check' || act === 'select' ? TARGETS[act] : undefined;
-    const { item, match, alsoMatched } = await this.pick('smart_act', tabId, target, roles);
+    const { act, value, match, alsoMatched } = smartAct;
     const out = { instruction, matched: match, ...(alsoMatched.length ? { alsoMatched } : {}) };
-    if (roles) {
-      if (act === 'select' && item.tag !== 'select') {
-        throw new Error(`smart_act: ${match.role} "${match.name}" [${match.ref}] is the page's own list. Click it, then click the option in it.`);
-      }
+    if (rolesFor(act)) {
       return { ...out, action: 'form_input', result: await this.handleFormInput(session, tabId, { ref: match.ref, value, includeSnapshot }) };
     }
     const action = act === 'press' || act === 'click' ? 'left_click' : (act as Exclude<Instruction['act'], 'press' | 'click' | 'fill' | 'check' | 'select'>);
@@ -208,7 +262,12 @@ export class InputTools {
       for (const item of fields) {
         const query = item.query || item.label || '';
         try {
-          const ref = item.ref || (!item.selector && query ? (await this.pick('form_input', tabId, query, TARGETS.fill)).match.ref : null);
+          let { ref } = item;
+          if (!ref && !item.selector && query) {
+            ref = (await this.pick('form_input', tabId, query, TARGETS.fill)).match.ref;
+            // Not there when the permission was checked.
+            if ((await this.labelOf(tabId, [{ ref }])).isSensitiveField) throw new Error('is a password or card field that has just appeared. Fill it with a call of its own.');
+          }
           filled.push(await this.fillSingleFormControl(session, tabId, { ref, selector: item.selector, value: item.value }));
         } catch (err) {
           if (err instanceof NsmError) throw err;
@@ -404,7 +463,7 @@ export class InputTools {
       } catch (err) {
         // Once the button went down the page may have acted on it: a second click would repeat the action.
         // The page-side fallback presses and releases at once, which is not a long press.
-        if (pressed || holdSec) throw err;
+        if (pressed || holdSec || err instanceof NsmError) throw err;
         if (!(await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action))) throw err;
       }
 
@@ -572,6 +631,7 @@ export class InputTools {
   private async pressKeys(tabId: number, keys: KeyPress[]) {
     const method = 'Input.dispatchKeyEvent';
     for (const { text, ...key } of keys) {
+      assertNoQuestion(tabId);
       try {
         await this.ctx.cdp.sendCommand(tabId, method, { type: text ? 'keyDown' : 'rawKeyDown', ...key, text });
         await this.ctx.cdp.sendCommand(tabId, method, { type: 'keyUp', ...key });

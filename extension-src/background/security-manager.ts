@@ -4,6 +4,7 @@ import { NsmError } from '../../protocol/errors.ts';
 import type { PageMessage, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult } from './dispatch.ts';
 import { clearNotification, notifyPermission } from './notifications.ts';
+import { askedInPage } from './page-questions.ts';
 import type { RunningCall } from './running-call.ts';
 import { closedScheme, hostOf } from './security/address.ts';
 import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
@@ -14,7 +15,7 @@ import { localStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
-type CheckContext = PermissionContext & Pick<ActionContext, 'summary'>;
+type CheckContext = PermissionContext & Pick<ActionContext, 'summary' | 'script'>;
 
 export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
 
@@ -190,6 +191,7 @@ export class SecurityManager {
   ): Promise<PermissionResult> {
     await this.loadSettings();
     const inTab = async () => (typeof tabId === 'number' && (await chrome.tabs?.get(tabId).catch(() => null))?.url) || '';
+    const siteBefore = hostOf(await inTab());
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
     const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls, ru: this.uiLang === 'ru' });
@@ -215,8 +217,8 @@ export class SecurityManager {
     const unknown = domains.filter((domain) => !this.isDomainAllowed(sessionId, domain));
     const asked = tier === 'sensitive' || unknown.length === 0 ? domains : unknown;
     const site = asked.filter(Boolean).join(', ');
-    const decision = await this.approvals
-      .ask({ sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary, detailPreview }, context.call)
+    const question = { sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary, detailPreview };
+    const decision = await askedInPage(tabId, this.approvals.ask(question, context.call))
       .catch((stopped: unknown) => {
         logRefusal(asked, 'cancelled', summary);
         throw stopped;
@@ -230,6 +232,12 @@ export class SecurityManager {
       if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.settings.allowedDomains, ...asked] });
     } else if (decision !== 'allow_once') {
       return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
+    }
+    // The answer was about the page they saw.
+    const siteNow = hostOf(await inTab());
+    if (siteNow !== siteBefore && !opensPages(toolName, args)) {
+      const moved = `The tab went from '${siteBefore || 'a blank page'}' to '${siteNow || 'a blank page'}' while the user was answering.`;
+      return refuse(asked, 'page_changed', moved, 'PERMISSION_DENIED', `PermissionDeniedError: ${moved} Nothing was done. Look at the page and repeat the call.`);
     }
     return { allowed: true, tier, decision };
   }

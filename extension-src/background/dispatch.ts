@@ -6,6 +6,7 @@ import { KeyedLock } from './keyed-lock.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, isHistoryStep, navigationTarget } from './security/address.ts';
 import { tabsOfBatch } from './tools/batch.ts';
+import type { Aim } from './tools/input.ts';
 
 interface Refusal {
   code: ErrorCode;
@@ -63,6 +64,8 @@ export interface SessionCall {
 
 export interface TabCall extends SessionCall {
   tabId: number;
+  /** The elements the permission check has seen. */
+  aim: Aim;
   tab: chrome.tabs.Tab;
   session: SessionInfo;
 }
@@ -130,13 +133,12 @@ export interface DispatcherDeps {
     noteTabAction(tabId: number): void;
     getRecentForTab(tabId: number, sinceTs: number): object[];
   };
-  resolveTargetLabel(tabId: number, args: RawArgs): Promise<Pick<PermissionContext, 'targetLabel' | 'isSensitiveField'>>;
+  aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
   attachDebugger(tabId: number): Promise<unknown>;
   handlers: ToolHandlers;
 }
 
-const CLICKS = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press']);
 const MAY_START_DOWNLOAD = new Set<ToolName>([
   'navigate',
   'computer',
@@ -260,25 +262,31 @@ export class ToolDispatcher {
     keepRunning: boolean
   ): Promise<unknown> {
     const { tabGroupManager, permissions, traceManager, downloadTracker } = this.deps;
-    const { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
-    const args = withFullAddress(name, rawArgs);
+    let { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
     const openDialog = this.deps.openDialog(tabId);
     if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
 
-    // The label of the clicked or filled element feeds the dangerous-action guard.
-    const actsOnTarget = name === 'form_input' || (name === 'computer' && CLICKS.has(String(args.action)));
-    const context = { agentName, call, ...(actsOnTarget ? await this.deps.resolveTargetLabel(tabId, args) : {}) };
-
+    let aim = await this.deps.aim(name, tabId, withFullAddress(name, rawArgs));
+    const { args } = aim;
     const perm = await permissions.checkToolPermission(
       sessionId,
       tabId,
       name,
       name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : tab.url || '',
       args,
-      context
+      { agentName, call, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField }
     );
     assertAllowed(perm);
+    if (perm.decision && perm.decision !== 'auto') {
+      // The person took their time: they may have taken the tab back, and the page may show something else by now.
+      ({ tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId));
+      const asked = aim.targetLabel;
+      aim = await this.deps.aim(name, tabId, withFullAddress(name, rawArgs));
+      if (!aim.error && aim.targetLabel !== asked) {
+        throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The user was asked about "${asked}", and the page shows "${aim.targetLabel ?? ''}" there now. Nothing was done. Look at the page and repeat the call.`);
+      }
+    }
     call.throwIfStopped();
 
     await tabGroupManager.markRunning(sessionId);
@@ -315,8 +323,9 @@ export class ToolDispatcher {
 
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
+      if (aim.error) throw aim.error;
       if (ACTS_ON_PAGE.has(name)) await call.race(this.deps.attachDebugger(tabId).catch(() => {}));
-      const out = await handler(args, { sessionId, startTs, tabId, tab, session, call });
+      const out = await handler(aim.args, { sessionId, startTs, tabId, tab, session, call, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;

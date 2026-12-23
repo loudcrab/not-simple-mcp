@@ -1,4 +1,5 @@
 import { removeForeignExtensionFrames } from '../../page/foreign-frames.ts';
+import { assertNoQuestion } from '../page-questions.ts';
 import { inTab, putBack, withTimeout } from '../running-call.ts';
 
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
@@ -167,6 +168,7 @@ export class CdpSession {
 
   /** Fails when the call that holds the tab stops, a dialog opens or `timeoutMs` passes. */
   async sendCommand<T = unknown>(tabId: number, method: string, params: CdpParams = {}, timeoutMs?: number): Promise<T> {
+    if (method.startsWith('Input.')) assertNoQuestion(tabId);
     return inTab(tabId, method, () => this.sendRaw<T>(tabId, method, params), timeoutMs);
   }
 

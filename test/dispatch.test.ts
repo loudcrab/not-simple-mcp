@@ -55,7 +55,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
     },
     traceManager: { recordSpan: ({ status }) => log.push(`trace ${status}`) },
     downloadTracker: { noteTabAction: () => {}, getRecentForTab: () => [] },
-    resolveTargetLabel: async () => ({}),
+    aim: async (_name, _tabId, args) => ({ args }),
     openDialog,
     attachDebugger: async () => {},
     handlers: { session: {}, tab: { navigate: handler, read_page: handler, ...extra } } as unknown as ToolHandlers,
