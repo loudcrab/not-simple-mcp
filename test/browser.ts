@@ -28,7 +28,7 @@ interface Question {
   detailPreview: string;
 }
 
-interface Options {
+export interface Options {
   /** What an address shows; an address without a page stays blank. */
   sites?: (url: string) => Site | string | undefined;
   /** Answers a debugger command, or throws to make it fail. */

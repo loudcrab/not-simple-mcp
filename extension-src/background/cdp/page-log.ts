@@ -1,9 +1,12 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { VERSION } from '../../../protocol/version.ts';
+import { showValue, type RemoteObject } from './remote-object.ts';
+import { redactHeaders, redactSecrets } from './secrets.ts';
 import type { CdpParams, CdpSession } from './session.ts';
 
 const MAX_BUFFER_SIZE = 1000;
-const JWT_VALUE_RE = /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g;
+const MAX_MESSAGE_CHARS = 10_000;
+const MAX_POST_CHARS = 4096;
 
 export interface ConsoleEntry {
   timestamp: number;
@@ -33,12 +36,13 @@ export interface NetworkEntry {
   durationMs: number | null;
   failed: boolean;
   errorText: string;
+  webSocket?: { open: boolean; sent: number; received: number };
 }
 
 interface ConsoleEvent {
   timestamp?: number;
   type?: string;
-  args?: { value?: unknown; description?: string; type?: string }[];
+  args?: RemoteObject[];
   stackTrace?: { callFrames?: { url?: string; lineNumber?: number }[] };
 }
 interface ExceptionEvent {
@@ -48,18 +52,32 @@ interface ExceptionEvent {
     url?: string;
     lineNumber?: number;
     columnNumber?: number;
-    exception?: { description?: string };
+    exception?: RemoteObject;
   };
 }
 interface RequestEvent {
   type?: string;
   request?: { url?: string; method?: string; headers?: Headers; postData?: string };
+  /** The answer to the request before this one: both have the same id. */
+  redirectResponse?: ResponseInfo;
 }
 interface ResponseInfo {
   status: number;
   statusText?: string;
   mimeType?: string;
   headers?: Headers;
+  encodedDataLength?: number;
+}
+
+/** An address as it is written down: without secrets and without the content of a data: address. */
+const cleanUrl = (url = '') => (url.startsWith('data:') && url.length > 200 ? `${url.slice(0, 200)}…` : redactSecrets(url));
+
+function takeResponse(entry: NetworkEntry, response: ResponseInfo) {
+  entry.status = response.status;
+  entry.statusText = response.statusText || '';
+  entry.mimeType = response.mimeType || '';
+  entry.responseHeaders = redactHeaders(response.headers);
+  entry.durationMs = Date.now() - entry.timestamp;
 }
 
 function domainOf(url: string) {
@@ -79,11 +97,15 @@ export class PageLog {
   private readonly inFlightRequests = new Map<number, Set<string>>();
   private readonly lastMainDomain = new Map<number, string>();
   private readonly preserveLogTabs = new Set<number>();
+  private readonly recordingSince = new Map<number, number>();
 
   constructor(session: CdpSession) {
     this.session = session;
     session.onTabEvent((tabId, method, params) => this.handleEvent(tabId, method, params));
-    session.onDetached((tabId) => this.inFlightRequests.delete(tabId));
+    session.onDetached((tabId) => {
+      this.inFlightRequests.delete(tabId);
+      this.recordingSince.delete(tabId);
+    });
     session.onTabClosed((tabId) => {
       this.consoleBuffers.delete(tabId);
       this.networkBuffers.delete(tabId);
@@ -91,11 +113,28 @@ export class PageLog {
       this.inFlightRequests.delete(tabId);
       this.lastMainDomain.delete(tabId);
       this.preserveLogTabs.delete(tabId);
+      this.recordingSince.delete(tabId);
     });
+  }
+
+  /** Console and network are recorded only while the debugger is attached: an empty log must not look like a silent page. */
+  async startRecording(tabId: number) {
+    await this.session.ensureAttached(tabId);
+    const since = this.recordingSince.get(tabId);
+    if (since) return { recordingSince: new Date(since).toISOString() };
+    const now = Date.now();
+    this.recordingSince.set(tabId, now);
+    return {
+      recordingSince: new Date(now).toISOString(),
+      note: 'Recording started with this call. What the page did before it may be missing: reload the page or repeat the action, then read again.',
+    };
   }
 
   private pushConsole(tabId: number, entry: ConsoleEntry) {
     const buf = this.consoleBuffers.get(tabId) || [];
+    const extra = entry.text.length - MAX_MESSAGE_CHARS;
+    entry.text = redactSecrets(entry.text.slice(0, MAX_MESSAGE_CHARS)) + (extra > 0 ? ` [${extra} more characters]` : '');
+    entry.url = cleanUrl(entry.url);
     buf.push(entry);
     if (buf.length > MAX_BUFFER_SIZE) buf.shift();
     this.consoleBuffers.set(tabId, buf);
@@ -125,14 +164,7 @@ export class PageLog {
 
     if (method === 'Runtime.consoleAPICalled') {
       const event = params as ConsoleEvent;
-      const text = (event.args || [])
-        .map((arg) => {
-          if (arg.value !== undefined) {
-            return typeof arg.value === 'object' ? JSON.stringify(arg.value) : String(arg.value);
-          }
-          return arg.description || arg.type || '';
-        })
-        .join(' ');
+      const text = (event.args || []).map(showValue).join(' ');
 
       const topFrame = event.stackTrace?.callFrames?.[0];
       this.pushConsole(tabId, {
@@ -148,11 +180,12 @@ export class PageLog {
     if (method === 'Runtime.exceptionThrown') {
       const event = params as ExceptionEvent;
       const details = event.exceptionDetails || {};
-      const desc = details.exception?.description || details.text || 'Uncaught exception';
+      const thrown = details.exception;
+      const text = thrown?.subtype === 'error' && thrown.description;
       this.pushConsole(tabId, {
         timestamp: event.timestamp || Date.now(),
         level: 'error',
-        text: desc,
+        text: text || [details.text || 'Uncaught exception', thrown && showValue(thrown)].filter(Boolean).join(' '),
         url: details.url || '',
         lineNumber: details.lineNumber,
         columnNumber: details.columnNumber,
@@ -162,8 +195,8 @@ export class PageLog {
 
     const { requestId } = params as { requestId: string };
 
-    if (method === 'Network.requestWillBeSent') {
-      const { request, type } = params as RequestEvent;
+    if (method === 'Network.requestWillBeSent' || method === 'Network.webSocketCreated') {
+      const { request, type, redirectResponse } = params as RequestEvent;
       let buf = this.networkBuffers.get(tabId);
       let map = this.networkById.get(tabId);
       let inflight = this.inFlightRequests.get(tabId);
@@ -180,15 +213,25 @@ export class PageLog {
         this.inFlightRequests.set(tabId, inflight);
       }
 
-      inflight.add(requestId);
+      const redirected = map.get(requestId);
+      if (redirected && redirectResponse) {
+        takeResponse(redirected, redirectResponse);
+        redirected.encodedDataLength = redirectResponse.encodedDataLength || 0;
+      }
+      const isSocket = method === 'Network.webSocketCreated';
+      // A socket stays open for as long as the page lives: it does not keep the network busy.
+      if (!isSocket) inflight.add(requestId);
 
       const entry: NetworkEntry = {
         requestId,
-        url: request?.url || '',
+        url: cleanUrl(request?.url ?? (params as { url?: string }).url),
         method: request?.method || 'GET',
-        resourceType: type || 'Other',
-        requestHeaders: request?.headers || {},
-        postData: request?.postData ? String(request.postData).slice(0, 4096) : undefined,
+        resourceType: isSocket ? 'WebSocket' : type || 'Other',
+        requestHeaders: redactHeaders(request?.headers),
+        // A secret that is cut in two is recognised by its name, so the text is cut again after the check.
+        postData: request?.postData
+          ? redactSecrets(String(request.postData).slice(0, 2 * MAX_POST_CHARS)).slice(0, MAX_POST_CHARS)
+          : undefined,
         timestamp: Date.now(),
         startedDateTime: new Date().toISOString(),
         status: null,
@@ -199,27 +242,39 @@ export class PageLog {
         durationMs: null,
         failed: false,
         errorText: '',
+        ...(isSocket ? { webSocket: { open: true, sent: 0, received: 0 } } : {}),
       };
       buf.push(entry);
       map.set(requestId, entry);
       if (buf.length > MAX_BUFFER_SIZE) {
         const oldest = buf.shift();
-        if (oldest) map.delete(oldest.requestId);
+        if (oldest && map.get(oldest.requestId) === oldest) map.delete(oldest.requestId);
       }
       return;
     }
 
-    if (method === 'Network.responseReceived') {
+    const socketEntry = method.startsWith('Network.webSocket') ? this.networkById.get(tabId)?.get(requestId) : undefined;
+    if (socketEntry?.webSocket) {
+      if (method === 'Network.webSocketFrameSent') socketEntry.webSocket.sent++;
+      if (method === 'Network.webSocketFrameReceived') socketEntry.webSocket.received++;
+      if (method === 'Network.webSocketWillSendHandshakeRequest') {
+        socketEntry.requestHeaders = redactHeaders((params as RequestEvent).request?.headers);
+      }
+      if (method === 'Network.webSocketFrameError') {
+        socketEntry.failed = true;
+        socketEntry.errorText = (params as { errorMessage?: string }).errorMessage || 'Failed';
+      }
+      if (method === 'Network.webSocketClosed') {
+        socketEntry.webSocket.open = false;
+        socketEntry.durationMs = Date.now() - socketEntry.timestamp;
+      }
+    }
+
+    if (method === 'Network.responseReceived' || method === 'Network.webSocketHandshakeResponseReceived') {
       const map = this.networkById.get(tabId);
       const entry = map && map.get(requestId);
       const { response } = params as { response?: ResponseInfo };
-      if (entry && response) {
-        entry.status = response.status;
-        entry.statusText = response.statusText || '';
-        entry.mimeType = response.mimeType || '';
-        entry.responseHeaders = response.headers || {};
-        entry.durationMs = Date.now() - entry.timestamp;
-      }
+      if (entry && response) takeResponse(entry, response);
       return;
     }
 
@@ -262,7 +317,7 @@ export class PageLog {
         base64Encoded: true,
         mimeType: meta?.mimeType || 'application/octet-stream',
         byteLength: Math.floor((body.length * 3) / 4),
-        bodyPreview: body.slice(0, 1024),
+        bodyPreview: btoa(redactSecrets(atob(body.slice(0, 1024)))),
         meta,
       };
     }
@@ -271,7 +326,7 @@ export class PageLog {
         body = atob(body);
       } catch {}
     }
-    body = body.replace(JWT_VALUE_RE, '[REDACTED_JWT]');
+    body = redactSecrets(body);
     const truncated = body.length > maxChars;
     return {
       requestId,
@@ -309,6 +364,7 @@ export class PageLog {
           size: r.encodedDataLength || 0,
           mimeType: r.mimeType || 'application/octet-stream',
         },
+        redirectURL: Object.entries(r.responseHeaders).find(([name]) => name.toLowerCase() === 'location')?.[1] || '',
         headersSize: -1,
         bodySize: r.encodedDataLength || 0,
       },

@@ -29,6 +29,7 @@ export class CDPDebuggerManager extends CdpSession {
   private readonly screencast = new Screencast(this);
   private readonly webAuthn = new WebAuthn(this);
 
+  readonly startRecording = this.log.startRecording.bind(this.log);
   readonly getConsoleMessages = this.log.getConsoleMessages.bind(this.log);
   readonly getNetworkRequests = this.log.getNetworkRequests.bind(this.log);
   readonly getNetworkResponseBody = this.log.getNetworkResponseBody.bind(this.log);

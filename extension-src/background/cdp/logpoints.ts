@@ -1,4 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { NsmError } from '../../../protocol/errors.ts';
 import type { CdpSession } from './session.ts';
 
 interface Logpoint {
@@ -52,12 +53,31 @@ export class Logpoints {
     const logCall = `(console.log(${JSON.stringify(label)}, (${cleanExpr})), false)`;
     const condition = cleanCond ? `(Boolean(${cleanCond}) && ${logCall})` : logCall;
 
+    // Chrome takes any text as a condition and stays silent when it cannot run it.
+    const compiled = await this.session.sendCommand<{ exceptionDetails?: { text?: string; exception?: { description?: string } } }>(
+      tabId,
+      'Runtime.compileScript',
+      { expression: condition, sourceURL: '', persistScript: false }
+    );
+    const problem = compiled?.exceptionDetails?.exception?.description || compiled?.exceptionDetails?.text;
+    // Private fields are allowed at a breakpoint, but not in a separate script.
+    if (problem && !/private field/i.test(problem)) {
+      throw new NsmError('INVALID_ARGS', `The logpoint ${cleanCond ? 'condition or expression' : 'expression'} cannot run: ${problem}`);
+    }
+
     const bp = await this.session.sendCommand<{ breakpointId: string; locations?: unknown[] }>(tabId, 'Debugger.setBreakpointByUrl', {
       lineNumber: zeroBasedLine,
       columnNumber: Math.max(0, Number(columnNumber || 0)),
       urlRegex,
       condition,
     });
+
+    if (!bp.locations?.length) {
+      await this.session.sendCommand(tabId, 'Debugger.removeBreakpoint', { breakpointId: bp.breakpointId }).catch(() => {});
+      throw new Error(
+        `No loaded script of the tab matches "${urlPattern}" with code at line ${lineNumber}. Check the name and the line, or first open what loads the script; a logpoint stays after a reload.`
+      );
+    }
 
     const id = `lp_${++this.logpointCounter}`;
     let tabMap = this.logpoints.get(tabId);
@@ -72,7 +92,7 @@ export class Logpoints {
       lineNumber,
       columnNumber: Number(columnNumber || 0),
       expression: cleanExpr,
-      resolvedLocations: bp.locations || [],
+      resolvedLocations: bp.locations,
     };
     tabMap.set(id, entry);
     return entry;
