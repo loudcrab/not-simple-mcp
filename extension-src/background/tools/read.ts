@@ -1,7 +1,7 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { generateTree, readVisibleText } from '../../page/read.ts';
 import { runInPage } from '../in-page.ts';
-import { scoreFindItems } from './find.ts';
+import { MAX_MATCHES, scoreFindItems } from './find.ts';
 import { ensureAccessibilityScript } from './page-scripts.ts';
 
 export function computeSnapshotDiff(
@@ -42,9 +42,28 @@ export function computeSnapshotDiff(
   };
 }
 
+const some = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+export function framesNotRead(frames: string[] = []) {
+  if (frames.length === 0) return '';
+  const listed = frames.slice(0, 5).join(', ') + (frames.length > 5 ? ', ...' : '');
+  return `${some(frames.length, 'frame')} on the page not read (${listed}): take a screenshot and use coordinates there.`;
+}
+
+/** What a read left out, in words, or nothing when it covered the page. */
+function notShown(...parts: (string | false | undefined)[]): { notShown?: string } {
+  const text = parts.filter(Boolean).join(' ');
+  return text ? { notShown: text } : {};
+}
+
+interface Snapshot {
+  signatures: Record<string, string>;
+  scroll: number[] | undefined;
+}
+
 export class ReadTools {
-  /** The last tree of each tab, the baseline of the next diff. */
-  private readonly lastSnapshots = new Map<number, Record<string, string>>();
+  /** The last trees of each tab, one per set of parameters that decides which elements are in it: baselines of the next diff. */
+  private readonly lastSnapshots = new Map<number, Map<string, Snapshot>>();
 
   forgetSnapshot(tabId: number) {
     this.lastSnapshots.delete(tabId);
@@ -63,24 +82,31 @@ export class ReadTools {
     if (!res) throw new Error('Failed to generate accessibility tree');
     if (res.error) throw new Error(res.error);
 
-    const prevSignatures = this.lastSnapshots.get(tabId) || null;
-    if (res.refSignatures && !refId) {
-      this.lastSnapshots.set(tabId, res.refSignatures);
-    }
+    const { refSignatures = {}, skipped, scroll, truncated: _said, ...cleanOut } = res;
+    const baselines = this.lastSnapshots.get(tabId) ?? new Map<string, Snapshot>();
+    this.lastSnapshots.set(tabId, baselines);
+    const parameters = `${filter} ${depth} ${refId ?? ''}`;
+    const before = baselines.get(parameters);
+    baselines.set(parameters, { signatures: refSignatures, scroll });
 
-    if (wantDiff && prevSignatures) {
-      const diff = computeSnapshotDiff(prevSignatures, res.refSignatures || {});
+    const left = notShown(
+      !!skipped?.outside && `${some(skipped.outside, 'element')} outside the visible part of the page: scroll, pass ref_id of a container, or use find, which searches the whole page.`,
+      !!skipped?.deeper && `${some(skipped.deeper, 'element')} with content below depth ${depth}: raise depth or pass ref_id.`,
+      framesNotRead(skipped?.frames)
+    );
+    if (wantDiff && before) {
+      const scrolled = before.scroll?.join() !== scroll?.join();
       return {
         mode: 'diff',
         url: res.url,
         title: res.title,
         viewport: res.viewport,
-        ...diff,
+        ...(scrolled ? { scrolled: 'The page was scrolled since the last read, so elements are also added and removed because they came into view or left it.' } : {}),
+        ...computeSnapshotDiff(before.signatures, refSignatures),
+        ...left,
       };
     }
-
-    const { refSignatures: _omit, ...cleanOut } = res;
-    return wantDiff ? { ...cleanOut, mode: 'full_baseline' } : cleanOut;
+    return { ...cleanOut, ...left, ...(wantDiff ? { mode: 'full_baseline' } : {}) };
   }
 
   async maybeAttachActionSnapshot<T extends object>(
@@ -102,23 +128,30 @@ export class ReadTools {
     return out;
   }
 
+  /** Every element of the page a person could get to, for find and smart_act. */
+  async listElements(tabId: number) {
+    await ensureAccessibilityScript(tabId);
+    const tree = await runInPage(tabId, generateTree, 'all', 200, 2_000_000, null, { findData: true });
+    if (!tree || tree.error) {
+      throw new Error(tree?.error || 'Failed to read page for find');
+    }
+    return {
+      items: tree.items || [],
+      viewport: tree.viewport,
+      ...notShown(tree.truncated && 'The page is too large: only its first part was searched.', framesNotRead(tree.skipped?.frames)),
+    };
+  }
+
   async handleFind(tabId: number, args: { query: string }) {
     const query = String(args.query || '').trim();
     if (!query) throw new Error('query is required for find');
-
-    await ensureAccessibilityScript(tabId);
-    const treeData = await runInPage(tabId, generateTree, 'all', 15, 50000, null, { findData: true });
-    if (!treeData || treeData.error) {
-      throw new Error(treeData?.error || 'Failed to read page for find');
-    }
-
-    const matches = scoreFindItems(treeData.items || [], query);
-
+    const { items, ...page } = await this.listElements(tabId);
+    const matches = scoreFindItems(items, query);
     return {
       query,
       matchCount: matches.length,
-      matches,
-      viewport: treeData.viewport,
+      matches: matches.slice(0, MAX_MATCHES),
+      ...page,
       ...(matches.length === 0 ? { hint: 'No element matched. Call read_page and pick the ref yourself.' } : {}),
     };
   }
@@ -126,6 +159,12 @@ export class ReadTools {
   async handleGetPageText(tabId: number, args: ToolArgs<'get_page_text'>) {
     const maxChars = typeof args.max_chars === 'number' ? args.max_chars : 50000;
     await ensureAccessibilityScript(tabId);
-    return (await runInPage(tabId, readVisibleText, maxChars)) || { text: '' };
+    const read = await runInPage(tabId, readVisibleText, maxChars);
+    if (!read) throw new Error('Failed to read the text of the page');
+    const { from, outsideChars, frames, ...text } = read;
+    return {
+      ...text,
+      ...notShown(outsideChars > 0 && `Only <${from}> was read: about ${outsideChars} characters of the page are outside it, see read_page.`, framesNotRead(frames)),
+    };
   }
 }

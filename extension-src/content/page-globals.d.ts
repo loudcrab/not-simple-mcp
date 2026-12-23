@@ -26,6 +26,19 @@ declare global {
     containerText: string;
     idAttr: string;
     testId: string;
+    tag?: string;
+    /** Far outside the visible part of the page. */
+    offscreen?: true;
+  }
+
+  /** What a read left out, so that an agent does not take a part of the page for all of it. */
+  interface NsmSkipped {
+    /** Elements outside the visible part of the page. */
+    outside: number;
+    /** Elements whose children are below the depth limit. */
+    deeper: number;
+    /** Addresses of the visible frames. */
+    frames: string[];
   }
 
   interface NsmTreeOptions {
@@ -41,6 +54,9 @@ declare global {
     viewport: { width: number; height: number };
     url?: string;
     title?: string;
+    skipped?: NsmSkipped;
+    truncated?: boolean;
+    scroll?: number[];
     items?: NsmFindItem[];
     refSignatures?: Record<string, string>;
   }
@@ -78,10 +94,13 @@ declare global {
     __nsmElementMap: Record<string, WeakRef<Element>>;
     __nsmElementReverseMap: WeakMap<Element, string>;
     __nsmRefCounter: number;
+    __nsmDrag?: { started: boolean; dropped: boolean; ended: boolean };
     __nsmClosedShadows?: WeakMap<Element, ShadowRoot>;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
     __nsmIsSensitive?: (el: Element) => boolean;
+    __nsmFrames?: () => string[];
+    __nsmElementAt?: (x: number, y: number) => Element | null;
     /** `text` read from `root` without what its sensitive elements hold. */
     __nsmRedactText?: (root: Element, text: string) => string;
     __nsmInspectFramework?: (el: Element) => NsmFrameworkInfo | null;
