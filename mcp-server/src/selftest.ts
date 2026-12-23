@@ -1508,8 +1508,9 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
   vm.runInContext(a11yCode, ctx);
 
   const { inspectFramework } = await import(pathToFileURL(path.join(EXT_SRC, 'page', 'framework.ts')).href);
+  const { hideMembers } = await import(pathToFileURL(path.join(EXT_SRC, 'shared', 'sensitive.ts')).href);
   Object.assign(globalThis, { Element: class {} });
-  const fw = inspectFramework(btnEl, false);
+  const fw = hideMembers(inspectFramework(btnEl, { isField: false, texts: [] }));
   assert.equal(fw.framework, 'react');
   assert.equal(fw.componentName, 'CheckoutSubmitButton');
   assert.equal(fw.sourceDetail.fileName, 'src/checkout/CheckoutSubmitButton.tsx');

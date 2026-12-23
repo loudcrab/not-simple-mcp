@@ -38,6 +38,7 @@ declare global {
     en: {
       opt_us_edit_btn: 'Edit',
       sp_wf_steps: '{n} steps',
+      sp_wf_left_out: 'secrets left out: {n}',
       sp_audit_sub: '{agent} on {domain}',
       setup_first_title: 'Connect your agent',
       setup_first_text: 'Copy this and send it to your AI agent. It sets everything up.',
@@ -273,6 +274,7 @@ declare global {
       sp_rec_start_btn: 'Record flow',
       sp_rec_stop_btn: 'Stop and save',
       recording_badge: 'Recording',
+      recording_left_out: 'A secret is left out: {name}',
       sp_trace_export_btn: 'Export trace',
       sp_trace_pill_toggle: 'Trace pill on pages',
       sp_run_wf_btn: 'Run',
@@ -356,6 +358,7 @@ declare global {
     ru: {
       opt_us_edit_btn: 'Изменить',
       sp_wf_steps: 'шагов: {n}',
+      sp_wf_left_out: 'секретов не записано: {n}',
       sp_audit_sub: '{agent} на {domain}',
       setup_first_title: 'Подключите агента',
       setup_first_text: 'Скопируйте и отправьте вашему ИИ-агенту. Он всё настроит сам.',
@@ -591,6 +594,7 @@ declare global {
       sp_rec_start_btn: 'Записать сценарий',
       sp_rec_stop_btn: 'Остановить и сохранить',
       recording_badge: 'Идёт запись',
+      recording_left_out: 'Секрет не записан: {name}',
       sp_trace_export_btn: 'Скачать трейс',
       sp_trace_pill_toggle: 'Плашка трейса на страницах',
       sp_run_wf_btn: 'Запустить',

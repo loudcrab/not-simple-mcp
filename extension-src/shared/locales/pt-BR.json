@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "Editar",
   "sp_wf_steps": "{n} etapas",
+  "sp_wf_left_out": "valores secretos não gravados: {n}",
   "sp_audit_sub": "{agent} em {domain}",
   "setup_first_title": "Conecte seu agente",
   "setup_first_text": "Copie este texto e envie ao seu agente de IA. Ele configura tudo.",
@@ -219,6 +220,7 @@
   "sp_rec_start_btn": "Gravar fluxo",
   "sp_rec_stop_btn": "Parar e salvar",
   "recording_badge": "Gravando",
+  "recording_left_out": "Valor secreto não gravado: {name}",
   "sp_trace_export_btn": "Exportar trace",
   "sp_trace_pill_toggle": "Indicador de trace nas páginas",
   "sp_run_wf_btn": "Executar",

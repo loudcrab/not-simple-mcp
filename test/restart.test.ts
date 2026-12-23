@@ -33,6 +33,14 @@ test('a recording goes on, step by step, and is saved whole', async () => {
   assert.deepEqual((workflow as { steps: { type: string }[] }).steps.map((s) => s.type), ['navigate', 'click', 'input', 'navigate']);
 });
 
+test('the panel learns how many secrets a recording has left out', async () => {
+  await menu('nsm-record-workflow');
+  await recorded('input', { selector: '#pw', label: 'Password', leftOut: true });
+  await menu('nsm-record-workflow');
+  const { workflows } = await ask({ type: 'UI_GET_STATE' });
+  assert.deepEqual((workflows as { stepCount: number; leftOut: number }[]).map((w) => [w.stepCount, w.leftOut]).at(-1), [2, 1]);
+});
+
 test('a debugger that was attached before the restart leaves the tab, one of somebody else does not matter', async () => {
   const [mine, foreign, idle] = await Promise.all([1, 2, 3].map(() => fake.tabs.create({ url: 'https://board.example/' })));
   await fake.debugger.attach({ tabId: mine.id as number });

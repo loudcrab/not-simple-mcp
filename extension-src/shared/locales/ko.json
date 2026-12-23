@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "편집",
   "sp_wf_steps": "{n}단계",
+  "sp_wf_left_out": "녹화하지 않은 비밀 값: {n}",
   "sp_audit_sub": "{agent}({domain})",
   "setup_first_title": "에이전트 연결",
   "setup_first_text": "이 글을 복사해 AI 에이전트에게 보내세요. 설정은 에이전트가 모두 합니다.",
@@ -219,6 +220,7 @@
   "sp_rec_start_btn": "과정 녹화",
   "sp_rec_stop_btn": "중지하고 저장",
   "recording_badge": "녹화 중",
+  "recording_left_out": "비밀 값은 녹화하지 않음: {name}",
   "sp_trace_export_btn": "트레이스 내보내기",
   "sp_trace_pill_toggle": "페이지의 트레이스 표시",
   "sp_run_wf_btn": "실행",

@@ -278,6 +278,13 @@ function stepProblem(s: WorkflowStep): string | null {
   }
 }
 
+/** What a replay cannot do, because the recording has left a secret out. */
+export function leftOutNote({ steps }: Workflow): { note?: string } {
+  const fields = steps.flatMap((s, i) => (s.leftOut ? [`step ${i + 1} (${s.label || s.selector})`] : []));
+  if (!fields.length) return {};
+  return { note: `Not in this workflow, because the value is a secret: ${fields.join(', ')}. Fill it with protected_input, or ask the person to do it.` };
+}
+
 /** When the alarm of a schedule rings next: a run that is overdue starts in a minute. */
 function alarmTimes(sc: Schedule): chrome.alarms.AlarmCreateInfo {
   if (!sc.dailyAt || !TIME_OF_DAY_RE.test(sc.dailyAt)) {
@@ -387,7 +394,9 @@ export class WorkflowManager {
 
   async injectRecorderListeners(tabId: number, skipSensitive = true) {
     if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return;
-    await runInPage(tabId, startWorkflowRecorder, Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')).catch(() => {});
+    const { t } = globalThis.NsmI18n;
+    await ensureAccessibilityScript(tabId);
+    await runInPage(tabId, startWorkflowRecorder, Boolean(skipSensitive), t('recording_badge'), t('recording_left_out')).catch(() => {});
   }
 
   async recordIncomingStep(tabId: number, step: WorkflowStep): Promise<boolean> {
@@ -401,24 +410,13 @@ export class WorkflowManager {
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !step) return false;
     const prev = rec.steps[rec.steps.length - 1];
-    // Deduplicate rapid identical inputs on the same selector
-    if (
-      prev &&
-      prev.type === 'input' &&
-      step.type === 'input' &&
-      prev.selector &&
-      prev.selector === step.selector
-    ) {
-      prev.value = step.value;
-      prev.ts = step.ts;
-      prev.description = `Fill "${step.label || step.selector}" with "${String(step.value).slice(0, 30)}"`;
-      return true;
-    }
+    // Several inputs into one field are one step, with what is in it at the end.
+    if (prev?.type === 'input' && step.type === 'input' && prev.selector && prev.selector === step.selector) rec.steps.pop();
     const desc =
       step.type === 'click'
         ? `Click "${step.label || step.selector}"`
         : step.type === 'input'
-          ? `Fill "${step.label || step.selector}" with "${String(step.value).slice(0, 30)}"`
+          ? `Fill "${step.label || step.selector}" ${step.leftOut ? 'yourself: the value is a secret and was left out' : `with "${String(step.value).slice(0, 30)}"`}`
           : step.type === 'key'
             ? `Press ${step.key}`
             : `Navigate to ${step.url}`;
@@ -573,6 +571,8 @@ export class WorkflowManager {
         } else if (Array.isArray(s.coordinate)) {
           lines.push(`  await page.mouse.click(${s.coordinate[0]}, ${s.coordinate[1]});`);
         }
+      } else if (s.leftOut) {
+        lines.push(`  // ${String(s.description).replace(/\s+/g, ' ')}`);
       } else if (s.type === 'input') {
         const loc = buildLocatorCode(s);
         if (loc) {
@@ -600,7 +600,8 @@ export class WorkflowManager {
   }
 
   toBrowserBatchSteps(wf: Workflow) {
-    return (wf.steps || []).map((s, i) => {
+    return (wf.steps || []).flatMap<{ tool: string; arguments: object }>((s, i) => {
+      if (s.leftOut) return [];
       const problem = stepProblem(s);
       if (problem) throw new Error(`Step ${i + 1} of '${wf.name}' has no batch form: ${problem}`);
       if (s.type === 'navigate') {
@@ -673,12 +674,16 @@ export class WorkflowManager {
       return run('computer', { action: 'left_click', coordinate: s.coordinate, cssPerPixel: 1 });
     };
 
-    const stepResults: { step: number; type: string; description?: string; status: 'ok' | 'error'; url?: string; error?: string }[] = [];
+    const stepResults: { step: number; type: string; description?: string; status: 'ok' | 'error' | 'skipped'; url?: string; error?: string }[] = [];
     for (let i = 0; i < wf.steps.length; i++) {
       call?.throwIfStopped();
       const s = wf.steps[i];
       if (i === 0 && s.type === 'navigate' && !tabId && (startUrl || wf.startUrl)) {
         stepResults.push({ step: 1, type: 'navigate', status: 'ok', url: startUrl || wf.startUrl });
+        continue;
+      }
+      if (s.leftOut) {
+        stepResults.push({ step: i + 1, type: s.type, description: s.description, status: 'skipped' });
         continue;
       }
       try {
@@ -703,8 +708,9 @@ export class WorkflowManager {
       workflowId: wf.id,
       name: wf.name,
       tabId: targetTabId,
-      status: call?.dialog ? 'dialog_open' : stepResults.at(-1)?.status || 'ok',
+      status: call?.dialog ? 'dialog_open' : stepResults.at(-1)?.status === 'error' ? 'error' : 'ok',
       ...(call?.dialog ? { dialog: call.dialog } : {}),
+      ...leftOutNote(wf),
       executedSteps: stepResults.length,
       totalSteps: wf.steps.length,
       results: stepResults,
@@ -808,8 +814,8 @@ export class WorkflowManager {
       // Everything may have been stopped while the group was made.
       const now = this.schedules.get(scheduleId);
       if (!now || now.paused) throw stoppedByUser();
-      const { status, executedSteps, results } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
-      if (status !== 'ok') lastStatus = `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
+      const { status, executedSteps, results, note } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
+      lastStatus = status === 'ok' ? ['ok', note].filter(Boolean).join('. ') : `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
     } catch (err) {
       lastStatus = `error: ${(err as Error)?.message || String(err)}`;
     } finally {

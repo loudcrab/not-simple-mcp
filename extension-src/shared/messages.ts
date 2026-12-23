@@ -217,6 +217,8 @@ export interface WorkflowStep {
   tag?: string;
   description?: string;
   value?: string | boolean;
+  /** The value is a secret, so the recording does not have it. */
+  leftOut?: boolean;
   key?: string;
   coordinate?: number[];
   ref?: string | null;

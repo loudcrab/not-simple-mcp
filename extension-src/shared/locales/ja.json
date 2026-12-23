@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "編集",
   "sp_wf_steps": "{n} ステップ",
+  "sp_wf_left_out": "記録していない秘密の値: {n}",
   "sp_audit_sub": "{agent}({domain})",
   "setup_first_title": "エージェントを接続",
   "setup_first_text": "この文をコピーして AI エージェントに送ってください。設定はすべてエージェントが行います。",
@@ -219,6 +220,7 @@
   "sp_rec_start_btn": "操作を記録",
   "sp_rec_stop_btn": "停止して保存",
   "recording_badge": "記録中",
+  "recording_left_out": "秘密の値は記録していません: {name}",
   "sp_trace_export_btn": "トレースを書き出す",
   "sp_trace_pill_toggle": "ページ上のトレース表示",
   "sp_run_wf_btn": "実行",

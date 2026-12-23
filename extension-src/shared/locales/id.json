@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "Edit",
   "sp_wf_steps": "{n} langkah",
+  "sp_wf_left_out": "nilai rahasia tidak direkam: {n}",
   "sp_audit_sub": "{agent} di {domain}",
   "setup_first_title": "Hubungkan agen Anda",
   "setup_first_text": "Salin teks ini dan kirim ke agen AI Anda. Agen akan menyiapkan semuanya.",
@@ -219,6 +220,7 @@
   "sp_rec_start_btn": "Rekam alur",
   "sp_rec_stop_btn": "Hentikan dan simpan",
   "recording_badge": "Merekam",
+  "recording_left_out": "Nilai rahasia tidak direkam: {name}",
   "sp_trace_export_btn": "Ekspor trace",
   "sp_trace_pill_toggle": "Penanda trace di halaman",
   "sp_run_wf_btn": "Jalankan",
