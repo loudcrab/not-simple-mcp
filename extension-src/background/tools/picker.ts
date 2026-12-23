@@ -1,5 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { PageMessage, PickedElement, PickerResult } from '../../shared/messages.ts';
+import { withoutSecret } from '../in-page.ts';
 import type { RunningCall } from '../running-call.ts';
 import { sessionStore } from '../storage.ts';
 import { tellPage } from '../to-page.ts';
@@ -91,7 +92,7 @@ export class PickerTools {
     };
 
     if (mode === 'element' && picked.element) {
-      out.element = picked.element;
+      out.element = await withoutSecret(targetTabId, picked.element);
       if (picked.element.selector && !picked.element.inShadowDom) {
         const enriched = await describePicked(targetTabId, picked.element.selector);
         if (enriched?.ref) out.element.ref = enriched.ref;

@@ -1,4 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { beforeAgentCode, noteAgentCode } from '../page-marks.ts';
 import { redactHeaders } from './secrets.ts';
 import type { CdpSession } from './session.ts';
 
@@ -130,6 +131,8 @@ export class NetworkRoutes {
   }
 
   async addNetworkRoute(tabId: number, routeConfig: RouteConfig) {
+    // A mocked answer may be a script.
+    await beforeAgentCode(tabId);
     const routeId = `route_${++this.routeCounter}`;
     const route: Route = {
       id: routeId,
@@ -170,6 +173,7 @@ export class NetworkRoutes {
     const routes = this.networkRoutes.get(tabId) || [];
     const next = routeId ? routes.filter((r) => r.id !== routeId) : [];
     if (routeId && next.length === routes.length) throw new Error(`Route '${routeId}' not found on tab ${tabId}`);
+    if (routes.length > 0) await noteAgentCode(tabId);
     if (next.length > 0) {
       this.networkRoutes.set(tabId, next);
     } else {

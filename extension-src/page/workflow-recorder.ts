@@ -24,18 +24,27 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
   const SENS_RE =
     /(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|cvv|cvc|cc[_-]?num|card[_-]?num|otp|one[_-]?time|pin)/i;
 
+  /** Drawn as dots by a style or a font, see shared/sensitive.ts. */
+  function isMasked(el: Element) {
+    const style = window.getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string };
+    if (style.webkitTextSecurity && style.webkitTextSecurity !== 'none') return true;
+    return /text-security|password|dotsfont/i.test(style.fontFamily || '');
+  }
+
   function isSensitive(el: Element) {
     if (!el || !el.tagName) return false;
     const type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'password') return true;
-    // Drawn as dots by a style or a font, see shared/sensitive.ts.
-    const style = window.getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string };
-    if (style.webkitTextSecurity && style.webkitTextSecurity !== 'none') return true;
-    if (/text-security|password|dotsfont/i.test(style.fontFamily || '')) return true;
+    if (type === 'password' || isMasked(el)) return true;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     if (ac.includes('password') || ac.startsWith('cc-') || ac === 'one-time-code') return true;
     const attrs = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('aria-label') || ''}`;
     return SENS_RE.test(attrs);
+  }
+
+  /** A label or another field that shows the text of a password field again. */
+  function repeatsSecret(text: string) {
+    const fields = [...document.querySelectorAll<HTMLInputElement>('input, textarea')];
+    return fields.some((field) => field.value.length > 3 && isSensitive(field) && text.includes(field.value));
   }
 
   function buildSelector(el: Element) {
@@ -80,7 +89,7 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
     const text = (
       el.getAttribute?.('aria-label') ||
       el.getAttribute?.('placeholder') ||
-      (!isSensitive(el) && (el.innerText || (el as HTMLInputElement).value)) ||
+      (!isSensitive(el) && ![...el.querySelectorAll('*')].some(isMasked) && (el.innerText || (el as HTMLInputElement).value)) ||
       el.getAttribute?.('name') ||
       el.getAttribute?.('id') ||
       el.tagName?.toLowerCase() ||
@@ -88,6 +97,7 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
     )
       .replace(/\s+/g, ' ')
       .trim();
+    if (repeatsSecret(text)) return el.tagName.toLowerCase();
     // The step is replayed by whole words.
     return text.length > 80 ? text.slice(0, 81).replace(/ \S*$/, '') : text;
   }
@@ -132,7 +142,7 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
 
   function sendValue(target: HTMLInputElement | null) {
     if (!target || !target.tagName) return;
-    const sens = isSensitive(target);
+    const sens = isSensitive(target) || repeatsSecret(String(target.value ?? ''));
     if (sens && window.__nsmWorkflowRecorderSkipSensitive) return;
     const val =
       target.type === 'checkbox' || target.type === 'radio'

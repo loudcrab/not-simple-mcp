@@ -180,6 +180,7 @@ export class InputTools {
   private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField'>> {
     const named = targets.filter(({ ref, selector, point, focused }) => ref || selector || point || focused);
     if (named.length === 0 && !key) return {};
+    await ensureAccessibilityScript(tabId);
     return (await runInPage(tabId, labelTargets, named, key).catch(notNamed)) || {};
   }
 

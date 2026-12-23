@@ -149,6 +149,10 @@ textarea {
 .nsm-tab:hover {
   background: var(--tint);
 }
+.nsm-tab:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .nsm-tab.active {
   color: var(--ink);
   font-weight: 700;
@@ -321,34 +325,6 @@ textarea {
   color: var(--accent);
 }
 
-.nsm-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.nsm-seg-item {
-  min-height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--pill);
-  background: transparent;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease-out;
-}
-.nsm-seg-item:hover {
-  background: var(--tint);
-}
-.nsm-seg-item.active {
-  background: var(--solid);
-  border-color: var(--solid);
-  color: var(--ink-on-solid);
-  font-weight: 700;
-}
-
 .nsm-input,
 .nsm-select,
 .nsm-textarea {
@@ -368,6 +344,13 @@ textarea {
 .nsm-textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+.nsm-select.nsm-lang {
+  width: auto;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
 }
 .nsm-select option {
   background: var(--bg);
@@ -444,6 +427,10 @@ textarea {
 .nsm-switch input:checked + .nsm-switch-track::after {
   transform: translateX(16px);
 }
+.nsm-switch input:disabled + .nsm-switch-track {
+  opacity: 0.5;
+  cursor: default;
+}
 .nsm-switch input:focus-visible + .nsm-switch-track {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -511,6 +498,30 @@ textarea {
 }
 .nsm-approval-btns > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
+}
+.nsm-window-title {
+  margin: 0;
+}
+.nsm-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.nsm-notice:has([hidden]) {
+  padding: 0;
+  border: 0;
+}
+.nsm-notice > button {
+  flex-shrink: 0;
+}
+.nsm-window-note {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink-2);
+  font-size: 13px;
 }
 .nsm-attention {
   color: var(--accent);

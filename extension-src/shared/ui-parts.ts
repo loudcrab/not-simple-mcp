@@ -146,10 +146,14 @@ function createUiParts() {
     t: Translate,
     onResolve: (requestId: string, decision: ApprovalDecision) => void
   ) {
+    const shownAt = performance.now();
     renderRows(container, approvals.map((app) => {
       const box = el('div', `nsm-approval-card ${app.riskTier === 'sensitive' ? 'sensitive' : ''}`.trim());
+      const title = t('approval_title', { agent: app.agentName, tool: app.toolName });
+      box.role = 'group';
+      box.ariaLabel = title;
       box.append(
-        el('div', 'nsm-approval-title', t('approval_title', { agent: app.agentName, tool: app.toolName })),
+        el('div', 'nsm-approval-title', title),
         el('div', 'nsm-row-sub', app.domain || ''),
         el('div', '', app.summary || '')
       );
@@ -162,7 +166,9 @@ function createUiParts() {
         ['allow_session', '', 'allow_session'],
         ['allow_domain', '', 'allow_domain'],
       ] as const) {
-        btns.append(textButton(t(key), () => onResolve(app.requestId, decision), cls));
+        // A click meant for what was here a moment ago answers nothing.
+        const answer = () => performance.now() - shownAt > 500 && onResolve(app.requestId, decision);
+        btns.append(textButton(t(key), answer, cls));
       }
       box.append(btns);
       return [app.requestId, box];

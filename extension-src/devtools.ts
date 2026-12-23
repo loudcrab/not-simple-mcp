@@ -22,7 +22,7 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
       attrs[a.name] = sensitive && a.name === 'value' ? '[REDACTED]' : String(a.value || '').slice(0, 120);
     }
     return {
-      isSecret: sensitive,
+      secret: window.__nsmSecretFor?.(el) ?? { isField: true, texts: [] },
       ref,
       tagName: el.tagName.toLowerCase(),
       id,
@@ -45,10 +45,10 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
     if (typeof tabId !== 'number') return;
     const { inspectedWindow } = chrome.devtools;
     // Beside the content scripts, where the page cannot change what is read; only the framework data is among its own scripts.
-    inspectedWindow.eval<(DevToolsSelection & { isSecret: boolean }) | null>(SYNC_EXPR, { useContentScriptContext: true }, (result, exceptionInfo) => {
+    inspectedWindow.eval<(DevToolsSelection & { secret: PageSecret }) | null>(SYNC_EXPR, { useContentScriptContext: true }, (result, exceptionInfo) => {
       if (exceptionInfo || !result) return;
-      const { isSecret, ...selection } = result;
-      inspectedWindow.eval<NsmFrameworkInfo | null>(`(${inspectFramework})($0, ${isSecret})`, (...[framework]) => {
+      const { secret, ...selection } = result;
+      inspectedWindow.eval<NsmFrameworkInfo | null>(`(${inspectFramework})($0, ${JSON.stringify(secret)})`, (...[framework]) => {
         chrome.runtime
           .sendMessage({
             type: 'DEVTOOLS_SELECTION_UPDATED',

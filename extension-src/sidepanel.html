@@ -38,6 +38,8 @@
       }
       .sp-footer {
         display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
         align-items: center;
         justify-content: space-between;
         padding: 12px 16px 16px;
@@ -52,6 +54,11 @@
       </div>
       <button id="sp-kill" type="button" class="nsm-btn danger sm" data-i18n="emergency_stop_btn">Stop all</button>
     </header>
+
+    <div class="nsm-notice">
+      <span id="update-text" role="status"></span>
+      <button id="btn-update" type="button" class="nsm-btn accent sm" data-i18n="update_btn" hidden>Update now</button>
+    </div>
 
     <div class="nsm-row sp-status">
       <div id="sp-status" class="nsm-status-pill offline">
@@ -124,10 +131,7 @@
     <div id="sp-audit"></div>
 
     <footer class="sp-footer">
-      <div class="nsm-segmented" data-i18n-title="lang_toggle_title" title="Interface language">
-        <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
-        <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
-      </div>
+      <select id="lang" class="nsm-select nsm-lang" data-lang-select data-i18n-title="lang_toggle_title" title="Interface language"></select>
       <button id="sp-options" type="button" class="nsm-btn sm" data-i18n="sp_options_btn">Settings</button>
     </footer>
 

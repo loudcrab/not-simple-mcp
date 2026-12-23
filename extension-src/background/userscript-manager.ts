@@ -8,6 +8,7 @@ import { VERSION } from '../../protocol/version.ts';
 import { applyDomRules, type DomRule } from '../page/dom-rules.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { runInPage } from './in-page.ts';
+import { beforeAgentCode, holdsSecret, noteAgentCode } from './page-marks.ts';
 import { hostOf } from './security/address.ts';
 import { localStore } from './storage.ts';
 import type { SecurityManager } from './security-manager.ts';
@@ -752,6 +753,7 @@ export class UserscriptManager {
       if (this.securityManager.isBlockedScheme(tabUrl)) return;
       if (this.securityManager.isUrlBlocked(tabUrl)) return;
     }
+    if (holdsSecret(tabId)) return;
 
     for (const script of this.scripts.values()) {
       if (!script.enabled) continue;
@@ -903,6 +905,7 @@ export class UserscriptManager {
 
     const { id } = script;
     const existing = this.scripts.get(id);
+    if (existing) await this.noteWhereItRan(existing);
     const undo = () => {
       if (existing) this.scripts.set(id, existing);
       else this.scripts.delete(id);
@@ -942,10 +945,17 @@ export class UserscriptManager {
     };
   }
 
+  /** Its code stays in the open pages after it is changed, turned off or deleted. */
+  private async noteWhereItRan(script: Userscript) {
+    const tabs = await chrome.tabs?.query?.({}).catch(() => []);
+    for (const { id, url } of tabs || []) if (id && url && scriptMatchesUrl(script, url)) await noteAgentCode(id);
+  }
+
   async toggle(idOrName: string | undefined, enabled?: boolean) {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
+    await this.noteWhereItRan(script);
     const before = { enabled: script.enabled, updatedAt: script.updatedAt };
     script.enabled = enabled !== undefined ? Boolean(enabled) : !script.enabled;
     script.updatedAt = Date.now();
@@ -971,6 +981,7 @@ export class UserscriptManager {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
+    await this.noteWhereItRan(script);
 
     const values = this.gmValues[script.id];
     this.scripts.delete(script.id);
@@ -1047,6 +1058,7 @@ export class UserscriptManager {
       }
     }
 
+    await beforeAgentCode(tabId);
     const applied: {
       scriptId: string;
       name: string;

@@ -15,6 +15,8 @@ import {
 } from '../page/audits.ts';
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { frameworkOf, runInPage, withMark } from './in-page.ts';
+import { isOwnWindow } from './own-windows.ts';
+import { assertNoSecret } from './page-marks.ts';
 import { isLocalPage } from './security/address.ts';
 import { tellPage } from './to-page.ts';
 
@@ -105,8 +107,8 @@ export async function handleInspectElement(
       throw new Error(data?.error || 'inspect_element failed');
     }
 
-    const { isSecret, ...element } = data;
-    const framework = args.includeFramework !== false && (await frameworkOf(tabId, mark, isSecret));
+    const { secret, ...element } = data;
+    const framework = args.includeFramework !== false && (await frameworkOf(tabId, mark, secret));
     const cssCascade =
       args.includeCascade !== false && args.includeCssCascade !== false && (await cdp?.getCssCascadeForElement?.(tabId, mark).catch(() => null));
     return { ...element, ...(framework ? { framework } : {}), ...(cssCascade ? { cssCascade } : {}), ...(fromDevTools ? { fromDevTools } : {}) };
@@ -140,6 +142,7 @@ const refusedStorage = (store: string) => new Error(`The page refused access to 
 export async function handleStorageManager(tabId: number, tabUrl: string, args: ToolArgs<'storage_manager'>) {
   const action = args.action;
   const includeSecrets = Boolean(args.includeSecrets);
+  await assertNoSecret(tabId, args.url);
 
   const redactValue = (k: string, v: unknown) => {
     if (!includeSecrets && SENSITIVE_STORAGE_RE.test(String(k))) return '[REDACTED]';
@@ -271,7 +274,7 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
   const limit = Math.min(100, Math.max(1, Number(args.limit || 30)));
 
   if (action === 'list_all_tabs') {
-    const tabs = await chrome.tabs.query({});
+    const tabs = (await chrome.tabs.query({})).filter((t) => !isOwnWindow(t));
     const filtered = query
       ? tabs.filter(
           (t) =>

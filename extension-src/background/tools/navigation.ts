@@ -4,11 +4,12 @@ import { httpStatus, listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
+import { assertNoSecret } from '../page-marks.ts';
 import { holderOf } from '../running-call.ts';
 import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
-import { waitForTabLoad } from './page-scripts.ts';
+import { ensureAccessibilityScript, waitForTabLoad } from './page-scripts.ts';
 import { framesNotRead } from './read.ts';
 
 export class NavigationTools {
@@ -30,6 +31,7 @@ export class NavigationTools {
       await this.ctx.cdp.clearInitScripts(tabId).catch(() => {});
     }
     if (cdpAttached && args.initScript) {
+      await assertNoSecret(tabId, target);
       initScriptMeta = await this.ctx.cdp.addInitScript(tabId, args.initScript);
     }
 
@@ -184,6 +186,7 @@ export class NavigationTools {
 
     const startedAt = Date.now();
     let idleSince: number | null = null;
+    if (text) await ensureAccessibilityScript(tabId);
     // Requests are counted only while the debugger is attached; those sent before that end before the page is complete.
     if (networkIdle) await this.ctx.cdp.ensureAttached(tabId);
 

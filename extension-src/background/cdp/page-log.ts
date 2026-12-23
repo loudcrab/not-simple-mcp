@@ -1,5 +1,8 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { VERSION } from '../../../protocol/version.ts';
+import { NsmError } from '../../../protocol/errors.ts';
+import { REDACTED } from '../../shared/sensitive.ts';
+import { holdsSecret } from '../page-marks.ts';
 import { showValue, type RemoteObject } from './remote-object.ts';
 import { redactHeaders, redactSecrets } from './secrets.ts';
 import type { CdpParams, CdpSession } from './session.ts';
@@ -72,14 +75,6 @@ interface ResponseInfo {
 /** An address as it is written down: without secrets and without the content of a data: address. */
 const cleanUrl = (url = '') => (url.startsWith('data:') && url.length > 200 ? `${url.slice(0, 200)}…` : redactSecrets(url));
 
-function takeResponse(entry: NetworkEntry, response: ResponseInfo) {
-  entry.status = response.status;
-  entry.statusText = response.statusText || '';
-  entry.mimeType = response.mimeType || '';
-  entry.responseHeaders = redactHeaders(response.headers);
-  entry.durationMs = Date.now() - entry.timestamp;
-}
-
 /** A text body that Chrome gives as bytes, in the charset of the answer. */
 function decodeText(base64: string, headers: Headers = {}): string {
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -110,6 +105,8 @@ export class PageLog {
   private readonly inFlightRequests = new Map<number, Set<string>>();
   private readonly lastMainDomain = new Map<number, string>();
   private readonly preserveLogTabs = new Set<number>();
+  /** Sent while the page held a secret, so it may be in them; known longer than the entries, which a tool can clear. */
+  private readonly withheld = new Map<number, Set<string>>();
   private readonly recordingSince = new Map<number, number>();
 
   constructor(session: CdpSession) {
@@ -126,6 +123,7 @@ export class PageLog {
       this.inFlightRequests.delete(tabId);
       this.lastMainDomain.delete(tabId);
       this.preserveLogTabs.delete(tabId);
+      this.withheld.delete(tabId);
       this.recordingSince.delete(tabId);
     });
   }
@@ -144,6 +142,7 @@ export class PageLog {
   }
 
   private pushConsole(tabId: number, entry: ConsoleEntry) {
+    if (holdsSecret(tabId)) Object.assign(entry, { text: REDACTED, url: '' });
     const buf = this.consoleBuffers.get(tabId) || [];
     const extra = entry.text.length - MAX_MESSAGE_CHARS;
     entry.text = redactSecrets(entry.text.slice(0, MAX_MESSAGE_CHARS)) + (extra > 0 ? ` [${extra} more characters]` : '');
@@ -151,6 +150,18 @@ export class PageLog {
     buf.push(entry);
     if (buf.length > MAX_BUFFER_SIZE) buf.shift();
     this.consoleBuffers.set(tabId, buf);
+  }
+
+  private headersOf(tabId: number, requestId: string, headers?: Headers) {
+    return this.withheld.get(tabId)?.has(requestId) ? {} : redactHeaders(headers);
+  }
+
+  private takeResponse(tabId: number, entry: NetworkEntry, response: ResponseInfo) {
+    entry.status = response.status;
+    entry.statusText = response.statusText || '';
+    entry.mimeType = response.mimeType || '';
+    entry.responseHeaders = this.headersOf(tabId, entry.requestId, response.headers);
+    entry.durationMs = Date.now() - entry.timestamp;
   }
 
   private setPreserveLog(tabId: number, preserveLog: boolean | undefined) {
@@ -228,7 +239,7 @@ export class PageLog {
 
       const redirected = map.get(requestId);
       if (redirected && redirectResponse) {
-        takeResponse(redirected, redirectResponse);
+        this.takeResponse(tabId, redirected, redirectResponse);
         redirected.encodedDataLength = redirectResponse.encodedDataLength || 0;
       }
       const isSocket = method === 'Network.webSocketCreated';
@@ -257,6 +268,12 @@ export class PageLog {
         errorText: '',
         ...(isSocket ? { webSocket: { open: true, sent: 0, received: 0 } } : {}),
       };
+      if (holdsSecret(tabId)) {
+        const ids = this.withheld.get(tabId) || new Set();
+        this.withheld.set(tabId, ids.add(requestId));
+        const origin = URL.canParse(entry.url) ? new URL(entry.url).origin : '';
+        Object.assign(entry, { url: `${origin}/${REDACTED}`, requestHeaders: {}, postData: undefined });
+      }
       buf.push(entry);
       map.set(requestId, entry);
       if (buf.length > MAX_BUFFER_SIZE) {
@@ -271,7 +288,7 @@ export class PageLog {
       if (method === 'Network.webSocketFrameSent') socketEntry.webSocket.sent++;
       if (method === 'Network.webSocketFrameReceived') socketEntry.webSocket.received++;
       if (method === 'Network.webSocketWillSendHandshakeRequest') {
-        socketEntry.requestHeaders = redactHeaders((params as RequestEvent).request?.headers);
+        socketEntry.requestHeaders = this.headersOf(tabId, requestId, (params as RequestEvent).request?.headers);
       }
       if (method === 'Network.webSocketFrameError') {
         socketEntry.failed = true;
@@ -287,7 +304,7 @@ export class PageLog {
       const map = this.networkById.get(tabId);
       const entry = map && map.get(requestId);
       const { response } = params as { response?: ResponseInfo };
-      if (entry && response) takeResponse(entry, response);
+      if (entry && response) this.takeResponse(tabId, entry, response);
       return;
     }
 
@@ -315,6 +332,9 @@ export class PageLog {
   }
 
   async getNetworkResponseBody(tabId: number, requestId: string, { maxChars = 25000 } = {}) {
+    if (this.withheld.get(tabId)?.has(requestId)) {
+      throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent while the page held a value the person typed, so it stays closed.');
+    }
     await this.session.ensureAttached(tabId);
     const map = this.networkById.get(tabId);
     const meta = map?.get(requestId) || null;

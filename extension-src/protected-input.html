@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Not Simple MCP</title>
+    <link rel="stylesheet" href="shared/design-system.css" />
+    <style>
+      form {
+        display: grid;
+        gap: 12px;
+        padding: 16px;
+      }
+      p {
+        margin: 0;
+      }
+      .site {
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        font-weight: 700;
+        overflow-wrap: anywhere;
+      }
+      .insecure {
+        color: var(--danger);
+      }
+      .show {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .buttons {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nsm-header">
+      <h1 class="nsm-header-title nsm-window-title">
+        <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="" width="28" height="28" />
+        <span data-i18n="protected_title">Protected field</span>
+      </h1>
+    </header>
+    <form id="form" autocomplete="off" hidden>
+      <p id="text"></p>
+      <p id="site" class="site nsm-mono"></p>
+      <p id="insecure" class="insecure" role="alert" data-i18n="protected_insecure" hidden>This site is not encrypted: others on the network can read what you type.</p>
+      <label id="label" for="value"></label>
+      <input id="value" class="nsm-input" type="password" autocomplete="off" spellcheck="false" aria-describedby="text site" required autofocus />
+      <label class="show"><input id="show" type="checkbox" /> <span data-i18n="protected_show">Show</span></label>
+      <div class="buttons">
+        <button type="submit" class="nsm-btn accent" data-i18n="protected_fill">Fill in</button>
+        <button id="cancel" type="button" class="nsm-btn" data-i18n="page_ask_cancel">Cancel</button>
+      </div>
+    </form>
+
+    <script src="shared/i18n.js"></script>
+    <script src="protected-input.js"></script>
+  </body>
+</html>

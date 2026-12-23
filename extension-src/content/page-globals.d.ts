@@ -13,6 +13,14 @@ declare global {
     mobxStores?: { propName: string; className: string; keys: string[] }[];
   }
 
+  /** What framework data must not show around one element. It stays inside the extension and the page. */
+  interface PageSecret {
+    /** The element is a field with a hidden value: nothing of its props is shown. */
+    isField: boolean;
+    /** Values the page masks and what a person typed for an agent. */
+    texts: string[];
+  }
+
   interface NsmFindItem {
     ref: string;
     role: string;
@@ -100,11 +108,17 @@ declare global {
     __nsmMarks?: Map<string, Element[]>;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
+    /** Fields that a person filled for an agent: what is in them is a secret wherever else it shows up. */
+    __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
     __nsmElementAt?: (x: number, y: number) => Element | null;
     /** `text` read from `root` without what its sensitive elements hold. */
     __nsmRedactText?: (root: Element, text: string) => string;
+    /** `text` without what a person typed into a protected field. */
+    __nsmHideProtected?: (text: string) => string;
+    /** What `inspectFramework` has to hide around this element. */
+    __nsmSecretFor?: (el: Element) => PageSecret;
     __nsmCheckHitTest?: (ref: string | null, x: number, y: number) => NsmHitTest;
     __nsmResolveRef: (ref: string, scrollIntoViewIfNeeded?: boolean) => NsmResolvedRef | { error: string };
     __generateAccessibilityTree: (

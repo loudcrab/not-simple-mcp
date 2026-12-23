@@ -180,6 +180,13 @@
         background: var(--accent);
         box-shadow: inset 0 0 0 4px var(--bg);
       }
+      .preset-card:disabled {
+        color: var(--ink-2);
+        cursor: default;
+      }
+      .preset-card:disabled::after {
+        opacity: 0.4;
+      }
       .preset-card-title {
         font-weight: 700;
       }
@@ -284,10 +291,7 @@
           </div>
         </div>
         <div class="studio-top-actions">
-          <div class="nsm-segmented" data-i18n-title="lang_toggle_title">
-            <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
-            <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
-          </div>
+          <select id="lang" class="nsm-select nsm-lang" data-lang-select data-i18n-title="lang_toggle_title" title="Interface language"></select>
           <button id="btn-save-all" type="button" class="nsm-btn primary" data-i18n="opt_save_all">Save Settings</button>
         </div>
       </div>
@@ -322,6 +326,11 @@
       </aside>
 
       <main class="studio-main">
+        <div class="nsm-notice">
+          <span id="update-text" role="status"></span>
+          <button id="btn-update" type="button" class="nsm-btn accent sm" data-i18n="update_btn" hidden>Update now</button>
+        </div>
+
         <!-- 1. SECURITY -->
         <div id="tab-security" class="panel active">
           <section class="studio-card">
@@ -402,6 +411,7 @@
             <section class="studio-card">
               <h2 data-i18n="opt_blocklist_title">Blocked Domains</h2>
               <textarea id="sec-blocklist" class="nsm-textarea" rows="6"></textarea>
+              <p id="sec-managed-blocklist" class="nsm-switch-desc" hidden><span data-i18n="managed_blocked">Also blocked by your administrator:</span> <span id="sec-managed-sites" class="nsm-mono"></span></p>
             </section>
           </div>
         </div>
@@ -633,6 +643,18 @@
           </section>
 
           <section class="studio-card">
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label">
+                <span id="native-title" class="nsm-switch-title" data-i18n="opt_native_title">Start the hub from Chrome</span>
+                <span id="native-desc" class="nsm-switch-desc" data-i18n="opt_native_desc">Then the hub is there before your agent starts. Pair this browser first and run this command once:</span>
+                <code class="nsm-mono" style="font-size: 12px; user-select: all">npx -y not-simple-mcp@latest setup --native-host</code>
+                <span id="native-status" class="nsm-switch-desc" role="status"></span>
+              </div>
+              <label class="nsm-switch"><input type="checkbox" id="opt-native-host" aria-labelledby="native-title" aria-describedby="native-desc" /><span class="nsm-switch-track"></span></label>
+            </div>
+          </section>
+
+          <section class="studio-card">
             <h2 data-i18n="opt_mgmt_perm_title">Unpacked Extension Dev Reload (Optional)</h2>
             <p style="margin: 0 0 12px; font-size: 12px; color: var(--ink-2)" data-i18n="opt_mgmt_perm_desc">
               Grant optional chrome.management access so agents can list &amp; reload local unpacked extensions.
@@ -671,6 +693,7 @@
 
     <div id="saved-toast" class="saved-toast"></div>
     <script src="shared/i18n.js"></script>
+    <script src="shared/ui-parts.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

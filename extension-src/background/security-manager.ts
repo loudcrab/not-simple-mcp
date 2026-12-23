@@ -1,6 +1,7 @@
 // Not Simple MCP — permissions: which calls run at once, which need the person's answer, which are refused, and the log of it.
 
 import { NsmError } from '../../protocol/errors.ts';
+import '../shared/i18n.ts';
 import type { PageMessage, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult } from './dispatch.ts';
 import { clearNotification, notifyPermission } from './notifications.ts';
@@ -10,10 +11,13 @@ import { closedScheme, hostOf } from './security/address.ts';
 import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants } from './security/grants.ts';
+import { lockedBy, tighten } from './security/managed.ts';
 import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
-import { localStore } from './storage.ts';
+import { localStore, managedRules } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
+
+const { t } = globalThis.NsmI18n;
 
 type CheckContext = PermissionContext & Pick<ActionContext, 'summary' | 'script'>;
 
@@ -29,16 +33,21 @@ const pageBanner: ApprovalSurface = {
   hide: ({ tabId, requestId }) => typeof tabId === 'number' && tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId }),
 };
 
-const cleanRules = (rules: string[]) => [...new Set(rules.map((r) => String(r).trim().toLowerCase()).filter(Boolean))];
+/** The path keeps its case: Chrome minds it when it keeps userscripts off a page. */
+const cleanRules = (rules: string[]) =>
+  [...new Set(rules.map((r) => String(r).trim().replace(/^([a-z*]+:\/\/)?[^/]*/i, (site) => site.toLowerCase())).filter(Boolean))];
 
 export class SecurityManager {
   private readonly tabGroupManager: TabGroupManager | null;
   private readonly playOffscreenSound: (kind: SoundKind) => unknown;
-  settings: SecuritySettings = structuredClone(DEFAULT_SECURITY_SETTINGS);
+  /** What the person chose. */
+  own: SecuritySettings = structuredClone(DEFAULT_SECURITY_SETTINGS);
+  locked = lockedBy({});
+  /** What counts: the person's choice made stricter by the rules of an administrator. */
+  settings = this.own;
   private readonly grants = new Grants();
   readonly approvals = new Approvals();
   auditLog: AuditItem[] = [];
-  uiLang: 'en' | 'ru' = 'en';
   loaded = false;
   private loadPromise: Promise<void> | null = null;
   private auditPersistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -58,12 +67,6 @@ export class SecurityManager {
     });
   }
 
-  async setUiLang(lang: string) {
-    this.uiLang = lang === 'ru' ? 'ru' : 'en';
-    await localStore.set({ nsmUiLang: this.uiLang });
-    return this.uiLang;
-  }
-
   async loadSettings() {
     if (this.loaded) return;
     this.loadPromise ??= this.load().finally(() => (this.loadPromise = null));
@@ -72,11 +75,10 @@ export class SecurityManager {
 
   private async load() {
     try {
-      const { nsmSecuritySettings: saved, nsmAuditLog, nsmUiLang } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog', 'nsmUiLang');
-      if (nsmUiLang === 'ru' || nsmUiLang === 'en') this.uiLang = nsmUiLang;
+      const { nsmSecuritySettings: saved, nsmAuditLog } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog');
       if (saved && typeof saved === 'object') {
         const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
-        this.settings = {
+        this.own = {
           ...DEFAULT_SECURITY_SETTINGS,
           ...saved,
           allowedDomains: Array.isArray(saved.allowedDomains) ? saved.allowedDomains : [...allowedDomains],
@@ -86,20 +88,29 @@ export class SecurityManager {
       if (Array.isArray(nsmAuditLog)) this.auditLog = nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
       await this.grants.load();
     } catch {}
+    await this.loadManagedRules();
     this.loaded = true;
+  }
+
+  async loadManagedRules() {
+    this.locked = lockedBy(await managedRules().catch(() => ({})));
+    this.settings = tighten(this.own, this.locked);
   }
 
   async saveSettings(partial: Partial<SecuritySettings> = {}) {
     await this.loadSettings();
-    const before = this.settings;
-    this.settings = {
-      ...this.settings,
+    if (partial.preset && this.locked.presets.includes(partial.preset)) throw new Error('Your administrator does not allow this mode.');
+    const before = this.own;
+    this.own = {
+      ...this.own,
       ...partial,
-      allowedDomains: Array.isArray(partial.allowedDomains) ? cleanRules(partial.allowedDomains) : this.settings.allowedDomains,
-      blockedDomains: Array.isArray(partial.blockedDomains) ? cleanRules(partial.blockedDomains) : this.settings.blockedDomains,
+      allowedDomains: Array.isArray(partial.allowedDomains) ? cleanRules(partial.allowedDomains) : this.own.allowedDomains,
+      blockedDomains: Array.isArray(partial.blockedDomains) ? cleanRules(partial.blockedDomains) : this.own.blockedDomains,
     };
-    await localStore.set({ nsmSecuritySettings: this.settings }).catch((err) => {
-      this.settings = before;
+    this.settings = tighten(this.own, this.locked);
+    await localStore.set({ nsmSecuritySettings: this.own }).catch((err) => {
+      this.own = before;
+      this.settings = tighten(before, this.locked);
       throw err;
     });
     return this.settings;
@@ -162,7 +173,7 @@ export class SecurityManager {
 
   classifyAction(toolName: string, args: ActionArgs = {}, context: ActionContext & { url?: string } = {}): Classification {
     const url = context.url || (toolName === 'navigate' ? args.url : '') || '';
-    return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url), ru: this.uiLang === 'ru' });
+    return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url) });
   }
 
   private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[]): 'allow' | 'ask' | 'block' {
@@ -194,7 +205,7 @@ export class SecurityManager {
     const siteBefore = hostOf(await inTab());
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
-    const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls, ru: this.uiLang === 'ru' });
+    const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls });
     const session = this.tabGroupManager?.sessions?.get(sessionId);
     const agentName = context.agentName || session?.agentName || session?.baseTitle || sessionId;
     const logRefusal = (asked: string[], decision: string, why: string) =>
@@ -389,7 +400,6 @@ export class SecurityManager {
       return { ok: true, fromDomain, toDomain };
     }
 
-    const ru = this.uiLang === 'ru';
     const perm = await this.checkToolPermission(
       sessionId,
       tabId,
@@ -399,9 +409,7 @@ export class SecurityManager {
       {
         agentName,
         call,
-        summary: ru
-          ? `Переход между доменами: ${fromDomain || 'пустая страница'} → ${toDomain}`
-          : `Domain transition: ${fromDomain || 'blank page'} → ${toDomain}`,
+        summary: t('ask_site_change', { from: fromDomain || t('ask_blank_page'), to: toDomain }),
       }
     );
     if (!perm.allowed) {

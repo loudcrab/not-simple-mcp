@@ -281,6 +281,7 @@ async function readSerp(securityManager: SecurityManager, tabId: number, engine:
   // Some engines draw the results after the page has loaded.
   for (let attempt = 0; attempt < 10; attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
+    await ensureAccessibilityScript(tabId);
     serp = await runInPage(tabId, extractSerp, engine, maxResults);
     securityManager.assertNotBlocked(serp?.searchUrl || '');
     // A human check or a consent page has its own address, and its links look like results.

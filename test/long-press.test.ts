@@ -4,6 +4,8 @@ import { settle, startWorker } from './worker.ts';
 
 const sent: { type: string; x: number; y: number; at: number }[] = [];
 let failOn = '';
+/** The page does not answer after this many events. */
+let answers = Infinity;
 let attached = 0;
 const { ask, call, tabs, fire } = await startWorker(({ fake }) => {
   fake.debugger.attach = async () => void attached++;
@@ -11,6 +13,7 @@ const { ask, call, tabs, fire } = await startWorker(({ fake }) => {
     if (method !== 'Input.dispatchMouseEvent') return {};
     if (params.type === failOn) throw new Error('refused');
     sent.push({ ...params, at: Date.now() });
+    if (sent.length === answers) await new Promise(() => {});
   }) as never;
 });
 const tabId = (await call('s', 'tabs_create_mcp')).createdTabId as number;
@@ -22,6 +25,7 @@ const stopByUser = () => ask({ type: 'STOP_AGENT_FROM_PAGE' }, { tab: tabs.get(t
 beforeEach(() => {
   sent.length = 0;
   failOn = '';
+  answers = Infinity;
 });
 
 test('a long press holds the button for the given time', async () => {
@@ -48,12 +52,13 @@ test('a stop ends the press at once and lets go of the button', async () => {
 });
 
 test('a stopped drag lets go where it began, not over the target', async () => {
+  answers = 4;
   const stopped = assert.rejects(
     computer({ action: 'left_click_drag', start_coordinate: [1, 1], coordinate: [90, 90] }),
     /CancelledError/
   );
-  for (let i = 0; i < 500 && sent.length < 4; i++) await Promise.resolve();
-  assert.equal(sent.length, 4);
+  await settle();
+  assert.deepEqual(types(), ['mouseMoved', 'mousePressed', 'mouseMoved', 'mouseMoved']);
   await stopByUser();
   await stopped;
   assert.deepEqual(sent.map(({ type, x, y }) => [type, x, y]).at(-1), ['mouseReleased', 1, 1]);

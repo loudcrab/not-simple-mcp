@@ -38,6 +38,19 @@ test('a rule with a path blocks that page and what is below it, not the site', a
   for (const url of open) assert.equal(mgr.isUrlBlocked(url), false, url);
 });
 
+test('a rule copied from the address bar blocks that page, whatever is encoded in it', async () => {
+  const page = 'https://ru.wiki.test/wiki/%D0%97%D0%B0%D0%BC%D0%BE%D0%BA';
+  for (const rule of [page, 'ru.wiki.test/wiki/Замок', 'RU.WIKI.TEST//wiki/замок/']) {
+    const mgr = await manager([rule]);
+    assert.ok(mgr.isUrlBlocked(page), rule);
+    assert.ok(mgr.isUrlBlocked(`${page};v=2`), rule);
+    assert.equal(mgr.isUrlBlocked('https://ru.wiki.test/wiki/%D0%97%D0%B0%D0%BC%D0%BE%D0%BA%D0%B8'), false, rule);
+  }
+  const patterns = (await manager([page, 'Example.com/Admin/'])).getProtectedExcludeMatchPatterns();
+  assert.ok(patterns.includes('*://ru.wiki.test/wiki/%D0%97%D0%B0%D0%BC%D0%BE%D0%BA/*'));
+  assert.ok(patterns.includes('*://example.com/Admin'), 'as typed: Chrome minds the case of a path');
+});
+
 test('a site rule still blocks the whole site, however it was typed', async () => {
   const mgr = await manager(['https://bad.test/', '*.worse.test']);
   assert.ok(mgr.isUrlBlocked('https://bad.test/any'));

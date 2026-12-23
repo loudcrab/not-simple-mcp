@@ -19,7 +19,7 @@ export type World = 'MAIN' | 'ISOLATED';
  */
 function isolatedWorld(window: DOMWindow, own: Record<PropertyKey, unknown>): object {
   // Chrome has it, jsdom does not: a test that needs it puts it on the window.
-  const native = new Set<PropertyKey>(['PerformanceObserver']);
+  const native = new Set<PropertyKey>(['PerformanceObserver', 'navigation']);
   for (let from: object | null = window; from; from = Object.getPrototypeOf(from)) for (const key of Reflect.ownKeys(from)) native.add(key);
   const world: object = new Proxy({}, {
     // Under another name `eval` would run its code outside of this world.
@@ -114,9 +114,9 @@ function addMissingApis(window: DOMWindow) {
 /**
  * A page with the accessibility script loaded. Shown here: DOM, events, form controls, CSS selectors. Not shown: layout,
  * overlap and scrolling beyond the boxes of `layout`, what the browser does on its own (a key that submits a form, native
- * drag and drop) and focus of a real window.
+ * drag and drop) and focus of a real window. A `bare` page has no script yet: `loadTree` brings it.
  */
-export function openPage(html: string, url = 'https://a.example/', layout?: Layout) {
+export function openPage(html: string, url = 'https://a.example/', layout?: Layout, { bare = false } = {}) {
   const { window } = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const proto = window.HTMLElement.prototype;
   // The options of a closed list have no box in Chrome.
@@ -148,11 +148,15 @@ export function openPage(html: string, url = 'https://a.example/', layout?: Layo
     world === 'MAIN' ? window.eval(code) : (window.eval(`(function (world) { with (world) { return eval(${JSON.stringify(code)}); } })`) as (w: object) => unknown)(isolated);
   const runIn = <Args extends unknown[], Result>(world: World, func: (...args: Args) => Result, ...args: Args): Result =>
     (evaluate(world, `(${func})`) as (...a: Args) => Result)(...args);
-  evaluate('ISOLATED', sourceOf('content/accessibility-tree.js'));
+  const loadTree = () => evaluate('ISOLATED', sourceOf('content/accessibility-tree.js'));
+  if (!bare) loadTree();
   return {
     window,
+    loadTree,
     document: window.document,
     sent,
+    /** What `chrome` is for the extension's scripts in the page. */
+    chrome: extension.chrome,
     refOf: (selector: string) => evaluate('ISOLATED', `window.__nsmGetOrAssignRef(document.querySelector(${JSON.stringify(selector)}))`) as string,
     runIn,
     /** Runs a page function where the extension runs it. */
@@ -165,6 +169,23 @@ export type Page = ReturnType<typeof openPage>;
 
 const asJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value ?? null));
 
+export interface Injection {
+  target: { tabId: number; documentIds?: string[] };
+  func?: (...args: unknown[]) => unknown;
+  args?: unknown[];
+  files?: string[];
+  world?: World;
+}
+/** Chrome sends JSON both ways, and a function that throws gives an empty result, not an error. */
+export async function executeIn(page: Page, { func, args = [], files = [], world = 'ISOLATED' }: Omit<Injection, 'target'>) {
+  try {
+    for (const file of files) page.inject(file, world);
+    return [{ result: func ? asJson(await page.runIn(world, func, ...(asJson(args) as unknown[]))) : null }];
+  } catch {
+    return [{ result: null }];
+  }
+}
+
 /** A `chrome` where one tab shows `page`: injected functions really run in it. */
 export function chromeWith(page: Page, tab: Partial<chrome.tabs.Tab> = {}) {
   const shown = { id: 1, windowId: 1, active: true, status: 'complete', url: page.window.location.href, title: page.document.title, ...tab };
@@ -173,15 +194,7 @@ export function chromeWith(page: Page, tab: Partial<chrome.tabs.Tab> = {}) {
     windows: { get: async () => ({ id: 1, state: 'normal' }) },
     runtime: { getPlatformInfo: async () => ({ os: 'win' }) },
     scripting: {
-      executeScript: async ({ func, args = [], files = [], world = 'ISOLATED' }: { func?: (...a: unknown[]) => unknown; args?: unknown[]; files?: string[]; world?: World }) => {
-        // Chrome sends JSON both ways, and a function that throws gives an empty result, not an error.
-        try {
-          for (const file of files) page.inject(file, world);
-          return [{ result: func ? asJson(await page.runIn(world, func, ...(asJson(args) as unknown[]))) : null }];
-        } catch {
-          return [{ result: null }];
-        }
-      },
+      executeScript: async (injection: Omit<Injection, 'target'>) => executeIn(page, injection),
     },
   };
   Object.assign(globalThis, { chrome: fake });

@@ -9,6 +9,7 @@ import {
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { ToolDispatcher, type ToolHandlers } from './dispatch.ts';
 import { guardForms } from './in-page.ts';
+import { assertNoSecret } from './page-marks.ts';
 import { extractPageStructured } from './research-engine.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -23,6 +24,7 @@ import { NavigationTools } from './tools/navigation.ts';
 import { NetworkTools } from './tools/network.ts';
 import { ensureAccessibilityScript, waitForTabLoad } from './tools/page-scripts.ts';
 import { PickerTools } from './tools/picker.ts';
+import { ProtectedInput } from './tools/protected-input.ts';
 import { ReadTools } from './tools/read.ts';
 import { ResearchTools } from './tools/research.ts';
 import { ScriptTools } from './tools/script.ts';
@@ -68,6 +70,7 @@ export class BrowserToolExecutor {
   readonly tabs: TabTools;
   readonly picker: PickerTools;
   readonly stickers: Stickers;
+  readonly protectedInput: ProtectedInput;
 
   constructor(deps: ExecutorDeps) {
     const { tabGroupManager, cdpManager, permissionManager } = deps;
@@ -101,6 +104,7 @@ export class BrowserToolExecutor {
     this.batch = new BatchTools(ctx);
     this.picker = new PickerTools(ctx);
     this.stickers = new Stickers(ctx);
+    this.protectedInput = new ProtectedInput(ctx);
 
     this.dispatcher = new ToolDispatcher({
       tabGroupManager,
@@ -202,8 +206,15 @@ export class BrowserToolExecutor {
           await ensureAccessibilityScript(tabId);
           return handleA11ySeoAudit(tabId, args);
         },
-        performance_audit: (args, { tabId }) => handlePerformanceAudit(this.ctx.cdp, tabId, args),
-        memory_diagnostics: (args, { tabId }) => this.ctx.cdp.getMemoryDiagnostics(tabId, args),
+        performance_audit: async (args, { tabId }) => {
+          await assertNoSecret(tabId);
+          await ensureAccessibilityScript(tabId);
+          return handlePerformanceAudit(this.ctx.cdp, tabId, args);
+        },
+        memory_diagnostics: async (args, { tabId }) => {
+          await assertNoSecret(tabId);
+          return this.ctx.cdp.getMemoryDiagnostics(tabId, args);
+        },
         inspect_element: async (args, { tabId }) => {
           await ensureAccessibilityScript(tabId);
           return handleInspectElement(this.ctx.cdp, tabId, args, this.devToolsSelections.get(tabId) || null);
@@ -220,6 +231,7 @@ export class BrowserToolExecutor {
         file_upload: (args, { tabId, call }) => this.input.handleFileUpload(tabId, args, call),
         gif_creator: (args, { tabId }) => this.ctx.gif.handle(tabId, args),
         browser_batch: (args, { sessionId, tabId, call }) => this.batch.handleBrowserBatch(sessionId, tabId, args, call),
+        protected_input: (args, call) => this.protectedInput.ask(args, call),
         tab_ui_overlay: async (args, { tabId, session }) => {
           if (!this.ctx.tabUi) throw new Error('TabUiOverlayManager is not initialized');
           return this.ctx.tabUi.execute(session, tabId, args);

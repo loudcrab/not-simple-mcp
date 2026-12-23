@@ -12,21 +12,23 @@ function setup() {
   const log: string[] = [];
   const own = new Set([1, 2, 3]);
   const running = new Set<number>();
+  const tabGroupManager = {
+    assertTabConfinement: async (_s: string, tabId: number) => {
+      if (!own.has(tabId)) throw new Error(`TabConfinementError: ${tabId}`);
+      return { tab: { id: tabId, url: 'https://a.example/' }, session: { sessionId: 's' } };
+    },
+    markRunning: async () => {},
+    scheduleIdle: () => {},
+  };
   const ctx = {
-    cdp: {},
+    cdp: { captureScreenshot: async () => null },
+    tabGroups: tabGroupManager,
     execute: (session: string, tool: string, args: Record<string, unknown>, options?: object) =>
       dispatcher.execute(session, tool, args, options),
   } as unknown as ToolContext;
   const batch = new BatchTools(ctx);
   const dispatcher: ToolDispatcher = new ToolDispatcher({
-    tabGroupManager: {
-      assertTabConfinement: async (_s: string, tabId: number) => {
-        if (!own.has(tabId)) throw new Error(`TabConfinementError: ${tabId}`);
-        return { tab: { id: tabId, url: 'https://a.example/' }, session: { sessionId: 's' } };
-      },
-      markRunning: async () => {},
-      scheduleIdle: () => {},
-    },
+    tabGroupManager,
     permissions: {
       checkToolPermission: async () => ({ allowed: true }),
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
@@ -88,10 +90,21 @@ test('confinement is checked again at each step', async () => {
 test('batches that cross each other finish and never share a tab', { timeout: 5000 }, async () => {
   const { dispatcher, run } = setup();
   const done = await Promise.all([
-    run(1, [read(), read(2)]),
+    run(1, [read(2), read()]),
     run(2, [read(), read(1)]),
     run(3, [{ tool: 'browser_batch', tabId: 1, arguments: { steps: [read(2)] } }]),
     dispatcher.execute('s', 'read_page', { tabId: 2 }),
   ]);
   assert.equal(done.length, 4);
+  // Two calls at once on a tab fail inside a step, so the batch itself would not show it.
+  assert.doesNotMatch(JSON.stringify(done), /"error"/);
+});
+
+test('a batch inside a batch keeps its tabs to itself too', async () => {
+  const { dispatcher, run } = setup();
+  const done = await Promise.all([
+    run(3, [{ tool: 'browser_batch', tabId: 1, arguments: { steps: [read(2)] } }]),
+    dispatcher.execute('s', 'read_page', { tabId: 2 }),
+  ]);
+  assert.doesNotMatch(JSON.stringify(done), /"error"/);
 });

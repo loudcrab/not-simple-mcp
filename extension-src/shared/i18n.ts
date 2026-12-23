@@ -1,12 +1,29 @@
-// Not Simple MCP v2.1 — Shared Bilingual i18n Dictionary (EN / RU)
-// Loaded both in extension HTML pages (<script src="shared/i18n.js">) and classic content scripts.
-type Lang = 'en' | 'ru';
+// The texts of the interface. Loaded both in extension HTML pages (<script src="shared/i18n.js">) and classic content scripts,
+// so into every web page: only English and Russian are built in, the other languages are files in locales/.
+const LANGUAGES = {
+  en: 'English',
+  ru: 'Русский',
+  de: 'Deutsch',
+  es: 'Español (España)',
+  'es-419': 'Español (Latinoamérica)',
+  fr: 'Français',
+  hi: 'हिन्दी',
+  id: 'Bahasa Indonesia',
+  it: 'Italiano',
+  ja: '日本語',
+  ko: '한국어',
+  'pt-BR': 'Português (Brasil)',
+};
+type Lang = keyof typeof LANGUAGES;
+export type Texts = Record<string, string>;
 type LangListener = (lang: Lang) => void;
 
 export interface I18n {
-  DICT: Record<Lang, Record<string, string>>;
+  LANGUAGES: Record<Lang, string>;
+  DICT: Record<'en' | 'ru', Texts>;
   getLang(): Lang;
   init(onChange?: LangListener): Promise<Lang>;
+  /** Only for the pages and the service worker of the extension. */
   setLang(lang: string): Promise<Lang>;
   t(key: string, vars?: Record<string, unknown>): string;
   applyDom(root?: ParentNode): void;
@@ -53,7 +70,7 @@ declare global {
       tabs_other: '{n} tabs',
       // Common & Header
       app_name: 'Not Simple MCP',
-      open_sidepanel_title: 'Open side panel',
+      open_sidepanel_title: 'Open side panel (Ctrl+Shift+Y)',
       open_options_title: 'Settings',
       emergency_stop_title: 'Stop all agents (Ctrl+Shift+X)',
       emergency_stop_btn: 'Stop all',
@@ -64,7 +81,6 @@ declare global {
       preset_smart_guard: 'Smart guard',
       preset_strict_ask: 'Strict ask',
       preset_autopilot: 'Autopilot',
-      quick_controls_label: 'Quick Controls',
       toggle_tab_ui_title: 'Agent UI in tabs',
       toggle_tab_ui_desc: 'Choice cards and handoff bars on pages',
       toggle_sound_title: 'Sound alerts',
@@ -93,16 +109,24 @@ declare global {
       risk_high: 'High risk',
       risk_confirm: 'Confirm',
       approval_queue_title: 'Waiting for approval',
-      no_approvals: 'No pending approvals',
+      approval_window_note: 'Closing this window refuses everything in it.',
+      update_ready: 'Version {version} is ready. Updating interrupts agents that are working now.',
+      update_btn: 'Update now',
+      protected_title: 'Protected field',
+      protected_text: '{agent} needs a value it must not see. What you type goes straight into this site:',
+      protected_insecure: 'This site is not encrypted: others on the network can read what you type.',
+      protected_field: 'Value',
+      protected_show: 'Show',
+      protected_fill: 'Fill in',
+      managed_note: 'Set by your administrator',
+      managed_blocked: 'Also blocked by your administrator:',
       audit_title: 'Activity',
       audit_empty: 'No recorded actions yet',
       clear_btn: 'Clear',
       export_json_btn: 'Export JSON',
 
       // Side panel specifics
-      sp_title: 'Mission Control',
       sp_options_btn: 'Settings',
-      sp_mode_prefix: 'Policy:',
 
       // Options Navigation & Sections
       opt_title: 'Settings',
@@ -195,7 +219,6 @@ declare global {
       // In-Page Shadow DOM Indicator & 4 Widgets
       page_stop_default: 'Not Simple MCP controls this tab',
       page_stop_btn: 'Stop',
-      page_perm_title_prefix: 'Approval needed',
       page_perm_default_desc: 'Allow {tool} on {domain}?',
       page_ask_submit: 'Send',
       page_ask_cancel: 'Cancel',
@@ -248,8 +271,6 @@ declare global {
       recording_badge: 'Recording',
       sp_trace_export_btn: 'Export trace',
       sp_trace_pill_toggle: 'Trace pill on pages',
-      sp_workflows_title: 'Saved Workflows',
-      sp_no_workflows: 'No recorded workflows yet',
       sp_run_wf_btn: 'Run',
       sp_del_wf_btn: 'Delete',
       opt_confirm_domain_trans: 'Confirm unexpected redirects to another site',
@@ -274,10 +295,48 @@ declare global {
       opt_us_css_label: 'Custom CSS (optional)',
       opt_us_save_btn: 'Save script',
       opt_us_export_btn: 'Export .user.js',
+      opt_native_title: 'Start the hub from Chrome',
+      opt_native_desc: 'Then the hub is there before your agent starts. Pair this browser first and run this command once:',
+      opt_native_used: 'In use',
+      opt_native_failed: 'Not in use, the usual connection takes over: {reason}',
       opt_mgmt_perm_title: 'Reload other unpacked extensions',
       opt_mgmt_perm_desc: 'Lets agents list and reload your unpacked extensions.',
       opt_mgmt_perm_btn: 'Allow',
       opt_mgmt_perm_ok: 'Allowed',
+
+      // Questions of the security manager
+      ask_page: 'page',
+      ask_more: '{n} more characters',
+      ask_plan: 'Agent plan, sites: {n}',
+      ask_page_tool: 'Invoke WebMCP page tool "{tool}" on {place}',
+      ask_logpoint: 'Set CDP Logpoint ({at})',
+      ask_init_script: 'Inject pre-document initScript on {place}',
+      ask_js: 'Execute JavaScript on {place}',
+      ask_upload: 'Upload file to {place}',
+      ask_response: 'Read HTTP response body ({id})',
+      ask_mock: 'Intercept/mock network ({pattern})',
+      ask_storage: 'Access Cookies/Storage ({act}) on {place}',
+      ask_context: 'Read Chrome context ({act})',
+      ask_adopt: 'Adopt user tab #{id}',
+      ask_risky: 'Sensitive action on {place}: "{what}"',
+      ask_input: 'Input ({act}) on {place}',
+      ask_every_site: 'every site',
+      ask_script_create: 'Add userscript "{name}": {scope}',
+      ask_script_update: 'Change userscript "{name}": {scope}',
+      ask_script_run_now: 'Run once userscript "{name}": {scope}',
+      ask_script_delete: 'Delete userscript "{name}": {scope}',
+      ask_script_on: 'Turn on userscript "{name}": {scope}',
+      ask_script_off: 'Turn off userscript "{name}": {scope}',
+      ask_site_change: 'Domain transition: {from} → {to}',
+      ask_blank_page: 'blank page',
+      ask_search_tabs: 'Search the text of all open tabs',
+
+      // Context menu
+      menu_pick_element: 'Pick an element for the agent',
+      menu_pick_region: 'Capture an area for the agent',
+      menu_stickers: 'Pin feedback notes',
+      menu_share_tab: 'Share this tab with the agent',
+      menu_record: 'Start or stop recording',
     },
     ru: {
       opt_us_edit_btn: 'Изменить',
@@ -314,7 +373,7 @@ declare global {
       tabs_other: '{n} вкладки',
       // Common & Header
       app_name: 'Not Simple MCP',
-      open_sidepanel_title: 'Боковая панель',
+      open_sidepanel_title: 'Боковая панель (Ctrl+Shift+Y)',
       open_options_title: 'Настройки',
       emergency_stop_title: 'Остановить всех агентов (Ctrl+Shift+X)',
       emergency_stop_btn: 'Остановить всех',
@@ -325,7 +384,6 @@ declare global {
       preset_smart_guard: 'Умный',
       preset_strict_ask: 'Строгий',
       preset_autopilot: 'Автопилот',
-      quick_controls_label: 'Быстрые настройки',
       toggle_tab_ui_title: 'Интерфейс агента во вкладках',
       toggle_tab_ui_desc: 'Карточки выбора и панели передачи на страницах',
       toggle_sound_title: 'Звук',
@@ -354,16 +412,24 @@ declare global {
       risk_high: 'Опасно',
       risk_confirm: 'Запрос',
       approval_queue_title: 'Ждут разрешения',
-      no_approvals: 'Запросов пока нет',
+      approval_window_note: 'Закроете окно — всё, что в нём, будет запрещено.',
+      update_ready: 'Готова версия {version}. Обновление прервёт агентов, которые сейчас работают.',
+      update_btn: 'Обновить',
+      protected_title: 'Защищённое поле',
+      protected_text: '{agent} просит ввести то, что ему видеть нельзя. Введённое попадёт прямо на этот сайт:',
+      protected_insecure: 'Сайт без шифрования: введённое могут прочитать другие в вашей сети.',
+      protected_field: 'Значение',
+      protected_show: 'Показать',
+      protected_fill: 'Вставить',
+      managed_note: 'Задано администратором',
+      managed_blocked: 'Ещё заблокировано администратором:',
       audit_title: 'История',
       audit_empty: 'История пока пуста',
       clear_btn: 'Очистить',
       export_json_btn: 'Скачать JSON',
 
       // Side panel specifics
-      sp_title: 'Панель управления',
       sp_options_btn: 'Настройки',
-      sp_mode_prefix: 'Режим:',
 
       // Options Navigation & Sections
       opt_title: 'Настройки',
@@ -456,7 +522,6 @@ declare global {
       // In-Page Shadow DOM Indicator & 4 Widgets
       page_stop_default: 'Вкладкой управляет Not Simple MCP',
       page_stop_btn: 'Стоп',
-      page_perm_title_prefix: 'Нужно разрешение',
       page_perm_default_desc: 'Разрешить {tool} на {domain}?',
       page_ask_submit: 'Отправить',
       page_ask_cancel: 'Отмена',
@@ -509,8 +574,6 @@ declare global {
       recording_badge: 'Идёт запись',
       sp_trace_export_btn: 'Скачать трейс',
       sp_trace_pill_toggle: 'Плашка трейса на страницах',
-      sp_workflows_title: 'Сохранённые сценарии',
-      sp_no_workflows: 'Записанных сценариев пока нет',
       sp_run_wf_btn: 'Запустить',
       sp_del_wf_btn: 'Удалить',
       opt_confirm_domain_trans: 'Спрашивать при неожиданном переходе на другой сайт',
@@ -519,7 +582,7 @@ declare global {
       sp_userscripts_title: 'Скрипты',
       sp_new_userscript_btn: 'Новый скрипт',
       sp_no_userscripts: 'Скриптов пока нет. Вы или агент можете сохранить скрипт для сайта.',
-      sp_us_on_tab: 'Работает на этой вкладке',
+      sp_us_on_tab: 'На этой вкладке',
       opt_nav_userscripts: 'Скрипты',
       opt_us_title: 'Скрипты для сайтов (.user.js)',
       opt_us_api_ok: 'Пользовательские скрипты включены. JavaScript выполняется на подходящих страницах.',
@@ -535,30 +598,67 @@ declare global {
       opt_us_css_label: 'Свой CSS (необязательно)',
       opt_us_save_btn: 'Сохранить скрипт',
       opt_us_export_btn: 'Экспорт .user.js',
+      opt_native_title: 'Запускать хаб из Chrome',
+      opt_native_desc: 'Тогда хаб работает ещё до запуска агента. Сначала подключите этот браузер и один раз выполните команду:',
+      opt_native_used: 'Используется',
+      opt_native_failed: 'Не используется, работает обычное соединение: {reason}',
       opt_mgmt_perm_title: 'Перезагрузка других распакованных расширений',
       opt_mgmt_perm_desc: 'Агенты смогут видеть и перезагружать ваши распакованные расширения.',
       opt_mgmt_perm_btn: 'Разрешить',
       opt_mgmt_perm_ok: 'Разрешено',
+
+      // Questions of the security manager
+      ask_page: 'странице',
+      ask_more: 'ещё символов: {n}',
+      ask_plan: 'План агента, сайтов: {n}',
+      ask_page_tool: 'Вызов WebMCP-инструмента "{tool}" на {place}',
+      ask_logpoint: 'Установка CDP Logpoint ({at})',
+      ask_init_script: 'Внедрение initScript на {place}',
+      ask_js: 'Выполнение JavaScript на {place}',
+      ask_upload: 'Загрузка файла: {place}',
+      ask_response: 'Чтение тела HTTP-ответа ({id})',
+      ask_mock: 'Перехват/мок сети ({pattern})',
+      ask_storage: 'Доступ к Cookies/Storage ({act}) на {place}',
+      ask_context: 'Чтение контекста Chrome ({act})',
+      ask_adopt: 'Присоединение пользовательской вкладки #{id}',
+      ask_risky: 'Опасное действие на {place}: "{what}"',
+      ask_input: 'Ввод ({act}) на {place}',
+      ask_every_site: 'все сайты',
+      ask_script_create: 'Добавить скрипт «{name}»: {scope}',
+      ask_script_update: 'Изменить скрипт «{name}»: {scope}',
+      ask_script_run_now: 'Запустить один раз скрипт «{name}»: {scope}',
+      ask_script_delete: 'Удалить скрипт «{name}»: {scope}',
+      ask_script_on: 'Включить скрипт «{name}»: {scope}',
+      ask_script_off: 'Выключить скрипт «{name}»: {scope}',
+      ask_site_change: 'Переход между доменами: {from} → {to}',
+      ask_blank_page: 'пустая страница',
+      ask_search_tabs: 'Поиск по тексту всех открытых вкладок',
+
+      // Context menu
+      menu_pick_element: 'Выбрать элемент для агента',
+      menu_pick_region: 'Снять область для агента',
+      menu_stickers: 'Оставить заметки на странице',
+      menu_share_tab: 'Дать эту вкладку агенту',
+      menu_record: 'Начать или остановить запись',
     },
   };
 
   let currentLang: Lang = 'en';
+  let texts: Texts = DICT.en;
   const listeners = new Set<LangListener>();
   let storageBound = false;
 
-  function normalizeLang(lang: unknown): Lang {
-    return lang === 'ru' ? 'ru' : 'en';
+  const normalizeLang = (lang: unknown): Lang => (Object.hasOwn(LANGUAGES, String(lang)) ? (lang as Lang) : 'en');
+
+  function use(lang: unknown, loaded?: Texts | null) {
+    currentLang = normalizeLang(lang);
+    texts = (DICT as Partial<Record<Lang, Texts>>)[currentLang] ?? loaded ?? DICT.en;
   }
 
+  /** In one pass, so a value that looks like a placeholder stays as it is. */
   function t(key: string, vars: Record<string, unknown> = {}) {
-    const pack = DICT[currentLang] || DICT.en;
-    let str = pack[key] !== undefined ? pack[key] : DICT.en[key] !== undefined ? DICT.en[key] : key;
-    if (vars && typeof vars === 'object') {
-      for (const [k, v] of Object.entries(vars)) {
-        str = str.replaceAll(`{${k}}`, v === undefined || v === null ? '' : String(v));
-      }
-    }
-    return str;
+    const text = texts[key] ?? DICT.en[key] ?? key;
+    return text.replace(/\{(\w+)\}/g, (all, name) => (Object.hasOwn(vars, name) ? String(vars[name] ?? '') : all));
   }
 
   function applyDom(root: ParentNode = document) {
@@ -578,9 +678,7 @@ declare global {
       const key = el.getAttribute('data-i18n-placeholder');
       if (key) el.setAttribute('placeholder', t(key));
     }
-    for (const el of root.querySelectorAll('[data-lang-opt]')) {
-      el.classList.toggle('active', el.getAttribute('data-lang-opt') === currentLang);
-    }
+    for (const el of root.querySelectorAll<HTMLSelectElement>('[data-lang-select]')) el.value = currentLang;
   }
 
   function isExtensionPage() {
@@ -603,18 +701,14 @@ declare global {
     if (typeof onChange === 'function') listeners.add(onChange);
     try {
       if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-        const res = await chrome.storage.local.get('nsmUiLang');
-        currentLang = normalizeLang(res?.nsmUiLang || 'en');
+        const { nsmUiLang, nsmUiPack } = await chrome.storage.local.get<{ nsmUiLang?: string; nsmUiPack?: Texts }>(['nsmUiLang', 'nsmUiPack']);
+        use(nsmUiLang, nsmUiPack);
         if (!storageBound && chrome.storage.onChanged) {
           storageBound = true;
           chrome.storage.onChanged.addListener((changes, area) => {
-            if (area === 'local' && changes.nsmUiLang) {
-              const next = normalizeLang(changes.nsmUiLang.newValue);
-              if (next !== currentLang) {
-                currentLang = next;
-                notifyListeners();
-              }
-            }
+            if (area !== 'local' || !changes.nsmUiLang || normalizeLang(changes.nsmUiLang.newValue) === currentLang) return;
+            use(changes.nsmUiLang.newValue, changes.nsmUiPack?.newValue as Texts | undefined);
+            notifyListeners();
           });
         }
       }
@@ -625,22 +719,16 @@ declare global {
 
   async function setLang(lang: string) {
     const next = normalizeLang(lang);
-    currentLang = next;
-    try {
-      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-        await chrome.storage.local.set({ nsmUiLang: next });
-      }
-    } catch {}
-    try {
-      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-        chrome.runtime.sendMessage({ type: 'UI_SET_LANGUAGE', lang: next }).catch(() => {});
-      }
-    } catch {}
+    const loaded = next in DICT ? null : ((await (await fetch(chrome.runtime.getURL(`shared/locales/${next}.json`))).json()) as Texts);
+    use(next, loaded);
+    // A content script cannot read files of the extension: the texts are kept next to the choice.
+    await chrome.storage.local.set({ nsmUiLang: next, nsmUiPack: loaded });
     notifyListeners();
     return next;
   }
 
   globalThis.NsmI18n = {
+    LANGUAGES,
     DICT,
     getLang: () => currentLang,
     init,

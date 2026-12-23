@@ -4,7 +4,7 @@ import type { UserscriptTools } from './background/tools/userscripts.ts';
 import type { Userscript } from './background/userscript-manager.ts';
 import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { ask, byId, errorOf, getState, inputById, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, errorOf, getState, inputById, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const i18n = globalThis.NsmI18n;
 const updateSetupCard = mountSetupCard(byId('setup-card'));
@@ -84,6 +84,19 @@ function setActivePreset(preset: string | null) {
   });
 }
 
+/** Switched off, with a note that tells why. */
+function lock(control: HTMLInputElement | HTMLButtonElement, isLocked: boolean, place?: Element | null) {
+  control.disabled = isLocked;
+  place?.querySelector('.managed-note')?.remove();
+  if (!isLocked) return;
+  const note = document.createElement('span');
+  note.className = 'nsm-switch-desc managed-note';
+  note.id = `managed-${control.id || control.dataset.preset}`;
+  note.textContent = t('managed_note');
+  place?.append(' ', note);
+  control.setAttribute('aria-describedby', note.id);
+}
+
 function setActiveTone(tone: string | null) {
   selectedTone = tone || 'chime';
   document.querySelectorAll('#snd-tone-grid [data-tone]').forEach((card) => {
@@ -124,17 +137,32 @@ inputById('btn-prev-error').addEventListener('click', () => previewSound('error'
 function showBridge(state: UiState) {
   showHealth('opt-bridge-status', 'opt-bridge-status-text', state.bridge);
   updateSetupCard(state);
+  const { used, problem } = state.bridge.nativeHost;
+  const status = used ? t('opt_native_used') : problem && t('opt_native_failed', { reason: problem });
+  // Said once by a screen reader, and not every two seconds.
+  if (byId('native-status').textContent !== status) byId('native-status').textContent = status;
 }
 
 async function loadState() {
   const state = await getState();
   if (!state) return;
 
+  showUpdate(state);
   const sec = state.securitySettings;
   setActivePreset(sec.preset);
-  for (const key of SECURITY_TOGGLES) inputById(`chk-${key}`).checked = Boolean(sec[key]);
+  const { switches, presets, blockedDomains } = state.lockedSettings;
+  for (const key of SECURITY_TOGGLES) {
+    const box = inputById(`chk-${key}`);
+    box.checked = Boolean(sec[key]);
+    lock(box, switches.includes(key), box.closest('.nsm-switch-row')?.querySelector('.nsm-switch-label'));
+  }
+  for (const card of document.querySelectorAll<HTMLButtonElement>('#sec-preset-cards [data-preset]')) {
+    lock(card, presets.includes(card.dataset.preset as SecurityPreset), card.querySelector('.preset-card-desc'));
+  }
   inputById('sec-allowlist').value = sec.allowedDomains.join('\n');
-  inputById('sec-blocklist').value = sec.blockedDomains.join('\n');
+  inputById('sec-blocklist').value = state.ownBlockedDomains.join('\n');
+  byId('sec-managed-blocklist').hidden = blockedDomains.length === 0;
+  byId('sec-managed-sites').textContent = blockedDomains.join(', ');
 
   const snd = state.soundSettings;
   inputById('snd-enabled').checked = snd.enabled !== false;
@@ -155,6 +183,8 @@ async function loadState() {
 
   inputById('opt-bridge-url').value = state.bridge.url;
   showBridge(state);
+
+  inputById('opt-native-host').checked = state.nativeHostAllowed;
 
   const mgmtBtn = inputById('opt-grant-mgmt-btn');
   if (mgmtBtn) {
@@ -464,6 +494,14 @@ inputById('opt-grant-mgmt-btn').addEventListener('click', () => {
       await loadState();
     }
   });
+});
+
+inputById('opt-native-host').addEventListener('change', async (e) => {
+  const box = e.target as HTMLInputElement;
+  const permissions: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
+  // Chrome asks the person here. The service worker hears of the answer by itself.
+  await (box.checked ? chrome.permissions.request(permissions) : chrome.permissions.remove(permissions)).catch((err) => showToast(String(err)));
+  box.checked = await chrome.permissions.contains(permissions);
 });
 
 (async () => {

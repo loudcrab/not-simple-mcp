@@ -68,6 +68,7 @@ export class CDPDebuggerManager extends CdpSession {
   readonly clearLogpoints = this.logpoints.clearLogpoints.bind(this.logpoints);
 
   readonly addInitScript = this.initScripts.addInitScript.bind(this.initScripts);
+  readonly tabsWithInitScripts = this.initScripts.tabsWithInitScripts.bind(this.initScripts);
   readonly clearInitScripts = this.initScripts.clearInitScripts.bind(this.initScripts);
 
   readonly captureScreenshot = this.screenshots.captureScreenshot.bind(this.screenshots);

@@ -56,8 +56,11 @@ export function meetsCondition(sel: string | null, st: string, txt: string | nul
       return { error: `'${sel}' is not a valid CSS selector.` };
     }
   }
-  if (txt && !(document.body?.innerText || '').includes(txt)) {
-    return false;
+  if (txt) {
+    const raw = document.body?.innerText || '';
+    if (!raw.includes(txt)) return false;
+    // Masked text counts as not there, or an agent could guess it.
+    if (!(window.__nsmRedactText?.(document.body, raw) ?? raw).includes(txt)) return false;
   }
   if (sel) {
     const el = document.querySelector<HTMLElement>(sel);
@@ -80,7 +83,7 @@ export function describeNode(sel: string, mark: string) {
   const node = document.querySelector(sel);
   if (!node) return null;
   window.__nsmMark?.(node, mark);
-  return { ref: window.__nsmGetOrAssignRef?.(node) ?? null, isSecret: Boolean(window.__nsmIsSensitive?.(node)) };
+  return { ref: window.__nsmGetOrAssignRef?.(node) ?? null, secret: window.__nsmSecretFor?.(node) ?? { isField: true, texts: [] } };
 }
 
 export function unmark(mark: string) {

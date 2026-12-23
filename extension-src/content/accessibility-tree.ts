@@ -1,6 +1,6 @@
 // Not Simple MCP: the page tree, the refs of elements and the check of what lies over them.
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
-import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shared/sensitive.ts';
+import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
 
 (function () {
   if (!window.__nsmElementMap) {
@@ -96,6 +96,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
 
   window.__nsmIsSensitive = isSensitiveField;
   window.__nsmRedactText = redactText;
+  window.__nsmHideProtected = hideProtected;
 
   function getOrAssignRef(el: Element): string {
     const existing = window.__nsmElementReverseMap.get(el);
@@ -173,7 +174,9 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     'button', 'link', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'checkbox', 'radio', 'switch', 'heading',
   ];
 
-  function getLabel(el: Element): string {
+  const getLabel = (el: Element) => hideProtected(readLabel(el));
+
+  function readLabel(el: Element): string {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';
     const isButton = tag === 'button' || type === 'button' || type === 'submit' || type === 'reset';
@@ -198,7 +201,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
         directText += node.textContent;
       }
     }
-    if (directText.trim()) return isMaskedByStyle(el) ? REDACTED : directText.trim().slice(0, 120);
+    if (directText.trim()) return isSensitiveField(el) ? REDACTED : hideProtected(directText.trim()).slice(0, 120);
     return '';
   }
 
@@ -328,6 +331,13 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
       tag: el.tagName.toLowerCase(),
     };
   }
+
+  // Components keep what the page masks in their props, at any depth and under any name.
+  window.__nsmSecretFor = (el) => {
+    const fields = [el, ...document.querySelectorAll('input:not([type="hidden"]), textarea')] as HTMLInputElement[];
+    const typed = fields.filter(isSensitiveField).map((field) => field.value);
+    return { isField: isSensitiveField(el), texts: [...new Set([...typed, ...secretTexts(document.documentElement)])].filter(Boolean) };
+  };
 
   // ==================== SHADOW-PIERCING HIT-TEST / OCCLUSION CHECKER ====================
 
@@ -511,7 +521,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
 
           const href = el.getAttribute('href');
           if (href && el.tagName.toLowerCase() === 'a') {
-            line += ` href="${href.slice(0, 120)}"`;
+            line += ` href="${hideProtected(href).slice(0, 120)}"`;
           }
           const typeAttr = el.getAttribute('type');
           if (typeAttr) line += ` type="${typeAttr}"`;

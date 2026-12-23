@@ -1,5 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { NsmError } from '../../../protocol/errors.ts';
+import { beforeAgentCode, noteAgentCode } from '../page-marks.ts';
 import type { CdpSession } from './session.ts';
 import { syntaxError } from './syntax.ts';
 
@@ -42,6 +43,7 @@ export class Logpoints {
     if (!cleanExpr) throw new Error('expression (e.g. "{ query, items: items.length }") is required');
     const cleanCond = String(userCondition || '').trim();
 
+    await beforeAgentCode(tabId);
     await this.session.ensureAttached(tabId);
     await this.session.sendCommand(tabId, 'Debugger.enable', {});
 
@@ -106,6 +108,7 @@ export class Logpoints {
     if (!entry) throw new Error(`Logpoint '${logpointId}' not found on tab ${tabId}`);
     tabMap.delete(logpointId);
     if (tabMap.size === 0) this.logpoints.delete(tabId);
+    await noteAgentCode(tabId);
     await this.session.sendCommand(tabId, 'Debugger.removeBreakpoint', {
       breakpointId: entry.breakpointId,
     }).catch(() => {});
@@ -116,6 +119,7 @@ export class Logpoints {
     const tabMap = this.logpoints.get(tabId);
     if (!tabMap || tabMap.size === 0) return { cleared: 0 };
     const count = tabMap.size;
+    await noteAgentCode(tabId);
     for (const entry of tabMap.values()) {
       await this.session.sendCommand(tabId, 'Debugger.removeBreakpoint', {
         breakpointId: entry.breakpointId,

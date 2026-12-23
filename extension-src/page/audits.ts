@@ -478,7 +478,7 @@ export function describeElement(targetRef: string | null, sel: string | null, ma
 
   window.__nsmMark?.(el, mark);
   return {
-    isSecret: secret,
+    secret: window.__nsmSecretFor?.(el) ?? { isField: true, texts: [] },
     ref: assignedRef,
     tagName: el.tagName.toLowerCase(),
     domPath: pathParts.join(' > '),

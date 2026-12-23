@@ -6,10 +6,12 @@ import {
   HANDSHAKE_TIMEOUT_MS,
   type Hello,
   HubToExtension,
+  MAX_MESSAGE_BYTES,
   parseMessage,
   PROTOCOL_VERSION,
   type RejectReason,
 } from '../../protocol/messages.ts';
+import { ChunkJoiner, chunksOf, NATIVE_HOST_NAME, NativeMessage } from '../../protocol/native.ts';
 
 export class LinkError extends Error {
   constructor(
@@ -25,6 +27,8 @@ export class LinkError extends Error {
 export interface HubPipe {
   /** The hub's port as this side knows it by itself, see Transcript in handshake.ts. */
   readonly port: number;
+  /** It goes through the native host. */
+  readonly native?: true;
   send(frame: string): void;
   /** The next frame, null after the end. */
   next(): Promise<string | null>;
@@ -110,6 +114,55 @@ export async function openSocket(address: URL, signal: AbortSignal): Promise<Hub
       return null;
     },
     close,
+  };
+}
+
+/** The permission is the switch: the settings page asks for it and gives it back. */
+export const nativeAllowed = () => chrome.permissions.contains({ permissions: ['nativeMessaging'] }).catch(() => false);
+
+/** Through the host that `setup --native-host` registers. It starts the hub when none runs. */
+export async function openNative(signal: AbortSignal): Promise<HubPipe> {
+  if (!chrome.runtime.connectNative) throw new Error('A running extension does not get this permission. Restart Chrome once.');
+  const host = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+  const opened = Promise.withResolvers<number>();
+  const joiner = new ChunkJoiner(MAX_MESSAGE_BYTES * 2);
+  let ended = false;
+  let end = (_reason: string) => {};
+  const frames = new ReadableStream<string>({
+    start(controller) {
+      end = (reason) => {
+        if (ended) return;
+        ended = true;
+        opened.reject(new Error(reason));
+        host.disconnect();
+        controller.close();
+      };
+      host.onMessage.addListener((raw: unknown) => {
+        if (ended) return;
+        try {
+          const message = NativeMessage.parse(raw);
+          if (message.type === 'NATIVE_OPEN') return opened.resolve(message.port);
+          const frame = joiner.add(message);
+          if (frame !== null) controller.enqueue(frame);
+        } catch {
+          end('The native host sent something else than the hub does.');
+        }
+      });
+      host.onDisconnect.addListener(() => end(chrome.runtime.lastError?.message ?? 'The native host has ended.'));
+    },
+  }).getReader();
+  signal.addEventListener('abort', () => end('Stopped.'), { once: true });
+  const timer = setTimeout(() => end('The native host does not answer.'), HANDSHAKE_TIMEOUT_MS);
+  const port = await opened.promise.finally(() => clearTimeout(timer));
+  return {
+    port,
+    native: true,
+    send(frame) {
+      // Unlike a WebSocket, a port that is closed throws.
+      if (!ended) for (const chunk of chunksOf(frame)) host.postMessage(chunk);
+    },
+    next: async () => (await frames.read()).value ?? null,
+    close: () => end('Closed.'),
   };
 }
 

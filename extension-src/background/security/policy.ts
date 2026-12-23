@@ -73,10 +73,11 @@ export function blockedMatchPatterns(settings: SecuritySettings): string[] {
   for (const rule of rules) {
     const { host, path } = splitSitePattern(rule);
     if (!host) continue;
-    const base = path.replace(/\/$/, '');
+    // Chrome compares with the encoded address and minds the case.
+    const base = encodeURI(path);
     for (const h of host.startsWith('*.') ? [host.slice(2), host] : [host]) {
       // A match pattern ends where it ends, so the page itself and what is below it are two patterns.
-      if (path) for (const end of ['', '/*', '?*']) patterns.add(`*://${h}${base}${end}`);
+      if (path) for (const end of ['', '/*', '?*', ';*']) patterns.add(`*://${h}${base}${end}`);
       else patterns.add(`*://${h}/*`);
     }
   }

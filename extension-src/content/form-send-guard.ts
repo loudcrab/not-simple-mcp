@@ -112,7 +112,11 @@ import type { ContentMessage } from '../shared/messages.ts';
 
   type TextField = HTMLInputElement | HTMLTextAreaElement;
 
+  /** A person typed into it for an agent, see page/protected-field.ts. */
+  const isProtected = (el: Element) => Boolean(window.__nsmProtectedFields?.includes(el as TextField));
+
   function isPasswordField(el: Element) {
+    if (isProtected(el)) return true;
     const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
     return (el.getAttribute('type') || '').toLowerCase() === 'password' || autocomplete.includes('password') || autocomplete.startsWith('cc-');
   }
@@ -180,7 +184,9 @@ import type { ContentMessage } from '../shared/messages.ts';
             for (const [k, v] of fd.entries()) {
               if (typeof v === 'string') u.searchParams.append(k, v);
             }
-            if (leaks(u.href)) {
+            // Of any length and to any site: an address is stored in the history and shown to every tool.
+            const inAddress = window.__nsmProtectedFields?.some((field) => field.form === form && field.name && field.value);
+            if (inAddress || leaks(u.href)) {
               e.preventDefault();
               e.stopImmediatePropagation();
               report(u.origin);

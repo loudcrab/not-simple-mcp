@@ -1,6 +1,6 @@
 import type { UiMessage } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { byId, getState, inputById, perform, t, wireLanguageSwitch } from './shared/ui-client.ts';
+import { byId, getState, inputById, perform, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
@@ -40,6 +40,7 @@ async function refresh() {
   const state = await getState();
   if (!state) return;
 
+  showUpdate(state);
   showHealth('sp-status', 'sp-status-text', state.bridge);
   updateSetupCard(state);
   const modeKey = { smart_guard: 'preset_smart_guard', strict_ask: 'preset_strict_ask', autopilot: 'preset_autopilot' }[state.permissionMode];

@@ -1,6 +1,7 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
+import { activeTab } from '../own-windows.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
@@ -104,7 +105,7 @@ export class TabTools {
     const isUsers = (tab: chrome.tabs.Tab) => Boolean(tab.id) && !tabGroups.findSessionByTab(tab) && !permissions.blockedBy(tab.url || '');
     const query = hint.toLowerCase();
     const named = query && (await chrome.tabs.query({})).find((tab) => isUsers(tab) && `${tab.title}\n${tab.url}`.toLowerCase().includes(query));
-    const [inFront] = named ? [named] : await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const inFront = named || (await activeTab());
     if (!inFront || !isUsers(inFront)) {
       throw new NsmError('INVALID_ARGS', 'InvalidArgsError: No tab of the user matches the hint, and the one in front cannot be shared. Ask the user which tab to open, or pass its tabId.');
     }

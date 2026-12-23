@@ -1,6 +1,6 @@
 # 📦 Installation & Setup Guide — Not Simple MCP v2.4
 
-This bundle includes everything needed to control your real Google Chrome browser via **MCP Stdio**, **Streamable HTTP (`/mcp`)**, **the command line**, or **local HTTP API** (**47 tools**) from any MCP-compatible AI coding assistant (Claude Code, Cursor, Windsurf, Codex, Cline, Gemini CLI, etc.).
+This bundle includes everything needed to control your real Google Chrome browser via **MCP Stdio**, **Streamable HTTP (`/mcp`)**, **the command line**, or **local HTTP API** (**48 tools**) from any MCP-compatible AI coding assistant (Claude Code, Cursor, Windsurf, Codex, Cline, Gemini CLI, etc.).
 
 ---
 
@@ -105,6 +105,8 @@ not-simple-mcp setup --native-host
 not-simple-mcp native-host --remove
 ```
 
+Then turn on **Start the hub from Chrome** in the extension's Settings → Hub. Chrome asks for the permission to talk to programs on this computer at that moment, and turning the switch off gives it back. When the host cannot be used, the extension connects as usual and the settings show the reason.
+
 Pair the browser first: only paired extensions may start the host. It is registered for the current user, its files are in `~/.not-simple-mcp/native-host`, and `setup` never does this without the flag. On Windows, Chrome starts such a host through `cmd.exe`, and an antivirus may question that. Do not add an exclusion for it: remove the host, everything else works without it.
 
 ---
@@ -133,3 +135,16 @@ If an agent says that the port is held by an older version, some process of it s
 For Chrome Web Store Developer Dashboard uploads, use **`not-simple-mcp-cws-extension.zip`** (flat `extension/` contents with `manifest.json` directly at the ZIP root), together with:
 - **[PRIVACY.md](./PRIVACY.md)** — Local-first data handling and privacy disclosures.
 - **[CHROME_WEB_STORE.md](./CHROME_WEB_STORE.md)** — Single-Purpose Statement, complete permission justifications, and 2-minute reviewer test steps.
+
+---
+
+## Rules for a whole organisation
+An administrator can lock settings of the extension with Chrome's policies for extensions (`3rdparty` → `extensions` → *extension id* → `policy`). All keys and their meaning are in [`managed-schema.json`](./extension-src/managed-schema.json). Example:
+
+```json
+{ "minimumPreset": "smart_guard", "confirmJsExecution": true, "allowFileUrls": false, "blockedDomains": ["*.bank.example", "wiki.example/hr"] }
+```
+
+- A rule can only make the settings stricter. One that would loosen them (`"confirmJsExecution": false`, `"allowFileUrls": true`) does nothing.
+- A locked question also rules out Autopilot, which asks nothing.
+- Settings and the popup show what is locked. `chrome://policy` shows what Chrome has read.

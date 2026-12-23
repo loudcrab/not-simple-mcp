@@ -39,6 +39,8 @@ for (const name of ['popup', 'sidepanel'] as const) {
     await page.tick();
     assert.equal(document.activeElement, deny);
     assert.deepEqual([...approvals.children].map((card) => /Open a page|Send the form/.exec(card.textContent!)?.[0]), ['Open a page', 'Send the form']);
+    // A click in the first moment was meant for what stood there before.
+    page.window.performance.now = () => Infinity;
     deny.click();
     assert.deepEqual(page.sent.at(-1), { type: 'UI_RESOLVE_APPROVAL', requestId: 'r1', decision: 'deny' });
     await page.settle();

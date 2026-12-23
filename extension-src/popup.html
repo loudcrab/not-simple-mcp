@@ -70,7 +70,7 @@
         <span data-i18n="app_name">Not Simple MCP</span>
       </div>
       <div class="nsm-header-tools">
-        <button id="btn-sound-mute" type="button" class="nsm-btn icon" data-i18n-title="sound_mute_title" title="Mute sound alerts" aria-label="Sound">
+        <button id="btn-sound-mute" type="button" class="nsm-btn icon" data-i18n-title="sound_mute_title" title="Mute sound alerts">
           <svg id="ico-sound-on" class="nsm-ico" viewBox="0 0 24 24" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
@@ -82,13 +82,13 @@
             <line x1="17" y1="9" x2="23" y2="15"></line>
           </svg>
         </button>
-        <button id="btn-sidepanel" type="button" class="nsm-btn icon" data-i18n-title="open_sidepanel_title" title="Open side panel" aria-label="Side panel">
+        <button id="btn-sidepanel" type="button" class="nsm-btn icon" data-i18n-title="open_sidepanel_title" title="Open side panel">
           <svg class="nsm-ico" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2"></rect>
             <line x1="15" y1="3" x2="15" y2="21"></line>
           </svg>
         </button>
-        <button id="btn-options" type="button" class="nsm-btn icon" data-i18n-title="open_options_title" title="Open settings" aria-label="Settings">
+        <button id="btn-options" type="button" class="nsm-btn icon" data-i18n-title="open_options_title" title="Open settings">
           <svg class="nsm-ico" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -96,6 +96,11 @@
         </button>
       </div>
     </header>
+
+    <div class="nsm-notice">
+      <span id="update-text" role="status"></span>
+      <button id="btn-update" type="button" class="nsm-btn accent sm" data-i18n="update_btn" hidden>Update now</button>
+    </div>
 
     <nav class="nsm-tabs" id="perm-segmented" data-i18n-title="sec_mode_label" title="Security mode">
       <button type="button" class="nsm-tab active" data-preset="smart_guard" data-i18n="preset_smart_guard">Smart guard</button>
@@ -165,10 +170,7 @@
         </div>
       </div>
       <div class="p-meta">
-        <div class="nsm-segmented" data-i18n-title="lang_toggle_title" title="Interface language">
-          <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
-          <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
-        </div>
+        <select id="lang" class="nsm-select nsm-lang" data-lang-select data-i18n-title="lang_toggle_title" title="Interface language"></select>
         <span id="popup-version" class="nsm-mono">v2.4.0</span>
       </div>
     </footer>

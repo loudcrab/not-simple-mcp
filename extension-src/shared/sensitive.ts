@@ -48,15 +48,25 @@ export function isSensitiveField(el: Element): boolean {
     if (SENSITIVE_NAME_RE.test(idName)) return true;
     const val = ((el as HTMLInputElement).value || '').trim();
     if (val && CC_DIGITS_RE.test(val)) return true;
+    // Also the plain copy of a password field that a "show" button of the page brings up.
+    if (window.__nsmProtectedFields?.some((field) => field === el || (val && field.value.trim() === val))) return true;
   }
   return isMaskedByStyle(el);
 }
 
-/** `text` was read from `root`; everything in it that comes from a sensitive element is replaced. */
-export function redactText(root: Element, text: string): string {
-  if (!text) return text;
-  if (isSensitiveField(root)) return REDACTED;
-  const secrets = new Set<string>();
+/** What the person typed into a protected field, also the way it looks in an address, the longest first. */
+function protectedTexts(): string[] {
+  // shortcut: a value of up to 3 characters is hidden in fields only, or it would hide half of the page.
+  const values = (window.__nsmProtectedFields ?? []).map((field) => field.value.trim()).filter((value) => value.length > 3);
+  const inAddress = (value: string) => [encodeURIComponent(value), encodeURI(value), new URLSearchParams([['', value]]).toString().slice(1)];
+  return [...new Set(values.flatMap((value) => [value, ...inAddress(value)]))].sort((a, b) => b.length - a.length);
+}
+
+export const hideProtected = (text: string): string => protectedTexts().reduce((out, secret) => out.split(secret).join(REDACTED), text);
+
+/** Every line of text that a sensitive element inside `root` or a protected field holds, the longest first. */
+export function secretTexts(root: Element): string[] {
+  const secrets = new Set(protectedTexts());
   for (const el of root.querySelectorAll?.<HTMLElement>('*') ?? []) {
     if (!isSensitiveField(el)) continue;
     // Rendered text and markup text break lines differently, so they are compared line by line.
@@ -64,7 +74,12 @@ export function redactText(root: Element, text: string): string {
       if (line.trim()) secrets.add(line.trim());
     }
   }
-  return [...secrets]
-    .sort((a, b) => b.length - a.length)
-    .reduce((out, secret) => out.split(secret).join(REDACTED), text);
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+
+/** `text` was read from `root`; everything in it that comes from a sensitive element is replaced. */
+export function redactText(root: Element, text: string): string {
+  if (!text) return text;
+  if (isSensitiveField(root)) return REDACTED;
+  return secretTexts(root).reduce((out, secret) => out.split(secret).join(REDACTED), text);
 }

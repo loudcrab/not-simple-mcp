@@ -49,7 +49,7 @@ async function testCursorMotionScript() {
 }
 
 async function testToolSchemas() {
-  assert.equal(MCP_TOOLS.length, 47, `Should expose all 47 MCP tools (got ${MCP_TOOLS.length})`);
+  assert.equal(MCP_TOOLS.length, 48, `Should expose all 48 MCP tools (got ${MCP_TOOLS.length})`);
   const names = new Set(MCP_TOOLS.map((t) => t.name));
   const expected = [
     'tabs_context_mcp', 'tabs_create_mcp', 'tabs_manage_mcp',
@@ -61,14 +61,14 @@ async function testToolSchemas() {
     'a11y_seo_audit', 'performance_audit', 'memory_diagnostics', 'inspect_element', 'page_annotate',
     'storage_manager', 'chrome_context', 'resize_window',
     'upload_image', 'file_upload', 'gif_creator', 'browser_batch', 'tab_ui_overlay',
-    'request_user_tab', 'pick_from_page', 'workflow_recorder', 'execute_page_tool',
+    'request_user_tab', 'pick_from_page', 'protected_input', 'workflow_recorder', 'execute_page_tool',
     'browser_targets', 'update_plan', 'session_trace',
     'set_logpoints', 'wipe_logs', 'configure_webauthn', 'userscript_manager',
   ];
   for (const name of expected) {
     assert.ok(names.has(name), `Missing MCP tool: ${name}`);
   }
-  console.log('✔ [2/15] All 47 MCP Tool Schemas verified');
+  console.log('✔ [2/15] All 48 MCP Tool Schemas verified');
 }
 
 async function testFileUploadPreprocessing() {
@@ -1487,6 +1487,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
       body: { children: [btnEl] },
       documentElement: {},
       elementFromPoint: () => modalOverlayEl,
+      querySelectorAll: () => [],
     },
     location: { href: 'https://shop.example.com/checkout' },
     Element: class {},
@@ -1593,14 +1594,14 @@ async function testStreamableHttpMcpEndpoint() {
     });
     assert.equal(notifResp.status, 202);
 
-    // 4. tools/list returns 47 tools
+    // 4. tools/list returns 48 tools
     const listResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     });
     const listBody = (await listResp.json()) as any;
-    assert.equal(listBody.result.tools.length, 47);
+    assert.equal(listBody.result.tools.length, 48);
 
     // 5. tools/call executes through Hub to Extension and preserves sessionId
     const callResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
@@ -1630,7 +1631,7 @@ async function testStreamableHttpMcpEndpoint() {
     await hub.close();
   }
 
-  console.log('✔ [15/15] Streamable HTTP /mcp JSON-RPC Transport (Initialize, Session-Id, 47 Tools, Call & Origin Guard) verified');
+  console.log('✔ [15/15] Streamable HTTP /mcp JSON-RPC Transport (Initialize, Session-Id, 48 Tools, Call & Origin Guard) verified');
 }
 
 async function runAll() {

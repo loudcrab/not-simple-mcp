@@ -1,10 +1,10 @@
 # ⚡ Not Simple MCP v2.4 — Browser Agent, DevTools & Userscripts Orchestrator
 
-A local Model Context Protocol (MCP) DevTools & browser automation orchestrator for your real Google Chrome (**47 tools**, **Stdio + Streamable HTTP `/mcp`**), combining isolated multi-agent Chrome Tab Groups, deep Chrome DevTools Protocol telemetry, React/Vue/Svelte component & CSS cascade inspection, a built-in **Persistent `.user.js` Automation & QA Userscripts Studio** (`chrome.userScripts` + `GM_*` API), visual feedback stickers, Playwright `.spec.ts` codegen, and human-in-the-loop security guards inside an **Obsidian Craft** Manifest V3 extension (**EN / RU**).
+A local Model Context Protocol (MCP) DevTools & browser automation orchestrator for your real Google Chrome (**48 tools**, **Stdio + Streamable HTTP `/mcp`**), combining isolated multi-agent Chrome Tab Groups, deep Chrome DevTools Protocol telemetry, React/Vue/Svelte component & CSS cascade inspection, a built-in **Persistent `.user.js` Automation & QA Userscripts Studio** (`chrome.userScripts` + `GM_*` API), visual feedback stickers, Playwright `.spec.ts` codegen, and human-in-the-loop security guards inside an **Obsidian Craft** Manifest V3 extension (**12 languages**).
 
 ---
 
-## 🚀 What's New in v2.3 (47 Tools)
+## 🚀 What's New in v2.3 (48 Tools)
 
 1. **Persistent `.user.js` Automation & QA Userscripts Engine (`userscript_manager` + Options Studio + Side Panel)**
    - Persistent `// ==UserScript==` scripts via MV3 `chrome.userScripts` (`USER_SCRIPT` / `MAIN` worlds, `document_start` / `document_end` / `document_idle`) with `GM_addStyle`, `GM_getValue`/`GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_xmlhttpRequest` (domain-guarded), `GM_notification`, `GM_setClipboard`, and `.user.js` import/export.
@@ -34,9 +34,23 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 
 ---
 
+## 🧑 What you see and decide
+
+- **Questions of agents** open in a small window of the extension, outside of every page. Answer once, for the session or for one hour. Closing the window refuses.
+- **Blocked sites** can be whole sites or paths, such as `example.com/admin`.
+- **Passwords and codes** go from a window of the extension straight into the field of the page (`protected_input`). The agent only learns that the field is filled. What stays readable for an agent is listed in the [Privacy Policy](./PRIVACY.md).
+- **Unsaved work**: a tab with unsaved changes is not closed. The agent is told and has to ask you.
+- **Notifications** tell you that an agent waits for you or has ended its work. One switch turns both off, and questions still show theirs. A pause of an agent is only shown as idle.
+- **Shortcuts**: `Ctrl+Shift+Y` opens the side panel, `Ctrl+Shift+X` stops all agents (on a Mac with `Command`). Change them at `chrome://extensions/shortcuts`.
+- **Languages**: English, Russian, German, French, Spanish (Spain and Latin America), Italian, Portuguese (Brazil), Indonesian, Hindi, Japanese and Korean. Agents always read English.
+- **Updates**: the extension says when a new version is ready. Your click installs it at once and interrupts agents that work; otherwise Chrome installs it when the extension is idle.
+- **Administrators** can lock these settings on their strict side, see [INSTALL.md](./INSTALL.md).
+
+---
+
 ## 📖 Documentation
 - **[Installation & Multi-Client Setup](./INSTALL.md)**
-- **[Agent Onboarding Prompt (47 Tools)](./AGENT_PROMPT.md)**
+- **[Agent Onboarding Prompt (48 Tools)](./AGENT_PROMPT.md)**
 - **[Privacy Policy](./PRIVACY.md)**
 - **[Chrome Web Store Submission Guide](./CHROME_WEB_STORE.md)**
 - **[Skill Definition](./skill/not-simple-mcp/SKILL.md)**

@@ -49,7 +49,28 @@ export function installFakeChrome() {
     tabs.set(tab.id as number, tab);
     return tab;
   };
-  const windowOf = (id: number) => ({ id, focused: id === focusedWindow, state: 'normal' });
+  const closedWindows = new Set<number>();
+  const windowOf = (id: number) => {
+    if (closedWindows.has(id)) throw new Error(`No window with id: ${id}.`);
+    return { id, focused: id === focusedWindow, state: 'normal' };
+  };
+  const tabsOf = (id: number) => [...tabs.values()].filter((t) => t.windowId === id);
+  /** Closed by the extension or by the person. */
+  const closeWindow = async (id: number) => {
+    windowOf(id);
+    closedWindows.add(id);
+    for (const tab of tabsOf(id)) tabs.delete(tab.id as number);
+    if (focusedWindow === id) focusedWindow = 1;
+    await fire('windows.onRemoved', id);
+  };
+  const documents = new Map<number, string>();
+  const documentOf = (tabId: number) => documents.get(tabId) ?? `first-page-of-${tabId}`;
+  /** Shows another page in the tab, or with `documentId` the same one again, as after going back. */
+  const showPage = async (tabId: number, url: string, documentId = `page-${nextId++}`) => {
+    mustGet(tabId).url = url;
+    documents.set(tabId, documentId);
+    await fire('webNavigation.onCommitted', { tabId, frameId: 0, documentId, url });
+  };
   const fake = {
     tabs: {
       get: async (id: number) => ({ ...mustGet(id) }),
@@ -86,12 +107,14 @@ export function installFakeChrome() {
     windows: {
       WINDOW_ID_NONE: -1,
       get: async (id: number) => windowOf(id),
-      getLastFocused: async () => windowOf(1),
-      create: async ({ url }: { url?: string }) => {
+      getLastFocused: async ({ populate }: { populate?: boolean } = {}) => ({ ...windowOf(1), ...(populate ? { tabs: tabsOf(1) } : {}) }),
+      create: async ({ url, focused }: { url?: string; type?: string; focused?: boolean }) => {
         const windowId = nextId++;
-        return { ...windowOf(windowId), tabs: [{ ...addTab({ windowId, url, active: true }) }] };
+        addTab({ windowId, active: true, url: !url || URL.canParse(url) ? url : fake.runtime.getURL(url) });
+        if (focused) focusedWindow = windowId;
+        return { ...windowOf(windowId), tabs: tabsOf(windowId) };
       },
-      remove: async () => {},
+      remove: closeWindow,
       update: async (id: number, props: { focused?: boolean }) => {
         if (props.focused) focusedWindow = id;
         return windowOf(id);
@@ -115,7 +138,7 @@ export function installFakeChrome() {
       onButtonClicked: event('notifications.onButtonClicked'),
     },
     action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
-    permissions: { contains: async () => false },
+    permissions: { contains: async () => false, onAdded: event('permissions.onAdded'), onRemoved: event('permissions.onRemoved') },
     commands: { onCommand: event('commands.onCommand') },
     contextMenus: { create() {}, removeAll: (done: () => void) => done(), onClicked: event('contextMenus.onClicked') },
     debugger: {
@@ -136,7 +159,14 @@ export function installFakeChrome() {
       onDetach: event('debugger.onDetach'),
     },
     downloads: { onCreated: event('downloads.onCreated'), onChanged: event('downloads.onChanged') },
-    webNavigation: { onCreatedNavigationTarget: event('webNavigation.onCreatedNavigationTarget') },
+    webNavigation: {
+      getFrame: async ({ tabId }: { tabId: number }) => {
+        const tab = tabs.get(tabId);
+        return tab ? { documentId: documentOf(tabId), url: tab.url } : null;
+      },
+      onCreatedNavigationTarget: event('webNavigation.onCreatedNavigationTarget'),
+      onCommitted: event('webNavigation.onCommitted'),
+    },
     runtime: {
       sendMessage: async (message: (typeof toExtension)[number]): Promise<unknown> => void toExtension.push(message),
       getURL: (path: string) => `chrome-extension://self/${path}`,
@@ -146,8 +176,10 @@ export function installFakeChrome() {
       onMessage: event('runtime.onMessage'),
       onInstalled: event('runtime.onInstalled'),
       onStartup: event('runtime.onStartup'),
+      onUpdateAvailable: event('runtime.onUpdateAvailable'),
+      reload: () => {},
     },
   };
   Object.assign(globalThis, { chrome: fake });
-  return { fake, tabs, areas, attached, addTab, fire, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
+  return { fake, tabs, areas, attached, addTab, fire, closeWindow, documentOf, showPage, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
 }

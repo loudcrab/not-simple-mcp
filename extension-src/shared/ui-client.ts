@@ -29,12 +29,23 @@ export async function perform<M extends UiMessage>(message: M): Promise<Reply<M[
   return reply;
 }
 
-/** The EN | RU switch every page has. */
+/** Tells about a version that waits; only a click installs it. */
+export function showUpdate({ updateVersion }: UiState) {
+  const text = byId('update-text');
+  const next = updateVersion ? t('update_ready', { version: updateVersion }) : '';
+  // The same text again would be read out again.
+  if (text.textContent !== next) text.textContent = next;
+  const button = byId('btn-update');
+  button.hidden = !updateVersion;
+  button.onclick = () => ask({ type: 'UI_INSTALL_UPDATE' });
+}
+
+/** The list of languages every page has. */
 export function wireLanguageSwitch(onChange?: () => unknown) {
-  for (const btn of document.querySelectorAll('[data-lang-opt]')) {
-    btn.addEventListener('click', async () => {
-      await globalThis.NsmI18n.setLang(btn.getAttribute('data-lang-opt') || 'en');
-      await onChange?.();
-    });
-  }
+  const select = byId('lang') as HTMLSelectElement;
+  for (const [code, name] of Object.entries(globalThis.NsmI18n.LANGUAGES)) select.add(new Option(name, code));
+  select.addEventListener('change', async () => {
+    await globalThis.NsmI18n.setLang(select.value);
+    await onChange?.();
+  });
 }

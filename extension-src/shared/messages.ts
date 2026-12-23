@@ -282,6 +282,14 @@ export interface LifecycleSettings {
 
 export type SecurityPreset = 'smart_guard' | 'strict_ask' | 'autopilot';
 
+/** What the rules of an administrator take out of the person's hands. */
+export interface LockedSettings {
+  switches: (keyof SecuritySettings)[];
+  /** Modes that are too loose. */
+  presets: SecurityPreset[];
+  blockedDomains: string[];
+}
+
 export interface SecuritySettings {
   preset: SecurityPreset;
   protectSensitiveSites: boolean;
@@ -305,6 +313,8 @@ export interface SecuritySettings {
 export type UiMessage =
   | { type: 'UI_GET_STATE' | 'POPUP_GET_STATE' }
   | { type: 'UI_RESOLVE_APPROVAL'; requestId: string; decision: ApprovalDecision }
+  | { type: 'UI_GET_PROTECTED_INPUT'; requestId: string }
+  | { type: 'UI_PROTECTED_INPUT_DONE'; requestId: string; filled: boolean }
   | { type: 'DEVTOOLS_SELECTION_UPDATED'; tabId: number; selection: DevToolsSelection }
   | { type: 'UI_START_STICKERS' }
   | { type: 'UI_USERSCRIPT_ACTION'; payload: Partial<ToolArgs<'userscript_manager'>> }
@@ -313,7 +323,6 @@ export type UiMessage =
   | { type: 'UI_START_PICKER'; mode?: 'element' | 'region' }
   | { type: 'UI_SHARE_ACTIVE_TAB'; sessionId?: string }
   | { type: 'UI_WORKFLOW_ACTION'; payload: Partial<ToolArgs<'workflow_recorder'>> }
-  | { type: 'UI_SET_LANGUAGE'; lang: string }
   | { type: 'UI_UPDATE_SECURITY'; settings: Partial<SecuritySettings> }
   | { type: 'UI_UPDATE_SOUND'; settings: Partial<SoundSettings> }
   | { type: 'UI_TEST_SOUND'; kind?: SoundKind; tone?: string; volume?: number }
@@ -328,6 +337,7 @@ export type UiMessage =
   | { type: 'UI_TAKE_GIF'; id: string }
   | { type: 'UI_OPEN_SIDEPANEL' }
   | { type: 'UI_OPEN_OPTIONS' }
+  | { type: 'UI_INSTALL_UPDATE' }
   | { type: 'POPUP_EXECUTE_TOOL'; tool: string; sessionId?: string; arguments?: Record<string, unknown> }
   | { type: 'UI_SAVE_BRIDGE'; bridgeUrl: string };
 

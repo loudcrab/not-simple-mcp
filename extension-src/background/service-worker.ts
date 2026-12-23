@@ -1,5 +1,6 @@
 // Composition root: builds the managers and registers every chrome listener.
 import { TabGroupManager } from './tab-group-manager.ts';
+import { HubBridge } from './bridge.ts';
 import { CDPDebuggerManager } from './cdp-manager.ts';
 import { closeTab } from './close-tab.ts';
 import { SecurityManager } from './security-manager.ts';
@@ -10,10 +11,14 @@ import { BrowserToolExecutor } from './tools.ts';
 import { createUiApi, routeMessages } from './ui-api.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
 import { clearNotification, parseAgentNotification, showAgentState, showTab } from './notifications.ts';
+import { ApprovalWindow } from './own-windows.ts';
+import { loadPageMarks, registerPageMarkListeners } from './page-marks.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound } from './sound.ts';
-import { HubBridge } from './bridge.ts';
+import { sessionStore } from './storage.ts';
 
+const i18n = globalThis.NsmI18n;
+const { t } = i18n;
 const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
 
 const cdpManager = new CDPDebuggerManager();
@@ -36,6 +41,8 @@ const securityManager = new SecurityManager({
   tabGroupManager,
   playOffscreenSound: playSound,
 });
+const approvalWindow = new ApprovalWindow(securityManager.approvals);
+securityManager.approvals.addSurface(approvalWindow);
 
 const tabUiManager = new TabUiOverlayManager({
   tabGroupManager,
@@ -96,12 +103,12 @@ function registerContextMenus() {
   chrome.contextMenus.removeAll(() => {
     void chrome.runtime.lastError;
     const items: chrome.contextMenus.CreateProperties[] = [
-      { id: 'nsm-pick-element', title: 'Pick an element for the agent', contexts: ['page', 'selection'] },
-      { id: 'nsm-pick-region', title: 'Capture an area for the agent', contexts: ['page'] },
-      { id: 'nsm-start-stickers', title: 'Pin feedback notes', contexts: ['page'] },
-      { id: 'nsm-share-tab', title: 'Share this tab with the agent', contexts: ['page', 'action'] },
-      { id: 'nsm-record-workflow', title: 'Start or stop recording', contexts: ['page', 'action'] },
-      { id: 'nsm-emergency-stop', title: 'Stop all agents', contexts: ['page', 'action'] },
+      { id: 'nsm-pick-element', title: t('menu_pick_element'), contexts: ['page', 'selection'] },
+      { id: 'nsm-pick-region', title: t('menu_pick_region'), contexts: ['page'] },
+      { id: 'nsm-start-stickers', title: t('menu_stickers'), contexts: ['page'] },
+      { id: 'nsm-share-tab', title: t('menu_share_tab'), contexts: ['page', 'action'] },
+      { id: 'nsm-record-workflow', title: t('menu_record'), contexts: ['page', 'action'] },
+      { id: 'nsm-emergency-stop', title: t('emergency_stop_title'), contexts: ['page', 'action'] },
     ];
     for (const item of items) {
       chrome.contextMenus.create(item, () => {
@@ -155,16 +162,26 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
 tabGroupManager.registerListeners();
 userscriptManager.registerListeners();
 downloadTracker.registerListeners();
+approvalWindow.registerListeners();
+registerPageMarkListeners();
+toolExecutor.protectedInput.registerListeners();
+
+chrome.storage.onChanged.addListener(async (_changes, area) => {
+  if (area !== 'managed') return;
+  await securityManager.loadManagedRules();
+  if (!securityManager.getSettings().enableInteractiveTabUi) await tabUiManager.cancelAll('disabled_by_user');
+  await userscriptManager.syncRegisteredUserScripts();
+});
 
 async function bootstrap() {
   await cdpManager.detachLeftovers();
-  await globalThis.NsmI18n.init();
+  await i18n.init(registerContextMenus);
   await loadSoundSettings();
+  await loadPageMarks();
   await securityManager.loadSettings();
   await tabGroupManager.init();
   await workflowManager.init();
   await userscriptManager.init();
-  registerContextMenus();
   await bridge.start();
   await chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
@@ -177,7 +194,10 @@ async function dropOldGifs() {
 }
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
-  bootstrap().catch(console.error);
+  bootstrap()
+    // A new version may have new texts in the chosen language.
+    .then(async () => (await chrome.storage.local.get('nsmUiPack')).nsmUiPack && i18n.setLang(i18n.getLang()))
+    .catch(console.error);
   dropOldGifs().catch(console.error);
   if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(console.error);
 });
@@ -185,6 +205,17 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 chrome.runtime.onStartup.addListener(() => {
   bootstrap().catch(console.error);
 });
+
+// Chrome installs it by itself once nothing of the extension runs; until then only a click of the person does.
+chrome.runtime.onUpdateAvailable.addListener(({ version }) => {
+  sessionStore.set({ nsmUpdateVersion: version }).catch(console.error);
+});
+
+for (const changed of [chrome.permissions.onAdded, chrome.permissions.onRemoved]) {
+  changed.addListener(({ permissions }) => {
+    if (permissions?.includes('nativeMessaging')) bridge.start().then(() => bridge.reconnect(), console.error);
+  });
+}
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === WS_WATCHDOG_ALARM) {
@@ -218,8 +249,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
-// Global Emergency Stop keyboard shortcut
-chrome.commands?.onCommand?.addListener((command) => {
+chrome.commands?.onCommand?.addListener((command, tab) => {
+  // Chrome opens the panel only while the key press counts: nothing may be awaited before this call.
+  if (command === 'open-side-panel' && tab) chrome.sidePanel.open({ windowId: tab.windowId }).catch(console.error);
   if (command === 'emergency-stop-all') {
     emergencyStopAll().catch(console.error);
   }

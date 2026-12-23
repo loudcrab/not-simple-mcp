@@ -10,7 +10,7 @@ import { a11y_seo_audit, performance_audit, inspect_element, page_annotate } fro
 import { storage_manager, chrome_context } from './storage.ts';
 import { workflow_recorder, session_trace } from './workflows.ts';
 import { userscript_manager } from './userscripts.ts';
-import { tab_ui_overlay, pick_from_page, execute_page_tool, update_plan } from './ui.ts';
+import { tab_ui_overlay, pick_from_page, protected_input, execute_page_tool, update_plan } from './ui.ts';
 import type { ToolArgsOf, ToolScope } from '../define.ts';
 
 /** Every tool, in the order tools/list publishes them. */
@@ -53,6 +53,7 @@ export const TOOLS = {
   tab_ui_overlay,
   request_user_tab,
   pick_from_page,
+  protected_input,
   workflow_recorder,
   execute_page_tool,
   browser_targets,

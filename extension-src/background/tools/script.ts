@@ -3,6 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { runPageTool } from '../../page/page-tools.ts';
 import type { CdpParams } from '../cdp/session.ts';
 import { runInPageWorld } from '../in-page.ts';
+import { assertNoSecret, beforeAgentCode } from '../page-marks.ts';
 import { LONG_TIMEOUT_MS, withTimeout } from '../running-call.ts';
 import type { ToolContext } from './context.ts';
 
@@ -77,6 +78,7 @@ export class ScriptTools {
   async handleJavaScriptTool(tabId: number, args: Omit<ToolArgs<'javascript_tool'>, 'tabId'>) {
     const code = String(args.text || '').trim();
     if (!code) throw new Error('text (JavaScript code) is required');
+    await beforeAgentCode(tabId);
     const maxChars = Math.min(500000, Math.max(1000, Number(args.maxChars || DEFAULT_JS_LIMITS.maxChars)));
     const maxItems = Math.min(10000, Math.max(10, Number(args.maxItems || DEFAULT_JS_LIMITS.maxItems)));
     const limits = { maxChars, maxItems };
@@ -121,6 +123,7 @@ export class ScriptTools {
 
   async handleExecutePageTool(tabId: number, args: ToolArgs<'execute_page_tool'>) {
     const action = args.action || (args.toolName ? 'call' : 'list');
+    await assertNoSecret(tabId);
     const raw = await runInPageWorld(tabId, runPageTool, action, args.toolName || '', args.arguments || {});
     if (!raw) throw new Error('Failed to inspect or invoke WebMCP page tools');
     if (raw.error !== undefined) throw new Error(raw.error);

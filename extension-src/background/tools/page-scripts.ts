@@ -24,7 +24,7 @@ export async function ensureAccessibilityScript(tabId: number) {
 export const describePicked = (tabId: number, selector: string) =>
   withMark(tabId, async (mark) => {
     const node = await runInPage(tabId, describeNode, selector, mark);
-    return node && { ref: node.ref, framework: await frameworkOf(tabId, mark, node.isSecret) };
+    return node && { ref: node.ref, framework: await frameworkOf(tabId, mark, node.secret) };
   }).catch(() => null);
 
 export async function ensureVisualIndicator(tabId: number) {

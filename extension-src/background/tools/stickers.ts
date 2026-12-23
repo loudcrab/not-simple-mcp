@@ -2,6 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { PageMessage, Sticker, StickerSessionResult } from '../../shared/messages.ts';
 import type { StickerController } from '../audits-and-inspect.ts';
 import type { SessionInfo } from '../dispatch.ts';
+import { withoutSecret } from '../in-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { holderOf, inTab } from '../running-call.ts';
 import { sessionStore } from '../storage.ts';
@@ -31,7 +32,7 @@ export class Stickers {
   async recordStickerFromPage(tabId: number | undefined, sticker: Sticker) {
     if (typeof tabId !== 'number' || !sticker) return null;
     await this.load();
-    const enriched = { ...sticker };
+    const enriched = { ...(await withoutSecret(tabId, sticker)) };
     if (sticker.selector && typeof chrome !== 'undefined' && chrome.scripting) {
       const meta = await describePicked(tabId, sticker.selector);
       if (meta?.ref) enriched.ref = meta.ref;

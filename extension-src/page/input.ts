@@ -241,7 +241,8 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     if (isSecret || (el.tagName === 'INPUT' && (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))) isSensitiveField = true;
     const attr = (name: string, from: Element | null = el) => from?.getAttribute(name);
     const icon = el.querySelector('[alt], [aria-label], svg title');
-    const said = [!isSecret && (el.innerText || (el.matches(BUTTONS) && el.value)), attr('aria-label'), attr('title'), attr('alt'), attr('alt', icon) || attr('aria-label', icon) || icon?.textContent];
+    const shown = window.__nsmRedactText?.(el, el.innerText || '') ?? el.innerText;
+    const said = [!isSecret && (shown || (el.matches(BUTTONS) && el.value)), attr('aria-label'), attr('title'), attr('alt'), attr('alt', icon) || attr('aria-label', icon) || icon?.textContent];
     const words = said.map((text) => String(text || '').trim().slice(0, 100)).filter(Boolean);
     if (words.length) return [...new Set(words)].join(', ');
     // The text of a web component is in its host.

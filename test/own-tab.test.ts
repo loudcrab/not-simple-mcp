@@ -11,6 +11,17 @@ test('a session without tabs gets one new tab, also when two calls come at once'
   assert.equal(tabs.size, 1);
 });
 
+test('a new session has one tab, whichever call opened it, so navigate finds it', async () => {
+  const { tabs } = installFakeChrome();
+  const manager = new TabGroupManager();
+  const { createdTabId } = await manager.createTabInSession('s', { displayName: 'Agent' });
+  assert.equal(tabs.size, 1);
+  assert.equal(await manager.ownTabId('s'), createdTabId);
+  const { createdTabId: second } = await manager.createTabInSession('s');
+  assert.notEqual(second, createdTabId, 'asked for again, it is another tab');
+  assert.equal(tabs.size, 2);
+});
+
 test('several own tabs are an error that names them', async () => {
   installFakeChrome();
   const manager = new TabGroupManager();

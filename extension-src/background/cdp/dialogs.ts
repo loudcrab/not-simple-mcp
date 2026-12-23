@@ -1,3 +1,5 @@
+import { REDACTED } from '../../shared/sensitive.ts';
+import { holdsSecret } from '../page-marks.ts';
 import { holderOf, type PageDialog, withTimeout } from '../running-call.ts';
 import type { CdpSession } from './session.ts';
 
@@ -36,10 +38,11 @@ export class Dialogs {
 
   private handleOpening(tabId: number, event: DialogEvent) {
     const dialogType = event.type || 'alert';
+    const shown = (text = '') => (text && holdsSecret(tabId) ? REDACTED : text);
     const dialogRecord: DialogRecord = {
       type: dialogType,
-      message: event.message || '',
-      defaultPrompt: event.defaultPrompt || '',
+      message: shown(event.message),
+      defaultPrompt: shown(event.defaultPrompt),
       url: event.url || '',
       timestamp: Date.now(),
       handled: false,
@@ -50,7 +53,7 @@ export class Dialogs {
       const state = this.beforeUnloadState.get(tabId);
       if (state) {
         state.triggered = true;
-        state.message = event.message || 'Page has unsaved changes (beforeunload).';
+        state.message = shown(event.message) || 'Page has unsaved changes (beforeunload).';
         dialogRecord.handled = true;
         chrome.debugger
           .sendCommand({ tabId }, 'Page.handleJavaScriptDialog', {

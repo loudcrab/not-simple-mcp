@@ -2,7 +2,7 @@
  * The React, Vue or Svelte component around an element. They keep it on the element itself, where only the page's own world
  * sees it, so this is what the page says about itself. `target` is the element, or the mark that `withMark` put on it.
  */
-export function inspectFramework(target: Element | string, isSecret: boolean): NsmFrameworkInfo | null {
+export function inspectFramework(target: Element | string, secret: PageSecret): NsmFrameworkInfo | null {
   /** The element and everything it is in. A page can turn the way up into a circle. */
   function* upFrom<T extends Element>(el: T): Generator<T> {
     let cur: Element | null = el;
@@ -33,6 +33,8 @@ export function inspectFramework(target: Element | string, isSecret: boolean): N
     }
   }
 
+  const holdsSecret = (val: unknown) => secret.texts.some((s) => String(val) === s || (s.length > 3 && String(val).includes(s)));
+
   /** Reading may throw: a revoked proxy, a getter, the window of another site. */
   function summarizePropValue(read: () => unknown, depth = 0): unknown {
     try {
@@ -44,6 +46,7 @@ export function inspectFramework(target: Element | string, isSecret: boolean): N
 
   function summarize(val: unknown, depth: number): unknown {
     if (val === null || val === undefined) return val;
+    if (typeof val !== 'object' && typeof val !== 'function' && holdsSecret(val)) return '[REDACTED]';
     if (typeof val === 'boolean' || typeof val === 'number') return val;
     if (typeof val === 'string') {
       if (JWT_RE.test(val.trim())) return '[REDACTED_JWT]';
@@ -73,7 +76,7 @@ export function inspectFramework(target: Element | string, isSecret: boolean): N
         if (k === 'children') {
           out.children = summarizePropValue(() => {
             const children = read();
-            return typeof children === 'string' ? children.slice(0, 80) : '[ReactChildren]';
+            return typeof children === 'string' ? children : '[ReactChildren]';
           });
         } else if (PROP_SECRET_RE.test(k)) {
           out[k] = '[REDACTED]';
@@ -89,7 +92,7 @@ export function inspectFramework(target: Element | string, isSecret: boolean): N
   /** A controlled input keeps what was typed in its props as well. */
   function propsFor(props: object): unknown {
     const out = summarizePropValue(() => props) as Record<string, unknown>;
-    if (isSecret) {
+    if (secret.isField) {
       for (const key of Object.keys(out)) if (/value$/i.test(key)) out[key] = '[REDACTED]';
     }
     return out;

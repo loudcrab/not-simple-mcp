@@ -1,9 +1,11 @@
 import type { RuntimeMessage } from '../shared/messages.ts';
 import type { HubBridge } from './bridge.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
+import { nativeAllowed } from './hub-link.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
+import { sessionStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { TabUiOverlayManager } from './tab-ui-manager.ts';
 import type { BrowserToolExecutor } from './tools.ts';
@@ -49,18 +51,21 @@ export function createUiApi(deps: UiApiDeps) {
     const [activeTab] = await chrome.tabs
       .query({ active: true, lastFocusedWindow: true })
       .catch((): chrome.tabs.Tab[] => []);
-    const [sessions, usList, hasMgmtPerm] = await Promise.all([
+    const [sessions, usList, hasMgmtPerm, nativeHostAllowed] = await Promise.all([
       tabGroupManager.listAllSessions(),
       userscriptManager.list({ url: activeTab?.url || '' }),
       chrome.permissions.contains({ permissions: ['management'] }).catch(() => false),
+      nativeAllowed(),
     ]);
     return {
       name: 'Not Simple MCP',
       version: chrome.runtime.getManifest().version,
+      updateVersion: (await sessionStore.get('nsmUpdateVersion')).nsmUpdateVersion,
       extensionId: chrome.runtime.id,
-      uiLang: securityManager.uiLang || 'en',
       bridge: bridge.view(),
       securitySettings: securityManager.getSettings(),
+      ownBlockedDomains: securityManager.own.blockedDomains,
+      lockedSettings: securityManager.locked,
       soundSettings,
       permissionMode: securityManager.getSettings().preset,
       lifecycleSettings: tabGroupManager.lifecycleSettings,
@@ -77,6 +82,7 @@ export function createUiApi(deps: UiApiDeps) {
       userscripts: usList.scripts,
       userScriptsApiAvailable: usList.userScriptsApiAvailable,
       managementPermissionGranted: Boolean(hasMgmtPerm),
+      nativeHostAllowed,
       activeTabId: activeTab?.id || null,
       activeTabUrl: activeTab?.url || '',
       lastUserPick: await toolExecutor.picker.last(),
@@ -176,6 +182,8 @@ export function createUiApi(deps: UiApiDeps) {
     UI_GET_STATE: uiState,
     POPUP_GET_STATE: uiState,
     UI_RESOLVE_APPROVAL: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
+    UI_GET_PROTECTED_INPUT: (msg) => ({ form: toolExecutor.protectedInput.formOf(msg.requestId) }),
+    UI_PROTECTED_INPUT_DONE: (msg) => ({ ok: toolExecutor.protectedInput.done(msg.requestId, msg.filled) }),
     DEVTOOLS_SELECTION_UPDATED(msg) {
       toolExecutor.setDevToolsSelection(msg.tabId, msg.selection);
       return { ok: true };
@@ -217,7 +225,6 @@ export function createUiApi(deps: UiApiDeps) {
       ok: true,
       result: await toolExecutor.workflows.handleWorkflowRecorder('ui-workflow', msg.payload || {}),
     }),
-    UI_SET_LANGUAGE: async (msg) => ({ ok: true, uiLang: await securityManager.setUiLang(msg.lang) }),
     async UI_UPDATE_SECURITY(msg) {
       const securitySettings = await securityManager.saveSettings(msg.settings || {});
       if (msg.settings?.enableInteractiveTabUi === false) {
@@ -276,6 +283,10 @@ export function createUiApi(deps: UiApiDeps) {
     async UI_OPEN_SIDEPANEL() {
       const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
       if (win?.id) await chrome.sidePanel.open({ windowId: win.id }).catch(() => {});
+      return { ok: true };
+    },
+    UI_INSTALL_UPDATE() {
+      chrome.runtime.reload();
       return { ok: true };
     },
     UI_OPEN_OPTIONS() {
