@@ -1,4 +1,4 @@
-// The calls the hub has sent. Each one gets one answer, which is kept until the hub says that it has it.
+// The calls the hub has sent. Each one gets one answer, which is kept until the hub says that it has it; past its deadline none.
 import { NsmError } from '../../protocol/errors.ts';
 import {
   type CancelCall,
@@ -78,8 +78,10 @@ export class HubCalls {
       (err) => failure(requestId, err)
     );
     running?.finish();
-    call.frame = frameOf(message);
     call.ttl = setTimeout(() => this.held.delete(requestId), RESULT_TTL_MS);
+    // The hub counts the same time. It alone tells the agent, or the answer would depend on who is first.
+    if (running?.expired) return;
+    call.frame = frameOf(message);
     this.send(call.frame);
   }
 
