@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import os from 'node:os';
 import { NotSimpleMcpCoordinator, preprocessToolArguments, postprocessToolResult } from './hub.js';
-import { MCP_TOOLS } from './tool-schemas.js';
+import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');

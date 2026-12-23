@@ -28,6 +28,7 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match mcp-server/package.json $version" >&2
             exit 1
           fi
+      - run: npm ci
       - run: npm ci --prefix mcp-server
       - run: npm run check
       - name: Publish to npm (trusted publishing)

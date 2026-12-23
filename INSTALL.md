@@ -22,6 +22,7 @@ This bundle includes everything needed to control your real Google Chrome browse
 
 1. Build and verify the local MCP hub & server and the `extension/` folder (`Node.js >= 18` required), from the repository root:
    ```powershell
+   npm install
    npm --prefix mcp-server install
    npm run build
    npm test

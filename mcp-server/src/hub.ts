@@ -5,9 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { MCP_TOOLS } from './tool-schemas.js';
+import type { ToolDef } from '../../protocol/define.ts';
+import { MCP_TOOLS } from '../../protocol/json-schema.ts';
+import { TOOLS, isToolName } from '../../protocol/tools/index.ts';
+import { VERSION } from '../../protocol/version.ts';
 
-export const HUB_VERSION = '2.4.0';
+export const HUB_VERSION = VERSION;
+
+const toolDef = (name: string): ToolDef | undefined => (isToolName(name) ? TOOLS[name] : undefined);
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 
 export const DEFAULT_HUB_PORT = Number(
@@ -108,10 +113,7 @@ export function preprocessToolArguments(toolName: string, args: Record<string, a
     if (typeof nextArgs.jsonl === 'string' || typeof nextArgs.base64 === 'string') {
       // passthrough
     }
-    nextArgs =
-      toolName === 'gif_creator' || toolName === 'session_trace'
-        ? { ...rest, includeBase64: true }
-        : rest;
+    nextArgs = toolDef(toolName)?.savePathNeedsBase64 ? { ...rest, includeBase64: true } : rest;
     void includeBase64;
   }
   if (toolName === 'file_upload' && Array.isArray(nextArgs.paths) && !nextArgs.files) {
@@ -1044,15 +1046,11 @@ export class NotSimpleMcpCoordinator {
     rawArgs: Record<string, any> = {},
     timeoutMs?: number
   ): Promise<any> {
-    const isInteractiveHumanTool =
-      toolName === 'tab_ui_overlay' ||
-      toolName === 'pick_from_page' ||
-      toolName === 'request_user_tab' ||
-      (toolName === 'page_annotate' && rawArgs.action === 'start_stickers' && rawArgs.waitForDone !== false);
+    const waitsForUser = toolDef(toolName)?.waitsForUser?.(rawArgs);
     const effectiveTimeoutMs =
       typeof timeoutMs === 'number'
         ? timeoutMs
-        : isInteractiveHumanTool
+        : waitsForUser
           ? Math.min(620000, Math.max(95000, (Number(rawArgs.timeoutSec || 300) + 15) * 1000))
           : 95000;
     const processedArgs = preprocessToolArguments(toolName, rawArgs);

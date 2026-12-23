@@ -2,7 +2,6 @@
   "manifest_version": 3,
   "name": "Not Simple MCP — Browser Agent & Orchestrator",
   "short_name": "Not Simple MCP",
-  "version": "2.4.0",
   "minimum_chrome_version": "120",
   "description": "Local MCP DevTools & browser automation: Tab Groups, CDP inspector, QA userscripts, pickers, network mocks & safety guards.",
   "icons": {

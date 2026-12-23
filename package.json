@@ -6,11 +6,21 @@
   "description": "Not Simple MCP v2.4 — Chrome MV3 Browser Orchestrator (47 Tools) + Streamable HTTP & Stdio MCP Hub",
   "license": "MIT",
   "scripts": {
-    "build": "npm --prefix mcp-server run build && node scripts/build.mjs",
+    "build": "tsx scripts/build.mjs",
+    "typecheck": "tsc -p mcp-server && tsc -p extension-src && tsc -p test",
     "zip": "node scripts/zip.mjs",
-    "test": "npm --prefix mcp-server test",
-    "check": "npm run build && npm run zip && npm test",
+    "test": "tsx mcp-server/src/selftest.ts && tsx --test test/*.test.ts",
+    "check": "npm run typecheck && npm run build && npm run zip && npm test",
     "start": "node mcp-server/dist/index.js",
     "hub": "node mcp-server/dist/index.js --hub-only"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "zod": "^4.6.7"
   }
 }

@@ -17,16 +17,9 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "test": "node dist/selftest.js"
+    "start": "node dist/index.js"
   },
   "dependencies": {
     "ws": "^8.18.0"
-  },
-  "devDependencies": {
-    "@types/node": "^22.10.0",
-    "@types/ws": "^8.5.13",
-    "typescript": "^5.7.2"
   }
 }

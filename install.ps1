@@ -16,6 +16,7 @@ Write-Host ""
 Write-Host "[1/4] Установка зависимостей, сборка и проверка mcp-server..." -ForegroundColor Yellow
 Push-Location $RootDir
 try {
+    npm install
     npm --prefix mcp-server install
     npm run build
     npm test

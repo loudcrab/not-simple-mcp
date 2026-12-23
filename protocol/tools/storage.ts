@@ -1,0 +1,71 @@
+import * as z from 'zod';
+import { defineTool, freeObject } from '../define.ts';
+
+export const storage_manager = defineTool({
+  name: 'storage_manager',
+  description:
+    'Read, set, delete, export or import cookies, localStorage, and sessionStorage (redacts auth secrets unless includeSecrets=true).',
+  scope: 'tab',
+  risk: 'safe_read',
+  params: {
+    tabId: z.number(),
+    action: z.enum([
+      'get_cookies',
+      'set_cookie',
+      'delete_cookie',
+      'get_storage',
+      'set_storage',
+      'remove_storage',
+      'clear_storage',
+      'export_state',
+      'import_state',
+    ]),
+    storageType: z.enum(['local', 'session']).optional(),
+    url: z.string().optional(),
+    name: z.string().optional(),
+    key: z.string().optional(),
+    value: z.string().optional(),
+    includeSecrets: z.boolean().optional(),
+    cookies: z.array(freeObject()).optional(),
+    localStorage: z.array(z.array(z.unknown())).optional(),
+  },
+  hidden: {
+    value: z.union([z.string(), z.number(), z.boolean()]).optional(),
+    domain: z.string().optional(),
+    path: z.string().optional(),
+    secure: z.boolean().optional(),
+    httpOnly: z.boolean().optional(),
+    expirationDate: z.number().optional(),
+  },
+});
+
+export const chrome_context = defineTool({
+  name: 'chrome_context',
+  description:
+    'Inspect browser-wide workspace context: list all open tabs, search browsing history, search/add/delete bookmarks, check downloads, or list/reload unpacked dev Chrome extensions.',
+  scope: 'session',
+  risk: 'safe_read',
+  params: {
+    action: z.enum([
+      'list_all_tabs',
+      'search_history',
+      'search_bookmarks',
+      'add_bookmark',
+      'delete_bookmark',
+      'search_downloads',
+      'list_extensions',
+      'reload_extension',
+    ]),
+    query: z.string().optional(),
+    title: z.string().optional(),
+    url: z.string().optional(),
+    bookmarkId: z.string().optional(),
+    extensionId: z.string().describe('Extension ID or "self" for reload_extension.').optional(),
+    unpackedOnly: z.boolean().optional(),
+    limit: z.number().optional(),
+  },
+  hidden: {
+    startTime: z.number().optional(),
+    parentId: z.string().optional(),
+  },
+});

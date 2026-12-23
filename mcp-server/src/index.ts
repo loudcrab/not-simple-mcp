@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Not Simple MCP v2.3 — Model Context Protocol (MCP) Server over Stdio + Hardened Auto-Failover Hub
 import readline from 'node:readline';
-import { MCP_TOOLS } from './tool-schemas.js';
+import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 import {
   NotSimpleMcpCoordinator,
   DEFAULT_HUB_PORT,
