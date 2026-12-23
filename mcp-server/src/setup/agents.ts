@@ -20,6 +20,7 @@ export interface Agent {
 }
 
 const windows = process.platform === 'win32';
+export const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const home = (...parts: string[]) => path.join(os.homedir(), ...parts);
 export const slashes = (file: string) => file.replaceAll('\\', '/');
 
@@ -37,16 +38,18 @@ function readJson(file: string): { all: Record<string, unknown>; servers: Server
   return { all, servers: servers as Servers };
 }
 
+function writeJson(config: string, changed: Servers) {
+  const { all, servers } = readJson(config);
+  fs.mkdirSync(path.dirname(config), { recursive: true });
+  fs.writeFileSync(config, JSON.stringify({ ...all, mcpServers: { ...servers, ...changed } }, null, 2) + '\n');
+}
+
 const jsonAgent = (name: string, config: string, skills: string): Agent => ({
   name,
   config,
   skills,
   read: () => readJson(config).servers,
-  write(changed) {
-    const { all, servers } = readJson(config);
-    fs.mkdirSync(path.dirname(config), { recursive: true });
-    fs.writeFileSync(config, JSON.stringify({ ...all, mcpServers: { ...servers, ...changed } }, null, 2) + '\n');
-  },
+  write: (changed) => writeJson(config, changed),
 });
 
 // ─── agents with a command of their own ─────────────────────────────────────
@@ -84,7 +87,13 @@ function claudeCode(command: string): Agent {
     write(changed, before) {
       for (const [name, server] of Object.entries(changed)) {
         if (before[name]) run(command, ['mcp', 'remove', '--scope', 'user', name]);
-        run(command, ['mcp', 'add', '--scope', 'user', name, ...envArgs('-e', server), '--', ...commandOf(server)]);
+        try {
+          run(command, ['mcp', 'add', '--scope', 'user', name, ...envArgs('-e', server), '--', ...commandOf(server)]);
+        } catch (err) {
+          // Not with the command: it has just refused, and it does not take every value the file may hold.
+          if (before[name]) writeJson(config, { [name]: before[name] });
+          throw err;
+        }
       }
     },
   };
@@ -168,15 +177,33 @@ export interface Change {
 
 /** Throws, and has not written anything, when the config cannot be read. */
 export function register(agent: Agent, entry: string): Change {
-  const before = agent.read();
+  let before: Servers;
+  try {
+    before = agent.read();
+  } catch (err) {
+    throw new Error(`${agent.config} is not changed: ${messageOf(err)}`);
+  }
   const names = ourServers(before).map(([name]) => name);
   const wanted = Object.fromEntries((names.length ? names : [NAME]).map((name) => [name, serverEntry(entry, before[name])]));
   const changed = Object.fromEntries(Object.entries(wanted).filter(([name, server]) => !isDeepStrictEqual(before[name], server)));
   // A BOM left by an older installer is worth a rewrite: many clients cannot parse it.
   if (Object.keys(changed).length === 0 && !readText(agent.config).startsWith(BOM)) return { changed: false, copy: null };
   const copy = backup(agent.config);
-  agent.write(changed, before);
+  try {
+    agent.write(changed, before);
+  } catch (err) {
+    const state = isAsBefore(agent, before) ? 'is not changed' : 'is changed and has no entry that works';
+    throw new Error(`${agent.config} ${state}: ${messageOf(err)}${copy ? `. The file as it was: ${copy}` : ''}`);
+  }
   return { changed: true, copy };
+}
+
+function isAsBefore(agent: Agent, before: Servers): boolean {
+  try {
+    return isDeepStrictEqual(agent.read(), before);
+  } catch {
+    return false;
+  }
 }
 
 // ─── the skill ──────────────────────────────────────────────────────────────

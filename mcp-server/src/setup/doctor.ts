@@ -4,9 +4,8 @@ import { VERSION } from '../../../protocol/version.ts';
 import { api, browserStatus, withHub } from '../hub-client.ts';
 import { hubPort, type HubStatus } from '../hub.ts';
 import { isNativeHostRegistered } from '../native-host.ts';
-import { findAgents, ourServers, programMissing, skillFile, slashes, type Agent } from './agents.ts';
+import { findAgents, messageOf, ourServers, programMissing, skillFile, slashes, type Agent } from './agents.ts';
 
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const PAIR_AGAIN = 'copy the prompt from the extension, it runs: not-simple-mcp setup --pair <code>';
 
 function pairingOf(status: HubStatus): { ok: boolean; text: string } {
