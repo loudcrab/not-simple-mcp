@@ -23,7 +23,7 @@ Write-Host "Your user folder     : $HomeDir"
 Write-Host ""
 
 Write-Host "[1/3] Installing the dependencies of mcp-server, building and testing..." -ForegroundColor Yellow
-Push-Location $RootDir
+Push-Location -LiteralPath $RootDir
 try {
     Invoke-Npm --prefix mcp-server install
     # The bundle brings extension/ and mcp-server/dist ready, and has no sources to build or test.

@@ -71,15 +71,13 @@ test('nothing presses a page while it shows a question', async () => {
 test('nor while it is asked for as a tab', async () => {
   const shared = addTab({ url: 'http://localhost/mine', title: 'Mine' }).id as number;
   const first = call('s', 'request_user_tab', { tabId: shared });
-  await settle();
-  const ids = () => worker.toPages.flatMap(({ tabId: id, message }) => (id === shared && message.type === 'SHOW_TAB_ASK' ? [message.requestId] : []));
-  await worker.ask({ type: 'TAB_ASK_RESPONSE', requestId: ids()[0], decision: 'allow' });
+  await answer('allow_once');
   await first;
   // Asked a second time, the page shows the question again and is the agent's to click already.
   const again = call('s', 'request_user_tab', { tabId: shared });
   await settle();
   await assert.rejects(call('s', 'computer', { tabId: shared, action: 'left_click', coordinate: [5, 5] }), /shows a question to the user/);
-  await worker.ask({ type: 'TAB_ASK_RESPONSE', requestId: ids()[1], decision: 'deny' });
+  await answer('deny');
   await assert.rejects(again, /TabShareDeclinedError/);
   assert.ok(tabs.has(shared));
 });

@@ -40,14 +40,12 @@ test('a hidden tab gets no animation frames and still answers before a picture i
 test('a script cannot press the buttons of a question', async () => {
   const { window, tell, sent, buttons } = openTab();
   await tell({ type: 'SHOW_PERMISSION_PROMPT', requestId: 'r', agentName: 'Agent', toolName: 'computer' });
-  await tell({ type: 'SHOW_TAB_ASK', requestId: 'r', agentName: 'Agent', accentColor: '#000', hint: '', position: 'top' });
-  assert.ok(buttons().length >= 4);
+  assert.ok(buttons().length >= 2);
   // A click right after a question has appeared would not count for anybody: a second goes by before each.
   let now = performance.now();
   window.performance.now = () => (now += 1000);
   for (const button of buttons()) button.click();
-  assert.deepEqual(sent.map((m) => m.type).filter((type) => /PERMISSION_PROMPT|ASK_RESPONSE/.test(type)), ['TAB_ASK_RESPONSE']);
-
+  assert.deepEqual(sent.map((m) => m.type).filter((type) => /PERMISSION_PROMPT/.test(type)), []);
 });
 
 test('the trace pill speaks the chosen language', async () => {

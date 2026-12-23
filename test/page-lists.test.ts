@@ -29,6 +29,8 @@ for (const name of ['popup', 'sidepanel'] as const) {
     assert.ok(icon.isConnected, 'the pressed icon was replaced, so the browser would send no click');
     assert.deepEqual([...sessions.querySelectorAll('.nsm-row-title')].map((el) => el.textContent), ['Group b', 'Group c']);
     assert.match(sessions.children[0].textContent!, /3 tabs/);
+    // The question above has just come and has moved the list.
+    page.window.performance.now = () => 1e6;
     close.click();
     assert.deepEqual(page.sent.at(-1), { type: 'UI_CLOSE_SESSION_GROUP', sessionId: 'b' });
     await page.settle();

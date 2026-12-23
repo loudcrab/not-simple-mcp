@@ -82,3 +82,44 @@ test('a userscript that was not saved, switched or deleted stays as it was, also
   await assert.rejects(script({ action: 'delete', scriptId: id }), FULL);
   assert.deepEqual([await list(), [...registered.keys()], areas.local], before);
 });
+
+test('of two changes at once the one that found no room is taken back, and the other one stays', async () => {
+  const { workflow, names, areas, fake } = await browser();
+  const { workflow: kept } = await workflow<{ workflow: { id: string } }>({ action: 'save', name: 'Kept', steps: [step] });
+  const { id } = await workflow<{ id: string }>({ action: 'schedule', workflowId: kept.id, intervalMinutes: 5 });
+  const { set } = fake.storage.local;
+  const big = 'x'.repeat(200_000);
+  // No room for the big one, however often it is tried.
+  fake.storage.local.set = async (items) => {
+    await new Promise((r) => setTimeout(r, 5));
+    if (JSON.stringify(items).includes(big)) throw new Error('Resource::kQuotaBytes quota exceeded');
+    return set(items);
+  };
+  const [lost, small, paused] = await Promise.allSettled([
+    workflow({ action: 'save', name: 'Big', steps: [{ type: 'input', selector: '#a', value: big }] }),
+    workflow({ action: 'save', name: 'Small', steps: [step] }),
+    workflow({ action: 'unschedule', scheduleId: id }),
+  ]);
+  assert.deepEqual([lost.status, small.status, paused.status], ['rejected', 'fulfilled', 'fulfilled']);
+  assert.deepEqual(await names(), ['Kept', 'Small']);
+  const stored = areas.local as { nsmWorkflows: { name: string }[]; nsmWorkflowSchedules: object[] };
+  assert.deepEqual([stored.nsmWorkflows.map((wf) => wf.name), stored.nsmWorkflowSchedules], [['Kept', 'Small'], []]);
+});
+
+test('a change that was not saved takes back itself, and not what somebody else has saved meanwhile', async () => {
+  const { workflow, names, areas, fake } = await browser();
+  const { set } = fake.storage.local;
+  const { promise: secondIsHere, resolve: secondCame } = Promise.withResolvers<void>();
+  let writes = 0;
+  fake.storage.local.set = async (items) => {
+    if (writes++ > 0) return set(items);
+    await Promise.race([secondIsHere, new Promise((r) => setTimeout(r, 200))]);
+    throw new Error('IO error: LOCK');
+  };
+  const lost = workflow({ action: 'save', name: 'Lost', steps: [step] });
+  const kept = workflow({ action: 'save', name: 'Kept', steps: [step] });
+  void kept.then(() => secondCame());
+  await assert.rejects(lost, /did not save this/);
+  await kept;
+  assert.deepEqual([await names(), (areas.local.nsmWorkflows as { name: string }[]).map((wf) => wf.name)], [['Kept'], ['Kept']]);
+});

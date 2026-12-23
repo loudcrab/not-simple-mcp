@@ -157,8 +157,8 @@ for (const shell of ['powershell', 'pwsh']) {
       assert.ok(!res.out.includes(DONE), res.out);
     });
 
-    test('fills an empty config and creates a missing one', async () => {
-      const s = await setup(`${shell}-empty`, { [CURSOR]: '', '.gemini/settings.json': '{}' });
+    test('fills an empty config and creates a missing one, also with brackets in the name of its own folder', async () => {
+      const s = await setup(`${shell}-empty [3.0]`, { [CURSOR]: '', '.gemini/settings.json': '{}' });
       const res = install(shell, s);
       assert.equal(res.code, 0, res.out);
       for (const rel of [GEMINI, CURSOR]) {

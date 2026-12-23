@@ -94,6 +94,34 @@ test('from a page a question can be refused and its window brought to the front,
   assert.equal(windows().length, 0, 'no question, no window');
 });
 
+test('the click that comes right after "Show the question" answers nothing: the window hears of it before it comes to the front', async (t) => {
+  const waiting = risky();
+  await asked(1);
+  const page = await openExtensionPage('approval', { reply: (message) => ask(message) });
+  let ms = 20_000;
+  t.mock.method(page.window.performance, 'now', () => ms);
+  const allow = async () => {
+    [...page.document.querySelectorAll('button')].find((b) => b.textContent === 'Allow once')!.click();
+    await page.settle();
+    return questions().length;
+  };
+  const { toExtension, fake } = worker;
+  await fake.windows.update(1, { focused: true });
+  const before = toExtension.length;
+  const { update } = fake.windows;
+  t.mock.method(fake.windows, 'update', async (id: number, change: chrome.windows.UpdateInfo) => {
+    for (const message of toExtension.slice(before)) await page.receive(message);
+    return update(id, change);
+  });
+
+  await fromPage({ type: 'PERMISSION_PROMPT_SHOW' });
+  ms += 150;
+  assert.equal(await allow(), 1);
+  ms += 400;
+  assert.equal(await allow(), 0);
+  assert.equal(await waiting, 'allowed');
+});
+
 test('the panel in the page opens the window that could not open with the question', async () => {
   const { create } = worker.fake.windows;
   worker.fake.windows.create = async () => { throw new Error('No window'); };
@@ -196,10 +224,10 @@ test('no tool sees the window, touches it or takes it for the page of the person
   for (const args of [{}, { hint: 'simple' }]) {
     const shared = call('mine', 'request_user_tab', args);
     await settle();
-    const banner = toPages.findLast((m) => m.message.type === 'SHOW_TAB_ASK');
-    assert.equal(banner?.tabId, mail);
-    await ask({ type: 'TAB_ASK_RESPONSE', requestId: (banner?.message as { requestId: string }).requestId, decision: 'deny' });
-    await assert.rejects(shared, /declined sharing tab/);
+    const question = questions().at(-1);
+    assert.equal(question?.tabId, mail);
+    await ask({ type: 'UI_RESOLVE_APPROVAL', requestId: question?.requestId, decision: 'deny' });
+    await assert.rejects(shared, /TabShareDeclinedError/);
     toPages.length = 0;
   }
 

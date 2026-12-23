@@ -123,7 +123,6 @@ test('every card has a role and a name, every button a name in words', async () 
     steps: [{ title: 'Cart', status: 'done' }, { title: 'Pay', status: 'error' }],
   });
   await cards.show({ type: 'SHOW_PERMISSION_PROMPT', requestId: 'p', agentName: 'claude', toolName: 'form_input' });
-  await cards.show({ type: 'SHOW_TAB_ASK', requestId: 't', agentName: 'claude' } as PageMessage);
   await cards.show({ type: 'NSM_START_STICKER_MODE', requestId: 'n' } as PageMessage);
   await cards.show({ type: 'UPDATE_TRACE_PILL', spanCount: 3 } as PageMessage);
 
@@ -134,7 +133,6 @@ test('every card has a role and a name, every button a name in words', async () 
     ['nsm-ui-handoff', 'alertdialog', 'Sign in'],
     ['nsm-ui-mock', 'region', 'Подмена ответов'],
     ['nsm-ui-progress', 'region', 'Checkout'],
-    ['nsm-tab-ask-bar', 'alertdialog', 'claude просит доступ к этой вкладке'],
   ]);
   assert.notEqual(cards.focused()?.tagName, 'BUTTON', 'a stray Enter allows nothing');
   for (const button of cards.all('button')) {

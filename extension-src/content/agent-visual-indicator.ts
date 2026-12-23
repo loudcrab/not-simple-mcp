@@ -52,7 +52,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
   let handoffBar!: HTMLElement;
   let mockDock!: HTMLElement;
   let progressCard!: HTMLElement;
-  let tabAskBar!: HTMLElement;
   let tracePill!: HTMLButtonElement;
   let pickerOverlay!: HTMLElement;
   let stickerLayer!: HTMLElement;
@@ -197,18 +196,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       }
       #nsm-stop-container.dock-top.active {
         transform: translateX(-50%) translateY(0);
-      }
-      #nsm-tab-ask-bar {
-        top: 16px;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 500px;
-        max-width: calc(100vw - 32px);
-        padding: 16px;
-      }
-      #nsm-tab-ask-bar.dock-bottom {
-        top: auto;
-        bottom: 16px;
       }
       #nsm-trace-pill {
         position: fixed;
@@ -677,11 +664,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     progressCard.id = 'nsm-ui-progress';
     progressCard.setAttribute('role', 'region');
 
-    tabAskBar = el('div', 'nsm-panel');
-    tabAskBar.id = 'nsm-tab-ask-bar';
-    tabAskBar.setAttribute('role', 'alertdialog');
     // Read aloud when they appear: they do not take the focus, a key meant for the page must not answer them.
-    for (const panel of [permissionBanner, handoffBar, tabAskBar]) panel.setAttribute('aria-live', 'assertive');
+    for (const panel of [permissionBanner, handoffBar]) panel.setAttribute('aria-live', 'assertive');
 
     tracePill = el('button', '');
     tracePill.id = 'nsm-trace-pill';
@@ -708,7 +692,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       handoffBar,
       mockDock,
       progressCard,
-      tabAskBar,
       tracePill,
       pickerOverlay,
       stickerLayer
@@ -1335,58 +1318,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     true
   );
 
-  function renderTabAskBar(msg: MessageOf<'SHOW_TAB_ASK'>) {
-    ensureShadowHost();
-    guard.changed();
-    if (msg.accentColor) applyAccentColor(msg.accentColor);
-    tabAskBar.replaceChildren();
-    let dockedBottom = msg.position === 'bottom';
-    tabAskBar.className = `nsm-panel visible ${dockedBottom ? 'dock-bottom' : ''}`;
-
-    const row = el('div', 'nsm-handoff-row');
-    const info = el('div');
-    const head = el('div', 'nsm-panel-brand');
-    head.style.marginBottom = '3px';
-    head.append(
-      el('span', 'nsm-badge accent', msg.agentName || 'Agent'),
-      el('span', 'nsm-panel-title', tr('page_tab_ask_title', { agent: msg.agentName || 'Not Simple MCP' }))
-    );
-    tabAskBar.setAttribute('aria-label', tr('page_tab_ask_title', { agent: msg.agentName || 'Not Simple MCP' }));
-    info.append(head);
-    if (msg.hint) {
-      const desc = el('div', 'nsm-desc', msg.hint);
-      desc.style.marginBottom = '0';
-      info.append(desc);
-    }
-
-    const actions = el('div', 'nsm-handoff-actions');
-    const posBtn = el('button', 'nsm-mini-icon-btn', dockedBottom ? '↑' : '↓');
-    nameIcon(posBtn, dockedBottom ? tr('page_move_top') : tr('page_move_bottom'));
-    posBtn.addEventListener('click', () => {
-      dockedBottom = !dockedBottom;
-      tabAskBar.classList.toggle('dock-bottom', dockedBottom);
-      posBtn.textContent = dockedBottom ? '↑' : '↓';
-      nameIcon(posBtn, dockedBottom ? tr('page_move_top') : tr('page_move_bottom'));
-    });
-
-    const allowBtn = el('button', 'nsm-btn-ui primary', tr('page_tab_ask_allow'));
-    onAnswer(allowBtn, (e) => {
-      if (!e.isTrusted) return;
-      hidePanel(tabAskBar);
-      send({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'allow' });
-    });
-
-    const denyBtn = el('button', 'nsm-btn-ui danger', tr('page_tab_ask_deny'));
-    onAnswer(denyBtn, () => {
-      hidePanel(tabAskBar);
-      send({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'deny' });
-    });
-
-    actions.append(posBtn, allowBtn, denyBtn);
-    row.append(info, actions);
-    tabAskBar.append(row);
-  }
-
   /** Topmost element of the page under the pointer, our own overlay excluded. */
   /** Not el.id: in a form that may be a field named "id". */
   const idOf = (node: Element) => node.getAttribute?.('id') || '';
@@ -1922,18 +1853,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       if (cursorBadge && batchStepLabel) {
         cursorBadge.textContent = `[${batchStepLabel}] ${msg.tool || 'Batch'}`;
       }
-      sendResponse({ success: true });
-      return false;
-    }
-
-    if (msg.type === 'SHOW_TAB_ASK') {
-      renderTabAskBar(msg);
-      sendResponse({ success: true });
-      return false;
-    }
-
-    if (msg.type === 'HIDE_TAB_ASK') {
-      if (tabAskBar) hidePanel(tabAskBar);
       sendResponse({ success: true });
       return false;
     }

@@ -41,7 +41,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 - **Blocked sites** can be whole sites or paths, such as `example.com/admin`.
 - **Passwords and codes** go from a window of the extension straight into the field of the page (`protected_input`). The agent only learns that the field is filled. What stays readable for an agent is listed in the [Privacy Policy](./PRIVACY.md).
 - **Pictures for agents**: a password, a card number or a code that is open in a field is drawn as dots in screenshots, GIFs and PDFs. Screen recordings show it; the limits are in the [Privacy Policy](./PRIVACY.md).
-- **Unsaved work**: a tab with unsaved changes is not closed. The agent is told and has to ask you.
+- **Unsaved work**: a tab with unsaved changes is not closed or left by itself. The agent is told to ask you first. That is an instruction and no lock: an agent that is sure can discard the changes without a question of the extension.
 - **Notifications** tell you that an agent waits for you or has ended its work. One switch turns both off, and questions still show theirs. A pause of an agent is only shown as idle.
 - **Shortcuts**: `Ctrl+Shift+Y` opens the side panel, `Ctrl+Shift+X` stops all agents (on a Mac with `Command`). Change them at `chrome://extensions/shortcuts`.
 - **Languages**: English, Russian, German, French, Spanish (Spain and Latin America), Italian, Portuguese (Brazil), Indonesian, Hindi, Japanese and Korean. Agents always read English.

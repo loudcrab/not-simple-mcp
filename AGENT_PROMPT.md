@@ -43,7 +43,7 @@ The usual fields of each tool. `tools/list` has all of them with their meaning. 
 1. `tabs_context_mcp`: `{ createIfEmpty?, displayName?, color?, lifecycle?, isolatedWindow? }`
 2. `tabs_create_mcp`: `{ url?, active?, displayName?, color?, lifecycle?, isolatedWindow? }`
 3. `tabs_manage_mcp`: `{ action: "update_group"|"adopt_tab"|"close_tabs"|"complete"|"close_group"|"present_result"|"set_lifecycle"|"cleanup_completed", title?, color?, collapsed?, lifecycle?, tabId?, tabIds?, focusWindow? }`
-4. `request_user_tab`: `{ tabId?, hint?, position?: "top"|"bottom", adoptIntoGroup?, timeoutSec? }`
+4. `request_user_tab`: `{ tabId?, hint?, adoptIntoGroup? }`
 5. `browser_targets`: `{ action?: "list"|"select"|"rename", browserId?, label?, setDefault? }`
 6. `update_plan`: `{ domains: string[], approach: string, tabId? }`
 7. `web_search`: `{ query, engine?: "duckduckgo"|"google"|"bing"|"yandex"|"github"|"npm"|"stackoverflow"|"youtube"|"reddit"|"wikipedia"|"custom", customUrlTemplate?, maxResults?, openTopN?, extractMode?, closeAfter?, tabId? }`

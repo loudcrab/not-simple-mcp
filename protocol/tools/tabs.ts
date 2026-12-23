@@ -74,7 +74,7 @@ export const tabs_manage_mcp = defineTool({
 export const request_user_tab = defineTool({
   name: 'request_user_tab',
   description:
-    'Ask the user via an in-page Top/Bottom banner ("Share Tab / Decline") to share an already-open tab outside the agent Tab Group. Granted tabs are marked shared=true and protected from automatic closing.',
+    'Ask the user to share an already-open tab outside the agent Tab Group. The question opens in a window of the extension and names the tab; without an answer it is refused after 90 seconds. Granted tabs are marked shared=true and protected from automatic closing.',
   scope: 'session',
   risk: 'safe_read',
   waitsForUser: () => true,
@@ -82,10 +82,8 @@ export const request_user_tab = defineTool({
     tabId: z.number().describe(
       'Optional specific tabId to request (default: the tab that matches the hint, else the one the user has in front).'
     ).optional(),
-    hint: z.string().describe('Reason or URL/title keyword shown to the user in the share prompt.').optional(),
-    position: z.enum(['top', 'bottom']).describe('Initial banner position (default: top).').optional(),
+    hint: z.string().describe('Reason or URL/title keyword, shown to the user in the question.').optional(),
     adoptIntoGroup: z.boolean().describe('Also move tab into the visual session Tab Group (default: false).').optional(),
-    timeoutSec: z.number().describe('Prompt timeout in seconds (default: 120).').optional(),
   },
 });
 

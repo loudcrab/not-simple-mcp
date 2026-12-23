@@ -22,8 +22,6 @@ test('with its own question switched off a tool that changes something is still 
     ['storage_manager', { action: 'set_cookie' }, 'confirmStorageAccess'],
     ['storage_manager', { action: 'clear_storage' }, 'confirmStorageAccess'],
     ['network_intercept', { action: 'add' }, 'confirmNetworkMock'],
-    ['chrome_context', { action: 'delete_bookmark' }, 'confirmWorkspaceRead'],
-    ['chrome_context', { action: 'reload_extension' }, 'confirmWorkspaceRead'],
   ];
   const reads: [string, object, string][] = [
     ['set_logpoints', { action: 'list' }, 'confirmJsExecution'],

@@ -14,7 +14,7 @@ const answers: Record<string, unknown> = {
   'Page.getLayoutMetrics': { cssVisualViewport: { zoom: 1 } },
   'WebAuthn.addVirtualAuthenticator': { authenticatorId: 'a1' },
 };
-const { ask, call: send, tabs, areas, attached, fire, fake, focus, listeners, toPages } = await startWorker(({ fake }) => {
+const { ask, answer, call: send, tabs, areas, attached, fire, fake, focus, listeners, toPages } = await startWorker(({ fake }) => {
   const { sendCommand } = fake.debugger;
   Object.assign(fake.debugger, {
     sendCommand: async (target: { tabId: number }, method: string, params: { expression?: string } = {}) => {
@@ -158,7 +158,7 @@ test('a shared tab gives the debugger back in a pause like any other', async () 
   const tabId = tab.id as number;
   const asking = send('guest', 'request_user_tab', { tabId });
   await settle();
-  await ask({ type: 'TAB_ASK_RESPONSE', requestId: toPages.findLast((m) => m.message.type === 'SHOW_TAB_ASK')?.message.requestId, decision: 'allow' });
+  await answer('allow_once');
   await asking;
   await read('guest', tabId);
   await pass(30_000);
