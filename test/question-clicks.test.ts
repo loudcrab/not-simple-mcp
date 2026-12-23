@@ -81,10 +81,22 @@ test('the second click on "Show the question" does not answer it: its window has
   const page = await openQueue('approval', ['r1']);
   // The question has been open behind the browser for a while.
   page.at(20_000);
+  await page.receive({ type: 'APPROVAL_WINDOW_RAISED' });
   page.window.dispatchEvent(new page.window.Event('focus'));
   page.at(20_150);
   page.button('Allow once').click();
   assert.deepEqual(page.answered(), []);
+  page.at(20_600);
+  page.button('Allow once').click();
+  assert.deepEqual(page.answered(), ['r1 allow_once']);
+});
+
+test('a person comes from another program: the click that gives the window its focus answers at once', async () => {
+  const page = await openQueue('approval', ['r1']);
+  page.at(20_000);
+  page.window.dispatchEvent(new page.window.Event('focus'));
+  page.button('Allow once').click();
+  assert.deepEqual(page.answered(), ['r1 allow_once']);
 });
 
 test('the panel in the page: a held Enter on Deny refuses one question', async () => {

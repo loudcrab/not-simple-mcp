@@ -43,6 +43,8 @@ export class ApprovalWindow implements ApprovalSurface {
 
   private open(ifOpen: chrome.windows.UpdateInfo) {
     return this.inOrder.run('', async () => {
+      // Told first: a click can come as soon as the window is in front.
+      if (ifOpen.focused) chrome.runtime.sendMessage({ type: 'APPROVAL_WINDOW_RAISED' }).catch(() => {});
       const open = this.windowId !== undefined && (await chrome.windows.update(this.windowId, ifOpen).catch(() => null));
       if (open) return;
       this.windowId = (await chrome.windows.create({ url: APPROVAL_PAGE, type: 'popup', width: 440, height: 420, focused: true }))?.id;
