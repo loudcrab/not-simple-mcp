@@ -1686,7 +1686,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const toolbar = el('div', '');
     toolbar.style.cssText =
-      'position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#000;border:1px solid #2f3336;color:#e7e9ea;padding:6px 6px 6px 16px;border-radius:9999px;display:flex;align-items:center;gap:12px;pointer-events:auto;box-shadow:0 0 15px rgba(255,255,255,0.2),0 0 3px 1px rgba(255,255,255,0.15);font-size:15px;';
+      'position:fixed;top:16px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);background:#000;border:1px solid #2f3336;color:#e7e9ea;padding:6px 6px 6px 16px;border-radius:9999px;display:flex;align-items:center;gap:12px;pointer-events:auto;box-shadow:0 0 15px rgba(255,255,255,0.2),0 0 3px 1px rgba(255,255,255,0.15);font-size:15px;';
     toolbar.setAttribute('role', 'toolbar');
     toolbar.setAttribute('aria-label', msg.prompt || tr('page_note_hint'));
     const titleSpan = el('span', '', msg.prompt || tr('page_note_hint'));
