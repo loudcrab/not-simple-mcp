@@ -1,6 +1,6 @@
 # 📦 Installation & Setup Guide — Not Simple MCP v2.4
 
-This bundle includes everything needed to control your real Google Chrome browser via **MCP Stdio**, **Streamable HTTP (`/mcp`)**, **CLI (`nsm-cli.mjs`)**, or **local HTTP API** (**47 tools**) from any MCP-compatible AI coding assistant (Claude Code, Cursor, Windsurf, Codex, Cline, Gemini CLI, etc.).
+This bundle includes everything needed to control your real Google Chrome browser via **MCP Stdio**, **Streamable HTTP (`/mcp`)**, **the command line**, or **local HTTP API** (**47 tools**) from any MCP-compatible AI coding assistant (Claude Code, Cursor, Windsurf, Codex, Cline, Gemini CLI, etc.).
 
 ---
 
@@ -11,45 +11,119 @@ This bundle includes everything needed to control your real Google Chrome browse
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), installs the global `not-simple-mcp` skill and real-Chrome usage rule, registers `not-simple-mcp` in your `mcp_config.json` and Cursor `mcp.json` (other servers stay, a `.bak` copy is made first, a file with invalid JSON is left as is), and copies the `extension/` folder path to your clipboard.
+   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), installs the real-Chrome usage rule, runs `setup` (see below) and copies the `extension/` folder path to your clipboard.
 3. Open `chrome://extensions/` in Google Chrome, enable **Developer mode**, click **Load unpacked**, and paste the extension path (`Ctrl+V`).
 4. Open **Details** on the **Not Simple MCP** card in `chrome://extensions/` and enable **"Allow User Scripts"** (required by Chrome Manifest V3 for persistent `.user.js` automation scripts).
-5. *(Recommended)* Click the **Not Simple MCP** toolbar icon and click the auto-pair token button (`🔗`) to bind the extension with your local Hub on `127.0.0.1:18991`.
+5. Pair the browser: click the **Not Simple MCP** toolbar icon, copy the setup prompt and send it to your agent.
 
 ---
 
-## 🛠️ Option 2: Manual Build & Configuration (Windows / macOS / Linux)
+## 🛠️ Option 2: npm or a source checkout (Windows / macOS / Linux)
 
-1. Build and verify the local MCP hub & server and the `extension/` folder (`Node.js >= 18` required), from the repository root:
-   ```powershell
+1. Get the program (`Node.js >= 18`). From npm there is nothing to do: `npx -y not-simple-mcp@latest <command>` brings it. From a source checkout, build it in the repository root, and read `node mcp-server/dist/index.js` wherever this guide says `not-simple-mcp`:
+   ```
    npm install
    npm --prefix mcp-server install
    npm run build
    npm test
    ```
-2. Configure your MCP client using **Stdio** or **Streamable HTTP**:
-   - **Stdio (`mcp_config.json`):**
-     ```json
-     {
-       "mcpServers": {
-         "not-simple-mcp": {
-           "command": "node",
-           "args": ["/ABS/PATH/TO/not-simple-mcp/mcp-server/dist/index.js"],
-           "env": {
-             "NSM_PORT": "18991"
-           }
-         }
-       }
-     }
-     ```
-   - **Streamable HTTP (`/mcp` when Hub is running):**
-     Point any Streamable-HTTP MCP client to `http://127.0.0.1:18991/mcp`.
-3. *(CLI & Health Doctor)* Verify health or call tools directly from any terminal using [`skill/not-simple-mcp/scripts/nsm-cli.mjs`](./skill/not-simple-mcp/scripts/nsm-cli.mjs):
-   ```powershell
-   node /ABS/PATH/TO/not-simple-mcp/skill/not-simple-mcp/scripts/nsm-cli.mjs doctor
-   node /ABS/PATH/TO/not-simple-mcp/skill/not-simple-mcp/scripts/nsm-cli.mjs status
-   node /ABS/PATH/TO/not-simple-mcp/skill/not-simple-mcp/scripts/nsm-cli.mjs call web_search '{"query":"chrome devtools protocol","openTopN":2}' --session research
+2. Load the extension as in steps 3 and 4 above.
+3. Copy the setup prompt from the extension and send it to your agent, or run its command yourself:
    ```
+   npx -y not-simple-mcp@latest setup --pair <code from the extension>
+   ```
+4. Restart the agents that `setup` names. An agent reads its servers when it starts.
+
+---
+
+## What `setup` does
+
+- Finds Claude Code, Codex, Cursor (`~/.cursor/mcp.json`) and Gemini (`~/.gemini/config/mcp_config.json`) and adds one server entry to each. Other servers stay. A changed file gets a `.bak` copy next to it, and a file that cannot be parsed is left as it is. An entry you made earlier under another name is updated, not doubled.
+- Installs the `not-simple-mcp` skill for these agents.
+- With `--pair <code>`, pairs the browser. The code comes from the extension, works once and lives 15 minutes.
+- Checks every part, as `doctor` does.
+
+Running it again changes nothing that is already right. It leaves no hub running: the first agent that starts brings the hub, and when that agent ends another one takes over.
+
+The entry points to the program that ran `setup`. After `npx` that is npm's own npx folder. If you clear it, `doctor` says so and `setup` repairs it. For a place that stays, use `npm install -g not-simple-mcp` and `not-simple-mcp setup`.
+
+Another stdio client takes this entry:
+```json
+{
+  "mcpServers": {
+    "not-simple-mcp": {
+      "command": "node",
+      "args": ["/ABS/PATH/TO/not-simple-mcp/mcp-server/dist/index.js"],
+      "env": { "NSM_PORT": "18991" }
+    }
+  }
+}
+```
+
+---
+
+## Command line
+
+```
+not-simple-mcp doctor [--json]
+not-simple-mcp status
+not-simple-mcp call web_search '{"query":"chrome devtools protocol","openTopN":2}' --session research
+not-simple-mcp --hub-only
+```
+
+A command uses the hub that is running. If there is none, the command is the hub until it ends, and then it waits a few seconds for the browser. For many calls without an agent, keep `not-simple-mcp --hub-only` open in a terminal.
+
+## Streamable HTTP and the local API
+
+`http://127.0.0.1:18991/mcp` and `POST /api/tool` answer while an agent or `not-simple-mcp --hub-only` runs. Every request needs the hub key, the first line of `~/.not-simple-mcp/hub-key`:
+
+```
+Authorization: Bearer <key>
+```
+
+---
+
+## Security: the key and pairing
+
+- `~/.not-simple-mcp` holds the hub key and the keys of paired browsers. Only your user can open it, on Windows also SYSTEM and Administrators. The hub checks this at each start.
+- When they connect, the hub and the extension prove to each other that they hold the same key. The key itself is not sent, so another program that takes the port gets nothing.
+- This keeps out web pages, other users of the computer and programs that cannot read your files. **It does not keep out a program that runs as you: it can read the key and then use your browser as an agent does.** Run only programs you trust. The pairing code is part of the command line, and other programs can see it there while `setup` runs. It works once.
+- `file_upload` reads files from the disk only for a paired browser.
+- An extension of version 2.4 or older still connects on a computer that used it before, until the first pairing. After that only paired browsers connect.
+
+To pair again, take a new code from the extension and run `setup --pair <code>`.
+
+---
+
+## Native messaging host (optional)
+
+Normally the extension waits until an agent starts the hub. With the native host the extension can start it itself:
+
+```
+not-simple-mcp setup --native-host
+not-simple-mcp native-host --remove
+```
+
+Pair the browser first: only paired extensions may start the host. It is registered for the current user, its files are in `~/.not-simple-mcp/native-host`, and `setup` never does this without the flag. On Windows, Chrome starts such a host through `cmd.exe`, and an antivirus may question that. Do not add an exclusion for it: remove the host, everything else works without it.
+
+---
+
+## Update
+
+1. Close the agents.
+2. Run `npx -y not-simple-mcp@latest setup`, or `install.cmd` of the new bundle.
+3. Reload the extension in `chrome://extensions/` with its new files.
+4. If the extension asks for pairing, send its prompt to your agent.
+5. Start the agents again.
+
+If an agent says that the port is held by an older version, some process of it still runs. The message names the process and the command that ends it.
+
+## Remove
+
+1. `not-simple-mcp native-host --remove`, if you registered it.
+2. Take the `not-simple-mcp` entry out of each agent: `claude mcp remove --scope user not-simple-mcp`, `codex mcp remove not-simple-mcp`, and by hand in the files of Cursor and Gemini.
+3. Delete the skill folders `not-simple-mcp` in `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills`, and the folder `~/.not-simple-mcp` with the keys.
+4. Remove the extension in `chrome://extensions/`.
 
 ---
 
