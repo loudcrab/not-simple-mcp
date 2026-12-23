@@ -1926,13 +1926,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       return false;
     }
 
-    if (msg.type === 'UPDATE_TAB_ICON') {
-      if (msg.active === false) restoreTabFavicon();
-      else updateTabFavicon(msg.accentColor || currentAccent);
-      sendResponse({ success: true });
-      return false;
-    }
-
     if (msg.type === 'SHOW_TAB_ASK') {
       renderTabAskBar(msg);
       sendResponse({ success: true });

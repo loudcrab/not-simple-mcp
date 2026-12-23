@@ -191,7 +191,6 @@ export function createUiApi(deps: UiApiDeps) {
 
     // ---- from the extension's own pages
     UI_GET_STATE: uiState,
-    POPUP_GET_STATE: uiState,
     UI_RESOLVE_APPROVAL: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
     UI_GET_PROTECTED_INPUT: (msg) => ({ form: toolExecutor.protectedInput.formOf(msg.requestId) }),
     UI_PROTECTED_INPUT_DONE: (msg) => ({ ok: toolExecutor.protectedInput.done(msg.requestId, msg.filled) }),
@@ -310,10 +309,6 @@ export function createUiApi(deps: UiApiDeps) {
     },
     UI_INSTALL_UPDATE() {
       chrome.runtime.reload();
-      return { ok: true };
-    },
-    UI_OPEN_OPTIONS() {
-      chrome.runtime.openOptionsPage();
       return { ok: true };
     },
     POPUP_EXECUTE_TOOL: async (msg) => ({
