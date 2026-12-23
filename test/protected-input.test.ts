@@ -368,7 +368,8 @@ test('it is bound to the document, the site and the element: when one changes no
     ['another element with the same id', () => { inPage('#f1').outerHTML = '<input id="f1" name="f1">'; }],
     ['a field that became read-only', () => { inPage('#f1').readOnly = true; }],
   ];
-  for (const [what, change] of changes) {
+  // The person may press the button before the window has noticed the change.
+  for (const isFast of [false, true]) for (const [what, change] of changes) {
     page = openPage(HTML, `${SITE}/login`, undefined, { bare: true });
     tabId = (await call(me, 'tabs_create_mcp')).createdTabId as number;
     const { result, submit, form, text, windowId } = await askForValue();
@@ -377,13 +378,15 @@ test('it is bound to the document, the site and the element: when one changes no
     await change();
     await settle();
     (form.document.getElementById('value') as HTMLInputElement).value = VALUE;
-    await form.tick();
-    const isNoticed = /page|address|closed/.test(what);
+    const isNoticed = !isFast && /page|address|closed/.test(what);
+    if (!isFast) await form.tick();
     assert.equal((form.document.getElementById('form') as HTMLElement).hidden, isNoticed, what);
     if (!isNoticed) await submit(VALUE);
     assert.match(String(await result), /CancelledError: The page or the field changed/, what);
     assert.match(text('over-text'), /Nothing was filled in/, `${what}: the window says so`);
     assert.equal((form.document.getElementById('over') as HTMLElement).hidden, false, what);
+    // The person may be typing: Enter or a space on a button would close the window unread.
+    assert.equal(form.document.activeElement?.id, 'over-text', what);
     assert.equal((form.document.getElementById('value') as HTMLInputElement).value, '', what);
     assert.equal(windowTabs().length, 1, `${what}: the window stays until the person closes it`);
     form.document.getElementById('close')!.click();
