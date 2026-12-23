@@ -79,6 +79,7 @@ test('only the framework data and the tools of a page are read in its own world'
 test('a closed shadow root is read, and is not handed to the page', async () => {
   const { page, call } = openBrowser('<shop-cart></shop-cart><div id="nsm-visual-indicator-host"></div>');
   page.window.eval(`
+    customElements.define('shop-cart', class extends HTMLElement {});
     document.querySelector('shop-cart').attachShadow({ mode: 'closed' }).innerHTML = '<button>Check out</button>';
     document.querySelector('#nsm-visual-indicator-host').attachShadow({ mode: 'closed' }).innerHTML = '<button>Allow once</button>';
   `);
@@ -166,6 +167,7 @@ test('the styles are those of the inspected element, in a closed shadow root too
       return undefined;
     },
   });
+  browser.page.window.eval(`customElements.define('shop-cart', class extends HTMLElement {})`);
   root = (browser.document.querySelector('shop-cart') as Element).attachShadow({ mode: 'closed' });
   root.innerHTML = '<button>Check out</button>';
   const [, ref] = /\[(ref_\d+)\]/.exec((await browser.call('read_page', { filter: 'interactive' })).pageContent)!;

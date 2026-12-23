@@ -1,7 +1,7 @@
 // Not Simple MCP: the page tree, the refs of elements and the check of what lies over them.
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
 import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
-import { shadowRootOf } from '../shared/shadow-root.ts';
+import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
 (function () {
   if (!window.__nsmElementMap) {
@@ -334,7 +334,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     let hit = document.elementFromPoint(x, y);
     let guard = 0;
     while (hit && guard++ < 10) {
-      const sr = shadowRootOf(hit);
+      const sr = pageShadowRootOf(hit);
       if (!sr || typeof sr.elementFromPoint !== 'function') break;
       const inner = sr.elementFromPoint(x, y);
       if (!inner || inner === hit) break;
@@ -442,7 +442,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
           if (assigned && assigned.length > 0) return assigned;
         }
         if (readShadowRoots) {
-          const sr = shadowRootOf(el);
+          const sr = pageShadowRootOf(el);
           if (sr && sr.children && sr.children.length > 0) {
             if (visitedNodes > MAX_TRAVERSE_NODES || Date.now() > shadowDeadline) {
               shadowTruncated = true;

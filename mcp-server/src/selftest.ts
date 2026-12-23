@@ -889,7 +889,10 @@ async function testV22GuardFallbackAndTracing() {
   }
   class MockElement {}
   const shadowBtn = makeMockEl('button', { 'aria-label': 'Shadow Save' }, 'Shadow Save');
-  const customWidget: any = Object.assign(new MockElement(), makeMockEl('my-widget', { id: 'widget-1' }));
+  const customWidget: any = Object.assign(new MockElement(), makeMockEl('my-widget', { id: 'widget-1' }), {
+    localName: 'my-widget',
+    matches: (selector: string) => selector === ':defined',
+  });
   const mockDoc: any = {
     body: makeMockEl('body'),
     documentElement: makeMockEl('html'),
