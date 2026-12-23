@@ -9,10 +9,14 @@ export type RiskTier = 'safe_read' | 'interact' | 'sensitive' | 'blocked';
 type BaseRisk = Extract<RiskTier, 'safe_read' | 'interact'>;
 type RawArgs = Record<string, unknown>;
 
-export interface ToolDef<P extends z.ZodRawShape = z.ZodRawShape, H extends z.ZodRawShape = z.ZodRawShape> {
+export interface ToolDef<
+  P extends z.ZodRawShape = z.ZodRawShape,
+  H extends z.ZodRawShape = z.ZodRawShape,
+  S extends ToolScope = ToolScope,
+> {
   name: string;
   description: string;
-  scope: ToolScope;
+  scope: S;
   /** Tier when none of the user's confirmation rules applies to the call. */
   risk: BaseRisk | ((args: RawArgs) => BaseRisk);
   /** The call waits for a person, so the hub gives it minutes instead of the default timeout. */
@@ -28,9 +32,13 @@ export interface ToolDef<P extends z.ZodRawShape = z.ZodRawShape, H extends z.Zo
 /** Any JSON object; a function because zod keeps metadata per instance. */
 export const freeObject = () => z.record(z.string(), z.unknown());
 
-export const defineTool = <P extends z.ZodRawShape, H extends z.ZodRawShape = Record<never, never>>(
-  def: ToolDef<P, H>
-): ToolDef<P, H> => def;
+export const defineTool = <
+  P extends z.ZodRawShape,
+  const S extends ToolScope,
+  H extends z.ZodRawShape = Record<never, never>,
+>(
+  def: ToolDef<P, H, S>
+): ToolDef<P, H, S> => def;
 
-type ShapeOf<T> = T extends ToolDef<infer P, infer H> ? Omit<P, keyof H> & H : never;
+type ShapeOf<T> = T extends ToolDef<infer P, infer H, ToolScope> ? Omit<P, keyof H> & H : never;
 export type ToolArgsOf<T> = z.infer<z.ZodObject<ShapeOf<T>, z.core.$strip>>;

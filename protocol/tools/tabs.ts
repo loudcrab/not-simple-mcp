@@ -34,6 +34,18 @@ export const tabs_create_mcp = defineTool({
   },
 });
 
+/** Published as required; the handler has a default. */
+const groupAction = z.enum([
+  'update_group',
+  'adopt_tab',
+  'close_tabs',
+  'complete',
+  'close_group',
+  'present_result',
+  'set_lifecycle',
+  'cleanup_completed',
+]);
+
 export const tabs_manage_mcp = defineTool({
   name: 'tabs_manage_mcp',
   description:
@@ -41,16 +53,7 @@ export const tabs_manage_mcp = defineTool({
   scope: 'session',
   risk: 'safe_read',
   params: {
-    action: z.enum([
-      'update_group',
-      'adopt_tab',
-      'close_tabs',
-      'complete',
-      'close_group',
-      'present_result',
-      'set_lifecycle',
-      'cleanup_completed',
-    ]),
+    action: groupAction,
     title: z.string().optional(),
     color: z.enum(['blue', 'cyan', 'purple', 'green', 'orange', 'red', 'pink', 'grey']).optional(),
     collapsed: z.boolean().optional(),
@@ -62,6 +65,9 @@ export const tabs_manage_mcp = defineTool({
       'Explicitly allow closing a user-shared tab granted via request_user_tab (default: false).'
     ).optional(),
     focusWindow: z.boolean().describe('Bring Chrome window forward during present_result.').optional(),
+  },
+  hidden: {
+    action: groupAction.optional(),
   },
 });
 

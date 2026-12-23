@@ -11,7 +11,7 @@ import { storage_manager, chrome_context } from './storage.ts';
 import { workflow_recorder, session_trace } from './workflows.ts';
 import { userscript_manager } from './userscripts.ts';
 import { tab_ui_overlay, pick_from_page, execute_page_tool, update_plan } from './ui.ts';
-import type { ToolArgsOf } from '../define.ts';
+import type { ToolArgsOf, ToolScope } from '../define.ts';
 
 /** Every tool, in the order tools/list publishes them. */
 export const TOOLS = {
@@ -66,5 +66,8 @@ export const TOOLS = {
 
 export type ToolName = keyof typeof TOOLS;
 export type ToolArgs<N extends ToolName> = ToolArgsOf<(typeof TOOLS)[N]>;
+export type ToolsInScope<S extends ToolScope> = {
+  [N in ToolName]: (typeof TOOLS)[N]['scope'] extends S ? N : never;
+}[ToolName];
 
 export const isToolName = (name: unknown): name is ToolName => typeof name === 'string' && Object.hasOwn(TOOLS, name);

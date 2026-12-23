@@ -1,0 +1,271 @@
+import type { ToolDef } from '../../protocol/define.ts';
+import { NsmError } from '../../protocol/errors.ts';
+import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
+import { findArgProblems } from '../../protocol/validate.ts';
+
+export interface PermissionResult {
+  allowed: boolean;
+  error?: string;
+  tier?: string;
+  decision?: string;
+}
+
+export interface AuditEntry {
+  sessionId: string;
+  agentName?: string;
+  tabId?: number | null;
+  tool: string;
+  domain?: string;
+  riskTier: string;
+  decision: string;
+  status: string;
+  durationMs?: number;
+  summary: string;
+}
+
+export interface TraceSpan {
+  sessionId: string;
+  agentName?: string;
+  tool: string;
+  action?: string;
+  tabId?: number;
+  url?: string;
+  startTs: number;
+  endTs: number;
+  status: string;
+  error?: string;
+}
+
+export interface SessionInfo {
+  sessionId: string;
+  agentName?: string;
+  baseTitle?: string;
+  accentColor?: string;
+}
+
+export interface SessionCall {
+  sessionId: string;
+  startTs: number;
+}
+
+export interface TabCall extends SessionCall {
+  tabId: number;
+  tab: chrome.tabs.Tab;
+  session: SessionInfo;
+}
+
+type SessionToolName = ToolsInScope<'session'>;
+type TabToolName = ToolsInScope<'tab'>;
+
+export type SessionHandlers = {
+  [N in SessionToolName]: (args: ToolArgs<N>, call: SessionCall) => unknown;
+};
+export type TabHandlers = {
+  [N in TabToolName]: (args: ToolArgs<N>, call: TabCall) => unknown;
+};
+/** `wipe_logs` without a tab clears the session's traces. */
+export type ToolHandlers = { session: SessionHandlers & { wipe_logs: SessionHandler }; tab: TabHandlers };
+
+type RawArgs = Record<string, unknown>;
+type SessionHandler = (args: RawArgs, call: SessionCall) => unknown;
+type TabHandler = (args: RawArgs, call: TabCall) => unknown;
+
+export interface DispatcherDeps {
+  tabGroupManager: {
+    assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
+    markRunning(sessionId: string): Promise<unknown>;
+    scheduleMarkCompleted(sessionId: string): void;
+  };
+  permissions: {
+    checkToolPermission(
+      sessionId: string,
+      tabId: number | null,
+      toolName: string,
+      url: string | null | undefined,
+      args: RawArgs,
+      context?: RawArgs
+    ): Promise<PermissionResult>;
+    checkUnexpectedDomainTransition(
+      sessionId: string,
+      tabId: number,
+      fromUrl: string,
+      toUrl: string,
+      agentName?: string
+    ): Promise<{ ok: boolean; error?: string; fromDomain?: string; toDomain?: string }>;
+    extractDomain(url?: string): string;
+    recordAudit(entry: AuditEntry): void;
+  };
+  traceManager: { recordSpan(span: TraceSpan): unknown };
+  downloadTracker: {
+    noteTabAction(tabId: number): void;
+    getRecentForTab(tabId: number, sinceTs: number): object[];
+  };
+  resolveTargetLabel(tabId: number, args: RawArgs): Promise<RawArgs>;
+  handlers: ToolHandlers;
+}
+
+const CLICKS = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click']);
+const MAY_START_DOWNLOAD = new Set<ToolName>([
+  'navigate',
+  'computer',
+  'form_input',
+  'smart_act',
+  'javascript_tool',
+  'browser_batch',
+]);
+const MAY_LEAVE_DOMAIN = new Set<ToolName>([
+  'computer',
+  'form_input',
+  'smart_act',
+  'javascript_tool',
+  'execute_page_tool',
+]);
+
+const isObject = (value: unknown): value is RawArgs => Boolean(value) && typeof value === 'object';
+const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
+
+function permissionUrl(name: ToolName, args: RawArgs, tab: chrome.tabs.Tab): string | undefined {
+  if (name === 'navigate') return args.url as string | undefined;
+  if (name === 'storage_manager') return (args.url as string | undefined) || tab.url;
+  return tab.url;
+}
+
+/** validate → confine to the session's tab → permission → per-tab lock → handler → audit and trace. */
+export class ToolDispatcher {
+  private readonly deps: DispatcherDeps;
+  private readonly tabQueues = new Map<number, Promise<unknown>>();
+
+  constructor(deps: DispatcherDeps) {
+    this.deps = deps;
+  }
+
+  async execute(sessionId: string, name: string, args: RawArgs, { skipLock = false } = {}): Promise<unknown> {
+    const startTs = Date.now();
+    const def: ToolDef | undefined = isToolName(name) ? TOOLS[name] : undefined;
+    if (!def || def.scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
+
+    const problems = findArgProblems(def, args);
+    if (problems.length > 0) console.warn(`[InvalidArgs, report only] ${name}: ${problems.join('; ')}`);
+
+    const { session, tab } = this.deps.handlers;
+    if (def.scope === 'session' || (name === 'wipe_logs' && args.tabId === undefined)) {
+      return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs });
+    }
+
+    const tabId = Number(args.tabId);
+    const handler = (tab as unknown as Record<string, TabHandler>)[name];
+    const run = () => this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId }, skipLock);
+    return skipLock ? run() : this.withTabLock(tabId, run);
+  }
+
+  private async runInTab(
+    name: ToolName,
+    handler: TabHandler,
+    args: RawArgs,
+    { sessionId, startTs, tabId }: SessionCall & { tabId: number },
+    keepRunning: boolean
+  ): Promise<unknown> {
+    const { tabGroupManager, permissions, traceManager, downloadTracker } = this.deps;
+    const { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
+    const agentName = session.agentName || session.baseTitle;
+
+    // The label of the clicked or filled element feeds the dangerous-action guard.
+    const actsOnTarget = name === 'form_input' || (name === 'computer' && CLICKS.has(String(args.action)));
+    const context = { agentName, ...(actsOnTarget ? await this.deps.resolveTargetLabel(tabId, args) : {}) };
+
+    const perm = await permissions.checkToolPermission(
+      sessionId,
+      tabId,
+      name,
+      permissionUrl(name, args, tab),
+      args,
+      context
+    );
+    if (!perm.allowed) throw new Error(perm.error);
+
+    await tabGroupManager.markRunning(sessionId);
+    const urlBefore = tab.url || '';
+    downloadTracker.noteTabAction(tabId);
+
+    const finish = (status: 'ok' | 'error', summary: string, error?: string) => {
+      const endTs = Date.now();
+      permissions.recordAudit({
+        sessionId,
+        agentName,
+        tabId,
+        tool: name,
+        domain: permissions.extractDomain(tab.url),
+        riskTier: perm.tier || 'safe_read',
+        decision: perm.decision || 'auto',
+        status,
+        durationMs: endTs - startTs,
+        summary,
+      });
+      traceManager.recordSpan({
+        sessionId,
+        agentName,
+        tool: name,
+        action: args.action as string | undefined,
+        tabId,
+        url: tab.url,
+        startTs,
+        endTs,
+        status,
+        ...(error === undefined ? {} : { error }),
+      });
+    };
+
+    try {
+      const out = await handler(args, { sessionId, startTs, tabId, tab, session });
+      if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
+        const downloads = downloadTracker.getRecentForTab(tabId, startTs);
+        if (downloads.length > 0) out.downloads = downloads;
+      }
+      if (MAY_LEAVE_DOMAIN.has(name)) await this.checkDomainTransition(sessionId, tabId, urlBefore, agentName, out);
+      finish('ok', `${name}${args.action ? '.' + args.action : ''}`);
+      return out;
+    } catch (err) {
+      finish('error', messageOf(err), messageOf(err));
+      throw err;
+    } finally {
+      if (!keepRunning) tabGroupManager.scheduleMarkCompleted(sessionId);
+    }
+  }
+
+  private async checkDomainTransition(
+    sessionId: string,
+    tabId: number,
+    urlBefore: string,
+    agentName: string | undefined,
+    out: unknown
+  ): Promise<void> {
+    if (typeof chrome === 'undefined') return;
+    const after = await chrome.tabs?.get?.(tabId).catch(() => null);
+    if (!after?.url || !urlBefore || after.url === urlBefore) return;
+    const trans = await this.deps.permissions.checkUnexpectedDomainTransition(
+      sessionId,
+      tabId,
+      urlBefore,
+      after.url,
+      agentName
+    );
+    if (!trans.ok) throw new Error(trans.error);
+    if (trans.toDomain && isObject(out)) out.domainTransition = { from: trans.fromDomain, to: trans.toDomain };
+  }
+
+  private async withTabLock<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
+    if (Number.isNaN(tabId)) return fn();
+    const prev = this.tabQueues.get(tabId) || Promise.resolve();
+    const { promise: next, resolve: release } = Promise.withResolvers<void>();
+    this.tabQueues.set(
+      tabId,
+      prev.then(() => next)
+    );
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+}

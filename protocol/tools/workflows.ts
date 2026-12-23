@@ -1,6 +1,24 @@
 import * as z from 'zod';
 import { defineTool, freeObject } from '../define.ts';
 
+/** Published as required; the handler has a default. */
+const recorderAction = z.enum([
+  'start',
+  'pause',
+  'resume',
+  'stop',
+  'list',
+  'get',
+  'save',
+  'delete',
+  'run',
+  'to_batch',
+  'export_playwright',
+  'schedule',
+  'unschedule',
+  'list_schedules',
+]);
+
 export const workflow_recorder = defineTool({
   name: 'workflow_recorder',
   description:
@@ -8,22 +26,7 @@ export const workflow_recorder = defineTool({
   scope: 'session',
   risk: ({ action }) => (['run', 'schedule'].includes(String(action)) ? 'interact' : 'safe_read'),
   params: {
-    action: z.enum([
-      'start',
-      'pause',
-      'resume',
-      'stop',
-      'list',
-      'get',
-      'save',
-      'delete',
-      'run',
-      'to_batch',
-      'export_playwright',
-      'schedule',
-      'unschedule',
-      'list_schedules',
-    ]),
+    action: recorderAction,
     tabId: z.number().optional(),
     workflowId: z.string().optional(),
     name: z.string().optional(),
@@ -41,6 +44,7 @@ export const workflow_recorder = defineTool({
     scheduleId: z.string().optional(),
   },
   hidden: {
+    action: recorderAction.optional(),
     id: z.string().optional(),
     createdAt: z.number().optional(),
   },

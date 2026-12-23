@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { BrowserToolExecutor } from '../extension-src/background/tools.js';
 import type { ToolDef } from '../protocol/define.ts';
 import { MCP_TOOLS } from '../protocol/json-schema.ts';
 import { TOOLS } from '../protocol/tools/index.ts';
@@ -17,11 +18,12 @@ test('tools/list is byte for byte what 2.4.0 published', () => {
 });
 
 test('every tool is handled by the extension or lives in the hub', () => {
-  const dispatcher = read('../extension-src/background/tools.js');
-  const handled = new Set([...dispatcher.matchAll(/(?:case|toolName ===) '([a-z0-9_]+)'/g)].map((m) => m[1]));
-  for (const def of Object.values(TOOLS) as ToolDef[]) {
-    assert.equal(handled.has(def.name), def.scope !== 'hub', def.name);
-  }
+  const { session, tab } = new BrowserToolExecutor({} as never).buildHandlers();
+  const { wipe_logs: _alsoTab, ...sessionOnly } = session;
+  const named = (scope: string) => (Object.values(TOOLS) as ToolDef[]).filter((d) => d.scope === scope).map((d) => d.name);
+  assert.deepEqual(Object.keys(sessionOnly).sort(), named('session').sort());
+  assert.deepEqual(Object.keys(tab).sort(), named('tab').sort());
+  assert.deepEqual(named('hub'), ['browser_targets']);
 });
 
 test('the built server lists the same tools over stdio', async () => {

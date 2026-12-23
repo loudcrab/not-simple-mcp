@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ToolDispatcher, type DispatcherDeps, type ToolHandlers } from '../extension-src/background/dispatch.ts';
+import { TOOLS, type ToolName } from '../protocol/tools/index.ts';
+import { findArgProblems } from '../protocol/validate.ts';
+
+const problems = (name: ToolName, args: object) => findArgProblems(TOOLS[name], args);
+
+test('validation lets through what the handlers accept', () => {
+  const accepted: [ToolName, object][] = [
+    ['read_page', { tabId: '12', filter: null, ref: undefined }],
+    ['navigate', { tabId: 1, url: 'example.com', madeUpKey: { a: 1 } }],
+    ['get_page_text', { tabId: 1, maxChars: '500' }],
+    ['network_intercept', { tabId: 1, action: 'mock', urlPattern: '*', body: [{ id: 1 }] }],
+    ['network_intercept', { tabId: 1, action: 'mock', urlPattern: '*' }],
+    ['storage_manager', { tabId: 1, action: 'set_storage', key: 'k', value: 5 }],
+    ['form_input', { tabId: 1, fields: [{ label: 'Name', value: 'x' }, { ref: 'ref_1', value: true }] }],
+    ['browser_batch', { tabId: 1, steps: [{ name: 'navigate', args: { url: 'a.com' } }] }],
+    ['userscript_manager', {}],
+    ['wipe_logs', {}],
+  ];
+  for (const [name, args] of accepted) assert.deepEqual(problems(name, args), [], `${name} ${JSON.stringify(args)}`);
+});
+
+test('validation names what is missing or of the wrong type', () => {
+  assert.deepEqual(problems('read_page', {}), ['tabId is required']);
+  assert.deepEqual(problems('read_page', { tabId: null }), ['tabId is required']);
+  assert.match(problems('read_page', { tabId: 'abc' })[0] ?? '', /^tabId: /);
+  assert.match(problems('computer', { tabId: 1, action: 'teleport' })[0] ?? '', /^action: /);
+  assert.match(problems('file_upload', { tabId: 1, paths: 'a.txt' })[0] ?? '', /^paths: /);
+});
+
+function harness({ allowed = true, handler = async (): Promise<unknown> => ({ ok: true }) } = {}) {
+  const log: string[] = [];
+  const deps: DispatcherDeps = {
+    tabGroupManager: {
+      assertTabConfinement: async (_s, tabId) => {
+        log.push(`confine ${tabId}`);
+        return { tab: { id: tabId, url: 'https://a.example/' } as chrome.tabs.Tab, session: { sessionId: 's' } };
+      },
+      markRunning: async () => log.push('running'),
+      scheduleMarkCompleted: () => log.push('completed'),
+    },
+    permissions: {
+      checkToolPermission: async (_s, _t, _n, url) => {
+        log.push(`permission ${url}`);
+        return allowed ? { allowed } : { allowed, error: 'PermissionDeniedError: no' };
+      },
+      checkUnexpectedDomainTransition: async () => ({ ok: true }),
+      extractDomain: () => 'a.example',
+      recordAudit: ({ status }) => log.push(`audit ${status}`),
+    },
+    traceManager: { recordSpan: ({ status }) => log.push(`trace ${status}`) },
+    downloadTracker: { noteTabAction: () => {}, getRecentForTab: () => [] },
+    resolveTargetLabel: async () => ({}),
+    handlers: { session: {}, tab: { navigate: handler, read_page: handler } } as unknown as ToolHandlers,
+  };
+  return { log, dispatcher: new ToolDispatcher(deps) };
+}
+
+test('a tab call is confined, permitted, run, then audited', async () => {
+  const { log, dispatcher } = harness();
+  await dispatcher.execute('s', 'navigate', { tabId: 7, url: 'https://b.example/' });
+  assert.deepEqual(log, ['confine 7', 'permission https://b.example/', 'running', 'audit ok', 'trace ok', 'completed']);
+});
+
+test('a refused call never reaches the handler', async () => {
+  let ran = false;
+  const { dispatcher } = harness({ allowed: false, handler: async () => (ran = true) });
+  await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 7 }), /PermissionDeniedError: no/);
+  assert.equal(ran, false);
+});
+
+test('calls on one tab wait for each other, also after a failure', async () => {
+  const order: string[] = [];
+  let n = 0;
+  const { dispatcher } = harness({
+    handler: async () => {
+      const id = ++n;
+      order.push(`start ${id}`);
+      await new Promise((r) => setTimeout(r, 5));
+      order.push(`end ${id}`);
+      if (id === 1) throw new Error('boom');
+    },
+  });
+  const calls = [1, 2].map(() => dispatcher.execute('s', 'read_page', { tabId: 7 }));
+  assert.deepEqual((await Promise.allSettled(calls)).map((r) => r.status), ['rejected', 'fulfilled']);
+  assert.deepEqual(order, ['start 1', 'end 1', 'start 2', 'end 2']);
+});
+
+test('an unknown or hub-only tool is refused before anything runs', async () => {
+  const { log, dispatcher } = harness();
+  await assert.rejects(dispatcher.execute('s', 'nope', {}), { code: 'UNKNOWN_TOOL', message: 'Unknown tool: nope' });
+  await assert.rejects(dispatcher.execute('s', 'browser_targets', {}), { code: 'UNKNOWN_TOOL' });
+  assert.deepEqual(log, []);
+});

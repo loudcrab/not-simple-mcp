@@ -19,6 +19,7 @@ import {
 } from './audits-and-inspect.js';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.js';
 import { UserscriptManager, formatUserScript } from './userscript-manager.js';
+import { ToolDispatcher } from './dispatch.ts';
 
 const ROLE_SYNONYMS = {
   button: ['button', 'submit', 'tab', 'switch', 'menuitem'],
@@ -302,9 +303,6 @@ export class BrowserToolExecutor {
     /** @type {Map<number, { active: boolean, frames: Array<object>, startedAt: number }>} */
     this.gifRecorders = new Map();
 
-    /** @type {Map<number, Promise<any>>} */
-    this.tabQueues = new Map();
-
     /** @type {Map<string, Function>} */
     this.pendingTabAsks = new Map();
     /** @type {Map<string, Function>} */
@@ -318,6 +316,15 @@ export class BrowserToolExecutor {
     /** @type {Map<string, Function>} */
     this.pendingStickerSessions = new Map();
     this.lastUserPick = null;
+
+    this.dispatcher = new ToolDispatcher({
+      tabGroupManager: this.tabGroupManager,
+      permissions: this.permissions,
+      traceManager: this.traceManager,
+      downloadTracker: this.downloadTracker,
+      resolveTargetLabel: (tabId, args) => this.resolveTargetLabelForSecurity(tabId, args),
+      handlers: this.buildHandlers(),
+    });
   }
 
   setDevToolsSelection(tabId, selection) {
@@ -398,31 +405,6 @@ export class BrowserToolExecutor {
       .catch(() => {});
   }
 
-  attachDownloadNotes(tabId, sinceTs, out) {
-    if (!out || typeof out !== 'object' || !this.downloadTracker) return out;
-    const dls = this.downloadTracker.getRecentForTab(tabId, sinceTs);
-    if (dls.length > 0) {
-      out.downloads = dls;
-    }
-    return out;
-  }
-
-  async withTabLock(tabId, fn) {
-    if (typeof tabId !== 'number' || Number.isNaN(tabId)) {
-      return fn();
-    }
-    const prev = this.tabQueues.get(tabId) || Promise.resolve();
-    let release;
-    const next = new Promise((r) => (release = r));
-    this.tabQueues.set(tabId, prev.then(() => next));
-    await prev;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  }
-
   cacheImage(shot) {
     const imageId = `img_${++this.imageCounter}`;
     this.capturedImages.set(imageId, { ...shot, ts: Date.now() });
@@ -501,456 +483,269 @@ export class BrowserToolExecutor {
     }
   }
 
-  async executeTool(sessionId = 'default', toolName, args = {}, internalOpts = {}) {
-    const startTs = Date.now();
-    const skipLock = Boolean(internalOpts.skipLock);
+  executeTool(sessionId = 'default', toolName, args = {}, internalOpts = {}) {
+    return this.dispatcher.execute(sessionId, toolName, args, internalOpts);
+  }
 
-    // 1. Session-level & Workspace tools (no existing tabId confinement required)
-    if (toolName === 'tabs_context_mcp') {
-      return this.tabGroupManager.getOrCreateSessionTabContext(sessionId, {
-        createIfEmpty: args.createIfEmpty !== false,
-        displayName: args.displayName || 'Not Simple',
-        color: args.color || null,
-        lifecycle: args.lifecycle || null,
+  buildHandlers() {
+    return {
+      session: {
+        tabs_context_mcp: (args, call) => this.runTabsContext(args, call),
+        tabs_create_mcp: (args, call) => this.runTabsCreate(args, call),
+        tabs_manage_mcp: (args, call) => this.runTabsManage(args, call),
+        web_search: (args, call) => this.runWebSearch(args, call),
+        parallel_extract: (args, call) => this.runParallelExtract(args, call),
+        semantic_tab_search: (args, call) => this.runSemanticTabSearch(args, call),
+        chrome_context: (args, call) => this.runChromeContext(args, call),
+        update_plan: (args, call) => this.runUpdatePlan(args, call),
+        workflow_recorder: (args, call) => this.runWorkflowRecorder(args, call),
+        userscript_manager: (args, call) => this.runUserscriptManager(args, call),
+        session_trace: (args, { sessionId }) => this.handleSessionTrace(sessionId, args),
+        request_user_tab: (args, { sessionId }) => this.handleRequestUserTab(sessionId, args),
+        pick_from_page: (args, { sessionId }) => this.handlePickFromPage(sessionId, args),
+        wipe_logs: (args, { sessionId }) => {
+          const { cleared } = args.clearTraces !== false ? this.traceManager.clear(sessionId) : { cleared: 0 };
+          return { status: 'wiped', scope: 'session', traceSpansCleared: cleared };
+        },
+      },
+      tab: {
+        navigate: (args, { tabId, session }) => this.handleNavigate(session, tabId, args),
+        read_page: (args, { tabId }) => this.handleReadPage(tabId, args),
+        find: (args, { tabId }) => this.handleFind(tabId, args),
+        smart_act: (args, { tabId, session }) => this.handleSmartAct(session, tabId, args),
+        form_input: (args, { tabId, session }) => this.handleFormInput(session, tabId, args),
+        computer: (args, { tabId, session }) => this.handleComputer(session, tabId, args),
+        javascript_tool: (args, { tabId }) => this.handleJavaScriptTool(tabId, args),
+        get_page_text: (args, { tabId }) => this.handleGetPageText(tabId, args),
+        extract_markdown: (args, { tabId }) => extractPageStructured(tabId, args),
+        wait_for: (args, { tabId }) => this.handleWaitFor(tabId, args),
+        read_console_messages: (args, { tabId }) => this.handleReadConsole(tabId, args),
+        read_network_requests: (args, { tabId }) => this.handleReadNetwork(tabId, args),
+        read_network_body: (args, { tabId }) => this.cdp.getNetworkResponseBody(tabId, args.requestId, {
+            maxChars: Number(args.maxChars || args.max_chars || 25000),
+          }),
+        network_intercept: (args, { tabId }) => this.handleNetworkIntercept(tabId, args),
+        emulate_environment: (args, { tabId }) => this.cdp.emulateEnvironment(tabId, args),
+        resize_window: (args, { tab }) => this.handleResizeWindow(tab, args),
+        capture_page: (args, { tabId }) => this.handleCapturePage(tabId, args),
+        handle_dialog: (args, { tabId }) => this.handleDialog(tabId, args),
+        a11y_seo_audit: async (args, { tabId }) => {
+          await this.ensureAccessibilityScript(tabId);
+          return handleA11ySeoAudit(tabId, args);
+        },
+        performance_audit: (args, { tabId }) => handlePerformanceAudit(this.cdp, tabId, args),
+        memory_diagnostics: (args, { tabId }) => this.cdp.getMemoryDiagnostics(tabId, args),
+        inspect_element: async (args, { tabId }) => {
+          await this.ensureAccessibilityScript(tabId);
+          return handleInspectElement(this.cdp, tabId, args, this.devToolsSelections.get(tabId) || null);
+        },
+        page_annotate: async (args, { tabId, session }) => {
+          await this.ensureAccessibilityScript(tabId);
+          return handlePageAnnotate(tabId, args, this.buildStickerController(session));
+        },
+        set_logpoints: (args, { tabId }) => this.handleSetLogpoints(tabId, args),
+        wipe_logs: (args, { sessionId, tabId }) => this.handleWipeLogs(sessionId, tabId, args),
+        configure_webauthn: (args, { tabId }) => this.cdp.configureWebAuthn(tabId, args),
+        storage_manager: (args, { tabId, tab }) => handleStorageManager(this.cdp, tabId, tab.url, args),
+        upload_image: (args, { tabId }) => this.handleUploadImage(tabId, args),
+        file_upload: (args, { tabId }) => this.handleFileUpload(tabId, args),
+        gif_creator: (args, { tabId }) => this.handleGifCreator(tabId, args),
+        browser_batch: (args, { sessionId, tabId }) => this.handleBrowserBatch(sessionId, tabId, args),
+        tab_ui_overlay: async (args, { tabId, session }) => {
+          if (!this.tabUiManager) throw new Error('TabUiOverlayManager is not initialized');
+          return this.tabUiManager.execute(session, tabId, args);
+        },
+        execute_page_tool: (args, { tabId }) => this.handleExecutePageTool(tabId, args),
+      },
+    };
+  }
+
+  async runTabsContext(args, { sessionId }) {
+    return this.tabGroupManager.getOrCreateSessionTabContext(sessionId, {
+      createIfEmpty: args.createIfEmpty !== false,
+      displayName: args.displayName || 'Not Simple',
+      color: args.color || null,
+      lifecycle: args.lifecycle || null,
+      isolatedWindow: args.isolatedWindow !== undefined ? Boolean(args.isolatedWindow) : null,
+    });
+  }
+
+  async runTabsCreate(args, { sessionId, startTs }) {
+    const targetUrl = args.url || 'about:blank';
+    if (targetUrl && targetUrl !== 'about:blank') {
+      const perm = await this.permissions.checkToolPermission(
+        sessionId,
+        null,
+        'navigate',
+        targetUrl,
+        { url: targetUrl }
+      );
+      if (!perm.allowed) throw new Error(perm.error);
+    }
+    await this.tabGroupManager.markRunning(sessionId);
+    try {
+      const created = await this.tabGroupManager.createTabInSession(sessionId, {
+        url: targetUrl,
+        active: Boolean(args.active),
+        displayName: args.displayName,
+        color: args.color,
+        lifecycle: args.lifecycle,
         isolatedWindow: args.isolatedWindow !== undefined ? Boolean(args.isolatedWindow) : null,
       });
-    }
-
-    if (toolName === 'tabs_create_mcp') {
-      const targetUrl = args.url || 'about:blank';
-      if (targetUrl && targetUrl !== 'about:blank') {
-        const perm = await this.permissions.checkToolPermission(
-          sessionId,
-          null,
-          'navigate',
-          targetUrl,
-          { url: targetUrl }
-        );
-        if (!perm.allowed) throw new Error(perm.error);
-      }
-      await this.tabGroupManager.markRunning(sessionId);
-      try {
-        const created = await this.tabGroupManager.createTabInSession(sessionId, {
-          url: targetUrl,
-          active: Boolean(args.active),
-          displayName: args.displayName,
-          color: args.color,
-          lifecycle: args.lifecycle,
-          isolatedWindow: args.isolatedWindow !== undefined ? Boolean(args.isolatedWindow) : null,
-        });
-        this.permissions.recordAudit({
-          sessionId,
-          tabId: created.createdTabId,
-          tool: toolName,
-          domain: this.permissions.extractDomain(targetUrl),
-          riskTier: targetUrl === 'about:blank' ? 'safe_read' : 'interact',
-          decision: 'auto',
-          status: 'ok',
-          durationMs: Date.now() - startTs,
-          summary: `tabs_create_mcp(${targetUrl})`,
-        });
-        return created;
-      } finally {
-        this.tabGroupManager.scheduleMarkCompleted(sessionId);
-      }
-    }
-
-    if (toolName === 'tabs_manage_mcp') {
-      if (args.action === 'adopt_tab') {
-        const perm = await this.permissions.checkToolPermission(sessionId, args.tabId, toolName, null, args);
-        if (!perm.allowed) throw new Error(perm.error);
-      }
-      return this.tabGroupManager.manageSessionGroup(sessionId, args);
-    }
-
-    if (toolName === 'web_search') {
-      await this.tabGroupManager.markRunning(sessionId);
-      try {
-        const perm = await this.permissions.checkToolPermission(
-          sessionId,
-          args.tabId || null,
-          toolName,
-          args.customUrlTemplate || `https://${args.engine || 'duckduckgo'}.com`,
-          args
-        );
-        if (!perm.allowed) throw new Error(perm.error);
-        const res = await handleWebSearch(this.tabGroupManager, this.permissions, sessionId, args);
-        this.permissions.recordAudit({
-          sessionId,
-          tabId: args.tabId,
-          tool: toolName,
-          domain: args.engine || 'duckduckgo',
-          riskTier: 'safe_read',
-          decision: perm.decision || 'auto',
-          status: 'ok',
-          durationMs: Date.now() - startTs,
-          summary: `web_search("${args.query}") -> ${res.resultCount} results`,
-        });
-        return res;
-      } finally {
-        this.tabGroupManager.scheduleMarkCompleted(sessionId);
-      }
-    }
-
-    if (toolName === 'parallel_extract') {
-      await this.tabGroupManager.markRunning(sessionId);
-      try {
-        const res = await handleParallelExtract(this.tabGroupManager, this.permissions, sessionId, args);
-        this.permissions.recordAudit({
-          sessionId,
-          tool: toolName,
-          riskTier: 'safe_read',
-          decision: 'auto',
-          status: 'ok',
-          durationMs: Date.now() - startTs,
-          summary: `parallel_extract(${res.succeeded}/${res.totalRequested} OK)`,
-        });
-        return res;
-      } finally {
-        this.tabGroupManager.scheduleMarkCompleted(sessionId);
-      }
-    }
-
-    if (toolName === 'semantic_tab_search') {
-      if (args.scope === 'all_tabs') {
-        const perm = await this.permissions.checkToolPermission(sessionId, null, 'chrome_context', null, {
-          action: 'list_all_tabs',
-          query: args.query,
-        });
-        if (!perm.allowed) throw new Error(perm.error);
-      }
-      return handleSemanticTabSearch(this.tabGroupManager, sessionId, args);
-    }
-
-    if (toolName === 'chrome_context') {
-      const perm = await this.permissions.checkToolPermission(sessionId, null, toolName, null, args);
-      if (!perm.allowed) throw new Error(perm.error);
-      const res = await handleChromeContext(args);
       this.permissions.recordAudit({
         sessionId,
-        tool: toolName,
-        riskTier: perm.tier || 'sensitive',
-        decision: perm.decision || 'auto',
+        tabId: created.createdTabId,
+        tool: 'tabs_create_mcp',
+        domain: this.permissions.extractDomain(targetUrl),
+        riskTier: targetUrl === 'about:blank' ? 'safe_read' : 'interact',
+        decision: 'auto',
         status: 'ok',
         durationMs: Date.now() - startTs,
-        summary: `chrome_context.${args.action}`,
+        summary: `tabs_create_mcp(${targetUrl})`,
       });
-      this.traceManager.recordSpan({
-        sessionId,
-        tool: toolName,
-        action: args.action,
-        startTs,
-        endTs: Date.now(),
-        status: 'ok',
-      });
-      return res;
+      return created;
+    } finally {
+      this.tabGroupManager.scheduleMarkCompleted(sessionId);
     }
+  }
 
-    if (toolName === 'update_plan') {
-      const perm = await this.permissions.checkToolPermission(sessionId, args.tabId || null, toolName, null, args);
+  async runTabsManage(args, { sessionId }) {
+    if (args.action === 'adopt_tab') {
+      const perm = await this.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args);
       if (!perm.allowed) throw new Error(perm.error);
-      const plan = this.permissions.approvePlanDomains(sessionId, args.domains || [], args.approach || '');
-      this.traceManager.recordSpan({
-        sessionId,
-        tool: toolName,
-        startTs,
-        endTs: Date.now(),
-        status: 'ok',
-      });
-      return { status: 'plan_approved', sessionId, ...plan };
     }
+    return this.tabGroupManager.manageSessionGroup(sessionId, args);
+  }
 
-    if (toolName === 'session_trace') {
-      return this.handleSessionTrace(sessionId, args);
-    }
-
-    if (toolName === 'request_user_tab') {
-      return this.handleRequestUserTab(sessionId, args);
-    }
-
-    if (toolName === 'pick_from_page') {
-      return this.handlePickFromPage(sessionId, args);
-    }
-
-    if (toolName === 'workflow_recorder') {
-      const perm = await this.permissions.checkToolPermission(sessionId, args.tabId || null, toolName, null, args);
-      if (!perm.allowed) throw new Error(perm.error);
-      return this.handleWorkflowRecorder(sessionId, args);
-    }
-
-    if (toolName === 'userscript_manager') {
-      let targetTabUrl = null;
-      if (typeof args.tabId === 'number') {
-        const asserted = await this.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
-        targetTabUrl = asserted.tab?.url || null;
-      }
+  async runWebSearch(args, { sessionId, startTs }) {
+    await this.tabGroupManager.markRunning(sessionId);
+    try {
       const perm = await this.permissions.checkToolPermission(
         sessionId,
         args.tabId || null,
-        toolName,
-        targetTabUrl,
+        'web_search',
+        args.customUrlTemplate || `https://${args.engine || 'duckduckgo'}.com`,
         args
       );
       if (!perm.allowed) throw new Error(perm.error);
-      const res = await this.handleUserscriptManager(sessionId, args, targetTabUrl);
+      const res = await handleWebSearch(this.tabGroupManager, this.permissions, sessionId, args);
       this.permissions.recordAudit({
         sessionId,
-        tabId: args.tabId || null,
-        tool: toolName,
-        riskTier: perm.tier || 'safe_read',
+        tabId: args.tabId,
+        tool: 'web_search',
+        domain: args.engine || 'duckduckgo',
+        riskTier: 'safe_read',
         decision: perm.decision || 'auto',
         status: 'ok',
         durationMs: Date.now() - startTs,
-        summary: `userscript_manager.${args.action || 'list'}`,
+        summary: `web_search("${args.query}") -> ${res.resultCount} results`,
       });
       return res;
+    } finally {
+      this.tabGroupManager.scheduleMarkCompleted(sessionId);
     }
+  }
 
-    if (toolName === 'wipe_logs' && args.tabId === undefined) {
-      const clearedTrace = args.clearTraces !== false ? this.traceManager.clear(sessionId) : { cleared: 0 };
-      return { status: 'wiped', scope: 'session', traceSpansCleared: clearedTrace.cleared };
-    }
-
-    // 2. All tab-targeted tools enforce strict tab confinement
-    const tabId = Number(args.tabId);
-    const runForTab = async () => {
-      const { tab, session } = await this.tabGroupManager.assertTabConfinement(sessionId, tabId);
-
-      // Resolve clicked/filled target label for dangerous-action guard
-      let extraContext = { agentName: session.agentName || session.baseTitle };
-      if (
-        (toolName === 'computer' &&
-          ['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click'].includes(args.action)) ||
-        toolName === 'form_input'
-      ) {
-        const resolvedMeta = await this.resolveTargetLabelForSecurity(tabId, args);
-        extraContext = { ...extraContext, ...resolvedMeta };
-      }
-
-      const targetPermUrl =
-        toolName === 'navigate'
-          ? args.url
-          : toolName === 'storage_manager'
-            ? args.url || tab.url
-            : tab.url;
-
-      const perm = await this.permissions.checkToolPermission(
+  async runParallelExtract(args, { sessionId, startTs }) {
+    await this.tabGroupManager.markRunning(sessionId);
+    try {
+      const res = await handleParallelExtract(this.tabGroupManager, this.permissions, sessionId, args);
+      this.permissions.recordAudit({
         sessionId,
-        tabId,
-        toolName,
-        targetPermUrl,
-        args,
-        extraContext
-      );
-      if (!perm.allowed) {
-        throw new Error(perm.error);
-      }
+        tool: 'parallel_extract',
+        riskTier: 'safe_read',
+        decision: 'auto',
+        status: 'ok',
+        durationMs: Date.now() - startTs,
+        summary: `parallel_extract(${res.succeeded}/${res.totalRequested} OK)`,
+      });
+      return res;
+    } finally {
+      this.tabGroupManager.scheduleMarkCompleted(sessionId);
+    }
+  }
 
-      await this.tabGroupManager.markRunning(sessionId);
-      const urlBeforeAction = tab.url || '';
-      this.downloadTracker?.noteTabAction(tabId);
+  async runSemanticTabSearch(args, { sessionId }) {
+    if (args.scope === 'all_tabs') {
+      const perm = await this.permissions.checkToolPermission(sessionId, null, 'chrome_context', null, {
+        action: 'list_all_tabs',
+        query: args.query,
+      });
+      if (!perm.allowed) throw new Error(perm.error);
+    }
+    return handleSemanticTabSearch(this.tabGroupManager, sessionId, args);
+  }
 
-      try {
-        let out;
-        switch (toolName) {
-          case 'navigate':
-            out = await this.handleNavigate(session, tabId, args);
-            break;
-          case 'read_page':
-            out = await this.handleReadPage(tabId, args);
-            break;
-          case 'find':
-            out = await this.handleFind(tabId, args);
-            break;
-          case 'smart_act':
-            out = await this.handleSmartAct(session, tabId, args);
-            break;
-          case 'form_input':
-            out = await this.handleFormInput(session, tabId, args);
-            break;
-          case 'computer':
-            out = await this.handleComputer(session, tabId, args);
-            break;
-          case 'javascript_tool':
-            out = await this.handleJavaScriptTool(tabId, args);
-            break;
-          case 'get_page_text':
-            out = await this.handleGetPageText(tabId, args);
-            break;
-          case 'extract_markdown':
-            out = await extractPageStructured(tabId, args);
-            break;
-          case 'wait_for':
-            out = await this.handleWaitFor(tabId, args);
-            break;
-          case 'read_console_messages':
-            out = await this.handleReadConsole(tabId, args);
-            break;
-          case 'read_network_requests':
-            out = await this.handleReadNetwork(tabId, args);
-            break;
-          case 'read_network_body':
-            out = await this.cdp.getNetworkResponseBody(tabId, args.requestId, {
-              maxChars: Number(args.maxChars || args.max_chars || 25000),
-            });
-            break;
-          case 'network_intercept':
-            out = await this.handleNetworkIntercept(tabId, args);
-            break;
-          case 'emulate_environment':
-            out = await this.cdp.emulateEnvironment(tabId, args);
-            break;
-          case 'resize_window':
-            out = await this.handleResizeWindow(tab, args);
-            break;
-          case 'capture_page':
-            out = await this.handleCapturePage(tabId, args);
-            break;
-          case 'handle_dialog':
-            out = await this.handleDialog(tabId, args);
-            break;
-          case 'a11y_seo_audit':
-            await this.ensureAccessibilityScript(tabId);
-            out = await handleA11ySeoAudit(tabId, args);
-            break;
-          case 'performance_audit':
-            out = await handlePerformanceAudit(this.cdp, tabId, args);
-            break;
-          case 'memory_diagnostics':
-            out = await this.cdp.getMemoryDiagnostics(tabId, args);
-            break;
-          case 'inspect_element':
-            await this.ensureAccessibilityScript(tabId);
-            out = await handleInspectElement(this.cdp, tabId, args, this.devToolsSelections.get(tabId) || null);
-            break;
-          case 'page_annotate':
-            await this.ensureAccessibilityScript(tabId);
-            out = await handlePageAnnotate(tabId, args, this.buildStickerController(session));
-            break;
-          case 'set_logpoints':
-            out = await this.handleSetLogpoints(tabId, args);
-            break;
-          case 'wipe_logs':
-            out = this.handleWipeLogs(sessionId, tabId, args);
-            break;
-          case 'configure_webauthn':
-            out = await this.cdp.configureWebAuthn(tabId, args);
-            break;
-          case 'storage_manager':
-            out = await handleStorageManager(this.cdp, tabId, tab.url, args);
-            break;
-          case 'upload_image':
-            out = await this.handleUploadImage(tabId, args);
-            break;
-          case 'file_upload':
-            out = await this.handleFileUpload(tabId, args);
-            break;
-          case 'gif_creator':
-            out = await this.handleGifCreator(tabId, args);
-            break;
-          case 'browser_batch':
-            out = await this.handleBrowserBatch(sessionId, tabId, args);
-            break;
-          case 'tab_ui_overlay':
-            if (!this.tabUiManager) throw new Error('TabUiOverlayManager is not initialized');
-            out = await this.tabUiManager.execute(session, tabId, args);
-            break;
-          case 'execute_page_tool':
-            out = await this.handleExecutePageTool(tabId, args);
-            break;
-          default:
-            throw new Error(`Unknown tool: ${toolName}`);
-        }
+  async runChromeContext(args, { sessionId, startTs }) {
+    const perm = await this.permissions.checkToolPermission(sessionId, null, 'chrome_context', null, args);
+    if (!perm.allowed) throw new Error(perm.error);
+    const res = await handleChromeContext(args);
+    this.permissions.recordAudit({
+      sessionId,
+      tool: 'chrome_context',
+      riskTier: perm.tier || 'sensitive',
+      decision: perm.decision || 'auto',
+      status: 'ok',
+      durationMs: Date.now() - startTs,
+      summary: `chrome_context.${args.action}`,
+    });
+    this.traceManager.recordSpan({
+      sessionId,
+      tool: 'chrome_context',
+      action: args.action,
+      startTs,
+      endTs: Date.now(),
+      status: 'ok',
+    });
+    return res;
+  }
 
-        // Attach automatic download tracking notes on interactive / navigation tools
-        if (['navigate', 'computer', 'form_input', 'smart_act', 'javascript_tool', 'browser_batch'].includes(toolName)) {
-          out = this.attachDownloadNotes(tabId, startTs, out);
-        }
+  async runUpdatePlan(args, { sessionId, startTs }) {
+    const perm = await this.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, args);
+    if (!perm.allowed) throw new Error(perm.error);
+    const plan = this.permissions.approvePlanDomains(sessionId, args.domains || [], args.approach || '');
+    this.traceManager.recordSpan({
+      sessionId,
+      tool: 'update_plan',
+      startTs,
+      endTs: Date.now(),
+      status: 'ok',
+    });
+    return { status: 'plan_approved', sessionId, ...plan };
+  }
 
-        // Check unexpected cross-domain transitions after interactive page actions
-        if (
-          typeof chrome !== 'undefined' &&
-          ['computer', 'form_input', 'smart_act', 'javascript_tool', 'execute_page_tool'].includes(toolName)
-        ) {
-          const afterTab = await chrome.tabs?.get?.(tabId).catch(() => null);
-          if (afterTab?.url && urlBeforeAction && afterTab.url !== urlBeforeAction) {
-            const trans = await this.permissions.checkUnexpectedDomainTransition(
-              sessionId,
-              tabId,
-              urlBeforeAction,
-              afterTab.url,
-              session.agentName || session.baseTitle
-            );
-            if (!trans.ok) {
-              throw new Error(trans.error);
-            }
-            if (trans.toDomain && out && typeof out === 'object') {
-              out.domainTransition = { from: trans.fromDomain, to: trans.toDomain };
-            }
-          }
-        }
+  async runWorkflowRecorder(args, { sessionId }) {
+    const perm = await this.permissions.checkToolPermission(sessionId, args.tabId || null, 'workflow_recorder', null, args);
+    if (!perm.allowed) throw new Error(perm.error);
+    return this.handleWorkflowRecorder(sessionId, args);
+  }
 
-        const endTs = Date.now();
-        this.permissions.recordAudit({
-          sessionId,
-          agentName: session.agentName || session.baseTitle,
-          tabId,
-          tool: toolName,
-          domain: this.permissions.extractDomain(tab.url),
-          riskTier: perm.tier || 'safe_read',
-          decision: perm.decision || 'auto',
-          status: 'ok',
-          durationMs: endTs - startTs,
-          summary: `${toolName}${args.action ? '.' + args.action : ''}`,
-        });
-        this.traceManager?.recordSpan({
-          sessionId,
-          agentName: session.agentName || session.baseTitle,
-          tool: toolName,
-          action: args.action,
-          tabId,
-          url: tab.url,
-          startTs,
-          endTs,
-          status: 'ok',
-        });
-
-        return out;
-      } catch (err) {
-        const endTs = Date.now();
-        this.permissions.recordAudit({
-          sessionId,
-          agentName: session.agentName || session.baseTitle,
-          tabId,
-          tool: toolName,
-          domain: this.permissions.extractDomain(tab.url),
-          riskTier: perm.tier || 'safe_read',
-          decision: perm.decision || 'auto',
-          status: 'error',
-          durationMs: endTs - startTs,
-          summary: err?.message || String(err),
-        });
-        this.traceManager?.recordSpan({
-          sessionId,
-          agentName: session.agentName || session.baseTitle,
-          tool: toolName,
-          action: args.action,
-          tabId,
-          url: tab.url,
-          startTs,
-          endTs,
-          status: 'error',
-          error: err?.message || String(err),
-        });
-        throw err;
-      } finally {
-        if (!skipLock) {
-          this.tabGroupManager.scheduleMarkCompleted(sessionId);
-        }
-      }
-    };
-
-    return skipLock ? runForTab() : this.withTabLock(tabId, runForTab);
+  async runUserscriptManager(args, { sessionId, startTs }) {
+    let targetTabUrl = null;
+    if (typeof args.tabId === 'number') {
+      const asserted = await this.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
+      targetTabUrl = asserted.tab?.url || null;
+    }
+    const perm = await this.permissions.checkToolPermission(
+      sessionId,
+      args.tabId || null,
+      'userscript_manager',
+      targetTabUrl,
+      args
+    );
+    if (!perm.allowed) throw new Error(perm.error);
+    const res = await this.handleUserscriptManager(sessionId, args, targetTabUrl);
+    this.permissions.recordAudit({
+      sessionId,
+      tabId: args.tabId || null,
+      tool: 'userscript_manager',
+      riskTier: perm.tier || 'safe_read',
+      decision: perm.decision || 'auto',
+      status: 'ok',
+      durationMs: Date.now() - startTs,
+      summary: `userscript_manager.${args.action || 'list'}`,
+    });
+    return res;
   }
 
   async waitForTabLoad(tabId, timeoutMs = 10000) {

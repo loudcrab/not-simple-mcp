@@ -1,6 +1,9 @@
 import * as z from 'zod';
 import { defineTool, freeObject } from '../define.ts';
 
+/** Published as required; the handler has a default. */
+const overlayAction = z.enum(['ask', 'handoff', 'mock_switcher', 'progress', 'get_state', 'dismiss']);
+
 export const tab_ui_overlay = defineTool({
   name: 'tab_ui_overlay',
   description:
@@ -10,7 +13,7 @@ export const tab_ui_overlay = defineTool({
   waitsForUser: () => true,
   params: {
     tabId: z.number(),
-    action: z.enum(['ask', 'handoff', 'mock_switcher', 'progress', 'get_state', 'dismiss']),
+    action: overlayAction,
     title: z.string().optional(),
     description: z.string().optional(),
     instructions: z.string().optional(),
@@ -42,6 +45,9 @@ export const tab_ui_overlay = defineTool({
     allowCancel: z.boolean().optional(),
     waitWhilePaused: z.boolean().optional(),
     target: z.enum(['ask', 'handoff', 'mock_switcher', 'progress', 'all']).optional(),
+  },
+  hidden: {
+    action: overlayAction.optional(),
   },
 });
 
@@ -89,5 +95,9 @@ export const update_plan = defineTool({
     domains: z.array(z.string()).describe('List of domains the session plans to visit.'),
     approach: z.string().describe('Concise summary of the planned browser actions.'),
     tabId: z.number().optional(),
+  },
+  hidden: {
+    domains: z.array(z.string()).optional(),
+    approach: z.string().optional(),
   },
 });

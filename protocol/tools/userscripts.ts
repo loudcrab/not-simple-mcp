@@ -1,6 +1,19 @@
 import * as z from 'zod';
 import { defineTool, freeObject } from '../define.ts';
 
+/** Published as required; the handler has a default. */
+const userscriptAction = z.enum([
+  'create',
+  'update',
+  'list',
+  'get',
+  'toggle',
+  'delete',
+  'run_now',
+  'export_userjs',
+  'check_api',
+]);
+
 export const userscript_manager = defineTool({
   name: 'userscript_manager',
   description:
@@ -8,17 +21,7 @@ export const userscript_manager = defineTool({
   scope: 'session',
   risk: 'safe_read',
   params: {
-    action: z.enum([
-      'create',
-      'update',
-      'list',
-      'get',
-      'toggle',
-      'delete',
-      'run_now',
-      'export_userjs',
-      'check_api',
-    ]),
+    action: userscriptAction,
     scriptId: z.string().describe('Userscript ID (us_...) or exact name.').optional(),
     name: z.string().describe('Human-readable script name.').optional(),
     description: z.string().optional(),
@@ -48,6 +51,7 @@ export const userscript_manager = defineTool({
     savePath: z.string().describe('Optional local path to save exported .user.js file.').optional(),
   },
   hidden: {
+    action: userscriptAction.optional(),
     runAt: z.string().optional(),
     world: z.string().optional(),
     id: z.string().optional(),

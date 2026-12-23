@@ -82,6 +82,6 @@ export const network_intercept = defineTool({
     routeId: z.string().optional(),
   },
   hidden: {
-    body: z.unknown(),
+    body: z.unknown().optional(),
   },
 });

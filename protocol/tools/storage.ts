@@ -39,6 +39,18 @@ export const storage_manager = defineTool({
   },
 });
 
+/** Published as required; the handler has a default. */
+const contextAction = z.enum([
+  'list_all_tabs',
+  'search_history',
+  'search_bookmarks',
+  'add_bookmark',
+  'delete_bookmark',
+  'search_downloads',
+  'list_extensions',
+  'reload_extension',
+]);
+
 export const chrome_context = defineTool({
   name: 'chrome_context',
   description:
@@ -46,16 +58,7 @@ export const chrome_context = defineTool({
   scope: 'session',
   risk: 'safe_read',
   params: {
-    action: z.enum([
-      'list_all_tabs',
-      'search_history',
-      'search_bookmarks',
-      'add_bookmark',
-      'delete_bookmark',
-      'search_downloads',
-      'list_extensions',
-      'reload_extension',
-    ]),
+    action: contextAction,
     query: z.string().optional(),
     title: z.string().optional(),
     url: z.string().optional(),
@@ -65,6 +68,7 @@ export const chrome_context = defineTool({
     limit: z.number().optional(),
   },
   hidden: {
+    action: contextAction.optional(),
     startTime: z.number().optional(),
     parentId: z.string().optional(),
   },
