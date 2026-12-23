@@ -115,6 +115,8 @@ declare global {
     __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
     /** See shared/focus.ts. */
     __nsmFocused?: () => { el: Element | null; isHidden: boolean };
+    /** Fields that were of the type password when a script of the extension looked at them. */
+    __nsmPasswordFields?: WeakSet<Element>;
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
     /** The shadow roots an agent may read, see `pageShadowRootOf`, each before those inside it. */
@@ -123,8 +125,6 @@ declare global {
     __nsmTexts: (el: HTMLElement) => [Element, string][];
     /** The same as one text, without secrets. */
     __nsmTextOf: (el: HTMLElement, texts?: [Element, string][]) => string;
-    /** The labels of the page are collected once while `read` looks at many elements. */
-    __nsmWithLabels: <T>(read: () => T) => T;
     /** The children of an element as they are drawn: those of its shadow root, and what was put into a slot. */
     __nsmDrawnNodes: (el: Element) => Node[];
     /** The part of the page to read when nobody has named one: its only article, or `main`, or all of it. */

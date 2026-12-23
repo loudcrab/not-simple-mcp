@@ -1,5 +1,5 @@
 // The one rule for what is a secret: names in code, fields and texts of a page. Bundled into the content scripts and the worker.
-import { labelsIn, textWithout, withLabels } from './labels.ts';
+import { labelsIn, textWithout } from './labels.ts';
 
 export const REDACTED = '[REDACTED]';
 
@@ -112,10 +112,9 @@ const WITHOUT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 
 function labelsOf(el: Element): string[] {
   const root = el.getRootNode?.() as Document | ShadowRoot | undefined;
   const labelledBy = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && root?.getElementById?.(id));
-  const texts = [...((root && labelsIn(root).get(el)) ?? []), ...labelledBy].map((label) => {
-    // "Forgot password?" stands next to the login as well.
-    return label ? textWithout(label, 'input, select, textarea, button, a') : '';
-  });
+  const labels = (root && labelsIn(root).get(el)) ?? [];
+  // "Forgot password?" stands next to the login as well.
+  const texts = [...labels, ...labelledBy].map((label) => (label ? textWithout(label, 'input, select, textarea, button, a') : ''));
   return [...texts, ...['aria-label', 'placeholder', 'title'].map((name) => el.getAttribute(name) || '')];
 }
 
@@ -129,7 +128,9 @@ export function isSecretField(el: Element): boolean {
   const tag = el.tagName ? el.tagName.toLowerCase() : '';
   const type = (tag === 'input' && el.getAttribute('type')?.toLowerCase()) || '';
   if ((tag !== 'input' && tag !== 'textarea') || WITHOUT_TEXT.has(type)) return isMaskedByStyle(el);
-  if (type === 'password' || type === 'hidden') return true;
+  // A "show" button makes a text field of it, and it is still the same password.
+  if (type === 'password') (window.__nsmPasswordFields ??= new WeakSet()).add(el);
+  if (type === 'hidden' || window.__nsmPasswordFields?.has(el)) return true;
   if ((el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).some((word) => SENSITIVE_AUTOCOMPLETE.has(word))) return true;
   if (['name', 'id'].some((name) => isSecretName(el.getAttribute(name) || ''))) return true;
   return (type !== 'search' && labelsOf(el).some(isSecretLabel)) || isMaskedByStyle(el);
@@ -158,8 +159,8 @@ export const hideProtected = (text: string): string => protectedTexts().reduce((
 /** Every line of text that a sensitive element inside `root` or a protected field holds, the longest first. */
 export function secretTexts(root: Element): string[] {
   const secrets = new Set(protectedTexts());
-  const sensitive = withLabels(() => [...(root.querySelectorAll?.<HTMLElement>('*') ?? [])].filter(isSensitiveField));
-  for (const el of sensitive) {
+  for (const el of root.querySelectorAll?.<HTMLElement>('*') ?? []) {
+    if (!isSensitiveField(el)) continue;
     // Rendered text and markup text break lines differently, so they are compared line by line.
     for (const line of `${el.innerText || ''}\n${el.textContent || ''}`.split('\n')) {
       if (line.trim()) secrets.add(line.trim());

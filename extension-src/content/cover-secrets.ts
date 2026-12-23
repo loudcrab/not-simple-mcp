@@ -1,7 +1,6 @@
 // Not Simple MCP: while a picture is taken for an agent, the sensitive fields of this frame that show their text show dots.
 // cdp/take-picture.ts puts it into every frame before the first picture of a page.
-import { withLabels } from '../shared/labels.ts';
-import { isMaskedByStyle, isSensitiveField } from '../shared/sensitive.ts';
+import { isSensitiveField } from '../shared/sensitive.ts';
 import { shadowRootOf } from '../shared/shadow-root.ts';
 
 (function () {
@@ -9,8 +8,13 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   type TextField = HTMLInputElement | HTMLTextAreaElement;
   const WITHOUT_TEXT = ['password', 'hidden', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'image'];
-  let restore: (() => void)[] = [];
+  let restore: (() => () => void)[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Password fields the page has shown since the cover, also when it has hidden them again. */
+  let shown = 0;
+  const types = new MutationObserver((changes) => {
+    shown += changes.filter(({ oldValue }) => oldValue?.toLowerCase() === 'password').length;
+  });
 
   /** A half-typed number or date has no value, and the person sees it all the same. */
   const showsText = (el: Element): el is TextField =>
@@ -18,15 +22,20 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     (el.value !== '' || el.validity.badInput) &&
     el.offsetWidth > 0;
 
-  function openFields(root: ParentNode = document): TextField[] {
-    return withLabels(() =>
-      [...root.querySelectorAll('*')].flatMap((el) => {
-        const inner = shadowRootOf(el);
-        return [...(showsText(el) && isSensitiveField(el) && !isMaskedByStyle(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
-      })
-    );
+  /** A font of dots is not enough: when its file has not come, Chrome draws the letters. */
+  const hasDots = (el: Element) => (getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string }).webkitTextSecurity !== 'none';
+
+  function openFields(root: Document | ShadowRoot = document): TextField[] {
+    types.observe(root, { subtree: true, attributeFilter: ['type'], attributeOldValue: true });
+    return [...root.querySelectorAll('*')].flatMap((el) => {
+      const inner = shadowRootOf(el);
+      // The rule remembers it, also an empty one, for the time after its "show" button.
+      if (el instanceof HTMLInputElement && el.type === 'password') isSensitiveField(el);
+      return [...(showsText(el) && isSensitiveField(el) && !hasDots(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
+    });
   }
 
+  /** Reads, and returns what writes: a read after a write makes Chrome lay out the whole page again, for every field. */
   function drawDots(el: TextField) {
     const { style, scrollLeft: left, scrollTop: top } = el;
     const { fieldSizing, width, height } = getComputedStyle(el) as CSSStyleDeclaration & { fieldSizing?: string };
@@ -34,24 +43,29 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     // A field as wide as its text would get another size.
     const dots = Object.entries({ '-webkit-text-security': 'disc', ...(fieldSizing === 'content' ? { width, height } : {}) });
     const old = dots.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
-    for (const [name, value] of dots) style.setProperty(name, value, 'important');
-    const covered = el.getAttribute('style');
-    restore.push(() => {
-      const untouched = el.getAttribute('style') === covered;
-      for (const [name, value, priority] of old) {
-        if (value) style.setProperty(name, value, priority);
-        else style.removeProperty(name);
-      }
-      if (untouched && before === null) el.removeAttribute('style');
-      else if (untouched && before !== el.getAttribute('style')) el.setAttribute('style', before!);
-      // Dots are narrower than letters, so the text may have moved.
-      if (el.scrollLeft !== left || el.scrollTop !== top) el.scrollTo({ left, top, behavior: 'instant' });
-    });
+    return () => {
+      for (const [name, value] of dots) style.setProperty(name, value, 'important');
+      const covered = el.getAttribute('style');
+      restore.push(() => {
+        const untouched = el.getAttribute('style') === covered;
+        for (const [name, value, priority] of old) {
+          if (value) style.setProperty(name, value, priority);
+          else style.removeProperty(name);
+        }
+        if (untouched && before === null) el.removeAttribute('style');
+        else if (untouched && before !== el.getAttribute('style')) el.setAttribute('style', before!);
+        // Dots are narrower than letters, so the text may have moved.
+        return () => {
+          if (el.scrollLeft !== left || el.scrollTop !== top) el.scrollTo({ left, top, behavior: 'instant' });
+        };
+      });
+    };
   }
 
   function putBack() {
     clearTimeout(timer);
-    for (const undo of restore) undo();
+    types.disconnect();
+    restore.map((undo) => undo()).forEach((scrollBack) => scrollBack());
     restore = [];
   }
 
@@ -64,16 +78,17 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   window.__nsmCoverSecrets = async (ms) => {
     putBack();
+    shown = 0;
     const open = openFields();
-    if (open.length === 0) return 0;
-    open.forEach(drawDots);
     timer = setTimeout(putBack, ms);
+    if (open.length === 0) return 0;
+    open.map(drawDots).forEach((draw) => draw());
     await painted();
     return open.length;
   };
 
   window.__nsmUncoverSecrets = () => {
-    const open = openFields().length;
+    const open = openFields().length + shown;
     putBack();
     return open;
   };

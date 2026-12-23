@@ -125,7 +125,7 @@ import { isSecretField } from '../shared/sensitive.ts';
     if (tag !== 'input' && tag !== 'textarea') return false;
     // The page itself has put it there, nobody typed it.
     if ((el.getAttribute('type') || '').toLowerCase() === 'hidden') return false;
-    return isPasswordField(el) || isSecretField(el);
+    return isSecretField(el) || isPasswordField(el);
   }
 
   if (typeof document !== 'undefined' && document.addEventListener) {

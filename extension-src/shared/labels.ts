@@ -1,11 +1,25 @@
 /** The labels of a tree: by the control each of them names, and by its `for`. */
 type Labels = Map<Element | string, Element[]>;
 
-let known: Map<Node, Labels> | null = null;
+let known: { byRoot: Map<Node, Labels>; changes: MutationObserver } | undefined;
 
-/** Chrome walks the whole tree for every element that is asked for its labels, so the tree is asked for all of them at once. */
+/**
+ * Chrome walks the whole tree for every element that is asked for its labels, so the tree is asked for all of them at once,
+ * and again as soon as something has changed. Nothing is kept or watched after the running script has ended.
+ */
 export function labelsIn(root: Node): Labels {
-  const kept = known?.get(root);
+  if (!known) {
+    const byRoot = new Map<Node, Labels>();
+    const changes = new MutationObserver(() => byRoot.clear());
+    known = { byRoot, changes };
+    queueMicrotask(() => {
+      changes.disconnect();
+      known = undefined;
+    });
+  }
+  const { byRoot, changes } = known;
+  if (changes.takeRecords().length) byRoot.clear();
+  const kept = byRoot.get(root);
   if (kept) return kept;
   const labels: Labels = new Map();
   for (const label of (root as ParentNode).querySelectorAll?.('label') ?? []) {
@@ -13,11 +27,12 @@ export function labelsIn(root: Node): Labels {
     // The same as `control.labels`, which a custom element does not have.
     for (const key of [control && 'labels' in control && control, htmlFor]) if (key) labels.get(key)?.push(label) ?? labels.set(key, [label]);
   }
-  known?.set(root, labels);
+  changes.observe(root, { subtree: true, childList: true, attributeFilter: ['for', 'id', 'type'] });
+  byRoot.set(root, labels);
   return labels;
 }
 
-/** The text of an element without the parts that `selector` names. A copy of the element costs more: it has new controls in it. */
+/** The text of an element without the parts that `selector` names. Not from a clone: with every node taken out of it Chrome looks up all labels again. */
 export function textWithout(el: Element, selector: string): string {
   let text = '';
   for (const node of el.childNodes) {
@@ -25,15 +40,4 @@ export function textWithout(el: Element, selector: string): string {
     else if (node.nodeType === 1 && !(node as Element).matches(selector)) text += textWithout(node as Element, selector);
   }
   return text;
-}
-
-/** Collects the labels of a tree once for all of `read`, which must not change the page. */
-export function withLabels<T>(read: () => T): T {
-  if (known) return read();
-  known = new Map();
-  try {
-    return read();
-  } finally {
-    known = null;
-  }
 }

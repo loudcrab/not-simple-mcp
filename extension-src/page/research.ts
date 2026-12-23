@@ -292,7 +292,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         return inner();
       }
 
-      markdown = window.__nsmWithLabels(() => nodeToMd(root))
+      markdown = nodeToMd(root)
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();

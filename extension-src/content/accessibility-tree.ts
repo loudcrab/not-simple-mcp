@@ -1,7 +1,7 @@
 // Not Simple MCP: the page tree, the refs of elements and the check of what lies over them.
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
 import { focusedElement } from '../shared/focus.ts';
-import { labelsIn, textWithout, withLabels } from '../shared/labels.ts';
+import { labelsIn, textWithout } from '../shared/labels.ts';
 import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
 import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
@@ -124,7 +124,6 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     );
   };
 
-  window.__nsmWithLabels = withLabels;
   window.__nsmFocused = focusedElement;
   window.__nsmIsSensitive = isSensitiveField;
   window.__nsmRedactText = redactText;
@@ -664,7 +663,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         rootEl = deref;
       }
 
-      if (rootEl) withLabels(() => traverse(rootEl, 0));
+      if (rootEl) traverse(rootEl, 0);
 
       let pageContent = lines.join('\n');
       if (truncated) {

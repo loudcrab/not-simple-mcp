@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { type BrowserOptions, openBrowser } from './browser.ts';
+import { openPage } from './page.ts';
 
 const lines = (out: { pageContent: string }) => out.pageContent.split('\n').map((line) => line.trim().replace(/ \[ref_\d+\]/, ''));
 const read = async (html: string, args: object = {}, options?: BrowserOptions) => lines(await openBrowser(html, options).call('read_page', args));
@@ -83,6 +84,36 @@ test('labels are looked up once for a page, and the text of a container is read 
     return count;
   };
   for (const tool of ['find', 'extract_markdown'] as const) assert.deepEqual(await work(tool, 5), await work(tool, 20), tool);
+});
+
+test('labels in a shadow root are found in one pass too, and what changes there counts at once', async () => {
+  const page = openPage('<x-form></x-form>');
+  const root = page.document.querySelector('x-form')!.attachShadow({ mode: 'open' });
+  root.innerHTML = `<label for="f0">Password</label>${Array.from({ length: 20 }, (_, i) => `<input id="f${i}">`).join('')}`;
+  let passes = 0;
+  const own = root.querySelectorAll;
+  root.querySelectorAll = (selector: string) => (passes++, own.call(root, selector) as never);
+  const run = () =>
+    page.run(() => {
+      const { shadowRoot } = document.querySelector('x-form')!;
+      const label = shadowRoot!.querySelector('label')!;
+      const secret = () => [...shadowRoot!.children].filter((el) => window.__nsmIsSensitive?.(el)).map((el) => el.id);
+      const watch = (then: () => void) => new MutationObserver(then).observe(shadowRoot!, { subtree: true, attributes: true });
+      watch(() => {});
+      label.title = 'x';
+      const seen = [secret()];
+      label.htmlFor = 'f7';
+      seen.push(secret());
+      // Told after the helper itself has been told of the change.
+      watch(() => seen.push(secret()));
+      label.htmlFor = 'f9';
+      return seen;
+    });
+  const first = run();
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual([first.join(), passes], ['f0,f7,f9', 3]);
+  root.querySelector('label')!.htmlFor = 'f3';
+  assert.equal(run()[0]!.join(), 'f3', 'nothing is kept for the next script');
 });
 
 test('an element that web components show through slots is there once, however deep they lie in each other', async () => {
