@@ -12,6 +12,9 @@ import { NotSimpleMcpCoordinator } from './hub.ts';
 import { loadHubKey } from './state.ts';
 import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 
+/** The hub returns real paths, and the one in TEMP may be a short 8.3 name. */
+const TEMP = fs.realpathSync.native(os.tmpdir());
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const EXT_SRC = path.join(REPO_ROOT, 'extension-src');
@@ -559,8 +562,7 @@ async function testInteractiveTabUiAndI18n() {
 }
 
 async function testSavePathAndJavaScriptToolLimits() {
-  // The hub returns the real path, and TEMP may be a short 8.3 name.
-  const tmpDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-savepath-')));
+  const tmpDir = fs.mkdtempSync(path.join(TEMP, 'nsm-savepath-'));
   try {
     const outPng = path.join(tmpDir, 'shots', 'crop.png');
     const sampleBytes = Buffer.from('not-simple-mcp-png-payload');
@@ -822,7 +824,7 @@ async function testV22GuardFallbackAndTracing() {
   const exported = tracer.exportJsonl({ sessionId: 'trace_s1' });
   assert.equal(exported.spanCount, 1);
   assert.equal(exported.totalToolTimeMs, 240);
-  const tmpTraceFile = path.join(os.tmpdir(), `nsm-trace-test-${Date.now()}.jsonl`);
+  const tmpTraceFile = path.join(TEMP, `nsm-trace-test-${Date.now()}.jsonl`);
   try {
     const savedTrace = finishCall('session_trace', { savePath: tmpTraceFile }, exported) as any;
     assert.equal(savedTrace.savedTo, path.resolve(tmpTraceFile));
@@ -1279,7 +1281,7 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
     },
   };
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-userscript-'));
+  const tmpDir = fs.mkdtempSync(path.join(TEMP, 'nsm-userscript-'));
   try {
     const mgr = new UserscriptManager();
     await mgr.init();
@@ -1434,7 +1436,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
   );
   assert.match(specTs, /import \{ test, expect \} from '@playwright\/test';/);
   assert.match(specTs, /await page\.goto\("https:\/\/portal\.example\.com\/login"\);/);
-  const tmpSpec = path.join(os.tmpdir(), `nsm-pw-${Date.now()}.spec.ts`);
+  const tmpSpec = path.join(TEMP, `nsm-pw-${Date.now()}.spec.ts`);
   try {
     const savedSpec = finishCall(
       'workflow_recorder',
@@ -1638,7 +1640,7 @@ async function testStreamableHttpMcpEndpoint() {
 
 async function runAll() {
   // Keys and tokens of the hub go to a home folder of their own; its old token lets the mock extensions in.
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-selftest-'));
+  const home = fs.mkdtempSync(path.join(TEMP, 'nsm-selftest-'));
   process.env.HOME = process.env.USERPROFILE = home;
   fs.mkdirSync(path.join(home, '.not-simple-mcp'));
   fs.writeFileSync(path.join(home, '.not-simple-mcp', 'bridge-token'), 'a'.repeat(32));
