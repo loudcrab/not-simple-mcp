@@ -19,7 +19,7 @@ import type { TabGroupManager } from './tab-group-manager.ts';
 
 const { t } = globalThis.NsmI18n;
 
-type CheckContext = PermissionContext & Pick<ActionContext, 'summary' | 'script'>;
+type CheckContext = PermissionContext & Pick<ActionContext, 'summary' | 'detail' | 'script'>;
 
 export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
 

@@ -76,13 +76,15 @@ const toolExecutor: BrowserToolExecutor = new BrowserToolExecutor({
 });
 
 async function emergencyStopAll() {
-  // First, or an alarm that rings meanwhile would start a run nobody stops.
+  stopCalls(stoppedByUser());
   let failure = '';
   const paused = await workflowManager.pauseAllSchedules().catch((err: Error) => {
     failure = err.message;
     return 0;
   });
+  // An alarm may have started a run before its schedule was paused.
   stopCalls(stoppedByUser());
+
   securityManager.cancelAllPending();
   await securityManager.endGrants();
   await tabUiManager.cancelAll('emergency_stop');

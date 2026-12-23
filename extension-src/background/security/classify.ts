@@ -60,6 +60,8 @@ export interface ActionContext {
   isSensitiveField?: boolean;
   /** Says it better than the tool and the site would. */
   summary?: string;
+  /** What the summary leaves out. */
+  detail?: string;
   /** The userscript the call is about, as it will be saved. */
   script?: ScriptInQuestion;
 }
@@ -179,6 +181,10 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     if (known) return known;
   }
 
+  if (toolName === 'workflow_recorder' && ['delete', 'schedule', 'unschedule'].includes(String(act))) {
+    return ask('Changing a saved workflow or a schedule', context.summary || `${toolName}.${act}`, context.detail);
+  }
+
   if (settings.confirmJsExecution) {
     if (toolName === 'execute_page_tool' && (act || 'call') === 'call') {
       return ask('Invoking page-exposed WebMCP tool in MAIN world', t('ask_page_tool', { tool: args.toolName, place }), listed(args));
@@ -250,7 +256,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   const interactive =
     INTERACTIVE.has(toolName) ||
-    (toolName === 'workflow_recorder' && ['run', 'schedule'].includes(String(act))) ||
+    (toolName === 'workflow_recorder' && act === 'run') ||
     (toolName === 'execute_page_tool' && (act || 'call') === 'call');
   if (interactive || opensPages(toolName, args)) {
     return {

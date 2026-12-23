@@ -62,6 +62,8 @@ export interface SessionCall {
   sessionId: string;
   call: RunningCall;
   startTs: number;
+  /** The call already holds the locks of its tabs. */
+  skipLock?: boolean;
 }
 
 export interface TabCall extends SessionCall {
@@ -250,7 +252,7 @@ export class ToolDispatcher {
     const { session, tab } = this.deps.handlers;
     if (def.scope === 'session' || needsNoTab(name, args)) {
       if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
-      return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs, call });
+      return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs, call, skipLock });
     }
 
     const { tabGroupManager } = this.deps;
