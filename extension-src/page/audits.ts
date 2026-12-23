@@ -609,7 +609,8 @@ export function accessStorage(
   act: string,
   sType: 'localStorage' | 'sessionStorage',
   k: string | null,
-  val: string | number | boolean | null
+  val: string | number | boolean | null,
+  maxChars: number
 ) {
   const store = window[sType];
   if (act === 'set_storage') {
@@ -626,13 +627,16 @@ export function accessStorage(
     return { cleared: true, storageType: sType };
   }
   const items: Record<string, string> = {};
+  const truncated: Record<string, number> = {};
   for (let i = 0; i < store.length; i++) {
     const itemKey = store.key(i) ?? '';
     if (k && itemKey !== k) continue;
+    const value = store.getItem(itemKey) || '';
     // The caller hides secrets in it and then shows half of this: a secret that is cut in two is known by its beginning.
-    items[itemKey] = (store.getItem(itemKey) || '').slice(0, 8000);
+    items[itemKey] = value.slice(0, 2 * maxChars);
+    if (value.length > maxChars) truncated[itemKey] = value.length;
   }
-  return { storageType: sType, count: Object.keys(items).length, items };
+  return { storageType: sType, count: Object.keys(items).length, items, truncated };
 }
 
 export function readLocalStorage() {

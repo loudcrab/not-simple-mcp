@@ -15,6 +15,8 @@ interface EncodedVideo {
 export class Screencast {
   private readonly session: CdpSession;
   private readonly screencasts = new Map<number, { active: boolean; format: string }>();
+  /** Stopped, and not given to the agent yet. */
+  private readonly finished = new Map<number, Awaited<ReturnType<Screencast['finish']>>>();
 
   constructor(session: CdpSession) {
     this.session = session;
@@ -35,6 +37,7 @@ export class Screencast {
   }
 
   private abort(tabId: number) {
+    this.finished.delete(tabId);
     if (!this.screencasts.delete(tabId)) return;
     askOffscreen({ type: 'SCREENCAST_ABORT', tabId }).catch(() => {});
   }
@@ -65,6 +68,7 @@ export class Screencast {
       throw new Error(enc?.error || 'Failed to initialize offscreen WebM screencast encoder');
     }
 
+    this.finished.delete(tabId);
     this.screencasts.set(tabId, {
       active: true,
       format: 'jpeg',
@@ -84,7 +88,16 @@ export class Screencast {
     return { status: 'screencast_recording', tabId, maxWidth, maxHeight, fps };
   }
 
-  async stopScreencast(tabId: number) {
+  /** A video cannot be made again: when `check` refuses it, the next call gets the same one. */
+  async stopScreencast(tabId: number, check: (video: { byteLength: number }) => void = () => {}) {
+    const video = this.finished.get(tabId) ?? (await this.finish(tabId));
+    this.finished.set(tabId, video);
+    check(video);
+    this.finished.delete(tabId);
+    return video;
+  }
+
+  private async finish(tabId: number) {
     const sc = this.screencasts.get(tabId);
     if (!sc) {
       throw new Error(`No active screencast recording on tab ${tabId}`);

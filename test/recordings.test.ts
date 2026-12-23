@@ -119,6 +119,38 @@ test('a second start of a trace or of a video is an error, and the first one goe
   await video('screencast_start');
 });
 
+test('a large PDF or video is given only for a file or when it is asked for, and a refused video is not lost', async () => {
+  let bytes = 300 * 1024;
+  const env = openBrowser({ sites: () => '<title>Shop</title>', debug: (method) => (method === 'Page.printToPDF' ? { data: 'A'.repeat((bytes / 3) * 4) } : {}) });
+  const tabId = await env.openTab('https://shop.example/');
+  const { sendMessage } = env.fake.runtime;
+  let stops = 0;
+  env.fake.runtime.sendMessage = async (message) => {
+    if (!message.type.startsWith('SCREENCAST_')) return sendMessage(message);
+    if (message.type === 'SCREENCAST_STOP') stops++;
+    return { success: true, base64: `video ${stops}`, byteLength: bytes };
+  };
+  const capture = (mode: string, args: object = {}) => env.call<{ base64: string; byteLength: number }>('capture_page', { tabId, mode, ...args });
+  const toFile = { savePath: 'C:/tmp/page.pdf' };
+
+  await assert.rejects(capture('pdf'), /PDF has 300 KB.*savePath.*includeBase64/);
+  for (const args of [toFile, { includeBase64: true }]) assert.equal((await capture('pdf', args)).byteLength, bytes);
+
+  await capture('screencast_start');
+  await assert.rejects(capture('screencast_stop'), /video has 300 KB.*Call again/);
+  assert.equal((await capture('screencast_stop', toFile)).base64, 'video 1');
+  await assert.rejects(capture('screencast_stop', toFile), /No active screencast/);
+  await capture('screencast_start');
+  await assert.rejects(capture('screencast_stop'), /300 KB/);
+  await capture('screencast_start');
+  assert.equal((await capture('screencast_stop', toFile)).base64, 'video 3', 'a new recording takes the place of the one before');
+
+  bytes = 150 * 1024;
+  assert.equal((await capture('pdf')).byteLength, bytes);
+  await capture('screencast_start');
+  assert.equal((await capture('screencast_stop')).base64, 'video 4');
+});
+
 test('a typed password is not written on a frame', async () => {
   const { gif, type, sent } = await recording();
   await gif('start_recording');
