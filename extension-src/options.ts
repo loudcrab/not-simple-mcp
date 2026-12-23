@@ -143,11 +143,49 @@ function showBridge(state: UiState) {
   if (byId('native-status').textContent !== status) byId('native-status').textContent = status;
 }
 
+/** What the fields hold now. */
+function readForm() {
+  const lines = (id: string) =>
+    inputById(id)
+      .value.split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  return {
+    security: {
+      preset: selectedPreset,
+      ...Object.fromEntries(SECURITY_TOGGLES.map((key) => [key, inputById(`chk-${key}`).checked])),
+      allowedDomains: lines('sec-allowlist'),
+      blockedDomains: lines('sec-blocklist'),
+    } as Partial<SecuritySettings>,
+    sound: {
+      enabled: inputById('snd-enabled').checked,
+      volume: Number(inputById('snd-volume').value || 65) / 100,
+      tone: selectedTone,
+      onActionRequired: inputById('snd-onActionRequired').checked,
+      onComplete: inputById('snd-onComplete').checked,
+      onError: inputById('snd-onError').checked,
+      systemNotifications: inputById('snd-systemNotifications').checked,
+    },
+    lifecycle: {
+      defaultLifecycle: inputById('life-default').value as Lifecycle,
+      autoIdleTimeoutMinutes: Number(inputById('life-timeout').value || 10),
+      closeAutoGroupsOnDisconnect: inputById('life-close-disconnect').checked,
+      defaultIsolatedWindow: inputById('life-isolated-win').checked,
+    },
+    bridgeUrl: inputById('opt-bridge-url').value.trim(),
+  };
+}
+let shown = readForm();
+
+/** Only what the person has changed here: anything else may have been changed elsewhere since the page was opened. */
+const changed = <T extends object>(now: T, before: T) =>
+  Object.fromEntries(Object.entries(now).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof T]))) as Partial<T>;
+
+/** Shows what is in force. What a person has typed and not saved is gone after it. */
 async function loadState() {
   const state = await getState();
   if (!state) return;
 
-  showUpdate(state);
   const sec = state.securitySettings;
   setActivePreset(sec.preset);
   const { switches, presets, blockedDomains } = state.lockedSettings;
@@ -182,9 +220,20 @@ async function loadState() {
   inputById('life-isolated-win').checked = Boolean(life.defaultIsolatedWindow);
 
   inputById('opt-bridge-url').value = state.bridge.url;
-  showBridge(state);
-
   inputById('opt-native-host').checked = state.nativeHostAllowed;
+  shown = readForm();
+  await showLists(state);
+}
+
+/** Everything but the fields a person may be editing. */
+async function refreshLists() {
+  const state = await getState();
+  if (state) await showLists(state);
+}
+
+async function showLists(state: UiState) {
+  showUpdate(state);
+  showBridge(state);
 
   const mgmtBtn = inputById('opt-grant-mgmt-btn');
   if (mgmtBtn) {
@@ -227,49 +276,18 @@ async function loadState() {
   }
 }
 
-wireLanguageSwitch();
+wireLanguageSwitch(refreshLists);
 
 inputById('btn-save-all').addEventListener('click', async () => {
-  const splitLines = (id: string) =>
-    inputById(id)
-      .value.split('\n')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-
-  const security = await ask({
-    type: 'UI_UPDATE_SECURITY',
-    settings: {
-      preset: selectedPreset,
-      ...Object.fromEntries(SECURITY_TOGGLES.map((key) => [key, inputById(`chk-${key}`).checked])),
-      allowedDomains: splitLines('sec-allowlist'),
-      blockedDomains: splitLines('sec-blocklist'),
-    },
-  });
-
-  const sound = await ask({
-    type: 'UI_UPDATE_SOUND',
-    settings: {
-      enabled: inputById('snd-enabled').checked,
-      volume: Number(inputById('snd-volume').value || 65) / 100,
-      tone: selectedTone,
-      onActionRequired: inputById('snd-onActionRequired').checked,
-      onComplete: inputById('snd-onComplete').checked,
-      onError: inputById('snd-onError').checked,
-      systemNotifications: inputById('snd-systemNotifications').checked,
-    },
-  });
-
-  const lifecycle = await ask({
-    type: 'UI_UPDATE_LIFECYCLE',
-    settings: {
-      defaultLifecycle: inputById('life-default').value as Lifecycle,
-      autoIdleTimeoutMinutes: Number(inputById('life-timeout').value || 10),
-      closeAutoGroupsOnDisconnect: inputById('life-close-disconnect').checked,
-      defaultIsolatedWindow: inputById('life-isolated-win').checked,
-    },
-  });
-
-  if (!showErrors(security, sound, lifecycle, await saveBridge())) showToast(t('toast_saved'));
+  const now = readForm();
+  const security = await ask({ type: 'UI_UPDATE_SECURITY', settings: changed(now.security, shown.security) });
+  const sound = await ask({ type: 'UI_UPDATE_SOUND', settings: changed(now.sound, shown.sound) });
+  const lifecycle = await ask({ type: 'UI_UPDATE_LIFECYCLE', settings: changed(now.lifecycle, shown.lifecycle) });
+  const bridge = now.bridgeUrl === shown.bridgeUrl ? {} : await saveBridge();
+  // What was not saved stays in its field for another try.
+  if (showErrors(security, sound, lifecycle, bridge)) return;
+  await loadState();
+  showToast(t('toast_saved'));
 });
 
 const saveBridge = () => ask({ type: 'UI_SAVE_BRIDGE', bridgeUrl: inputById('opt-bridge-url').value.trim() });
@@ -280,7 +298,7 @@ inputById('opt-reconnect-btn').addEventListener('click', async () => {
 
 inputById('opt-clear-audit').addEventListener('click', async () => {
   const reply = await ask({ type: 'UI_CLEAR_AUDIT_LOG' });
-  await loadState();
+  await refreshLists();
   if (!showErrors(reply)) showToast(t('toast_audit_cleared'));
 });
 
@@ -332,7 +350,7 @@ function renderUserscriptsStudio(state: UiState) {
         type: 'UI_USERSCRIPT_ACTION',
         payload: { action: 'toggle', scriptId: s.id, enabled: chk.checked },
       });
-      await loadState();
+      await refreshLists();
       showErrors(reply);
     });
 
@@ -373,7 +391,7 @@ function renderUserscriptsStudio(state: UiState) {
         type: 'UI_USERSCRIPT_ACTION',
         payload: { action: 'delete', scriptId: s.id },
       });
-      await loadState();
+      await refreshLists();
       showErrors(reply);
     });
 
@@ -437,7 +455,7 @@ inputById('us-save-btn').addEventListener('click', async () => {
   if (saved) {
     inputById('us-edit-id').value = saved.id;
     showToast(t('toast_saved'));
-    await loadState();
+    await refreshLists();
   } else {
     showErrors(res);
   }
@@ -480,7 +498,7 @@ inputById('us-import-file').addEventListener('change', async () => {
   if (script) {
     showInEditor(script);
     showToast(t('toast_saved'));
-    await loadState();
+    await refreshLists();
   } else {
     showErrors(res);
   }
@@ -491,7 +509,7 @@ inputById('opt-grant-mgmt-btn').addEventListener('click', () => {
   chrome.permissions.request({ permissions: ['management'] }, async (granted) => {
     if (granted) {
       showToast(t('opt_mgmt_perm_ok'));
-      await loadState();
+      await refreshLists();
     }
   });
 });
