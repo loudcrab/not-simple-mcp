@@ -1,19 +1,26 @@
 // How a command reaches the hub. It shows the key only to a genuine one, and is the hub itself when none runs.
-import { NsmError } from '../../protocol/errors.ts';
 import { NotSimpleMcpCoordinator, hubPort, type HubStatus } from './hub.ts';
-import { probeHub, strangerMessage } from './primary-link.ts';
+import { ask, noHub, openHub } from './primary-link.ts';
 import { loadHubKey } from './state.ts';
 
 /** The extension tries to reach the hub every 6 seconds or more often. */
 export const BROWSER_WAIT_MS = 8000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const api = (at: string, body?: unknown, { method = body === undefined ? 'GET' : 'POST', headers = {} } = {}) =>
-  fetch(`http://127.0.0.1:${hubPort()}${at}`, {
-    method,
-    headers: { Authorization: `Bearer ${loadHubKey()}`, 'Content-Type': 'application/json', ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+export async function api(at: string, body?: unknown, { method = body === undefined ? 'GET' : 'POST', headers = {} } = {}): Promise<Response> {
+  const port = hubPort();
+  const socket = await openHub(port);
+  if (!socket) throw noHub(port);
+  try {
+    return await ask(socket, port, at, {
+      method,
+      headers: { Authorization: `Bearer ${loadHubKey()}`, 'Content-Type': 'application/json', ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } finally {
+    socket.destroy();
+  }
+}
 
 export const hubStatus = async () => (await (await api('/api/status')).json()) as HubStatus;
 
@@ -22,9 +29,11 @@ export const hubStatus = async () => (await (await api('/api/status')).json()) a
  * nothing stays behind that nobody started, holds the port after an update or keeps the caller waiting.
  */
 export async function withHub<T>(work: (own: boolean) => Promise<T>): Promise<T> {
-  const { running, genuine, status } = await probeHub(hubPort());
-  if (running && !genuine) throw new NsmError('NOT_CONNECTED', strangerMessage(hubPort(), status));
-  if (running) return work(false);
+  const running = await openHub(hubPort());
+  if (running) {
+    running.destroy();
+    return work(false);
+  }
   const hub = new NotSimpleMcpCoordinator();
   await hub.start();
   try {

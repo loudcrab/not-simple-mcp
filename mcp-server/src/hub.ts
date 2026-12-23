@@ -11,7 +11,7 @@ import { AGENT_LEFT, BrowserLinks, type CallOptions, type PairedBrowser } from '
 import { markUntrusted } from './content.ts';
 import { absolutePaths, resultError, type Args } from './files.ts';
 import { isAllowedHttpOrigin, isValidLocalHost, readBody, sendJson } from './http.ts';
-import { PrimaryLink } from './primary-link.ts';
+import { PrimaryLink, openHub } from './primary-link.ts';
 import { MCP_PROTOCOL_VERSION, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
 import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, statusProof } from './state.ts';
 
@@ -77,7 +77,7 @@ export class NotSimpleMcpCoordinator {
       this.lastError = null;
       return;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') {
+      if (!(await this.isTaken(err as NodeJS.ErrnoException))) {
         if (first) throw err;
         this.lastError = err as Error;
         return this.retry();
@@ -93,6 +93,10 @@ export class NotSimpleMcpCoordinator {
     }
     if (this.closed) this.link.close();
   }
+
+  /** On Windows EACCES means that a program on 0.0.0.0 shares the port with nobody, or that Windows keeps it for itself. */
+  private isTaken = async ({ code }: NodeJS.ErrnoException) =>
+    code === 'EADDRINUSE' || (code === 'EACCES' && (await openHub(this.port).then((socket) => Boolean(socket?.destroy()), () => true)));
 
   private retry() {
     if (this.closed) return;

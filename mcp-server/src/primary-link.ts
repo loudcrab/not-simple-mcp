@@ -1,29 +1,65 @@
-// The way from a second hub process to the primary one.
+// The way to the hub that has the port, for commands and for a second hub process.
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import http from 'node:http';
+import net from 'node:net';
 import { WebSocket } from 'ws';
 import { NsmError } from '../../protocol/errors.ts';
 import { newNonce } from '../../protocol/handshake.ts';
 import { ForwardToolResult, MAX_MESSAGE_BYTES, MCP_CLIENT_PATH, parseMessage, type ClientToPrimary } from '../../protocol/messages.ts';
 import { callTimeoutMs, type CallOptions } from './browsers.ts';
-import type { Args } from './files.ts';
+import { isObject, type Args } from './files.ts';
 import { loadHubKey, statusProof } from './state.ts';
 
-/** Asks whoever listens on the port to prove the key, before anything secret is sent there. */
-export async function probeHub(port: number): Promise<{ running: boolean; genuine: boolean; status: Record<string, unknown> }> {
-  const nonce = newNonce();
+const HOST = '127.0.0.1';
+const PROOF_MS = 3000;
+
+interface Question {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  signal?: AbortSignal;
+}
+
+/** One request over a connection that is there already. */
+export async function ask(socket: net.Socket, port: number, at: string, { method = 'GET', headers, body, signal }: Question = {}): Promise<Response> {
+  const req = http.request({ createConnection: () => socket, host: HOST, port, path: at, method, headers: { ...headers, Connection: 'keep-alive' }, signal });
+  // What breaks after the first line of the answer is an error of the answer too, and that one is awaited.
+  req.on('error', () => {});
+  req.end(body);
+  const [answer] = (await once(req, 'response', { signal })) as [http.IncomingMessage];
+  const parts: Buffer[] = [];
+  for await (const part of answer) parts.push(part as Buffer);
+  return new Response(parts.length ? Buffer.concat(parts) : null, { status: answer.statusCode, headers: answer.headers as Record<string, string> });
+}
+
+/**
+ * A connection to the hub, null when nobody listens on the port. Whoever does proves the key first: a program that
+ * does not is an error, whatever it answers. Only this connection may carry the key and the calls, never another one
+ * to the same port, which may have a new owner by then.
+ */
+export async function openHub(port: number): Promise<net.Socket | null> {
+  const limit = new AbortController();
+  const { signal } = limit;
+  const timer = setTimeout(() => limit.abort(), PROOF_MS);
+  const socket = net.connect(port, HOST).on('error', () => {});
   try {
-    const resp = await fetch(`http://127.0.0.1:${port}/api/status`, {
-      headers: { 'x-nsm-nonce': nonce },
-      signal: AbortSignal.timeout(3000),
-    });
-    const status = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-    return { running: true, genuine: status.proof === statusProof(loadHubKey(), port, nonce), status };
-  } catch {
-    return { running: false, genuine: false, status: {} };
+    const answers = await once(socket, 'connect', { signal }).then(() => true, () => false);
+    if (!answers) return socket.destroy(), null;
+    const nonce = newNonce();
+    const status: unknown = await ask(socket, port, '/api/status', { headers: { 'x-nsm-nonce': nonce }, signal }).then((answer) => answer.json()).catch(() => null);
+    const { proof, ...known } = isObject(status) ? status : {};
+    if (proof === statusProof(loadHubKey(), port, nonce)) return socket;
+    socket.destroy();
+    throw new NsmError('NOT_CONNECTED', signal.aborted ? `Something on port ${port} takes connections and does not answer. Try again, and if that does not help, end it or set NSM_PORT.` : strangerMessage(port, known));
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-export function strangerMessage(port: number, { name, version, hubPid }: Record<string, unknown>): string {
+export const noHub = (port: number) => new NsmError('NOT_CONNECTED', `No hub answers on port ${port}`);
+
+function strangerMessage(port: number, { name, version, hubPid }: Record<string, unknown>): string {
   if (name !== 'not-simple-mcp' || !version) return `Port ${port} is held by a program that is not the Not Simple MCP hub of this user. Close it or set NSM_PORT.`;
   const end = `${process.platform === 'win32' ? 'taskkill /F /PID' : 'kill'} ${String(hubPid)}`;
   return (
@@ -48,11 +84,10 @@ export class PrimaryLink {
 
   /** Resolves once connected; `onClose` runs when that connection ends. */
   async connect(onClose: () => void): Promise<void> {
-    const { running, genuine, status } = await probeHub(this.port);
-    if (!running) throw new NsmError('NOT_CONNECTED', `No hub answers on port ${this.port}`);
-    if (!genuine) throw new NsmError('NOT_CONNECTED', strangerMessage(this.port, status));
-
-    const ws = new WebSocket(`ws://127.0.0.1:${this.port}${MCP_CLIENT_PATH}`, {
+    const socket = await openHub(this.port);
+    if (!socket) throw noHub(this.port);
+    const ws = new WebSocket(`ws://${HOST}:${this.port}${MCP_CLIENT_PATH}`, {
+      createConnection: () => socket,
       maxPayload: MAX_MESSAGE_BYTES * 2,
       handshakeTimeout: 5000,
       headers: { authorization: `Bearer ${loadHubKey()}` },
