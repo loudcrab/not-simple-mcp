@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { redactSecrets } from '../extension-src/background/cdp/secrets.ts';
 import { isSecretName } from '../extension-src/shared/sensitive.ts';
 import { openBrowser, type Options } from './sites.ts';
 
@@ -389,4 +390,127 @@ test('a HAR has what was sent, and clear and preserveLog work with it', async ()
   assert.match(long.postData?.comment ?? '', /4096.*read_network_body/);
   assert.equal(long.bodySize, -1);
   assert.equal((await call<Requests>('read_network_requests', { tabId })).requests.length, 0);
+});
+
+/** What a list, a HAR and read_network_body show of one body that was sent. */
+async function sentBody(postData: string, whole: object = { postData }) {
+  const { call, tabId, send, respond } = await shop((method) => (method === 'Network.getRequestPostData' ? whole : { body: 'ok' }));
+  await call('read_network_requests', { tabId });
+  send('r', { url: SHOP, method: 'POST', ...(postData ? { postData } : { hasPostData: true }) });
+  respond('r');
+  const [inList] = (await call<Requests>('read_network_requests', { tabId })).requests;
+  const { har } = await call<{ har: { log: { entries: { request: { postData: { text: string; comment?: string } } }[] } } }>('read_network_requests', { tabId, format: 'har' });
+  const { text, comment } = har.log.entries[0].request.postData;
+  const read = await call<{ postData: string }>('read_network_body', { tabId, requestId: 'r' });
+  return { shown: [inList.postData ?? '', text, read.postData], comment };
+}
+
+test('a value of a form is checked however the text is cut and in whatever letters it is', async () => {
+  const start = `payload=${encodeURIComponent('{"password":"made-up-1","text":"')}`;
+  const end = `${'p'.repeat(500)}${encodeURIComponent('"}')}`;
+  const bodies = {
+    'cut inside a sign': `${start}${'p'.repeat(8192 - start.length - 1)}%22${end}`,
+    'cut inside a letter': `${start}${'p'.repeat(8192 - start.length - 3)}${encodeURIComponent('ж')}${end}`,
+    'cut inside a character that is written as it is': `${start}${'p'.repeat(8192 - start.length - 1)}🙂${end}`,
+    'windows-1251': `${start}%EF%F0%E8${encodeURIComponent('"}')}`,
+  };
+  for (const [name, body] of Object.entries(bodies)) {
+    for (const shown of (await sentBody(body)).shown) {
+      assert.doesNotMatch(shown, /made-up/, name);
+      assert.match(shown, /^payload=%7B%22password%22%3A%22%5BREDACTED%5D%22%2C%22text%22/, name);
+    }
+  }
+});
+
+test('a secret is known in a list of names and values, in XML, in GraphQL and in a part with many headers', async () => {
+  const part = (disposition: string, ...more: string[]) => ['--b', `Content-Disposition: form-data; ${disposition}`, ...more, '', 'made-up-1', '--b', 'Content-Disposition: form-data; name="city"', '', 'Riga', '--b--'].join('\r\n');
+  const bodies = {
+    'name, then value': '[{"name":"password","value":"made-up-1"},{"name":"city","value":"Riga"}]',
+    'value, then name': '[{"value":"made-up-1","type":"text","name":"password"},{"value":"Riga","type":"text","name":"city"}]',
+    'other members': '{"fields":[{"id":"f7","Name":"password","type":"text","Value":"made-up-1"},{"id":"f8","Name":"city","type":"text","Value":"Riga"}]}',
+    'an object as the value': '[{"key":"password","value":{"text":"made-up-1"}},{"key":"city","value":{"text":"Riga"}}]',
+    'cut': '[{"key":"city","value":"Riga"},{"key":"password","value":"made-up-1',
+    'XML': '<Login><Name>Riga</Name><wsse:Password Type="Text">made-up-1</wsse:Password><token><![CDATA[made-up-1<]]></token></Login>',
+    'GraphQL': JSON.stringify({ query: 'mutation {\n  login(city: "Riga",\npassword: "made-up-1") { id }\n}' }),
+    'a part with six headers': part('name="password"', ...'123456'.split('').map((n) => `X-${n}: ${n}`)),
+    'a name without quotes': part('name=password'),
+    'the name of a file first': part('filename="a.txt"; name="password"'),
+  };
+  for (const [name, body] of Object.entries(bodies)) {
+    for (const shown of (await sentBody(body)).shown) {
+      assert.doesNotMatch(shown, /made-up/, name);
+      assert.match(shown, /\[REDACTED\]/, name);
+      assert.match(shown, /Riga/, name);
+    }
+  }
+});
+
+test('a page on one long line and deep data are checked in time', () => {
+  const page = `<p>kept</p>${'<input name="a">'.repeat(15_000)}<input name="token" value="made-up-1">`;
+  const deep = '{"value":'.repeat(40_000);
+  const start = performance.now();
+  const clean = redactSecrets(page);
+  assert.equal(redactSecrets(deep), deep);
+  assert.ok(performance.now() - start < 1500, `${Math.round(performance.now() - start)} ms`);
+  assert.equal(clean, page.replace('made-up-1', '[REDACTED]'));
+  const code = 'function read(): Promise<Token> { return ask<Token>(a < b); }';
+  assert.equal(redactSecrets(code), code);
+});
+
+test('a body that is no text is given as its size', async () => {
+  const latin = (...bytes: (number | string)[]) => bytes.map((b) => (typeof b === 'string' ? b : String.fromCharCode(b))).join('');
+  const bodies = {
+    MessagePack: latin(0x81, 0xa8, 'password', 0xa9, 'made-up-1'),
+    protobuf: latin(0x0a, 0x03, 'ann', 0x12, 0x09, 'made-up-1'),
+    'UTF-16': latin(0xff, 0xfe, ...[...'{"password":"made-up-1"}'].flatMap((letter) => [letter, 0])),
+  };
+  for (const [name, bytes] of Object.entries(bodies)) {
+    for (const body of [bytes, `${bytes}${'x'.repeat(9000)}`]) {
+      const said = `[not text, ${body.length} bytes]`;
+      for (const whole of [{ postData: body }, { postData: btoa(body), base64Encoded: true }]) {
+        assert.deepEqual(await sentBody(body, whole), { shown: [said, said, said], comment: undefined }, name);
+      }
+    }
+    const { shown } = await sentBody('', { postData: btoa(bytes), base64Encoded: true });
+    assert.equal(shown[2], `[not text, ${bytes.length} bytes]`, `${name}, left out of the event`);
+  }
+  // Chrome gives a body as text when its bytes are UTF-8.
+  assert.deepEqual(new Set((await sentBody(latin(0x0a, 0x04, 'Ян', 0x12, 0x01, 'x'))).shown), new Set(['[not text, 9 bytes]']));
+  // Signs that programs put between messages.
+  for (const text of ['{"protocol":"json"}\x1e', '\x1b[32mgreen\x1b[0m', 'one\ttwo\r\n', '{"city":"Рига 🙂"}', '{"text":"\x93broken quotes\x94"}', '¡Hola!']) assert.deepEqual(new Set((await sentBody(text)).shown), new Set([text]));
+});
+
+test('an answer that is no text comes as its size, with all that was sent', async () => {
+  const sent = `text=${'p'.repeat(6000)}END`;
+  const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, ...Buffer.from('password=made-up-1')]);
+  const { call, tabId, send, respond } = await shop((method) => (method === 'Network.getRequestPostData' ? { postData: sent } : { body: picture.toString('base64'), base64Encoded: true }));
+  await call('read_network_requests', { tabId });
+  send('r', { url: SHOP, method: 'POST', postData: sent });
+  respond('r', { mimeType: 'image/png' });
+  type Read = { status: number; mimeType: string; postData: string; body: string };
+  const read = await call<Read>('read_network_body', { tabId, requestId: 'r' });
+  assert.deepEqual([read.status, read.mimeType, read.postData, read.body], [200, 'image/png', sent, `[not text, ${picture.length} bytes]`]);
+  assert.ok(!JSON.stringify(read).includes(picture.toString('base64').slice(8, 24)));
+  assert.match((await call<Read>('read_network_body', { tabId, requestId: 'r', maxChars: 50 })).postData, /^text=p{45}\n.*truncated, 6008/);
+});
+
+test('what was sent before a redirect is whole in a long list, and a HAR does not promise more', async () => {
+  const { call, tabId, send, respond } = await shop();
+  await call('read_network_requests', { tabId });
+  const url = `${SHOP}login?next=${'n'.repeat(900)}END`;
+  send('form', { url, method: 'POST', postData: `text=${'word+'.repeat(180)}END` });
+  send('form', { url: `${SHOP}done` }, { redirectResponse: { status: 302, headers: { location: `${SHOP}done?${'q'.repeat(900)}END` } } });
+  send('big', { url: SHOP, method: 'POST', postData: 'p'.repeat(5000) });
+  send('big', { url: `${SHOP}done` }, { redirectResponse: { status: 307, headers: {} } });
+  for (let i = 0; i < 96; i++) send(`r${i}`, { url: `${SHOP}${i}?${'u'.repeat(900)}` });
+  respond('r95', { status: 304 });
+  const { requests } = await call<Requests>('read_network_requests', { tabId });
+  assert.equal(requests.length, 100);
+  const [form] = requests as (Request & { responseHeaders: Record<string, string> })[];
+  for (const text of [form.url, form.postData, form.responseHeaders.location]) assert.match(text ?? '', /END$/);
+  assert.match(requests.at(-1)?.url ?? '', /see read_network_body\]$/);
+  const { har } = await call<{ har: { log: { entries: { request: { postData?: { comment?: string } } }[] } } }>('read_network_requests', { tabId, format: 'har' });
+  const comment = har.log.entries[2].request.postData?.comment ?? '';
+  assert.match(comment, /first 4096/);
+  assert.doesNotMatch(comment, /read_network_body/);
 });

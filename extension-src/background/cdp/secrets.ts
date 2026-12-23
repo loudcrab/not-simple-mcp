@@ -7,19 +7,26 @@ const SCHEME_RE = /\b(bearer|basic)\s+(?=\S*[\d=]|\S{20})[\w.~+/=-]{8,}/gi;
 const USER_INFO_RE = /\/\/[^\s/@:"'<>]*:[^\s/@"'<>]+@/g;
 // The text comes from any page: every repetition below is bounded or cannot fail, so none of them gets slow on purpose.
 const FIELD_TAG_RE = /<(?:input|meta)\b(?:"[^"]*"|'[^']*'|[^<>"'])*/gi;
-const PART_RE = /(name="([^"]{1,80})"[^\r\n]*(?:\r?\n[^\r\n]+){0,4}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--|$)/g;
-const ESCAPED_MEMBER_RE = /((?<!\\)\\{1,15}"([^"\\]{1,80})\\{1,15}"\s{0,9}:\s{0,9}\\{1,15}")([\s\S]*?)(?=\\{1,15}"|$)/g;
+const PART_RE = /((?<![^\n])content-disposition:[^\r\n]*?\bname="?([^"\r\n;]{1,80})[^\r\n]*(?:\r?\n[^\r\n]+){0,20}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--|$)/gi;
+const ELEMENT_RE = /(<([\w:.-]{1,80})(?:\s[^<>]{0,500})?>\s*)(?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<\s][^<]*(?=<\/|$))/g;
+/** JSON or GraphQL inside a JSON string: \"password\": \"…\" and password: \"…\". */
+const ESCAPED_MEMBER_RE = /((?:(?<!\\)\\{1,15}"([^"\\]{1,80})\\{1,15}"|(?<![\w$-])([\w$-]{1,64}))\s{0,9}:\s{0,9}\\{1,15}")([\s\S]*?)(?=\\{1,15}"|$)/g;
 const MEMBER_RE = /"([^"\\]{1,80})"\s*:\s*(?=["[{\d-])/g;
+const NAME_RE = /"(?:name|key|field|id)"\s*:\s*"([^"\\]{1,80})"/gi;
 const LITERAL_RE = /(?<![\w$.-])([\w$.-]{1,64})('?\s*[:=]\s*)(["'`])((?:(?!\3)[^\\\n]|\\.)+)/g;
 const LINE_RE = /^([ \t]*)([\w-]{2,60})(:[ \t]+)(\S.*)$/gm;
 const CODE_END_RE = /[,;{([]$/;
 const PAIR_RE = /(^|[?&#\s,;])([^\s=&?#;,"'<>()`]{1,100})=([^\s&#;"'<>`]+)/g;
 
+const utf8 = new TextDecoder();
+
 function decode(text: string) {
+  const spaced = text.replace(/\+/g, ' ');
   try {
-    return decodeURIComponent(text.replace(/\+/g, ' '));
+    return decodeURIComponent(spaced);
   } catch {
-    return text;
+    // Cut inside a character, or in letters that are not UTF-8: the rest of it is still read.
+    return spaced.replace(/(?:%[\da-f]{2})+/gi, (run) => utf8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => parseInt(hex, 16))));
   }
 }
 
@@ -40,14 +47,24 @@ function valueEnd(text: string, from: number) {
   return text.length;
 }
 
+/** {"name": "password", "value": "…"} says the same as {"password": "…"}: the secret name beside the value that starts at `start`. */
+function secretBeside(text: string, start: number) {
+  const before = text.slice(Math.max(0, start - 500), start);
+  const end = /[[{]/.test(text[start]) ? text.length : valueEnd(text, start);
+  // shortcut: an object inside this one ends the search, take the depth into account when a real body needs it.
+  const members = before.slice(before.lastIndexOf('{') + 1) + text.slice(end, end + 500).split('}', 1)[0];
+  return [...members.matchAll(NAME_RE)].map(([, name]) => name).find((name) => isSecretName(name));
+}
+
 function redactMembers(text: string) {
   const isJson = /^\s*[[{]/.test(text);
   let out = '';
   let from = 0;
   for (const match of text.matchAll(MEMBER_RE)) {
     const start = match.index + match[0].length;
-    const [, name] = match;
-    if (match.index < from || !isSecretName(name)) continue;
+    if (match.index < from) continue;
+    const name = /^value$/i.test(match[1]) ? (secretBeside(text, start) ?? '') : match[1];
+    if (!isSecretName(name)) continue;
     // In program code brackets may hold anything, and "max_tokens": 100 is a number of tokens.
     if (/[[{]/.test(text[start]) ? !isJson : /[\d-]/.test(text[start]) && name.endsWith('s')) continue;
     if (text.startsWith('""', start)) continue;
@@ -70,7 +87,8 @@ export function redactSecrets(text: string): string {
     text
       .replace(FIELD_TAG_RE, redactField)
       .replace(PART_RE, (all, head: string, name: string) => (isSecretName(name) ? head + REDACTED : all))
-      .replace(ESCAPED_MEMBER_RE, (all, head: string, name: string) => (isSecretName(name) ? head + REDACTED : all))
+      .replace(ELEMENT_RE, (all, tag: string, name: string) => (isSecretName(name) ? tag + REDACTED : all))
+      .replace(ESCAPED_MEMBER_RE, (all, head: string, quoted: string, bare: string) => (isSecretName(quoted ?? bare) ? head + REDACTED : all))
   )
     .replace(LITERAL_RE, (all, name: string, sign: string, quote: string) => hide(all, '', name, sign + quote + REDACTED))
     .replace(LINE_RE, (all, indent: string, name: string, sign: string, value: string) =>
@@ -84,7 +102,7 @@ export function redactSecrets(text: string): string {
       if (!value.includes('%')) return all;
       const plain = decode(value);
       const clean = redactSecrets(plain);
-      return clean === plain ? all : `${before}${name}=${encodeURIComponent(clean)}`;
+      return clean === plain ? all : `${before}${name}=${encodeURIComponent(clean.toWellFormed())}`;
     })
     .replace(USER_INFO_RE, `//${REDACTED}@`)
     .replace(SCHEME_RE, `$1 ${REDACTED}`)
