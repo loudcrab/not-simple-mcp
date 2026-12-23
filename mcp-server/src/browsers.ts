@@ -171,7 +171,10 @@ export class BrowserLinks {
       challenge.proof = await hubProof(secret, transcript);
       const answer = nextFrame(ws);
       this.send(ws, challenge);
-      const proof = parseMessage(HelloProof, await answer);
+      const frame = await answer.catch(() => null);
+      // It only asked who listens here, and connects again, see messages.ts.
+      if (!frame) return ws.close();
+      const proof = parseMessage(HelloProof, frame);
       if (!proof || !sameHex(proof.proof, await extensionProof(secret, transcript))) {
         return this.refuse(ws, 'unauthorized', 'The key of this browser does not match. Pair it again.');
       }

@@ -9,7 +9,7 @@ import type { RunningCall } from '../extension-src/background/running-call.ts';
 import { setupPrompt } from '../extension-src/shared/setup-card.ts';
 import type {} from '../extension-src/shared/ui-parts.ts';
 import {
-  auth, browser, call, hub, type Json, offerCode, open, port, restartHub, shorten, sleep, soon, stateFile, until, useHub, WebSocket, WebSocketServer,
+  auth, browser, call, freePort, hub, type Json, offerCode, open, port, restartHub, shorten, sleep, soon, stateFile, until, useHub, WebSocket, WebSocketServer,
 } from '../mcp-server/test/hub-helpers.ts';
 import { HANDSHAKE_TIMEOUT_MS, MAX_MESSAGE_BYTES, PAIRING_CODE_TTL_MS, RECONNECT_GRACE_MS, RESULT_TTL_MS } from '../protocol/messages.ts';
 import { sockets } from './browser-socket.ts';
@@ -288,8 +288,14 @@ describe('the address', () => {
     await bridge.setUrl(`ws://127.0.0.1:${port}/extension`);
     assert.deepEqual([bridge.health, sockets.length], ['connected', count]);
 
-    await bridge.setUrl(`ws://localhost:${port}`);
-    assert.equal(chromeState.areas.local.nsmBridgeUrl, `ws://localhost:${port}/extension`);
+    // The same address in other words, and one with nobody there.
+    for (const name of ['localhost', '[::1]']) await bridge.setUrl(`ws://${name}:${port}`);
+    assert.deepEqual([bridge.health, sockets.length], ['connected', count]);
+    const other = await freePort();
+    await bridge.setUrl(`ws://localhost:${other}`);
+    assert.equal(chromeState.areas.local.nsmBridgeUrl, `ws://127.0.0.1:${other}/extension`);
+    await reaches(bridge, 'no-hub');
+    await bridge.setUrl(`ws://127.0.0.1:${port}/extension`);
     await reaches(bridge, 'connected');
     assert.ok(sockets.length > count);
   });
@@ -346,7 +352,8 @@ describe('calls', () => {
     await reaches(bridge, 'connected');
     await sleep(50);
     sent.stop();
-    assert.deepEqual(sent.frames.map((m) => [m.type, m.calls]), [['HELLO', undefined], ['HELLO_PROOF', []]]);
+    // The first HELLO only asks who listens there, on a connection of its own.
+    assert.deepEqual(sent.frames.map((m) => [m.type, m.calls]), [['HELLO', undefined], ['HELLO', undefined], ['HELLO_PROOF', []]]);
   });
 
   test('a call that the hub does not wait for any more is stopped after the reconnect', async () => {

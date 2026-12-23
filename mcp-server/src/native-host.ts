@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 import { EXTENSION_PATH, MAX_MESSAGE_BYTES, PROTOCOL_VERSION } from '../../protocol/messages.ts';
 import { ChunkJoiner, NATIVE_HOST_NAME, NativeMessage, chunksOf } from '../../protocol/native.ts';
 import { NotSimpleMcpCoordinator } from './hub.ts';
+import { noHub, openHub } from './primary-link.ts';
 import { stateDir } from './state.ts';
 
 const windows = process.platform === 'win32';
@@ -39,7 +40,10 @@ export async function runNativeHost(origin: string) {
   // The last message may say why the hub closed the connection, so it goes out first.
   const leave = (code: number) => void hub.close().finally(() => process.stdout.write('', () => process.exit(code)));
   const { port } = await hub.start();
+  const socket = await openHub(port);
+  if (!socket) throw noHub(port);
   const ws = new WebSocket(`ws://127.0.0.1:${port}${EXTENSION_PATH}?v=${PROTOCOL_VERSION}`, {
+    createConnection: () => socket,
     // Chrome names the extension with a slash at the end, and an Origin header has none.
     origin: origin.replace(/\/$/, ''),
     maxPayload: MAX_MESSAGE_BYTES * 2,

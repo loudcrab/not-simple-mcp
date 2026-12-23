@@ -5,7 +5,7 @@ import net from 'node:net';
 import { describe, test } from 'node:test';
 import { api, browserStatus, withHub } from '../src/hub-client.ts';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
-import { hub, open, pair, port, shorten, sleep, soon, until, useHub } from './hub-helpers.ts';
+import { earlierProgram, hub, open, pair, port, shorten, sleep, soon, startHub, until, useHub, type Json } from './hub-helpers.ts';
 
 useHub();
 
@@ -87,6 +87,28 @@ describe('another program on the port', () => {
     const { seen } = await another(says(JSON.stringify({ pairedBrowsers: [{}], extensionConnected: true })));
     assert.match(await waiting, /is held by a program that is not/);
     assert.deepEqual(seen, []);
+  });
+});
+
+describe('a program that had the port before the hub and passes on what it took', () => {
+  test('gets no key and no call, from a command and from a second hub process', async () => {
+    process.env.NSM_PORT = String(port);
+    await hub.close();
+    const between = await earlierProgram();
+    const command = api('/api/tool', { tool: 'browser_targets', arguments: { label: 'private' } });
+    const agent = new NotSimpleMcpCoordinator(port);
+    open.push(agent);
+    const started = agent.start();
+    await until('both have asked', () => between.held.length === 2);
+    between.letGo();
+    await startHub();
+    between.passOn();
+    assert.equal((await soon(command)).status, 200);
+    assert.equal((await started).mode, 'secondary-client');
+    assert.equal(((await soon(agent.callExtensionTool('s', 'browser_targets') as Promise<Json>))).connectedCount, 0);
+    // It did pass the questions and the proofs on.
+    assert.equal(between.passed.toClients.match(/"proof"/g)?.length, 2);
+    assert.doesNotMatch(between.passed.toHub, /authorization|private|mcp-client/i);
   });
 });
 

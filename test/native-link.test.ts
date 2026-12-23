@@ -152,7 +152,8 @@ test('a host that is not registered: the WebSocket works, the reason is shown, a
   await start(unregistered);
   await reaches('connected');
   assert.deepEqual(bridge.view().nativeHost, { used: false, problem: 'Specified native messaging host not found.' });
-  assert.deepEqual([sockets.length, starts.length], [1, 1]);
+  // Each connection takes two, see messages.ts.
+  assert.deepEqual([sockets.length, starts.length], [2, 1]);
   await hub.close();
   await until('some tries without a hub', () => sockets.length > 3);
   assert.equal(starts.length, 2);

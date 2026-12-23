@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import { createServer } from 'node:net';
+import { connect, createServer, type Socket as TcpSocket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -198,6 +198,31 @@ export async function browser(options: BrowserOptions = {}) {
   const ext = await FakeExtension.connect(port, options);
   open.push(ext);
   return ext;
+}
+/**
+ * A program that has the port before the hub. It takes connections and says nothing, until `passOn` joins each of them
+ * to the hub that has come. `toClients` and `toHub` are the bytes that went through it.
+ */
+export async function earlierProgram(host = '127.0.0.1') {
+  const held: TcpSocket[] = [];
+  const passed = { toClients: '', toHub: '' };
+  const server = createServer({ pauseOnConnect: true }, (socket) => void held.push(socket.on('error', () => {})));
+  await new Promise<void>((resolve) => server.listen(port, host, resolve));
+  open.push({ close: () => (held.forEach((socket) => socket.destroy()), server.close()) });
+  return {
+    held,
+    passed,
+    /** Only the listener ends. The connections stay. */
+    letGo: () => void server.close(),
+    passOn() {
+      for (const socket of held) {
+        const hubSide = connect(port, '127.0.0.1').on('error', () => {});
+        hubSide.on('data', (data) => (passed.toClients += String(data)));
+        socket.on('data', (data) => (passed.toHub += String(data)));
+        socket.pipe(hubSide).pipe(socket);
+      }
+    },
+  };
 }
 /** What `setup --pair` does: gives the hub the code and waits for the browser. */
 export const giveCode = async (code: string) => (await (await post('/api/pair', { code })).json()) as Json;

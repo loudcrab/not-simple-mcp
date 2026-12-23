@@ -36,11 +36,11 @@ export interface HubPipe {
   close(): void;
 }
 
-/** The hub takes connections from this computer only, so any other address is a mistake. */
+/** The hub listens on 127.0.0.1 only: any other computer is a mistake, and on ::1 the port may belong to anybody. */
 export function hubAddress(text: string): URL {
   try {
     const url = new URL(text);
-    if (url.protocol === 'ws:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return new URL(EXTENSION_PATH, url);
+    if (url.protocol === 'ws:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return new URL(`ws://127.0.0.1:${url.port || 80}${EXTENSION_PATH}`);
   } catch {}
   throw new LinkError('no-hub', `Not an address of a hub on this computer: ${text}. It looks like ws://127.0.0.1:18991/extension`);
 }
@@ -187,17 +187,13 @@ async function answer<T extends 'HELLO_CHALLENGE' | 'HELLO_OK'>(pipe: HubPipe, t
   return message as Extract<HubToExtension, { type: T }>;
 }
 
-/**
- * Each side proves that it has the secret, and neither shows it: the stored key in mode 'paired', the code in
- * mode 'pairing'. Returns the key for the next time.
- */
-export async function shakeHands(
-  pipe: HubPipe,
-  who: Pick<Hello, 'extensionVersion' | 'browserId' | 'browserLabel'>,
-  { mode, secret }: { mode: Hello['mode']; secret: string },
-  heldCalls: () => string[]
-): Promise<{ key: string; hubVersion: string }> {
-  const send = (message: ExtensionToHub) => pipe.send(JSON.stringify(message));
+type Who = Pick<Hello, 'extensionVersion' | 'browserId' | 'browserLabel'>;
+/** The stored key in mode 'paired', the code in mode 'pairing'. */
+type Secret = { mode: Hello['mode']; secret: string };
+const send = (pipe: HubPipe, message: ExtensionToHub) => pipe.send(JSON.stringify(message));
+
+/** HELLO, and the challenge of a hub that has proved the secret. */
+export async function meet(pipe: HubPipe, who: Who, { mode, secret }: Secret) {
   const hello: Hello = {
     type: 'HELLO',
     protocolVersion: PROTOCOL_VERSION,
@@ -207,15 +203,26 @@ export async function shakeHands(
     mode,
     ...(mode === 'pairing' ? { codeId: await codeIdOf(secret) } : {}),
   };
-  send(hello);
+  send(pipe, hello);
   const challenge = await answer(pipe, 'HELLO_CHALLENGE');
   const transcript = { port: pipe.port, hello, challenge };
   if (!sameHex(challenge.proof, await hubProof(secret, transcript))) {
     throw new LinkError('unauthorized', `The program on port ${pipe.port} did not prove that it is the hub this browser was paired with.`);
   }
+  return { transcript, challenge };
+}
+
+/**
+ * Each side proves that it has the secret, and neither shows it. Returns the key for the next time. `listenId` is the
+ * listener that has proved itself on a connection before this one, see messages.ts.
+ */
+export async function shakeHands(pipe: HubPipe, who: Who, how: Secret, listenId: string | null, heldCalls: () => string[]): Promise<{ key: string; hubVersion: string }> {
+  const { mode, secret } = how;
+  const { transcript, challenge } = await meet(pipe, who, how);
+  if (listenId !== null && challenge.listenId !== listenId) throw new LinkError('no-hub', 'Another hub has taken the port at this moment.');
   const key = mode === 'pairing' ? await pairedKey(secret, transcript) : secret;
   const proof = await extensionProof(secret, transcript);
-  send({ type: 'HELLO_PROOF', proof, calls: heldCalls() });
+  send(pipe, { type: 'HELLO_PROOF', proof, calls: heldCalls() });
   await answer(pipe, 'HELLO_OK');
   return { key, hubVersion: challenge.hubVersion };
 }

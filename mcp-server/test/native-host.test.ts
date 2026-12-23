@@ -1,11 +1,12 @@
 // The host process as Chrome talks to it. Nothing here starts it through its launcher, as Chrome does: only its text is checked.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import type { IncomingMessage, Server } from 'node:http';
 import { beforeEach, describe, test } from 'node:test';
 import { newPairingCode } from '../../protocol/handshake.ts';
 import { ChunkJoiner, chunksOf } from '../../protocol/native.ts';
 import { launcherText } from '../src/native-host.ts';
-import { FakeExtension, auth, giveCode, hub, port, post, sleep, startNativeHost, until, useHub, type Json } from './hub-helpers.ts';
+import { FakeExtension, auth, earlierProgram, giveCode, hub, pair, port, post, sleep, startHub, startNativeHost, until, useHub, type Json } from './hub-helpers.ts';
 
 /** What Chrome takes from a host. */
 const CHROME_LIMIT = 1024 * 1024;
@@ -68,6 +69,33 @@ describe('the native host', () => {
     await hub.close();
     await until('the host ends', () => native.code !== null);
     assert.equal(native.code, 1);
+  });
+
+  test('takes the browser to the hub itself, and not to a program that gets the port for a moment', async () => {
+    const { key } = await pair();
+    const { wss, httpServer } = hub as unknown as { wss: { options: { verifyClient: Check } }; httpServer: Server };
+    type Check = (info: { req: IncomingMessage }, done: (ok: boolean) => void) => void;
+    const check = wss.options.verifyClient;
+    let between: Awaited<ReturnType<typeof earlierProgram>> | undefined;
+    // The host has found the hub. Before its next step the hub gives the port up.
+    wss.options.verifyClient = async (info, done) => {
+      if (info.req.url === '/mcp-client') {
+        httpServer.close();
+        between = await earlierProgram();
+      }
+      check(info, done);
+    };
+    const opened = NativePort.open();
+    await until('the host is with the other program', () => between?.held.length, 10_000);
+    await hub.close();
+    between?.letGo();
+    await startHub();
+    between?.passOn();
+    const native = await opened;
+    const ext = await FakeExtension.connect(native.port, { socket: native, secret: key });
+    assert.equal(ext.closed, null);
+    assert.doesNotMatch(String(between?.passed.toHub), /\/extension/);
+    native.close();
   });
 
   test('is the hub when none runs, and leaves with the browser', async () => {

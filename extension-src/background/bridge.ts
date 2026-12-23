@@ -2,7 +2,7 @@
 import { newPairingCode } from '../../protocol/handshake.ts';
 import { type ExtensionToHub, HubToExtension, PAIRING_CODE_TTL_MS, parseMessage, PROTOCOL_VERSION, RECONNECT_GRACE_MS } from '../../protocol/messages.ts';
 import { HubCalls } from './hub-calls.ts';
-import { hubAddress, type HubPipe, LinkError, nativeAllowed, openNative, openSocket, shakeHands } from './hub-link.ts';
+import { hubAddress, type HubPipe, LinkError, meet, nativeAllowed, openNative, openSocket, shakeHands } from './hub-link.ts';
 import { localStore, sessionStore } from './storage.ts';
 
 const DEFAULT_URL = 'ws://127.0.0.1:18991/extension';
@@ -201,10 +201,17 @@ export class HubBridge {
     let refusal: unknown;
     for (const { mode, secret } of [{ mode: 'pairing', secret: code }, { mode: 'paired', secret: this.key }] as const) {
       if (!secret) continue;
-      const pipe = await this.open(address, mode, signal);
+      let pipe = await this.open(address, mode, signal);
       try {
         const who = { extensionVersion: chrome.runtime.getManifest().version, browserId: this.browserId, browserLabel: this.browserLabel };
-        const { key, hubVersion } = await shakeHands(pipe, who, { mode, secret }, () => this.calls.ids);
+        let listenId: string | null = null;
+        if (!pipe.native) {
+          // Another program may hold this connection from the time before the hub, and pass it on. The next one goes to the hub.
+          ({ listenId } = (await meet(pipe, who, { mode, secret })).challenge);
+          pipe.close();
+          pipe = await openSocket(address, signal);
+        }
+        const { key, hubVersion } = await shakeHands(pipe, who, { mode, secret }, listenId, () => this.calls.ids);
         this.hubVersion = hubVersion;
         this.keyRefused = false;
         // The hub has the key by now. Without it here the browser has to be paired again after a restart, not now.

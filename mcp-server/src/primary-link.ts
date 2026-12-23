@@ -34,12 +34,8 @@ export async function ask(socket: net.Socket, port: number, at: string, { method
   return new Response(parts.length ? Buffer.concat(parts) : null, { status: answer.statusCode, headers: answer.headers as Record<string, string> });
 }
 
-/**
- * A connection to the hub, null when nobody listens on the port. Whoever does proves the key first: a program that
- * does not is an error, whatever it answers. Only this connection may carry the key and the calls, never another one
- * to the same port, which may have a new owner by then.
- */
-export async function openHub(port: number): Promise<net.Socket | null> {
+/** Connects and asks for the proof of the key. null when nobody listens, an error when it is somebody else, whatever he answers. */
+async function dial(port: number): Promise<{ socket: net.Socket; listenId: string } | null> {
   const limit = new AbortController();
   const { signal } = limit;
   const timer = setTimeout(() => limit.abort(), PROOF_MS);
@@ -50,7 +46,8 @@ export async function openHub(port: number): Promise<net.Socket | null> {
     const nonce = newNonce();
     const status: unknown = await ask(socket, port, '/api/status', { headers: { 'x-nsm-nonce': nonce }, signal }).then((answer) => answer.json()).catch(() => null);
     const { proof, ...known } = isObject(status) ? status : {};
-    if (proof === statusProof(loadHubKey(), port, String(known.listenId), nonce)) return socket;
+    const listenId = String(known.listenId);
+    if (proof === statusProof(loadHubKey(), port, listenId, nonce)) return { socket, listenId };
     socket.destroy();
     throw new NsmError('NOT_CONNECTED', signal.aborted ? `Something on port ${port} takes connections and does not answer. Try again, and if that does not help, end it or set NSM_PORT.` : strangerMessage(port, known));
   } finally {
@@ -59,6 +56,20 @@ export async function openHub(port: number): Promise<net.Socket | null> {
 }
 
 export const noHub = (port: number) => new NsmError('NOT_CONNECTED', `No hub answers on port ${port}`);
+
+/**
+ * A connection to the hub itself, null when nobody listens on the port. Only this one may carry the key and the calls.
+ * A right proof alone is not enough: a program that had the port before the hub can pass it on over a connection it
+ * still holds. So this one is opened after a proof, and the same listener proves the key on it again.
+ */
+export async function openHub(port: number): Promise<net.Socket | null> {
+  for (let before = ''; ; ) {
+    const met = await dial(port);
+    if (!met || met.listenId === before) return met && met.socket;
+    met.socket.destroy();
+    before = met.listenId;
+  }
+}
 
 /** An agent reads it, so of what the program says only a version and a process number get in. */
 function strangerMessage(port: number, { name, version, hubPid }: Record<string, unknown>): string {
