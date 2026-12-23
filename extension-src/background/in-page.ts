@@ -1,6 +1,7 @@
 import { inspectFramework } from '../page/framework.ts';
 import { hideInResult } from '../page/protected-field.ts';
 import { unmark } from '../page/read.ts';
+import { hideMembers } from '../shared/sensitive.ts';
 import { heldDocument } from './page-marks.ts';
 import { inTab, putBack } from './running-call.ts';
 
@@ -55,4 +56,4 @@ export async function withMark<T>(tabId: number, use: (mark: string) => Promise<
 
 /** Not on a page that holds what a person typed: components keep it under any name, and long texts are cut there. */
 export const frameworkOf = async (tabId: number, mark: string, secret: PageSecret) =>
-  heldDocument(tabId) ? null : runInPageWorld(tabId, inspectFramework, mark, secret).catch(() => null);
+  heldDocument(tabId) ? null : runInPageWorld(tabId, inspectFramework, mark, secret).then(hideMembers, () => null);

@@ -101,6 +101,7 @@ test('what reading hides is what a picture hides, in every kind of field', async
     <input id="code" type="number" autocomplete="one-time-code" value="123456"><textarea id="secret">v-secret</textarea>
     <input id="tel" type="tel" autocomplete="cc-number" value="v-tel"><input id="month" type="month" autocomplete="cc-exp" value="2029-11">
     <input id="styled" class="dots" value="v-styled"><input id="font" class="font" value="v-font"><input id="closed" type="password" value="v-closed">
+    <label>API key <input id="label" value="v-label"></label><input id="hint" placeholder="Card number" value="v-hint">
     <input id="shown" value="typed-in-the-window"><input id="field" value="typed-in-the-window">
     <input id="city" value="Oslo"><input id="passenger" name="passenger" value="v-passenger"><textarea id="note">v-note</textarea>`);
   site.page.run(() => { window.__nsmProtectedFields = [document.getElementById('field') as HTMLInputElement]; });

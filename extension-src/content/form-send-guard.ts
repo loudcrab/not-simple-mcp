@@ -2,12 +2,10 @@
 // The value is found under up to 3 layers of %XX percent-encoding, '+' space encoding, or Base64.
 // Put into a page when an agent first acts there, in the isolated world: other pages have none of it.
 import type { ContentMessage } from '../shared/messages.ts';
+import { isSecretField } from '../shared/sensitive.ts';
 
 (function () {
   if ('__nsmSendGuard' in window && window.__nsmSendGuard) return;
-
-  const SENSITIVE_FIELD_RE =
-    /(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?token|cvv|cvc|csc|cc[_-]?num|card[_-]?num|otp|one[_-]?time|pin[_-]?code)/i;
 
   function decodePercentOnce(str: string, plusAsSpace: boolean) {
     let out = plusAsSpace ? str.replace(/\+/g, ' ') : str;
@@ -117,8 +115,7 @@ import type { ContentMessage } from '../shared/messages.ts';
 
   function isPasswordField(el: Element) {
     if (isProtected(el)) return true;
-    const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
-    return (el.getAttribute('type') || '').toLowerCase() === 'password' || autocomplete.includes('password') || autocomplete.startsWith('cc-');
+    return (el.getAttribute('type') || '').toLowerCase() === 'password' || /password|(?:^|\s)cc-/i.test(el.getAttribute('autocomplete') || '');
   }
 
   function isSensitiveInput(node: EventTarget | null): node is TextField {
@@ -128,9 +125,7 @@ import type { ContentMessage } from '../shared/messages.ts';
     if (tag !== 'input' && tag !== 'textarea') return false;
     // The page itself has put it there, nobody typed it.
     if ((el.getAttribute('type') || '').toLowerCase() === 'hidden') return false;
-    if (isPasswordField(el) || (el.getAttribute('autocomplete') || '').toLowerCase() === 'one-time-code') return true;
-    const meta = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('aria-label') || ''}`;
-    return SENSITIVE_FIELD_RE.test(meta);
+    return isPasswordField(el) || isSecretField(el);
   }
 
   if (typeof document !== 'undefined' && document.addEventListener) {

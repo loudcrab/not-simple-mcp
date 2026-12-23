@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "Modifier",
   "sp_wf_steps": "{n} étapes",
+  "sp_wf_left_out": "valeurs secrètes non enregistrées : {n}",
   "sp_audit_sub": "{agent} sur {domain}",
   "setup_first_title": "Connecter votre agent",
   "setup_first_text": "Copiez ce texte et envoyez-le à votre agent IA. Il configure tout.",
@@ -215,6 +216,7 @@
   "sp_rec_start_btn": "Enregistrer un parcours",
   "sp_rec_stop_btn": "Arrêter et enregistrer",
   "recording_badge": "Enregistrement",
+  "recording_left_out": "Valeur secrète non enregistrée : {name}",
   "sp_trace_export_btn": "Exporter la trace",
   "sp_trace_pill_toggle": "Pastille de trace sur les pages",
   "sp_run_wf_btn": "Lancer",
