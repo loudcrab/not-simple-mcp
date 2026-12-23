@@ -66,13 +66,14 @@ export function secureDir(): boolean {
   const sid = spawnSync(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
     .stdout?.match(/S-1-[\d-]+/)?.[0];
   // Windows writes the built-in administrator as LA.
-  if (sid && isPrivate(dir, [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])])) return true;
   const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
-  // /inheritance:r leaves the entries set on the folder itself, so those are reset first.
-  if (!sid || !icacls(dir, '/reset', '/T') || !icacls(dir, '/inheritance:r', '/grant:r', ...grants)) {
-    throw new Error(`Could not limit access to ${dir} to the current user`);
+  // icacls gives up when another hub process removes a file it was about to read, so it gets more tries.
+  for (let attempt = 0; sid && attempt < 10; attempt++) {
+    if (isPrivate(dir, [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])])) return attempt === 0;
+    // /inheritance:r leaves the entries set on the folder itself, so those are reset first.
+    if (icacls(dir, '/reset', '/T') && icacls(dir, '/inheritance:r', '/grant:r', ...grants)) return false;
   }
-  return false;
+  throw new Error(`Could not limit access to ${dir} to the current user`);
 }
 
 function writeTemp(name: string, text: string): string {

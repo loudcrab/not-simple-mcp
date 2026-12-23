@@ -195,8 +195,10 @@ export class SecurityManager {
     const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls, ru: this.uiLang === 'ru' });
     const session = this.tabGroupManager?.sessions?.get(sessionId);
     const agentName = context.agentName || session?.agentName || session?.baseTitle || sessionId;
-    const refuse = (asked: string[], decision: string, why: string, errorCode: NsmError['code'], error: string): PermissionResult => {
+    const logRefusal = (asked: string[], decision: string, why: string) =>
       this.recordAudit({ sessionId, agentName, tabId, tool: toolName, domain: asked.join(', '), riskTier: tier, decision, status: 'denied', summary: why });
+    const refuse = (asked: string[], decision: string, why: string, errorCode: NsmError['code'], error: string): PermissionResult => {
+      logRefusal(asked, decision, why);
       return { allowed: false, tier, code: errorCode, error };
     };
 
@@ -213,10 +215,12 @@ export class SecurityManager {
     const unknown = domains.filter((domain) => !this.isDomainAllowed(sessionId, domain));
     const asked = tier === 'sensitive' || unknown.length === 0 ? domains : unknown;
     const site = asked.filter(Boolean).join(', ');
-    const decision = await this.approvals.ask(
-      { sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary, detailPreview },
-      context.call
-    );
+    const decision = await this.approvals
+      .ask({ sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary, detailPreview }, context.call)
+      .catch((stopped: unknown) => {
+        logRefusal(asked, 'cancelled', summary);
+        throw stopped;
+      });
     await this.tabGroupManager?.markRunning(sessionId).catch(() => {});
 
     const grant = { sessionId, toolName, sensitive: tier === 'sensitive' };

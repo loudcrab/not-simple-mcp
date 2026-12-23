@@ -570,9 +570,16 @@ export class InputTools {
   }
 
   private async pressKeys(tabId: number, keys: KeyPress[]) {
+    const method = 'Input.dispatchKeyEvent';
     for (const { text, ...key } of keys) {
-      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...key, text });
-      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+      try {
+        await this.ctx.cdp.sendCommand(tabId, method, { type: text ? 'keyDown' : 'rawKeyDown', ...key, text });
+        await this.ctx.cdp.sendCommand(tabId, method, { type: 'keyUp', ...key });
+      } catch (err) {
+        // A stopped call can send nothing more, but the key must not stay down in the page.
+        await this.ctx.cdp.undo(tabId, method, { type: 'keyUp', ...key });
+        throw err;
+      }
     }
   }
 
