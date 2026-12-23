@@ -1,11 +1,15 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import { coverSecrets, uncoverSecrets } from '../../page/cover.ts';
-import { inTab, putBack } from '../running-call.ts';
+import { KeyedLock } from '../keyed-lock.ts';
+import { holderOf, inTab, putBack } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 
 const COVERED = 'Passwords, card numbers and codes that are open on this page are drawn as dots in the picture: the dots are not their value.';
 /** A picture takes a second. Should the service worker end in the middle, the page puts itself back after this time. */
 const COVER_MS = 40_000;
+
+/** The end of one picture opens the fields for another one, and the picker of the person does not wait for the calls of an agent. */
+const oneAtATime = new KeyedLock();
 
 const noPicture = (why: string) => new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: No picture was taken: ${why}`);
 
@@ -41,7 +45,10 @@ async function inFrames(tabId: number, func: (ms: number) => unknown, ms: number
  * Every picture for an agent is taken in here: without the panels of the extension, and with dots over the sensitive fields
  * that are open on the page. When that does not work, there is no picture.
  */
-export async function takePicture<T extends object>(tabId: number, take: () => Promise<T>, ms = COVER_MS): Promise<T & { note?: string }> {
+export const takePicture = <T extends object>(tabId: number, take: () => Promise<T>, ms = COVER_MS): Promise<T & { note?: string }> =>
+  oneAtATime.run(tabId, () => coverAndTake(tabId, take, ms), (turn) => holderOf(tabId)?.race(turn) ?? turn);
+
+async function coverAndTake<T extends object>(tabId: number, take: () => Promise<T>, ms: number): Promise<T & { note?: string }> {
   try {
     const [covered] = await Promise.all([inFrames(tabId, coverSecrets, ms), tellPage(tabId, { type: 'HIDE_FOR_TOOL_USE' })]);
     const picture = await take();

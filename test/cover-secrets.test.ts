@@ -131,11 +131,15 @@ test('a field in a frame of another site and in a closed shadow root is covered 
   assert.deepEqual([site.html(), ...closed.map((root) => root.innerHTML)], before);
 });
 
-const marksRegion = ({ tabs, executor, call }: Site) => {
+/** The person has marked a region when the picker opens. */
+const marksAtOnce = ({ tabs, executor }: Site) => {
   tabs.sendMessage = async (...[, { type, requestId }]: [number, { type: string; requestId: string }]) => {
     if (type === 'NSM_START_PICKER') executor.picker.pickers.answer(requestId, { status: 'picked', region: [0, 0, 50, 50] } as never);
   };
-  return call('pick_from_page', { mode: 'region' });
+};
+const marksRegion = (site: Site) => {
+  marksAtOnce(site);
+  return site.call('pick_from_page', { mode: 'region' });
 };
 const failingBatch = async ({ call }: Site) => call('browser_batch', { steps: [{ tool: 'computer', arguments: { action: 'scroll_to', ref: 'ref_0' } }] });
 const recordsGif = async ({ call }: Site) => {
@@ -330,6 +334,61 @@ test('a password that is shown only for the moment of the picture is not given o
     meanwhile: () => { site.field('closed').type = 'password'; },
   });
   await assert.rejects(site.screenshot(), /No picture was taken: a password, a card number or a code was open on the page/);
+});
+
+/** The person marks a region on the tab an agent works in: that picture is the first one, and it does not wait for the calls of the agent. */
+async function personAndAgent({ beforePhoto, afterPhoto }: { beforePhoto: (shoot: () => Promise<unknown>) => unknown; afterPhoto?: (shoot: () => Promise<unknown>) => unknown }) {
+  const ofAgent: Promise<unknown>[] = [];
+  /** The agent takes a picture now, or waits for its turn until that of the person is there. */
+  const shoot = () => {
+    ofAgent.push(site.screenshot().catch(() => {}));
+    return Promise.race([ofAgent.at(-1), new Promise((r) => setTimeout(r, 400))]);
+  };
+  let asked = 0;
+  let isOfPerson = false;
+  const site: Site = openSite(FORM, {
+    reply: async (method) => {
+      if (method !== 'Page.captureScreenshot' || ++asked > 1) return;
+      await beforePhoto(shoot);
+      isOfPerson = true;
+    },
+    meanwhile: async () => {
+      if (!isOfPerson) return;
+      isOfPerson = false;
+      await afterPhoto?.(shoot);
+    },
+  });
+  marksAtOnce(site);
+  const { imageId, note } = (await site.executor.picker.pick(1, { mode: 'region' })) as { imageId?: string; note?: string };
+  await Promise.all(ofAgent);
+  return { imageId, note, readable: site.pictures.flat().filter((text) => text !== 'Oslo') };
+}
+
+test('a picture is not lost because another one of the same tab ends first', async () => {
+  const { imageId, note } = await personAndAgent({ beforePhoto: (shoot) => shoot() });
+  assert.ok(imageId, note);
+});
+
+test('pictures of the person and of an agent on one tab do not open the fields for each other', async () => {
+  // One picture of the agent wants to begin and end before Chrome comes to that of the person, the next one to cover again before its last look.
+  const { readable } = await personAndAgent({ beforePhoto: (shoot) => shoot(), afterPhoto: (shoot) => shoot() });
+  assert.deepEqual(readable, []);
+});
+
+test('a stopped call does not wait for the picture of the person', async () => {
+  const { promise: goesOn, resolve } = Promise.withResolvers<void>();
+  const { promise: hasBegun, resolve: begin } = Promise.withResolvers<void>();
+  const site = openSite(FORM, { meanwhile: () => (begin(), goesOn) });
+  marksAtOnce(site);
+  const picked = site.executor.picker.pick(1, { mode: 'region' });
+  await hasBegun;
+  const failed = assert.rejects(site.screenshot(), /CancelledError/);
+  await settle();
+  stopCalls(stoppedByUser());
+  await failed;
+  resolve();
+  await picked;
+  assert.equal(site.pictures.length, 1);
 });
 
 test('a picture that is missing from a longer answer is named there with the reason', async () => {
