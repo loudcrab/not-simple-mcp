@@ -33,8 +33,8 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
   }
 
   // A field named "id" or "children" takes the place of that property of its form.
-  const idOf = (el: Element) => el.getAttribute('id') || '';
-  const childrenOf = (el: Element) => Reflect.get(Element.prototype, 'children', el) as HTMLCollection;
+  const idOf = (el: Element) => (typeof el.id === 'string' ? el.id : el.getAttribute('id') || '');
+  const childrenOf = (el: Element): HTMLCollection => (el.tagName === 'FORM' ? Reflect.get(Element.prototype, 'children', el) : el.children);
 
   /** The element and everything it is in. A page can turn the way up into a circle. */
   function* upFrom<T extends Element>(el: T): Generator<T> {
