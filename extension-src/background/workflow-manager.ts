@@ -1,12 +1,9 @@
 // Not Simple MCP v2.2 — Download Tracker, Span Waterfall Tracer (JSONL) & Human Workflow Recorder / Scheduler
 
+import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
-import {
-  clickBySelector,
-  fillBySelector,
-  startWorkflowRecorder,
-  stopWorkflowRecorder,
-} from '../page/workflow-recorder.ts';
+import '../shared/i18n.ts';
+import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../page/workflow-recorder.ts';
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
@@ -14,10 +11,14 @@ import type { TabGroupManager } from './tab-group-manager.ts';
 import type { RunningCall } from './running-call.ts';
 import { localStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
+import { ensureAccessibilityScript } from './tools/page-scripts.ts';
 
 const TRACKED_DOWNLOAD_WINDOW_MS = 2 * 60 * 1000;
 const MAX_TRACE_SPANS = 2000;
 const WORKFLOW_ALARM_PREFIX = 'nsm-wf-sched:';
+const TIME_OF_DAY_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
+/** Recordings the person starts from the panel or the page menu. */
+const PERSON = 'ui-workflow';
 
 // ==================== 1. AUTOMATIC DOWNLOAD TRACKER ====================
 
@@ -240,6 +241,7 @@ export interface Schedule {
 
 interface Recording {
   id: string;
+  sessionId: string;
   name: string;
   tabId: number;
   startUrl: string;
@@ -256,6 +258,35 @@ interface StepRunner {
 }
 
 type RecorderArgs = Partial<ToolArgs<'workflow_recorder'>>;
+
+/** What a step lacks to do anything in a replay. */
+function stepProblem(s: WorkflowStep): string | null {
+  switch (s?.type) {
+    case 'navigate':
+      return s.url ? null : 'navigate needs url';
+    case 'key':
+      return s.key ? null : 'key needs key';
+    case 'input':
+      return s.selector || s.label ? null : 'input needs selector or label';
+    case 'click':
+      return s.selector || s.label || Array.isArray(s.coordinate) ? null : 'click needs selector, label or coordinate';
+    default:
+      return 'a step is { type: "navigate" | "click" | "input" | "key", url?, selector?, label?, coordinate?, value?, key? }';
+  }
+}
+
+/** When the alarm of a schedule rings next: a run that is overdue starts in a minute. */
+function alarmTimes(sc: Schedule): chrome.alarms.AlarmCreateInfo {
+  if (!sc.dailyAt || !TIME_OF_DAY_RE.test(sc.dailyAt)) {
+    const due = (sc.lastRunAt || sc.createdAt) + sc.intervalMinutes * 60_000;
+    return { when: Math.max(due, Date.now() + 60_000), periodInMinutes: sc.intervalMinutes };
+  }
+  const [hours, minutes] = sc.dailyAt.split(':').map(Number);
+  const next = new Date();
+  next.setHours(hours, minutes, 0, 0);
+  if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
+  return { when: next.getTime(), periodInMinutes: 24 * 60 };
+}
 
 export class WorkflowManager {
   private readonly tabGroupManager: TabGroupManager | null;
@@ -290,6 +321,10 @@ export class WorkflowManager {
             if (sc && sc.id) this.schedules.set(sc.id, sc);
           }
         }
+        // Chrome may drop alarms when it restarts.
+        for (const sc of this.schedules.values()) {
+          if (!(await chrome.alarms.get(sc.alarmName))) await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
+        }
       } catch {}
       this.loaded = true;
     })();
@@ -309,7 +344,7 @@ export class WorkflowManager {
     } catch {}
   }
 
-  async startRecording(tabId: number, { name = '', skipSensitiveInputs = true } = {}) {
+  async startRecording(tabId: number, { name = '', skipSensitiveInputs = true, sessionId = PERSON } = {}) {
     await this.init();
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error(`Tab ${tabId} not found`);
@@ -321,6 +356,7 @@ export class WorkflowManager {
     const wfName = String(name || tab.title || 'Recorded Workflow').trim().slice(0, 80);
     const rec: Recording = {
       id,
+      sessionId,
       name: wfName,
       tabId,
       startUrl: tab.url,
@@ -340,7 +376,7 @@ export class WorkflowManager {
       .executeScript({
         target: { tabId },
         func: startWorkflowRecorder,
-        args: [Boolean(skipSensitive)],
+        args: [Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')],
       })
       .catch(() => {});
   }
@@ -426,6 +462,7 @@ export class WorkflowManager {
   getActiveRecordings() {
     return Array.from(this.activeRecordings.values()).map((r) => ({
       workflowId: r.id,
+      sessionId: r.sessionId,
       name: r.name,
       tabId: r.tabId,
       paused: r.paused,
@@ -449,6 +486,10 @@ export class WorkflowManager {
     await this.init();
     const id = payload.id || `wf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const steps = Array.isArray(payload.steps) ? (payload.steps as unknown as WorkflowStep[]) : [];
+    steps.forEach((s, i) => {
+      const problem = stepProblem(s);
+      if (problem) throw new NsmError('INVALID_ARGS', `Step ${i + 1} would do nothing: ${problem}`);
+    });
     const wf = {
       id,
       name: String(payload.name || id).trim().slice(0, 80),
@@ -559,7 +600,9 @@ export class WorkflowManager {
   }
 
   toBrowserBatchSteps(wf: Workflow) {
-    return (wf.steps || []).map((s) => {
+    return (wf.steps || []).map((s, i) => {
+      const problem = stepProblem(s);
+      if (problem) throw new Error(`Step ${i + 1} of '${wf.name}' has no batch form: ${problem}`);
       if (s.type === 'navigate') {
         return { tool: 'navigate', arguments: { url: s.url } };
       }
@@ -567,12 +610,7 @@ export class WorkflowManager {
         if (s.label) {
           return { tool: 'smart_act', arguments: { instruction: `fill ${s.label}`, value: s.value } };
         }
-        return {
-          tool: 'javascript_tool',
-          arguments: {
-            text: `(() => { const el = document.querySelector(${JSON.stringify(s.selector)}); if (el) { el.value = ${JSON.stringify(s.value)}; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); return true; } return false; })()`,
-          },
-        };
+        return { tool: 'form_input', arguments: { selector: s.selector, value: s.value } };
       }
       if (s.type === 'key') {
         return { tool: 'computer', arguments: { action: 'key', text: s.key } };
@@ -580,7 +618,8 @@ export class WorkflowManager {
       if (s.label) {
         return { tool: 'smart_act', arguments: { instruction: `click ${s.label}` } };
       }
-      return { tool: 'computer', arguments: { action: 'left_click', coordinate: s.coordinate || [100, 100] } };
+      if (!s.coordinate) throw new Error(`Step ${i + 1} of '${wf.name}' has only a selector: a batch can click by label or coordinate`);
+      return { tool: 'computer', arguments: { action: 'left_click', coordinate: s.coordinate } };
     });
   }
 
@@ -614,7 +653,27 @@ export class WorkflowManager {
       return val.replace(/\{\{(\w+)\}\}/g, (_, k) => (variables[k] !== undefined ? String(variables[k]) : `{{${k}}}`));
     };
 
-    const stepResults: object[] = [];
+    const run = (tool: string, args: Record<string, unknown>) =>
+      executor.executeTool(sessionId, tool, { tabId: targetTabId, ...args }, { call });
+    // Every step is a call of a normal tool, so the rules of that tool apply to it.
+    const runStep = async (s: WorkflowStep) => {
+      const problem = stepProblem(s);
+      if (problem) throw new Error(problem);
+      if (s.type === 'navigate') return run('navigate', { url: applyVars(s.url) });
+      if (s.type === 'key') return run('computer', { action: 'key', text: s.key });
+      const ref = s.selector ? await this.findRef(targetTabId, s.selector) : null;
+      if (s.type === 'input') {
+        const value = applyVars(s.value);
+        if (ref || !s.label) return run('form_input', { selector: s.selector, value });
+        return run('smart_act', { instruction: `fill ${s.label}`, value });
+      }
+      if (ref) return run('computer', { action: 'left_click', ref });
+      if (s.label) return run('smart_act', { instruction: `click ${s.label}` });
+      if (s.selector) throw new Error(`No element matches ${s.selector}`);
+      return run('computer', { action: 'left_click', coordinate: s.coordinate });
+    };
+
+    const stepResults: { step: number; type: string; description?: string; status: 'ok' | 'error'; url?: string; error?: string }[] = [];
     for (let i = 0; i < wf.steps.length; i++) {
       call?.throwIfStopped();
       const s = wf.steps[i];
@@ -623,41 +682,7 @@ export class WorkflowManager {
         continue;
       }
       try {
-        if (s.type === 'navigate') {
-          await executor.executeTool(sessionId, 'navigate', { tabId: targetTabId, url: applyVars(s.url) }, { call });
-        } else if (s.type === 'key') {
-          await executor.executeTool(sessionId, 'computer', { tabId: targetTabId, action: 'key', text: s.key }, { call });
-        } else if (s.type === 'click') {
-          const clickedViaSelector = s.selector
-            ? await runInPage(targetTabId, clickBySelector, s.selector).catch(() => false)
-            : false;
-          if (!clickedViaSelector) {
-            if (s.label) {
-              await executor.executeTool(sessionId, 'smart_act', {
-                tabId: targetTabId,
-                instruction: `click ${s.label}`,
-              }, { call });
-            } else if (Array.isArray(s.coordinate)) {
-              await executor.executeTool(sessionId, 'computer', {
-                tabId: targetTabId,
-                action: 'left_click',
-                coordinate: s.coordinate,
-              }, { call });
-            }
-          }
-        } else if (s.type === 'input') {
-          const val = applyVars(s.value);
-          const filledViaSelector = s.selector
-            ? await runInPage(targetTabId, fillBySelector, s.selector, val).catch(() => false)
-            : false;
-          if (!filledViaSelector && s.label) {
-            await executor.executeTool(sessionId, 'smart_act', {
-              tabId: targetTabId,
-              instruction: `fill ${s.label}`,
-              value: val,
-            }, { call });
-          }
-        }
+        await runStep(s);
         await executor.waitForTabLoad?.(targetTabId, 4000);
         stepResults.push({ step: i + 1, type: s.type, description: s.description, status: 'ok' });
         if (call?.dialog) break;
@@ -678,10 +703,17 @@ export class WorkflowManager {
       workflowId: wf.id,
       name: wf.name,
       tabId: targetTabId,
+      status: call?.dialog ? 'dialog_open' : stepResults.at(-1)?.status || 'ok',
+      ...(call?.dialog ? { dialog: call.dialog } : {}),
       executedSteps: stepResults.length,
       totalSteps: wf.steps.length,
       results: stepResults,
     };
+  }
+
+  private async findRef(tabId: number, selector: string) {
+    await ensureAccessibilityScript(tabId);
+    return runInPage(tabId, refOfSelector, selector).catch(() => null);
   }
 
   async scheduleWorkflow({
@@ -694,28 +726,21 @@ export class WorkflowManager {
     await this.init();
     const wf = this.findWorkflow(workflowId);
     if (!wf) throw new Error(`Workflow '${workflowId}' not found`);
+    const time = dailyAt.trim();
+    if (time && !TIME_OF_DAY_RE.test(time)) {
+      throw new NsmError('INVALID_ARGS', `dailyAt '${dailyAt}' is not a time of day: use HH:MM from 00:00 to 23:59`);
+    }
 
     const scheduleId = `sched_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
     const alarmName = `${WORKFLOW_ALARM_PREFIX}${scheduleId}`;
-
-    let when: number | undefined;
-    let periodInMinutes = Math.max(1, Number(intervalMinutes || 60));
-    if (dailyAt && /^\d{1,2}:\d{2}$/.test(dailyAt.trim())) {
-      const [hh, mm] = dailyAt.trim().split(':').map(Number);
-      const next = new Date();
-      next.setHours(hh, mm, 0, 0);
-      if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
-      when = next.getTime();
-      periodInMinutes = 24 * 60;
-    }
 
     const sched: Schedule = {
       id: scheduleId,
       alarmName,
       workflowId: wf.id,
       workflowName: wf.name,
-      intervalMinutes: periodInMinutes,
-      dailyAt: dailyAt || undefined,
+      intervalMinutes: time ? 24 * 60 : Math.max(1, Number(intervalMinutes || 60)),
+      dailyAt: time || undefined,
       startUrl: startUrl || wf.startUrl,
       lifecycle,
       createdAt: Date.now(),
@@ -726,7 +751,7 @@ export class WorkflowManager {
     await this.persist();
 
     if (typeof chrome !== 'undefined' && chrome.alarms?.create) {
-      await chrome.alarms.create(alarmName, when ? { when, periodInMinutes } : { delayInMinutes: periodInMinutes, periodInMinutes });
+      await chrome.alarms.create(alarmName, alarmTimes(sched));
     }
     return sched;
   }
@@ -758,15 +783,15 @@ export class WorkflowManager {
           lifecycle: 'ephemeral',
         });
       }
-      await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
+      const { status, executedSteps, results } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
+      sc.lastStatus = status === 'ok' ? 'ok' : `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
+    } catch (err) {
+      sc.lastStatus = `error: ${(err as Error)?.message || String(err)}`;
+    } finally {
       sc.lastRunAt = Date.now();
-      sc.lastStatus = 'ok';
       if (sc.lifecycle === 'ephemeral' && this.tabGroupManager) {
         await this.tabGroupManager.closeSessionGroup(sessionId).catch(() => {});
       }
-    } catch (err) {
-      sc.lastRunAt = Date.now();
-      sc.lastStatus = `error: ${(err as Error)?.message || String(err)}`;
     }
     await this.persist();
     return true;

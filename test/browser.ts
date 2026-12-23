@@ -21,13 +21,19 @@ interface Command {
   params: Record<string, unknown>;
 }
 
+interface Question {
+  toolName: string;
+  summary: string;
+  detailPreview: string;
+}
+
 interface Options {
   /** What an address shows; an address without a page stays blank. */
   sites?: (url: string) => Site | string | undefined;
   /** Answers a debugger command, or throws to make it fail. */
   debug?: (method: string, params: Record<string, unknown>, tabId: number) => unknown;
   /** What the person answers to a permission question. */
-  answer?: string;
+  answer?: (question: Question) => string;
 }
 
 // The managers plan work for seconds later; a test is over before that and must not wait for it.
@@ -39,12 +45,12 @@ globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: unknown[]) => {
 }) as typeof setTimeout;
 
 /** The whole extension over a fake Chrome: tabs load pages, injected functions run in them, calls go through the dispatcher. */
-export function openBrowser({ sites = () => undefined, debug = () => ({}), answer = 'allow_once' }: Options = {}) {
+export function openBrowser({ sites = () => undefined, debug = () => ({}), answer = () => 'allow_once' }: Options = {}) {
   const env = installFakeChrome();
   const pages = new Map<number, Page>();
   const commands: Command[] = [];
   const messages: { tabId: number; message: Record<string, unknown> }[] = [];
-  const questions: { toolName: string; summary: string; detailPreview: string }[] = [];
+  const questions: Question[] = [];
   const listeners: ((source: { tabId: number }, method: string, params: object) => void)[] = [];
   const asked = new Set<string>();
 
@@ -93,12 +99,12 @@ export function openBrowser({ sites = () => undefined, debug = () => ({}), answe
     },
   });
   Object.assign(env.fake.runtime, {
-    sendMessage: async (message: { type: string; approvals?: { requestId: string; toolName: string; summary: string; detailPreview: string }[] }) => {
+    sendMessage: async (message: { type: string; approvals?: (Question & { requestId: string })[] }) => {
       for (const { requestId, ...question } of message.approvals ?? []) {
         if (asked.has(requestId)) continue;
         asked.add(requestId);
         questions.push(question);
-        queueMicrotask(() => permissions.handlePromptResponse(requestId, answer));
+        queueMicrotask(() => permissions.handlePromptResponse(requestId, answer(question)));
       }
     },
   });
