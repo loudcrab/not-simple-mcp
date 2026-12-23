@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { defineTool, freeObject } from '../define.ts';
+import { defineTool, freeObject, overwrite } from '../define.ts';
 
 export const capture_page = defineTool({
   name: 'capture_page',
@@ -26,6 +26,7 @@ export const capture_page = defineTool({
     savePath: z.string().describe(
       'Optional local path to save PNG/JPEG/PDF/WebM straight to disk without sending base64 into the model context.'
     ).optional(),
+    overwrite,
     includeBase64: z.boolean().describe(
       'When savePath is set, also keep base64 in the MCP response (default: false).'
     ).optional(),
@@ -53,6 +54,7 @@ export const gif_creator = defineTool({
     savePath: z.string().describe(
       'Optional local path to save the exported GIF straight to disk without sending base64 into the model context.'
     ).optional(),
+    overwrite,
     options: freeObject().optional(),
   },
 });

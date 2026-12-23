@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { defineTool, freeObject } from '../define.ts';
+import { defineTool, freeObject, overwrite } from '../define.ts';
 
 export const find = defineTool({
   name: 'find',
@@ -107,6 +107,7 @@ export const computer = defineTool({
     savePath: z.string().describe(
       'Optional local path to save screenshot/zoom PNG straight to disk without sending base64 into the model context.'
     ).optional(),
+    overwrite,
     includeBase64: z.boolean().describe(
       'When savePath is set, also keep the base64 image block in the MCP response (default: false).'
     ).optional(),

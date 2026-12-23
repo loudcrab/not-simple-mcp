@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { defineTool, freeObject } from '../define.ts';
+import { defineTool, freeObject, overwrite } from '../define.ts';
 
 /** Published as required; the handler has a default. */
 const overlayAction = z.enum(['ask', 'handoff', 'mock_switcher', 'progress', 'get_state', 'dismiss']);
@@ -67,6 +67,7 @@ export const pick_from_page = defineTool({
     savePath: z.string().describe(
       'Optional local disk path to save the cropped PNG without keeping base64 in model context.'
     ).optional(),
+    overwrite,
     includeBase64: z.boolean().optional(),
   },
 });
@@ -91,6 +92,7 @@ export const update_plan = defineTool({
     'Present a multi-domain browsing plan (domains + approach) to the user for upfront approval, pre-authorizing those domains for the session and preventing Domain Transition pauses across them.',
   scope: 'session',
   risk: 'safe_read',
+  pageContent: false,
   params: {
     domains: z.array(z.string()).describe('List of domains the session plans to visit.'),
     approach: z.string().describe('Concise summary of the planned browser actions.'),

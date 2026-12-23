@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { defineTool, freeObject } from '../define.ts';
+import { defineTool, freeObject, overwrite } from '../define.ts';
 
 /** Published as required; the handler has a default. */
 const userscriptAction = z.enum([
@@ -49,6 +49,7 @@ export const userscript_manager = defineTool({
     ).optional(),
     url: z.string().describe('Optional URL to test match patterns against during action="list".').optional(),
     savePath: z.string().describe('Optional local path to save exported .user.js file.').optional(),
+    overwrite,
   },
   hidden: {
     action: userscriptAction.optional(),

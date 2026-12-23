@@ -95,6 +95,7 @@ export const resize_window = defineTool({
     'Resize the Chrome window containing tabId.',
   scope: 'tab',
   risk: 'interact',
+  pageContent: false,
   params: {
     tabId: z.number(),
     width: z.number(),
@@ -108,6 +109,7 @@ export const browser_targets = defineTool({
     'Manage multiple simultaneously connected Chrome/Edge/Brave browser profiles on Hub :18991: list connected browsers, select the target browser profile for this session, or rename a browser label (e.g. "Work Chrome", "Personal"). Any tool also accepts an optional browserId argument.',
   scope: 'hub',
   risk: 'safe_read',
+  pageContent: false,
   params: {
     action: z.enum(['list', 'select', 'rename']).optional(),
     browserId: z.string().describe('Target browserId or label substring.').optional(),

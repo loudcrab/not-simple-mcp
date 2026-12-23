@@ -23,6 +23,8 @@ export interface ToolDef<
   waitsForUser?: (args: RawArgs) => boolean;
   /** With savePath the hub must ask the extension for base64, which it leaves out by default. */
   savePathNeedsBase64?: boolean;
+  /** false when neither the result nor an error can contain anything a page wrote: titles and addresses count. */
+  pageContent?: false;
   /** What tools/list publishes. */
   params: P;
   /** Aliases and wider types the handlers accept and tools/list does not mention. Overrides params. */
@@ -31,6 +33,8 @@ export interface ToolDef<
 
 /** Any JSON object; a function because zod keeps metadata per instance. */
 export const freeObject = () => z.record(z.string(), z.unknown());
+
+export const overwrite = z.boolean().describe('Replace the file at savePath if it exists (default: false).').optional();
 
 export const defineTool = <
   P extends z.ZodRawShape,

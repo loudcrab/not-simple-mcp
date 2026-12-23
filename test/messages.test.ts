@@ -49,4 +49,6 @@ test('a message of the wrong direction, shape or syntax is null', () => {
 test('tool results keep any JSON value', () => {
   const message = { type: 'TOOL_RESULT', requestId: 'r1', success: true, result: { a: [1, null, 'x'] } };
   assert.deepEqual(parseMessage(ExtensionToHub, JSON.stringify(message)), message);
+  const empty = { type: 'TOOL_RESULT', requestId: 'r1', success: true };
+  assert.deepEqual(parseMessage(ExtensionToHub, JSON.stringify(empty)), empty);
 });
