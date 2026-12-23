@@ -83,7 +83,7 @@ test('a page can point to the question about its tab and refuse it, never give t
   for (const message of [{ type: 'TAB_ASK_RESPONSE', decision: 'allow' }, { type: 'UI_RESOLVE_APPROVAL', decision: 'allow_once' }]) void ask({ ...message, requestId }, fromPage);
   await settle();
   const { summary, detailPreview } = question(mail)!;
-  assert.deepEqual([summary, detailPreview], ['Give the agent your tab "Inbox" (mail.example)', `hint: to read the invoice\ntabId=${mail}`]);
+  assert.deepEqual([summary, detailPreview], ['Give the agent your tab on mail.example: "Inbox"', `hint: to read the invoice\ntabId=${mail}`]);
   assert.equal(await has('asks', mail), false);
   await ask({ type: 'PERMISSION_PROMPT_DENY', requestId }, fromPage);
   await assert.rejects(wanted, /TabShareDeclinedError: Tab \d+ was not shared.*User denied/);
@@ -212,8 +212,8 @@ test('a tab of the person is closed only when they say so, in every mode', async
 
   const close = () => call('closer', 'tabs_manage_mcp', { action: 'close_tabs', tabIds: [own, taken, given], forceCloseShared: true });
   const refused = close();
-  assert.equal((await answer('allow_once')).summary, 'Close your tab "Notes" (notes.example)');
-  assert.equal((await answer('deny')).summary, 'Close your tab "Wiki" (wiki.example)');
+  assert.equal((await answer('allow_once')).summary, 'Close your tab on notes.example: "Notes"');
+  assert.equal((await answer('deny')).summary, 'Close your tab on wiki.example: "Wiki"');
   await assert.rejects(refused, /User denied/);
   assert.deepEqual([own, taken, given].map((id) => tabs.has(id)), [true, true, true]);
 

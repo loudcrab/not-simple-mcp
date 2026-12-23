@@ -8,7 +8,7 @@ import { clearNotification, notifyPermission } from './notifications.ts';
 import { askedInPage } from './page-questions.ts';
 import type { RunningCall } from './running-call.ts';
 import { closedScheme, hostOf, siteOf, withoutWww } from './security/address.ts';
-import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
+import { type Answer, type ApprovalSurface, Approvals, withoutTurns } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
@@ -396,7 +396,7 @@ export class SecurityManager {
       id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       ts: Date.now(),
       sessionId: entry.sessionId || 'default',
-      agentName: entry.agentName || this.nameOf(entry.sessionId) || 'Agent',
+      agentName: withoutTurns(entry.agentName || this.nameOf(entry.sessionId) || 'Agent'),
       tabId: entry.tabId ?? null,
       tool: entry.tool || '',
       domain: entry.domain || '',
@@ -404,7 +404,7 @@ export class SecurityManager {
       decision: entry.decision || 'auto',
       status: entry.status || 'ok',
       durationMs: entry.durationMs ?? 0,
-      summary: String(entry.summary || '').slice(0, 200),
+      summary: withoutTurns(String(entry.summary || '')).slice(0, 200),
     };
     this.auditLog.push(item);
     if (this.auditLog.length > MAX_AUDIT_ENTRIES) {

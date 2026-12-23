@@ -24,6 +24,9 @@ export interface ApprovalSurface {
 
 const ANSWER_TIMEOUT_MS = 90_000;
 
+/** Without the signs that turn the direction of a text: names of pages and agents could show their letters in another order with them. */
+export const withoutTurns = (text: string) => text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+
 export class Approvals {
   private readonly pending = new Map<string, { approval: Approval; resolve(answer: Answer): void }>();
   private readonly surfaces: ApprovalSurface[] = [];
@@ -35,7 +38,8 @@ export class Approvals {
   /** Fails when the call that asks is stopped. */
   async ask(question: Question, call?: RunningCall): Promise<Answer> {
     const requestId = `perm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const approval = { ...question, requestId, createdAt: Date.now() };
+    const [agentName, summary, detailPreview] = [question.agentName, question.summary, question.detailPreview].map(withoutTurns);
+    const approval = { ...question, agentName, summary, detailPreview, requestId, createdAt: Date.now() };
     const { promise: answer, resolve } = Promise.withResolvers<Answer>();
     this.pending.set(requestId, { approval, resolve });
     const timer = setTimeout(() => resolve('deny_timeout'), ANSWER_TIMEOUT_MS);

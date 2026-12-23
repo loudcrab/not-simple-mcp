@@ -4,7 +4,7 @@ import type { ErrorCode } from '../../../protocol/errors.ts';
 import { isToolName, TOOLS } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
-import { isSecretName, REDACTED } from '../../shared/sensitive.ts';
+import { hideMembers, isSecretName, REDACTED } from '../../shared/sensitive.ts';
 import type { Aim } from '../tools/input.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
@@ -20,6 +20,7 @@ export interface ActionArgs {
   approach?: string;
   promptText?: string;
   arguments?: unknown;
+  base64Data?: string;
   code?: string;
   cookies?: { url?: string; domain?: string }[];
   css?: string;
@@ -43,6 +44,7 @@ export interface ActionArgs {
   lineNumber?: number;
   matches?: string[];
   name?: string;
+  path?: string;
   paths?: string[];
   presets?: { routes?: unknown }[];
   query?: string;
@@ -52,6 +54,7 @@ export interface ActionArgs {
   rules?: unknown[];
   scriptId?: string;
   selector?: string;
+  storageType?: string;
   tabId?: number;
   text?: string;
   toolName?: string;
@@ -96,7 +99,7 @@ export interface Classification {
   reason: string;
   summary: string;
   detailPreview: string;
-  /** Set when an answer is always needed: what a longer one holds for, each on its own. In full, where the question may cut it. */
+  /** Set when an answer is always needed: what a longer one holds for, each on its own. */
   covers?: string[];
 }
 
@@ -128,12 +131,10 @@ export function addressesOf(toolName: string, args: ActionArgs, url: string): st
   ];
 }
 
-const MAX_DETAIL = 600;
-/** Says how much is missing: what a person agrees to must not hide behind the cut. */
-const shorten = (text: string) =>
-  text.length <= MAX_DETAIL ? text : `${text.slice(0, MAX_DETAIL)}\n… ${t('ask_more', { n: text.length - MAX_DETAIL })}`;
+/** For a name in the first line of a question: a page or an agent has chosen it, and it must not push the rest out of sight. */
+export const cut = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-const cut = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const sizeOf = (base64: string) => `${Math.ceil((base64.length * 3) / 4 / 1024)} KB`;
 
 /** What the agent calls a field that the page has not named. */
 const asCalled = ({ query, label, selector, ref }: FieldArgs) => query || label || selector || ref || '';
@@ -148,6 +149,8 @@ function listed(args: ActionArgs, { fields = [], isSensitiveField = false }: Act
   return Object.entries(args)
     .filter(([name, value]) => name !== 'tabId' && name !== 'action' && value != null)
     .flatMap(([name, value]) => {
+      if (name === 'base64Data') return [[name, sizeOf(String(value))]];
+      if (name === 'files' && Array.isArray(value)) return [[name, value.map((file) => file?.name).join(', ')]];
       if (name === 'fields' && Array.isArray(value)) {
         return (value as FieldArgs[]).map((given, i) => {
           const called = fields[i]?.name || asCalled(given);
@@ -166,12 +169,16 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   const { urls = [] } = context;
   const site = [...new Set(urls.map(hostOf).filter(Boolean))].join(', ');
   const place = site || t('ask_page');
+  const target = context.pressed?.filter(Boolean).join(' | ') || context.targetLabel;
+  /** The whole call, for a person to read. */
+  const theCall = (shown = args) =>
+    [`tool=${toolName}${args.action ? ` action=${args.action}` : ''}${target ? ` target="${target}"` : ''}`, listed(shown, context)].filter(Boolean).join('\n');
   // An answer holds for exactly what was asked, unless the question itself speaks of more.
   const ask = (reason: string, summary: string, detail: unknown, covers: string | string[] = `${summary}\n${detail}`): Classification => ({
     tier: 'sensitive',
     reason,
     summary,
-    detailPreview: shorten(String(detail ?? '')),
+    detailPreview: String(detail ?? ''),
     covers: [covers].flat(),
   });
 
@@ -236,7 +243,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   if (settings.confirmJsExecution) {
     if (toolName === 'execute_page_tool' && (act || 'call') === 'call') {
-      return ask('Invoking page-exposed WebMCP tool in MAIN world', t('ask_page_tool', { tool: args.toolName, place }), listed(args));
+      return ask('Invoking page-exposed WebMCP tool in MAIN world', t('ask_page_tool', { tool: cut(String(args.toolName)), place }), listed(args));
     }
     if (toolName === 'set_logpoints' && (act || 'add') === 'add') {
       const at = `${args.urlPattern || ''}:${args.lineNumber || ''}`;
@@ -252,8 +259,9 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   if ((toolName === 'file_upload' || toolName === 'upload_image') && settings.confirmFileUpload) {
     const { files: contents, paths } = args as { files?: { name?: string }[]; paths?: string[] };
-    const files = contents?.map((f) => f.name).join(', ') || paths?.join(', ') || args.filename || args.imageId || 'image';
-    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place, files }), files);
+    const picture = [args.filename, args.base64Data ? sizeOf(args.base64Data) : args.imageId].filter(Boolean).join(', ');
+    const files = contents?.map((f) => f.name).join(', ') || paths?.join(', ') || picture || 'image';
+    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place, files }), listed(args), `${toolName}\n${args.base64Data ?? args.imageId ?? files}`);
   }
 
   if (toolName === 'read_network_body' && settings.confirmNetworkBody) {
@@ -268,8 +276,11 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   }
 
   if (toolName === 'storage_manager' && settings.confirmStorageAccess) {
-    const summary = t('ask_storage', { act: args.includeSecrets ? `${act}, ${t('ask_secrets')}` : act, place });
-    return ask('Accessing or modifying browser cookies / web storage', summary, listed(args), summary);
+    const isRead = /^(?:get|export)_/.test(String(act));
+    const key = isRead ? undefined : /_cookie$/.test(String(act)) ? args.name : args.key;
+    const summary = t('ask_storage', { act: `${act}${key ? `: ${cut(key)}` : ''}${args.includeSecrets ? `, ${t('ask_secrets')}` : ''}`, place });
+    const where = [act, args.storageType === 'session' ? 'session' : 'local', args.url, args.path, key].join('\n');
+    return ask('Accessing or modifying browser cookies / web storage', summary, listed(args), isRead ? summary : act === 'import_state' ? undefined : where);
   }
 
   const isRead = /^(?:list|search)_/.test(act || 'list_all_tabs');
@@ -300,9 +311,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
         : typings.length && !presses.length
           ? t('ask_typing', { place, field: typings.map((name) => cut(name)).join(', ') })
           : t('ask_risky', { place, what: [...what ? [cut(what.trim())] : [], ...typings.map((name) => cut(name))].join(', ') });
-      const target = context.pressed?.filter(Boolean).join(' | ') || context.targetLabel;
-      const detail = `tool=${toolName} action=${act || 'input'}${target ? ` target="${target}"` : ''}\n${listed(args, context)}`;
-      return ask('Potentially irreversible or financial action detected', summary, detail, covers);
+      return ask('Potentially irreversible or financial action detected', summary, theCall(), covers);
     }
   }
 
@@ -311,17 +320,20 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
       tier: 'interact',
       reason: `Input action computer.${act}`,
       summary: t('ask_input', { act, place }),
-      detailPreview: context.targetLabel || JSON.stringify(args).slice(0, 200),
+      detailPreview: theCall(),
     };
   }
 
   const interactive = risk !== 'safe_read';
   if (interactive || opensPages(toolName, args)) {
+    // Its addresses come first.
+    const { url, urls: opened, ...rest } = args as ActionArgs & { urls?: unknown };
+    const shown = toolName === 'storage_manager' ? rest : hideMembers(rest);
     return {
       tier: interactive ? 'interact' : 'safe_read',
       reason: `Interactive browser action (${toolName})`,
       summary: context.summary || `${toolName} @ ${site || 'page'}`,
-      detailPreview: urls.filter(Boolean).join('\n') || JSON.stringify(args).slice(0, 250),
+      detailPreview: [...urls.filter(Boolean), theCall(shown)].join('\n'),
     };
   }
 

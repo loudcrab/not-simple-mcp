@@ -3,13 +3,14 @@ import '../../shared/i18n.ts';
 import { handleChromeContext } from '../audits-and-inspect.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { handleParallelExtract, handleSemanticTabSearch, handleWebSearch, searchAddress } from '../research-engine.ts';
+import { cut } from '../security/classify.ts';
 import type { ToolContext } from './context.ts';
 
 const { t } = globalThis.NsmI18n;
 
 /** The change a person is asked about, with the name of what it changes. Reading has the words of the rules. */
 async function changeAsked({ action, title, url, bookmarkId = '', extensionId = 'self' }: ToolArgs<'chrome_context'>): Promise<string | undefined> {
-  const named = (name = '', address = '') => [name, address && `(${address})`].filter(Boolean).join(' ');
+  const named = (name = '', address = '') => [cut(name), address && `(${address})`].filter(Boolean).join(' ');
   if (action === 'add_bookmark') return t('ask_bookmark_add', { what: named(title, url) });
   if (action === 'delete_bookmark') {
     const [mark] = await chrome.bookmarks.get(bookmarkId).catch(() => []);
@@ -18,7 +19,7 @@ async function changeAsked({ action, title, url, bookmarkId = '', extensionId = 
   if (action !== 'reload_extension') return undefined;
   const isSelf = extensionId === 'self' || extensionId === chrome.runtime.id;
   const other = isSelf ? chrome.runtime.getManifest() : await chrome.management?.get(extensionId).catch(() => null);
-  return t('ask_extension_reload', { what: other?.name || extensionId });
+  return t('ask_extension_reload', { what: cut(other?.name || extensionId) });
 }
 
 export class ResearchTools {

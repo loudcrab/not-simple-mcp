@@ -4,11 +4,12 @@ import '../../shared/i18n.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { activeTab } from '../own-windows.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
+import { cut } from '../security/classify.ts';
 import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
 
 const { t } = globalThis.NsmI18n;
-const aboutTab = (question: 'ask_adopt' | 'ask_close_tab', { title, url = '' }: chrome.tabs.Tab) => t(question, { title: title || url, site: hostOf(url) || url });
+const aboutTab = (question: 'ask_adopt' | 'ask_close_tab', { title, url = '' }: chrome.tabs.Tab) => t(question, { title: cut(title || url), site: hostOf(url) || cut(url) });
 
 interface ListedTab {
   title: string;
@@ -155,7 +156,7 @@ export class TabTools {
       title: tab.title || '',
       url: tab.url || '',
       shared: true,
-      note: 'The user shared this tab. Do not close it or navigate away from it unless explicitly asked.',
+      note: `${perm.decision === 'auto' ? 'The user was not asked about this tab: a setting or an earlier answer allows it.' : 'The user shared this tab.'} Do not close it or navigate away from it unless explicitly asked.`,
     };
   }
 

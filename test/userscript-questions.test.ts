@@ -11,7 +11,7 @@ const scripts = (args: object) => call('s', 'userscript_manager', args);
 const list = async () => ((await scripts({ action: 'list' })).scripts as { id: string; name: string; enabled: boolean }[]).map(({ name, enabled }) => [name, enabled]);
 const tabId = (await call('s', 'tabs_create_mcp', { url: 'http://localhost/' })).createdTabId as number;
 
-test('the question about a script names its real scope and says what is cut', async () => {
+test('the question about a script names its real scope and shows all of it', async () => {
   const asked = async (args: object) => {
     const refused = assert.rejects(scripts(args), /User denied/);
     const { summary, detailPreview } = await answer('deny');
@@ -23,7 +23,7 @@ test('the question about a script names its real scope and says what is cut', as
   const header = '// ==UserScript==\n// @name Dark\n// @match https://b.test/*\n// @inject-into page\n// ==/UserScript==\n';
   const long = await asked({ action: 'create', code: `${header}${'x'.repeat(5000)}hidden` });
   assert.equal(long.summary, 'Add userscript "Dark": https://b.test/*');
-  assert.match(long.detailPreview, /^matches: https:\/\/b\.test\/\*\nJavaScript \(as a part of the page\):\n[^]*\n… \d{4} more characters$/);
+  assert.match(long.detailPreview, /^matches: https:\/\/b\.test\/\*\nJavaScript \(as a part of the page\):\n[^]*x{5000}hidden$/);
   assert.match((await asked({ action: 'create', name: 'a', css: 'p{}', matches: ['a.test', 'b.test', 'c.test', 'd.test', 'e.test'] })).summary, /c\.test\/\* \+ 2$/);
   assert.deepEqual(await list(), []);
 });
