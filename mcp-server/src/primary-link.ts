@@ -17,7 +17,7 @@ export async function probeHub(port: number): Promise<{ running: boolean; genuin
       signal: AbortSignal.timeout(3000),
     });
     const status = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-    return { running: true, genuine: status.proof === statusProof(loadHubKey(), nonce), status };
+    return { running: true, genuine: status.proof === statusProof(loadHubKey(), port, nonce), status };
   } catch {
     return { running: false, genuine: false, status: {} };
   }

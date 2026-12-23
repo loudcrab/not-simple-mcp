@@ -3,64 +3,16 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { after, afterEach, beforeEach, describe, test } from 'node:test';
+import { describe, test } from 'node:test';
 import { WebSocket } from 'ws';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 import { newPairingCode } from '../../protocol/handshake.ts';
-import { FakeExtension, freePort, sleep, tempHome, until, type Json } from './hub-helpers.ts';
+import {
+  FakeExtension, auth, browser, call, freePort, giveCode, home, hub, open, pair, port, post, restartHub, sleep, soon, startHub, stateFile, until, useHub,
+  type Json,
+} from './hub-helpers.ts';
 
-let home = '';
-let port = 0;
-let hub: NotSimpleMcpCoordinator;
-const homes: string[] = [];
-const open: { close(): unknown }[] = [];
-
-const stateFile = (name: string) => path.join(home, '.not-simple-mcp', name);
-const hubKey = () => (fs.existsSync(stateFile('hub-key')) ? fs.readFileSync(stateFile('hub-key'), 'utf8').split('\n')[0] : 'none');
-const auth = () => ({ Authorization: `Bearer ${hubKey()}`, 'Content-Type': 'application/json' });
-
-async function startHub() {
-  const started = new NotSimpleMcpCoordinator(port);
-  open.push(started);
-  await started.start();
-  return started;
-}
-async function browser(options: Parameters<typeof FakeExtension.connect>[1] = {}) {
-  const ext = await FakeExtension.connect(port, options);
-  open.push(ext);
-  return ext;
-}
-async function pair(options: Parameters<typeof FakeExtension.connect>[1] = {}) {
-  const code = newPairingCode();
-  const asked = post('/api/pair', { code });
-  await sleep(50);
-  const ext = await browser({ ...options, secret: code, mode: 'pairing' });
-  assert.equal(((await (await asked).json()) as Json).paired, true);
-  return ext;
-}
-const post = (at: string, body: unknown, headers: Record<string, string> = auth()) =>
-  fetch(`http://127.0.0.1:${port}${at}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) });
-const call = (tool: string, args: Json = {}, session = 's1') => hub.callExtensionTool(session, tool, args) as Promise<Json>;
-/** The outcome within `ms`, so that a call that hangs fails here and not after minutes. */
-const soon = <T>(promise: Promise<T>, ms = 3000): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms)));
-  // A timer left behind would keep the test process alive for its whole time.
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-};
-
-beforeEach(async () => {
-  home = tempHome();
-  homes.push(home);
-  port = await freePort();
-  hub = await startHub();
-});
-afterEach(async () => {
-  for (const item of open.splice(0).reverse()) await item.close();
-});
-after(() => {
-  for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
-});
+useHub();
 
 describe('access', () => {
   test('tool calls over HTTP need the key, and nothing hands out a key', async () => {
@@ -153,8 +105,7 @@ describe('pairing', () => {
     const first = await pair({ id: 'brw_a', label: 'Work' });
     assert.equal((await call('tabs_context_mcp')).from, 'brw_a');
     const { key } = first;
-    await hub.close();
-    hub = await startHub();
+    await restartHub();
     await browser({ id: 'brw_a', secret: key });
     assert.equal((await call('tabs_context_mcp')).from, 'brw_a');
     const saved = JSON.parse(fs.readFileSync(stateFile('pairings.json'), 'utf8')) as { browsers: Record<string, Json> };
@@ -168,7 +119,7 @@ describe('pairing', () => {
     await sleep(50);
     await browser({ secret: code, mode: 'pairing' });
     await asked;
-    await assert.rejects(browser({ id: 'brw_b', secret: code, mode: 'pairing' }), /rejected: unpaired/);
+    await assert.rejects(browser({ id: 'brw_b', secret: code, mode: 'pairing' }), /rejected: code-used/);
     await assert.rejects(browser({ id: 'brw_b', secret: 'f'.repeat(64) }), /rejected: unpaired/);
     await assert.rejects(browser({ id: 'brw_a', secret: 'f'.repeat(64) }), /did not prove/);
   });
@@ -208,8 +159,7 @@ describe('an extension of 2.4', () => {
     await pair({ id: 'brw_new' });
     await until('the old connection is closed', () => old.closed !== null);
     await assert.rejects(browser({ id: 'brw_old' }), /401/);
-    await hub.close();
-    hub = await startHub();
+    await restartHub();
     await assert.rejects(browser({ id: 'brw_old' }), /401/);
   });
 
@@ -222,9 +172,7 @@ describe('an extension of 2.4', () => {
       ['everything lost', () => fs.rmSync(path.join(home, '.not-simple-mcp'), { recursive: true })],
     ];
     for (const [what, act] of damage) {
-      await hub.close();
-      act();
-      hub = await startHub();
+      await restartHub(act);
       await assert.rejects(browser({ id: 'brw_old' }), /401/, what);
     }
   });
@@ -286,6 +234,29 @@ describe('routing', () => {
     await second.close();
     for (const ext of both) assert.equal((await ext.next('SESSION_DISCONNECTED')).sessionId, 's_second');
   });
+
+  test('a browser that was away learns which sessions ended, except those that are back', async () => {
+    const ext = await pair();
+    ext.close();
+    await until('the browser is gone', async () => ((await call('browser_targets')).connectedCount) === 0);
+    for (const session of ['s_gone', 's_back']) {
+      const second = new NotSimpleMcpCoordinator(port);
+      second.setClientIdentity(session);
+      await second.start();
+      await sleep(50);
+      await second.end(session);
+    }
+    await sleep(50);
+    const resumed = call('tabs_context_mcp', {}, 's_back');
+    const again = await browser({ secret: ext.key });
+    await soon(resumed);
+    assert.deepEqual(again.seen.filter((m) => m.type === 'SESSION_DISCONNECTED').map((m) => m.sessionId), ['s_gone']);
+    again.close();
+    await sleep(50);
+    const third = await browser({ secret: ext.key });
+    await sleep(50);
+    assert.ok(!third.seen.some((m) => m.type === 'SESSION_DISCONNECTED'));
+  });
 });
 
 describe('calls', () => {
@@ -339,6 +310,57 @@ describe('calls', () => {
     const sent = await ext.next('TOOL_CALL');
     assert.ok(Math.abs(Number(sent.expiresAt) - Date.now()) < 5000);
     assert.equal((await ext.next('CANCEL_CALL')).reason, 'timeout');
+  });
+
+  test('the extension learns whether the call was taken back or the agent has left', async () => {
+    const ext = await pair({ answer: () => undefined });
+    const reasonOf = async (start: (session: string) => Promise<unknown>, end: (session: string) => unknown, session: string) => {
+      const before = ext.seen.length;
+      void start(session).catch(() => {});
+      await until('the call', () => ext.seen.slice(before).some((m) => m.type === 'TOOL_CALL'));
+      await end(session);
+      await until('the cancel', () => ext.seen.slice(before).some((m) => m.type === 'CANCEL_CALL'));
+      return ext.seen.slice(before).find((m) => m.type === 'CANCEL_CALL')?.reason;
+    };
+    const request = new AbortController();
+    const byHttp = () => fetch(`http://127.0.0.1:${port}/api/tool`, { method: 'POST', headers: auth(), body: '{"tool":"tabs_context_mcp"}', signal: request.signal });
+    assert.equal(await reasonOf(byHttp, () => request.abort(), 'http'), 'client-disconnected');
+
+    const init = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' });
+    const headers = { ...auth(), 'Mcp-Session-Id': init.headers.get('mcp-session-id') ?? '' };
+    const byMcp = () => post('/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tabs_context_mcp' } }, headers);
+    assert.equal(await reasonOf(byMcp, () => fetch(`http://127.0.0.1:${port}/mcp`, { method: 'DELETE', headers }), 'mcp'), 'client-disconnected');
+
+    const second = new NotSimpleMcpCoordinator(port);
+    second.setClientIdentity('s_second');
+    await second.start();
+    assert.equal(await reasonOf((s) => second.callExtensionTool(s, 'tabs_context_mcp'), (s) => second.end(s), 's_second'), 'client-disconnected');
+
+    const cancel = new AbortController();
+    const own = () => hub.callExtensionTool('s1', 'tabs_context_mcp', {}, { signal: cancel.signal });
+    assert.equal(await reasonOf(own, () => cancel.abort(), 's1'), 'client-cancelled');
+  });
+
+  test('calls the hub no longer waits for are cancelled right after HELLO_OK', async () => {
+    const { key } = await pair();
+    await restartHub();
+    const again = await browser({ secret: key, calls: ['req_old_1', 'req_old_2'] });
+    await until('both cancels', () => again.seen.filter((m) => m.type === 'CANCEL_CALL').length === 2);
+    assert.deepEqual(again.seen.slice(1).map((m) => [m.type, m.requestId, m.reason]), [
+      ['HELLO_OK', undefined, undefined], ['CANCEL_CALL', 'req_old_1', 'timeout'], ['CANCEL_CALL', 'req_old_2', 'timeout'],
+    ]);
+  });
+
+  test('a rename survives a reconnect like any other call', async () => {
+    const ext = await pair();
+    const renamed = call('browser_targets', { action: 'rename', label: 'Work' });
+    const { requestId } = await ext.next('RENAME_BROWSER');
+    ext.close();
+    await sleep(50);
+    const again = await browser({ secret: ext.key, calls: [String(requestId)] });
+    again.send({ type: 'TOOL_RESULT', requestId, success: true, result: { browserId: 'brw_a', label: 'Work' } });
+    assert.equal((await soon(renamed)).label, 'Work');
+    assert.equal((await again.next('RESULT_ACK')).requestId, requestId);
   });
 
   test('{ error } from a handler is an error for the agent', async () => {
