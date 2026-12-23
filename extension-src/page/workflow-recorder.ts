@@ -1,11 +1,25 @@
 /** Runs in the isolated world: page scripts cannot see or feed it. */
-export function startWorkflowRecorder(skipSens: boolean) {
+export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
   if (window.__nsmWorkflowRecorderActive) {
     window.__nsmWorkflowRecorderSkipSensitive = skipSens;
     return;
   }
   window.__nsmWorkflowRecorderActive = true;
   window.__nsmWorkflowRecorderSkipSensitive = skipSens;
+
+  const badge = document.createElement('div');
+  badge.id = 'nsm-recording';
+  badge.setAttribute('role', 'status');
+  badge.textContent = `● ${badgeText}`;
+  badge.style.cssText =
+    'all:initial;position:fixed;top:12px;left:12px;z-index:2147483647;padding:6px 12px;border-radius:999px;background:#b91c1c;color:#fff;font:600 13px system-ui,sans-serif;pointer-events:none';
+  document.documentElement.append(badge);
+
+  /** The field with typed text that no change event has reported yet. */
+  let typedIn: EventTarget | null = null;
+  /** The same field once Enter has sent its text. */
+  let sentByEnter: EventTarget | null = null;
+  let enterDown = false;
 
   const SENS_RE =
     /(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|cvv|cvc|cc[_-]?num|card[_-]?num|otp|one[_-]?time|pin)/i;
@@ -94,6 +108,8 @@ export function startWorkflowRecorder(skipSens: boolean) {
     const target =
       from?.closest?.<HTMLElement>('button, a, input, select, textarea, [role="button"], [onclick]') || from;
     if (!target || target.getAttribute?.('id')?.startsWith('nsm-')) return;
+    // Enter in a form or on a button "clicks" it, and Enter itself is already recorded.
+    if (enterDown && e.detail === 0) return;
     const rect = target.getBoundingClientRect();
     chrome.runtime
       .sendMessage({
@@ -111,9 +127,20 @@ export function startWorkflowRecorder(skipSens: boolean) {
       .catch(() => {});
   };
 
+  const onInput = (e: Event) => {
+    if (!e.isTrusted) return;
+    typedIn = e.target;
+    sentByEnter = null;
+  };
+
   const onChange = (e: Event) => {
     if (!window.__nsmWorkflowRecorderActive || !e.isTrusted) return;
-    const target = e.target as HTMLInputElement | null;
+    typedIn = null;
+    if (sentByEnter !== e.target) sendValue(e.target as HTMLInputElement | null);
+    sentByEnter = null;
+  };
+
+  function sendValue(target: HTMLInputElement | null) {
     if (!target || !target.tagName) return;
     const sens = isSensitive(target) || repeatsSecret(String(target.value ?? ''));
     if (sens && window.__nsmWorkflowRecorderSkipSensitive) return;
@@ -136,10 +163,20 @@ export function startWorkflowRecorder(skipSens: boolean) {
         },
       })
       .catch(() => {});
-  };
+  }
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (!window.__nsmWorkflowRecorderActive || !e.isTrusted) return;
+    if (e.key === 'Enter') {
+      enterDown = true;
+      setTimeout(() => (enterDown = false));
+      // The change event comes after Enter has sent the form: too late for a replay.
+      if (typedIn && typedIn === e.target) {
+        sendValue(e.target as HTMLInputElement);
+        sentByEnter = typedIn;
+        typedIn = null;
+      }
+    }
     if (e.key === 'Enter' || e.key === 'Escape') {
       chrome.runtime
         .sendMessage({
@@ -156,12 +193,15 @@ export function startWorkflowRecorder(skipSens: boolean) {
   };
 
   document.addEventListener('click', onClick, true);
+  document.addEventListener('input', onInput, true);
   document.addEventListener('change', onChange, true);
   document.addEventListener('keydown', onKeyDown, true);
 
   window.__nsmTeardownWorkflowRecorder = () => {
     window.__nsmWorkflowRecorderActive = false;
+    badge.remove();
     document.removeEventListener('click', onClick, true);
+    document.removeEventListener('input', onInput, true);
     document.removeEventListener('change', onChange, true);
     document.removeEventListener('keydown', onKeyDown, true);
   };
@@ -171,30 +211,7 @@ export function stopWorkflowRecorder() {
   window.__nsmTeardownWorkflowRecorder?.();
 }
 
-export function clickBySelector(sel: string) {
-  const el = document.querySelector<HTMLElement>(sel);
-  if (!el) return false;
-  el.scrollIntoView({ block: 'center', behavior: 'instant' });
-  el.click();
-  return true;
-}
-
-export function fillBySelector(sel: string, v: unknown) {
-  const el = document.querySelector<HTMLInputElement>(sel);
-  if (!el) return false;
-  el.focus();
-  if (el.type === 'checkbox' || el.type === 'radio') {
-    el.checked = Boolean(v);
-  } else {
-    const proto =
-      el.tagName.toLowerCase() === 'textarea'
-        ? window.HTMLTextAreaElement.prototype
-        : window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    if (setter) setter.call(el, String(v));
-    else el.value = String(v);
-  }
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
-  return true;
+export function refOfSelector(sel: string) {
+  const el = document.querySelector(sel);
+  return el && window.__nsmGetOrAssignRef?.(el);
 }

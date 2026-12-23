@@ -21,8 +21,8 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
    - Fill an entire form (`fields[]` + `submitRef`/`submitKey`) in one tool call; drag between `[ref_N]` elements (`start_ref` -> `ref`); detect modals/sticky headers intercepting clicks (`occlusionWarning` via `elementsFromPoint`).
 7. **Pre-Hydration `initScript`, Hard Cache Reload & W3C `traceparent` Correlation (`navigate`, `network_intercept`)**
    - Persistent `Page.addScriptToEvaluateOnNewDocument` (`initScript`), hard `ignoreCache: true` reload, and extra HTTP headers with automatic `traceparent` distributed tracing (`set_extra_headers`).
-8. **V8 Heap Retainers, Detached DOM Leak Hunt & Live Instance Counter (`memory_diagnostics`)**
-   - Count live constructor/prototype instances (`Runtime.queryObjects`), detect detached DOM nodes, and compute shortest GC retaining paths (`parseV8HeapSnapshot`).
+8. **Detached DOM Leak Hunt & Live Instance Counter (`memory_diagnostics`)**
+   - Collect garbage, compare heap and DOM counters, count live constructor/prototype instances, and list DOM trees that left the page but are still held by its scripts (`Runtime.queryObjects`). Retaining paths need the V8 heap profiler, which Chrome does not open to extensions.
 9. **Transparent Element Cutouts & WebM Video Screencast (`capture_page`)**
    - Crop single DOM elements with alpha transparency (`mode: "element"`, `omitBackground: true`, `isolateElement: true`) and record smooth `.webm` video screencasts (`screencast_start` / `screencast_stop`).
 10. **Actionable CWV Performance Insights & Preserve-Log Control (`performance_audit`, `wipe_logs`)**

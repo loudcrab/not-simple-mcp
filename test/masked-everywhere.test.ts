@@ -56,7 +56,15 @@ before(async () => {
   await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot' } });
   tabId = (await call('s', 'tabs_create_mcp')).createdTabId as number;
   const paint = { startTime: 10, element: at('#line') } as unknown as PerformanceEntry;
-  page.window.performance.getEntriesByType = (type) => (type === 'largest-contentful-paint' ? [paint] : []);
+  page.window.performance.getEntriesByType = () => [];
+  Object.assign(page.window, {
+    PerformanceObserver: class {
+      seen: PerformanceEntry[] = [];
+      observe = ({ type }: { type: string }) => void (this.seen = type === 'largest-contentful-paint' ? [paint] : []);
+      takeRecords = () => this.seen;
+      disconnect() {}
+    },
+  });
   // The components of the page keep what was typed, nested and under names of their own.
   const component = (props: object) => ({ type: Object.assign(() => {}, { displayName: 'Field' }), memoizedProps: props });
   Object.assign(at('#code'), { __reactFiber$x: component({ field: { value: TYPED }, initial: TYPED, hint: `was ${TYPED}!`, size: 4 }) });

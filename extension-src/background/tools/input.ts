@@ -591,7 +591,9 @@ export class InputTools {
           : null;
 
       await this.ctx.cdp.sendCommand(tabId, 'Input.insertText', { text });
-      await this.ctx.gif.record(tabId, { label: `Type "${text.slice(0, 28)}"` });
+      // Inside a frame of another page the field is not known: it may be a password.
+      const shown = focusCheck?.hasEditableFocus && focusCheck.tag !== 'input[password]';
+      await this.ctx.gif.record(tabId, { label: shown ? `Type "${text.slice(0, 28)}"` : `Type ${text.length} characters` });
 
       const out: { action: string; length: number; noFocusWarning?: string; focusedElement?: string } = {
         action: 'type',

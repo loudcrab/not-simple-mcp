@@ -56,6 +56,7 @@ const worker = await startWorker(({ fake, addTab, documentOf, tabs }) => {
     if (method === 'Page.getLayoutMetrics') return screen.layoutMetrics();
     if (method === 'Page.captureScreenshot') return { data: Buffer.from(screen.capture({})).toString('base64') };
     if (method === 'Page.navigate' && unsaved) await fire('debugger.onEvent', { tabId }, 'Page.javascriptDialogOpening', { type: 'beforeunload', message: unsaved });
+    if (method === 'Debugger.setBreakpointByUrl') return { breakpointId: 'b1', locations: [{}] };
     if (method === 'Runtime.evaluate') return { result: { type: 'string', value: 'from the page' } };
     return {};
   }) as never;
@@ -290,7 +291,12 @@ test('requests, console and dialogs of that page are kept without their content 
   await send('before', `${SITE}/app.js`);
   await fillIn();
   await send('login', `${SITE}/check/${encodeURIComponent(VALUE)}?q=${encodeURIComponent(VALUE)}`, `phrase=${VALUE}`);
-  await cdp('Network.responseReceived', { requestId: 'login', response: { status: 403, headers: { 'X-Echo': VALUE } } });
+  const echo = { status: 302, headers: { Location: `/done?said=${VALUE}`, 'X-Echo': VALUE } };
+  await cdp('Network.requestWillBeSent', { requestId: 'login', type: 'Fetch', request: { url: `${SITE}/done?said=${VALUE}` }, redirectResponse: echo });
+  await cdp('Network.responseReceived', { requestId: 'login', response: { ...echo, status: 403 } });
+  await cdp('Network.webSocketCreated', { requestId: 'socket', url: `wss://shop.example/${VALUE}` });
+  await cdp('Network.webSocketWillSendHandshakeRequest', { requestId: 'socket', request: { headers: { 'X-Phrase': VALUE } } });
+  await cdp('Network.webSocketHandshakeResponseReceived', { requestId: 'socket', response: echo });
   await cdp('Runtime.consoleAPICalled', { type: 'log', args: [{ value: `phrase ${VALUE}` }] });
   await cdp('Runtime.exceptionThrown', { exceptionDetails: { text: `bad phrase ${VALUE}` } });
   await call(me, 'handle_dialog', { tabId, action: 'set_policy', accept: true });
@@ -306,7 +312,12 @@ test('requests, console and dialogs of that page are kept without their content 
     outs.forEach((out, i) => assertNoLeak(out, `log ${i}`));
     return network.requests as { requestId: string; url: string; status: number }[];
   };
-  assert.deepEqual((await look()).map((r) => [r.requestId, r.url, r.status]), [['before', `${SITE}/app.js`, null], ['login', `${SITE}/[REDACTED]`, 403]]);
+  assert.deepEqual((await look()).map((r) => [r.requestId, r.url, r.status]), [
+    ['before', `${SITE}/app.js`, null],
+    ['login', `${SITE}/[REDACTED]`, 302],
+    ['login', `${SITE}/[REDACTED]`, 403],
+    ['socket', 'wss://shop.example/[REDACTED]', 302],
+  ]);
   await showPage(tabId, `${SITE}/home`);
   await look();
   await send('after', `${SITE}/news`);

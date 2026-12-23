@@ -14,9 +14,21 @@ const SENSITIVE_AUTOCOMPLETE = new Set([
 ]);
 const SENSITIVE_NAME_RE =
   /(?:^|[\s_\-.])(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|bearer|credit[_-]?card|card[_-]?num(?:ber)?|cc[_-]?num|cvv|cvc|csc|ssn|social[_-]?sec|pin[_-]?code|security[_-]?code)(?:$|[\s_\-.])/i;
+/** Names in data and code: accessToken, csrfmiddlewaretoken, XSRF-TOKEN, PHPSESSID, X-Amz-Signature. */
+const SECRET_END_RE =
+  /(?:token|secret|password|passwd|pwd|passcode|passphrase|cookie|authorization|jwt|sess(?:ion)?_?id|-signature|api_?key|(?:^|[_-])(?:sid|auth|otp|sig))s?_*\d*$/i;
+/** What is said about a secret is not one: token_type, passwordRequired. */
+const ABOUT_SECRET_RE =
+  /[_-](?:type|count|limit|usage|length|url|uri|endpoint|expir\w*|ttl|age|required|enabled|policy|status|name|label|placeholder)$/i;
 const CC_DIGITS_RE = /^(?:\d[ -]*?){13,19}$/;
 /** Fonts that draw every character as a dot. */
 const MASKING_FONT_RE = /text-security|password|dotsfont/i;
+
+/** The name of a header, a parameter or a field says that its value is a password, a token or a key. */
+export function isSecretName(name: string): boolean {
+  const words = name.replace(/([a-z\d])([A-Z])/g, '$1_$2').replace(/[[\]]/g, '_');
+  return (SENSITIVE_NAME_RE.test(words) || SECRET_END_RE.test(words)) && !ABOUT_SECRET_RE.test(words);
+}
 
 /** The text is drawn as dots: the page treats it as a password whatever the element is. */
 export function isMaskedByStyle(el: Element): boolean {

@@ -12,6 +12,19 @@ interface EncodedGif {
   byteLength: number;
 }
 
+// The frames go to the encoder in one message, and Chrome refuses one over 64 MB.
+const MAX_CHARS = 40 * 1024 * 1024;
+
+interface Recording {
+  active: boolean;
+  frames: GifFrame[];
+  chars: number;
+  missed: number;
+}
+
+const noteOn = ({ missed }: Recording) =>
+  missed ? { note: `The recording is full: ${missed} later steps are missing. Record a shorter flow, or export in parts.` } : {};
+
 const frameOf = (
   shot: { dataUrl: string },
   delay: number,
@@ -21,7 +34,7 @@ const frameOf = (
 ): GifFrame => ({ dataUrl: shot.dataUrl, timestamp: Date.now(), delay, coordinate, startCoordinate, label });
 
 export class GifRecorder {
-  private readonly gifRecorders = new Map<number, { active: boolean; frames: GifFrame[] }>();
+  private readonly gifRecorders = new Map<number, Recording>();
 
   constructor(
     private readonly cdp: CDPDebuggerManager,
@@ -35,8 +48,17 @@ export class GifRecorder {
   ) {
     const rec = this.gifRecorders.get(tabId);
     if (!rec || !rec.active) return;
+    if (rec.missed) {
+      rec.missed++;
+      return;
+    }
     try {
       const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' });
+      if (rec.chars + shot.dataUrl.length > MAX_CHARS) {
+        rec.missed++;
+        return;
+      }
+      rec.chars += shot.dataUrl.length;
       rec.frames.push(frameOf(shot, 850, label, coordinate, startCoordinate));
     } catch {}
   }
@@ -52,6 +74,8 @@ export class GifRecorder {
       this.gifRecorders.set(tabId, {
         active: true,
         frames: [frameOf(shot, 900, 'Start recording')],
+        chars: shot.dataUrl.length,
+        missed: 0,
       });
       return { status: 'recording_started', tabId, frameCount: 1 };
     }
@@ -64,7 +88,7 @@ export class GifRecorder {
         rec.frames.push(frameOf(shot, 1100, 'Completed'));
       }
       rec.active = false;
-      return { status: 'recording_stopped', tabId, frameCount: rec.frames.length };
+      return { status: 'recording_stopped', tabId, frameCount: rec.frames.length, ...noteOn(rec) };
     }
 
     if (action === 'clear') {
@@ -117,6 +141,7 @@ export class GifRecorder {
         width: encoded.width,
         height: encoded.height,
         byteLength: encoded.byteLength,
+        ...noteOn(rec),
         base64: args.includeBase64 ? encoded.base64 : undefined,
       };
     }

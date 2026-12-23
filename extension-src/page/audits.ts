@@ -51,15 +51,27 @@ export function auditA11ySeo(limit: number) {
     return 0.2126 * conv(r) + 0.7152 * conv(g) + 0.0722 * conv(b);
   }
 
-  function getEffectiveBg(el: Element): Rgb {
+  /** null: there is a picture behind the text, its colours are not known. */
+  function getEffectiveBg(el: Element): Rgb | null {
     let cur: Element | null = el;
     // A page can turn the way up into a circle.
     for (let depth = 0; cur?.nodeType === 1 && depth < 512; depth++) {
-      const c = parseRgb(window.getComputedStyle(cur).backgroundColor);
+      const { backgroundColor, backgroundImage } = window.getComputedStyle(cur);
+      if (backgroundImage && backgroundImage !== 'none') return null;
+      const c = parseRgb(backgroundColor);
       if (c && c.a > 0.15) return c;
       cur = cur.parentElement;
     }
     return { r: 255, g: 255, b: 255, a: 1 };
+  }
+
+  /** An element that cannot be read, as a form whose fields hide its own properties, does not end the audit. */
+  function each<T extends Element>(elements: Iterable<T>, check: (el: T) => void) {
+    for (const el of elements) {
+      try {
+        check(el);
+      } catch {}
+    }
   }
 
   // 1. Document language & SEO checks
@@ -80,7 +92,7 @@ export function auditA11ySeo(limit: number) {
   // 2. Heading hierarchy
   let prevLevel = 0;
   let h1Count = 0;
-  document.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+  each(document.querySelectorAll('h1, h2, h3, h4, h5, h6'), (h) => {
     const lvl = Number(h.tagName[1]);
     if (lvl === 1) h1Count++;
     if (prevLevel > 0 && lvl - prevLevel > 1) {
@@ -91,7 +103,7 @@ export function auditA11ySeo(limit: number) {
   if (h1Count === 0) addIssue('moderate', 'seo', 'No <h1> heading found on page');
 
   // 3. Images missing alt
-  document.querySelectorAll('img').forEach((img) => {
+  each(document.querySelectorAll('img'), (img) => {
     if (!img.hasAttribute('alt') && img.getAttribute('role') !== 'presentation') {
       addIssue('serious', 'a11y', `Image missing alt attribute (src=${String(img.src).slice(0, 60)})`, img);
     }
@@ -99,7 +111,7 @@ export function auditA11ySeo(limit: number) {
 
   // 4. Duplicate IDs
   const seenIds = new Set();
-  document.querySelectorAll('[id]').forEach((el) => {
+  each(document.querySelectorAll('[id]'), (el) => {
     // Not el.id: in a form that may be a field named "id".
     const id = el.getAttribute('id');
     if (id && seenIds.has(id)) {
@@ -109,7 +121,7 @@ export function auditA11ySeo(limit: number) {
   });
 
   // 5. Form inputs missing accessible label
-  document.querySelectorAll('input:not([type="hidden"]), select, textarea').forEach((el) => {
+  each(document.querySelectorAll('input:not([type="hidden"]), select, textarea'), (el) => {
     const hasLabel =
       Boolean(el.getAttribute('aria-label')) ||
       Boolean(el.getAttribute('aria-labelledby')) ||
@@ -121,28 +133,38 @@ export function auditA11ySeo(limit: number) {
     }
   });
 
-  // 6. Interactive buttons/links without accessible name & tiny tap targets & contrast sample
-  let checkedContrast = 0;
-  document.querySelectorAll<HTMLElement>('button, a, [role="button"], p, span, h1, h2, h3, label').forEach((el) => {
+  // 6. Interactive buttons/links without accessible name & tiny tap targets
+  function isShown(el: Element) {
     const st = window.getComputedStyle(el);
-    if (st.display === 'none' || st.visibility === 'hidden') return;
     const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-
+    return st.display !== 'none' && st.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+  }
+  each(document.querySelectorAll<HTMLElement>('button, a, [role="button"]'), (el) => {
+    if (!isShown(el)) return;
+    const rect = el.getBoundingClientRect();
     const tag = el.tagName.toLowerCase();
-    if (tag === 'button' || tag === 'a' || el.getAttribute('role') === 'button') {
-      const text = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
-      if (!text && !el.querySelector('img[alt]')) {
-        addIssue('critical', 'a11y', `Empty interactive <${tag}> missing accessible text/aria-label`, el);
-      }
-      if (rect.width < 22 || rect.height < 22) {
-        addIssue('minor', 'a11y', `Small tap target (${Math.round(rect.width)}x${Math.round(rect.height)}px < 24px)`, el);
-      }
+    const text = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+    if (!text && !el.querySelector('img[alt]')) {
+      addIssue('critical', 'a11y', `Empty interactive <${tag}> missing accessible text/aria-label`, el);
     }
+    if (rect.width < 22 || rect.height < 22) {
+      addIssue('minor', 'a11y', `Small tap target (${Math.round(rect.width)}x${Math.round(rect.height)}px < 24px)`, el);
+    }
+  });
 
-    const onlyText = el.childNodes.length === 1 && el.firstChild?.nodeType === 3 ? (el.firstChild.textContent || '').trim() : '';
-    if (checkedContrast < 45 && onlyText) {
-      checkedContrast++;
+  // 7. Contrast of every element that has text of its own
+  const maxContrastChecks = 3000;
+  const withText = new Set<Element>();
+  const texts = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+  while (withText.size < maxContrastChecks && texts.nextNode()) {
+    const { data, parentElement } = texts.currentNode as Text;
+    if (data.trim() && parentElement) withText.add(parentElement);
+  }
+  each(withText, (el) => {
+    if (isShown(el)) {
+      const st = window.getComputedStyle(el);
+      const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+      const ownText = window.__nsmRedactText?.(el, own) ?? own;
       const fg = parseRgb(st.color);
       const bg = getEffectiveBg(el);
       if (fg && bg && fg.a > 0.2) {
@@ -156,13 +178,17 @@ export function auditA11ySeo(limit: number) {
           addIssue(
             'serious',
             'contrast',
-            `Low contrast ratio ${ratio.toFixed(2)}:1 (expected >= ${minRatio}:1) on "${(window.__nsmRedactText?.(el, onlyText) ?? onlyText).slice(0, 35)}"`,
+            `Low contrast ratio ${ratio.toFixed(2)}:1 (expected >= ${minRatio}:1) on "${ownText.slice(0, 35)}"`,
             el
           );
         }
       }
     }
   });
+
+  if (withText.size === maxContrastChecks) {
+    addIssue('minor', 'contrast', `Contrast was checked for the first ${maxContrastChecks} elements with text only`);
+  }
 
   const penalty = critical * 12 + serious * 6 + moderate * 3 + minor * 1;
   const a11yScore = Math.max(0, 100 - penalty);
@@ -205,12 +231,6 @@ export function readWebVitals() {
   performance.getEntriesByType('paint').forEach((p) => {
     paints[p.name] = Math.round(p.startTime);
   });
-  let cls = 0;
-  try {
-    (performance.getEntriesByType('layout-shift') as LayoutShiftEntry[]).forEach((s) => {
-      if (!s.hadRecentInput) cls += s.value || 0;
-    });
-  } catch {}
   const resources = (performance.getEntriesByType('resource') as ResourceTiming[])
     .map((r) => ({
       name: r.name.slice(0, 140),
@@ -227,7 +247,6 @@ export function readWebVitals() {
     domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
     loadEventMs: nav ? Math.round(nav.loadEventEnd) : null,
     fcpMs: paints['first-contentful-paint'] ?? null,
-    cls: Number(cls.toFixed(4)),
     totalResources: performance.getEntriesByType('resource').length,
     slowestResources: resources,
   };
@@ -253,13 +272,26 @@ export function readPerformanceInsights() {
     };
   };
 
+  /** Chrome keeps these entries for observers only: performance.getEntriesByType answers with an empty list. */
+  const buffered = (type: string) => {
+    try {
+      const observer = new PerformanceObserver(() => {});
+      observer.observe({ type, buffered: true });
+      const entries = observer.takeRecords();
+      observer.disconnect();
+      return entries;
+    } catch {
+      return [];
+    }
+  };
+
   const nav = (performance.getEntriesByType('navigation') as PerformanceNavigationTiming[])[0];
   const ttfbMs = nav ? Math.max(0, Math.round(nav.responseStart - nav.requestStart)) : 0;
 
   // 1. LCP Culprit Breakdown
   let lcpCulprit = null;
   try {
-    const lcpEntries = performance.getEntriesByType('largest-contentful-paint') as LargestContentfulPaintEntry[];
+    const lcpEntries = buffered('largest-contentful-paint') as LargestContentfulPaintEntry[];
     const lastLcp = lcpEntries[lcpEntries.length - 1];
     if (lastLcp) {
       const lcpTime = Math.round(lastLcp.startTime);
@@ -293,11 +325,18 @@ export function readPerformanceInsights() {
     Element | 'anonymous',
     { score: number; count: number; element: ReturnType<typeof describeEl> }
   >();
+  // CLS is the worst burst of shifts: at most 5 seconds long, without a pause of a second.
   let totalCls = 0;
+  let burst = { score: 0, start: 0, last: -Infinity };
   try {
-    for (const entry of performance.getEntriesByType('layout-shift') as LayoutShiftEntry[]) {
+    for (const entry of buffered('layout-shift') as LayoutShiftEntry[]) {
       if (entry.hadRecentInput) continue;
-      totalCls += entry.value || 0;
+      if (entry.startTime - burst.last >= 1000 || entry.startTime - burst.start >= 5000) {
+        burst = { score: 0, start: entry.startTime, last: entry.startTime };
+      }
+      burst.score += entry.value || 0;
+      burst.last = entry.startTime;
+      totalCls = Math.max(totalCls, burst.score);
       for (const src of entry.sources || []) {
         const node = src?.node;
         const key = node || 'anonymous';
@@ -336,7 +375,7 @@ export function readPerformanceInsights() {
   } catch {}
   if (longFrames.length === 0) {
     try {
-      for (const lt of performance.getEntriesByType('longtask')) {
+      for (const lt of buffered('longtask')) {
         longFrames.push({
           durationMs: Math.round(lt.duration),
           startTimeMs: Math.round(lt.startTime),
@@ -369,6 +408,9 @@ export function readPerformanceInsights() {
     .slice(0, 25);
 
   const recommendations = [];
+  if (!lcpCulprit) {
+    recommendations.push('LCP is not known: Chrome measures it only while the page is visible during its load. Show the tab, reload it and measure again.');
+  }
   if (lcpCulprit && lcpCulprit.lcpMs > 2500) {
     recommendations.push(
       `LCP is ${lcpCulprit.lcpMs}ms (>2500ms); largest phase is ${
@@ -414,8 +456,9 @@ export function describeElement(targetRef: string | null, sel: string | null, wa
   const rect = el.getBoundingClientRect();
   const attrs: Record<string, string> = {};
   const secret = Boolean(window.__nsmIsSensitive?.(el));
-  for (const a of el.attributes) attrs[a.name] = secret && a.name === 'value' ? '[REDACTED]' : a.value.slice(0, 120);
-  const rawText = el.innerText || el.textContent || '';
+  // Array.from and String: in a form these may be fields named "attributes" or "innerText".
+  for (const a of Array.from(el.attributes)) attrs[a.name] = secret && a.name === 'value' ? '[REDACTED]' : a.value.slice(0, 120);
+  const rawText = String(el.innerText || el.textContent || '');
 
   const pathParts: string[] = [];
   let cur: Element | null = el;
@@ -511,7 +554,7 @@ export function drawElementBadges(act: string, limit: number) {
     box.appendChild(tag);
     sr.appendChild(box);
 
-    const raw = el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+    const raw = String(el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '');
     legend.push({
       index: idx,
       ref,
@@ -538,13 +581,12 @@ export function accessStorage(
   const store = window[sType];
   const secRe = /(?:token|session|auth|jwt|password|passwd|secret|key|sid|csrf)/i;
   if (act === 'set_storage') {
-    if (!k) return { error: 'key is required' };
-    store.setItem(k, String(val ?? ''));
+    store.setItem(k as string, String(val ?? ''));
     return { set: true, key: k };
   }
   if (act === 'remove_storage') {
-    if (!k) return { error: 'key is required' };
-    store.removeItem(k);
+    if (store.getItem(k as string) === null) return { error: `There is no key '${k}' in ${sType}` };
+    store.removeItem(k as string);
     return { removed: true, key: k };
   }
   if (act === 'clear_storage') {
@@ -566,7 +608,6 @@ export function readLocalStorage() {
 }
 
 export function writeLocalStorage(entries: [string, string][]) {
-  for (const [k, v] of entries) {
-    if (v !== '[REDACTED]') localStorage.setItem(k, v);
-  }
+  for (const [k, v] of entries) localStorage.setItem(k, v);
+  return true;
 }

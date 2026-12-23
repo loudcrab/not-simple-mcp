@@ -55,7 +55,7 @@ test('changing, switching and deleting a script asks, with the scope it has', as
 });
 
 test('nothing presses a page while it shows a question', async () => {
-  const waiting = scripts({ action: 'create', name: 'x', css: 'p{}', tabId });
+  const waiting = scripts({ action: 'create', name: 'x', css: 'p{}', matches: ['a.test'], tabId });
   await settle();
   sent.length = 0;
   for (const args of [{ action: 'left_click', coordinate: [5, 5] }, { action: 'key', text: 'Enter' }, { action: 'type', text: 'x' }, { action: 'scroll', coordinate: [5, 5] }]) {

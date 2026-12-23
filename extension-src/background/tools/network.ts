@@ -1,10 +1,13 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { NsmError } from '../../../protocol/errors.ts';
+import { redactHeaders } from '../cdp/secrets.ts';
 import type { ToolContext } from './context.ts';
 
 export class NetworkTools {
   constructor(private readonly ctx: ToolContext) {}
 
   async handleReadConsole(tabId: number, args: ToolArgs<'read_console_messages'>) {
+    const recording = await this.ctx.cdp.startRecording(tabId);
     const messages = this.ctx.cdp.getConsoleMessages(tabId, {
       pattern: args.pattern,
       onlyErrors: Boolean(args.onlyErrors),
@@ -12,12 +15,13 @@ export class NetworkTools {
       preserveLog: args.preserveLog,
       limit: Number(args.limit || 100),
     });
-    return { tabId, count: messages.length, messages };
+    return { tabId, count: messages.length, ...recording, messages };
   }
 
   async handleReadNetwork(tabId: number, args: ToolArgs<'read_network_requests'>) {
+    const recording = await this.ctx.cdp.startRecording(tabId);
     if (args.format === 'har') {
-      return { tabId, format: 'har', har: this.ctx.cdp.exportHar(tabId, { urlPattern: args.urlPattern }) };
+      return { tabId, format: 'har', ...recording, har: this.ctx.cdp.exportHar(tabId, { urlPattern: args.urlPattern }) };
     }
     const requests = this.ctx.cdp.getNetworkRequests(tabId, {
       urlPattern: args.urlPattern,
@@ -25,7 +29,7 @@ export class NetworkTools {
       preserveLog: args.preserveLog,
       limit: Number(args.limit || 100),
     });
-    return { tabId, count: requests.length, requests };
+    return { tabId, count: requests.length, ...recording, requests };
   }
 
   readNetworkBody(tabId: number, args: ToolArgs<'read_network_body'>) {
@@ -54,10 +58,13 @@ export class NetworkTools {
       return {
         tabId,
         routes: this.ctx.cdp.listNetworkRoutes(tabId),
-        extraHeaders: this.ctx.cdp.extraHttpHeaders?.get(tabId) || undefined,
+        extraHeaders: this.ctx.cdp.extraHttpHeaders.has(tabId) ? redactHeaders(this.ctx.cdp.extraHttpHeaders.get(tabId)) : undefined,
       };
     }
     if (action === 'remove' || action === 'clear') {
+      if (action === 'remove' && !args.routeId) {
+        throw new NsmError('INVALID_ARGS', 'routeId is required for remove; action "clear" removes every route of the tab');
+      }
       return this.ctx.cdp.removeNetworkRoute(tabId, action === 'clear' ? null : args.routeId);
     }
     throw new Error(`Unknown network_intercept action: ${action}`);

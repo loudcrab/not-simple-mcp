@@ -30,6 +30,8 @@ export interface StructuredPage {
   links?: { text: string; url: string }[];
   tables?: string[][][];
   extractedFields?: Record<string, string | string[]>;
+  /** Set when the server answered with an error. */
+  httpStatus?: number;
 }
 
 interface SerpItem {
@@ -291,6 +293,8 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
   if (m === 'links' || m === 'all') out.links = links;
   if (m === 'tables' || m === 'all') out.tables = tables;
   if (extractedFields) out.extractedFields = extractedFields;
+  const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+  if (navigation?.responseStatus >= 400) out.httpStatus = navigation.responseStatus;
   return out;
 }
 
@@ -313,6 +317,13 @@ export function extractSerp(eng: string, limit: number) {
         const u = new URL(cleanUrl);
         const target = u.searchParams.get('uddg');
         if (target) cleanUrl = target;
+      } catch {}
+    }
+    // Bing keeps the address in base64 behind the two characters "a1"
+    if (/^https:\/\/www\.bing\.com\/ck\/a\?/.test(cleanUrl)) {
+      try {
+        const target = new URL(cleanUrl).searchParams.get('u') || '';
+        if (target.startsWith('a1')) cleanUrl = atob(target.slice(2).replace(/-/g, '+').replace(/_/g, '/'));
       } catch {}
     }
     if (seenUrls.has(cleanUrl)) return;
@@ -374,19 +385,17 @@ export function extractSerp(eng: string, limit: number) {
       const snip = textOf(card.querySelector<HTMLElement>('p'));
       pushItem(textOf(a), a.href, snip);
     });
-  }
-
-  // Generic high-signal fallback for any engine / custom search URL
-  if (results.length < 3) {
-    const host = location.hostname;
+  } else if (eng === 'wikipedia') {
+    document.querySelectorAll<HTMLElement>('.mw-search-result').forEach((card) => {
+      const a = card.querySelector<HTMLAnchorElement>('.mw-search-result-heading a');
+      if (!a) return;
+      const snip = textOf(card.querySelector<HTMLElement>('.searchresult'));
+      pushItem(textOf(a), a.href, snip);
+    });
+  } else {
+    // Engines without a branch above, and custom search pages
     document.querySelectorAll<HTMLAnchorElement>('main a[href], article a[href], h2 a[href], h3 a[href]').forEach((a) => {
       if (!a.href || !a.href.startsWith('http')) return;
-      try {
-        const u = new URL(a.href);
-        if (eng === 'google' || eng === 'bing' || eng === 'duckduckgo') {
-          if (u.hostname === host && !u.searchParams.has('uddg')) return;
-        }
-      } catch {}
       const parentText = textOf(a.closest<HTMLElement>('div, li, article, section')).trim();
       pushItem(textOf(a), a.href, parentText);
     });
@@ -396,6 +405,7 @@ export function extractSerp(eng: string, limit: number) {
     pageTitle: document.title,
     searchUrl: location.href,
     results: results.slice(0, limit),
+    nothingFound: Boolean(document.querySelector('.mw-search-nonefound, .no-results__message')),
   };
 }
 
@@ -413,5 +423,5 @@ export function previewForSearch(toks: string[]) {
       break;
     }
   }
-  return { title: document.title, headings, excerpt, bodyPreview: bodyText.slice(0, 6000) };
+  return { url: location.href, title: document.title, headings, excerpt, bodyPreview: bodyText.slice(0, 6000) };
 }

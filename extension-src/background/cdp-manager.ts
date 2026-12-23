@@ -12,6 +12,7 @@ import { Screenshots } from './cdp/screenshots.ts';
 import { Screencast } from './cdp/screencast.ts';
 import { WebAuthn } from './cdp/webauthn.ts';
 import { CdpSession } from './cdp/session.ts';
+import { syntaxError } from './cdp/syntax.ts';
 import { tellPage } from './to-page.ts';
 
 export { parseV8HeapSnapshot } from './cdp/heap.ts';
@@ -29,6 +30,7 @@ export class CDPDebuggerManager extends CdpSession {
   private readonly screencast = new Screencast(this);
   private readonly webAuthn = new WebAuthn(this);
 
+  readonly startRecording = this.log.startRecording.bind(this.log);
   readonly getConsoleMessages = this.log.getConsoleMessages.bind(this.log);
   readonly getNetworkRequests = this.log.getNetworkRequests.bind(this.log);
   readonly getNetworkResponseBody = this.log.getNetworkResponseBody.bind(this.log);
@@ -74,6 +76,10 @@ export class CDPDebuggerManager extends CdpSession {
 
   emulateEnvironment(tabId: number, args: Partial<ToolArgs<'emulate_environment'>>) {
     return emulateEnvironment(this, tabId, args);
+  }
+
+  syntaxError(tabId: number, code: string) {
+    return syntaxError(this, tabId, code);
   }
 
   getCssCascadeForElement(tabId: number, target: { ref?: string; selector?: string }) {

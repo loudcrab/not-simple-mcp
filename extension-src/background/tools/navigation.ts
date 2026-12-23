@@ -187,6 +187,8 @@ export class NavigationTools {
     const startedAt = Date.now();
     let idleSince: number | null = null;
     if (text) await ensureAccessibilityScript(tabId);
+    // Requests are counted only while the debugger is attached; those sent before that end before the page is complete.
+    if (networkIdle) await this.ctx.cdp.ensureAttached(tabId);
 
     while (Date.now() - startedAt < timeoutMs) {
       holderOf(tabId)?.throwIfStopped();
@@ -204,8 +206,8 @@ export class NavigationTools {
       }
 
       if (ok && networkIdle) {
-        const inFlight = this.ctx.cdp.getInFlightCount(tabId);
-        if (inFlight === 0) {
+        const loaded = (await chrome.tabs.get(tabId)).status === 'complete';
+        if (loaded && this.ctx.cdp.getInFlightCount(tabId) === 0) {
           if (!idleSince) idleSince = Date.now();
           if (Date.now() - idleSince < idleMs) ok = false;
         } else {
