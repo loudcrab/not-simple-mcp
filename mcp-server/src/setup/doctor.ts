@@ -9,6 +9,7 @@ import { findAgents, messageOf, ourServers, programMissing, skillFile, slashes, 
 const PAIR_AGAIN = 'copy the prompt from the extension, it runs: not-simple-mcp setup --pair <code>';
 
 function pairingOf(status: HubStatus): { ok: boolean; text: string } {
+  if (!status.pairedBrowsers) return { ok: false, text: `UNKNOWN, the list of paired browsers cannot be read now (${status.pairingFileUnreadable}). Browsers paired before stay paired: run doctor again` };
   const labels = status.pairedBrowsers.map((b) => b.label).join(', ');
   const old = status.browsers.filter((b) => !b.paired).map((b) => b.label);
   if (status.pairingFileDamaged) return { ok: false, text: `DAMAGED (pair again: ${PAIR_AGAIN})` };

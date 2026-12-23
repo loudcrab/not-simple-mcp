@@ -26,6 +26,7 @@ const KEY = /^[0-9a-f]{64}$/;
 /** Second line of hub-key until the first pairing, see loadHubKey. */
 const OLD_EXTENSIONS = 'old extensions allowed';
 
+/** null only when the file is not there. A read that failed says nothing about it, so the error goes to the caller. */
 function readText(name: string): string | null {
   try {
     return fs.readFileSync(file(name), 'utf8');
@@ -34,6 +35,9 @@ function readText(name: string): string | null {
     throw err;
   }
 }
+
+/** existsSync says no after every error. */
+const exists = (name: string) => fs.statSync(file(name), { throwIfNoEntry: false }) !== undefined;
 
 const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 const ASK_COMPANY = 'If a rule of your company blocks this program, ask for it to be allowed.';
@@ -197,8 +201,8 @@ export function loadHubKey(): string {
 
 function createKey(isNew: boolean): string {
   secureDir();
-  const pairedBefore = ['pairings.json', 'bridge-token.retired'].some((name) => fs.existsSync(file(name)));
-  const old = isNew && !pairedBefore && fs.existsSync(file('bridge-token'));
+  const pairedBefore = ['pairings.json', 'bridge-token.retired'].some(exists);
+  const old = isNew && !pairedBefore && exists('bridge-token');
   const text = `${randomBytes(32).toString('hex')}\n${old ? OLD_EXTENSIONS : ''}\n`;
   const temp = writeTemp('hub-key', text);
   try {
@@ -221,11 +225,11 @@ function createKey(isNew: boolean): string {
   return key;
 }
 
-/** null when the file is there but cannot be read as pairings. */
+/** null when the text of the file is damaged. Throws when the file cannot be read now: those browsers are still paired. */
 export function loadPairings(): Pairings | null {
+  const text = readText('pairings.json');
+  if (text === null) return { browsers: {}, usedCodes: {} };
   try {
-    const text = readText('pairings.json');
-    if (text === null) return { browsers: {}, usedCodes: {} };
     const { browsers, usedCodes } = JSON.parse(text) as Pairings;
     const readable = browsers && usedCodes && Object.values(browsers).every((p) => KEY.test(p?.key));
     return readable ? { browsers, usedCodes } : null;
@@ -236,11 +240,11 @@ export function loadPairings(): Pairings | null {
 
 /** The new pairings.json comes last and whole: when anything here fails, the browsers paired before stay paired. */
 export function savePairing(browserId: string, pairing: Pairing, codeId: string) {
+  const known = loadPairings();
   // Cut in place. Windows can refuse for minutes to replace this file: it was made by a link, and a driver may still hold the first name.
   const [key, ...rest] = (readText('hub-key') ?? '').split('\n');
   if (rest.length) retried(() => fs.truncateSync(file('hub-key'), Buffer.byteLength(`${key}\n`)));
-  if (fs.existsSync(file('bridge-token'))) move(file('bridge-token'), file('bridge-token.retired'));
-  const known = loadPairings();
+  if (exists('bridge-token')) move(file('bridge-token'), file('bridge-token.retired'));
   if (known === null) move(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
   const next: Pairings = {
     browsers: { ...known?.browsers, [browserId]: pairing },

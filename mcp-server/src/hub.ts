@@ -13,7 +13,7 @@ import { absolutePaths, resultError, type Args } from './files.ts';
 import { isAllowedHttpOrigin, isValidLocalHost, readBody, sendJson } from './http.ts';
 import { PrimaryLink, openHub } from './primary-link.ts';
 import { MCP_VERSIONS, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
-import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, statusProof } from './state.ts';
+import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, statusProof, type Pairings } from './state.ts';
 
 // Node 18 has WebCrypto but not the global.
 globalThis.crypto ??= webcrypto as typeof globalThis.crypto;
@@ -257,14 +257,22 @@ export class NotSimpleMcpCoordinator {
 
   /** With what only a holder of the key may know. */
   fullStatus() {
-    const pairings = loadPairings();
+    let pairings: Pairings | null = null;
+    let unreadable = '';
+    try {
+      pairings = loadPairings();
+    } catch (err) {
+      unreadable = messageOf(err);
+    }
     return {
       ...this.status(),
       browsers: this.browsers?.list() ?? [],
       activeClientsCount: this.clients.size,
       httpMcpSessionsCount: this.httpSessions.size,
-      pairedBrowsers: Object.entries(pairings?.browsers ?? {}).map(([browserId, { label, pairedAt }]) => ({ browserId, label, pairedAt })),
-      pairingFileDamaged: pairings === null,
+      /** null when the file cannot be read now. */
+      pairedBrowsers: unreadable ? null : Object.entries(pairings?.browsers ?? {}).map(([browserId, { label, pairedAt }]) => ({ browserId, label, pairedAt })),
+      pairingFileUnreadable: unreadable,
+      pairingFileDamaged: pairings === null && !unreadable,
       folderWarning: this.folderWarning,
       oldExtensionsAllowed: legacyToken() !== null,
       oldExtensionRefused: this.browsers?.oldExtensionRefused ?? false,

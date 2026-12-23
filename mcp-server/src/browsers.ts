@@ -24,7 +24,7 @@ import {
 } from '../../protocol/messages.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { HOW_TO_PAIR, finishCall, mapCalls, prepareCall, readUpload, toolDef, uploadPathsOf, type Args } from './files.ts';
-import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing } from './state.ts';
+import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing, type Pairings } from './state.ts';
 
 const PING_EVERY_MS = 15_000;
 /** A browser that lost its hub needs a moment to find the new one. */
@@ -84,6 +84,9 @@ const CODE_USED = 'This pairing code was already used. Get a new one in the exte
 const OLD_REFUSED = `An extension of version 2.4 or older asks to connect, and this hub takes only paired ones. ${HOW_TO_PAIR}`;
 const OLD_RETRY_MS = 30_000;
 
+const notSaved = (err: unknown) =>
+  new Error(`The pairing was not saved, try the same command again. Browsers paired before stay paired. (${messageOf(err)})`);
+
 const isOpen = (ws: WebSocket) => ws.readyState === WebSocket.OPEN;
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const named = (p: { browserId: string; label: string }) => `${p.browserId} (${p.label})`;
@@ -141,6 +144,8 @@ export class BrowserLinks {
   // ─── connecting ─────────────────────────────────────────────────────────────
 
   async accept(ws: WebSocket, extensionId?: string): Promise<void> {
+    let codeId = '';
+    let code: PairingCode | undefined;
     try {
       const first = await nextFrame(ws);
       const hello = parseMessage(Hello, first);
@@ -150,8 +155,8 @@ export class BrowserLinks {
         return this.refuse(ws, 'version-mismatch', `The hub ${VERSION} speaks protocol ${PROTOCOL_VERSION}, the extension ${String(other.protocolVersion)}. Update the older one.`);
       }
 
-      const codeId = hello.mode === 'pairing' ? (hello.codeId ?? '') : '';
-      const code = this.findCode(codeId);
+      codeId = hello.mode === 'pairing' ? (hello.codeId ?? '') : '';
+      code = this.findCode(codeId);
       const pairings = loadPairings();
       if (codeId && pairings && Object.hasOwn(pairings.usedCodes, codeId)) return this.refuse(ws, 'code-used', CODE_USED);
       const known = pairings && Object.hasOwn(pairings.browsers, hello.browserId) ? pairings.browsers[hello.browserId] : undefined;
@@ -187,12 +192,7 @@ export class BrowserLinks {
         // One use: a second connection with the same code finds it gone.
         if (this.codes.get(codeId) !== code) return this.refuse(ws, 'code-used', CODE_USED);
         this.codes.delete(codeId);
-        try {
-          savePairing(hello.browserId, { key, label: hello.browserLabel, pairedAt: new Date().toISOString(), extensionId }, codeId);
-        } catch (err) {
-          code.failed(new Error(`The pairing was not saved, try the same command again. Browsers paired before stay paired. (${messageOf(err)})`));
-          throw err;
-        }
+        savePairing(hello.browserId, { key, label: hello.browserLabel, pairedAt: new Date().toISOString(), extensionId }, codeId);
         for (const peer of this.peers.values()) if (peer.legacy) peer.ws.close(1008, 'Pairing required');
         code.done({ browserId: hello.browserId, label: hello.browserLabel, extensionId });
         this.log(`Paired with ${hello.browserId}`);
@@ -204,6 +204,9 @@ export class BrowserLinks {
       );
     } catch (err) {
       this.log(`Browser connection refused: ${messageOf(err)}`);
+      // The person hears of it now, and the same command brings the code again.
+      if (code && this.codes.get(codeId) === code) this.codes.delete(codeId);
+      code?.failed(notSaved(err));
       ws.close(1011);
     }
   }
@@ -327,11 +330,16 @@ export class BrowserLinks {
 
   /** The browser a code has paired, null for a code that was not used yet. */
   async usedBy(code: string): Promise<PairedBrowser | null> {
-    const pairings = loadPairings();
-    const browserId = pairings?.usedCodes[await codeIdOf(code)];
-    if (!browserId || !pairings.browsers[browserId]) return null;
-    const { label, extensionId } = pairings.browsers[browserId];
-    return { browserId, label, extensionId };
+    const codeId = await codeIdOf(code);
+    let pairings: Pairings | null;
+    try {
+      pairings = loadPairings();
+    } catch (err) {
+      throw notSaved(err);
+    }
+    const browserId = pairings?.usedCodes[codeId] ?? '';
+    const browser = pairings?.browsers[browserId];
+    return browser ? { browserId, label: browser.label, extensionId: browser.extensionId } : null;
   }
 
   /** Resolves when a browser has paired with the code. */
@@ -412,10 +420,18 @@ export class BrowserLinks {
 
   // ─── calls ──────────────────────────────────────────────────────────────────
 
+  /** Whether a browser is paired, also when that cannot be read now. */
+  private anyPaired(): boolean {
+    try {
+      return Object.keys(loadPairings()?.browsers ?? {}).length > 0;
+    } catch {
+      return true;
+    }
+  }
+
   private async anyBrowser() {
     if (this.connected().length > 0) return;
-    const comes = Object.keys(loadPairings()?.browsers ?? {}).length > 0;
-    const end = Math.max(Date.now() + CONNECT_WAIT_MS, comes ? this.since + START_WAIT_MS : 0);
+    const end = Math.max(Date.now() + CONNECT_WAIT_MS, this.anyPaired() ? this.since + START_WAIT_MS : 0);
     while (this.connected().length === 0 && Date.now() < end) await sleep(50);
   }
   async call(sessionId: string, tool: string, args: Args, { timeoutMs = callTimeoutMs(tool, args), signal }: CallOptions = {}): Promise<unknown> {

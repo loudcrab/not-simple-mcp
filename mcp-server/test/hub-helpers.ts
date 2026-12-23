@@ -122,8 +122,10 @@ export class FakeExtension {
 
   async next(...types: string[]): Promise<Json> {
     const find = () => this.seen.find((m) => types.includes(String(m.type)));
-    await until(types.join(' or '), find);
-    return find() as Json;
+    await until(types.join(' or '), () => find() ?? this.closed !== null);
+    const found = find();
+    if (!found) throw new Error(`closed with ${this.closed}`);
+    return found;
   }
 
   close() {

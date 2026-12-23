@@ -207,14 +207,13 @@ describe('a pairing code', () => {
     }
   });
 
-  test('a pairing file nobody can read shuts everyone out until the next pairing', async () => {
+  test('a damaged pairing file shuts everyone out until the next pairing, which keeps it under another name', async () => {
     const { key } = await pair();
-    await restartHub(() => {
-      fs.rmSync(stateFile('pairings.json'));
-      fs.mkdirSync(stateFile('pairings.json'));
-    });
+    await restartHub(() => fs.writeFileSync(stateFile('pairings.json'), '{ "browsers": {'));
     await assert.rejects(browser({ secret: key }), /rejected: unpaired/);
     await browser({ secret: (await pair()).key });
+    const kept = fs.readdirSync(stateFile('.')).filter((name) => name.startsWith('pairings.damaged-'));
+    assert.deepEqual(kept.map((name) => fs.readFileSync(stateFile(name), 'utf8')), ['{ "browsers": {']);
   });
 
   test('a key that cannot be saved is an error for setup and no pairing, and the same code works later', async () => {

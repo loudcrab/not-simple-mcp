@@ -7,7 +7,9 @@ import path from 'node:path';
 import { describe, test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
-import { auth, browser, call, hub, open, pair, port, post, restartHub, soon, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
+import { newPairingCode } from '../../protocol/handshake.ts';
+import { doctor } from '../src/setup/doctor.ts';
+import { auth, browser, call, giveCode, hub, offerCode, open, pair, port, post, restartHub, soon, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
 
 const STATE = pathToFileURL(path.resolve(import.meta.dirname, '../src/state.ts')).href;
 /** What the module says in a process that has not seen this home yet. */
@@ -90,6 +92,18 @@ describe('the hub key', () => {
     assert.equal((await fresh()).loadHubKey(), second);
   });
 });
+
+/** Takes a right to a file or folder away from the current user. Returns what gives it back. */
+function deny(at: string, right = 'RD') {
+  if (process.platform !== 'win32') {
+    const { mode } = fs.statSync(at);
+    fs.chmodSync(at, 0);
+    return () => fs.chmodSync(at, mode);
+  }
+  const user = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`;
+  assert.equal(spawnSync('icacls', [at, '/deny', `${user}:(${right})`], { windowsHide: true }).status, 0);
+  return () => void spawnSync('icacls', [at, '/reset'], { windowsHide: true });
+}
 
 /** As an antivirus does that looks into a file just written. */
 function refuseThreeTimes(t: TestContext, name: 'renameSync' | 'linkSync') {
@@ -289,6 +303,39 @@ describe('the state folder of a hub', () => {
     await until('the agent sees that the hub is gone', () => !(second as unknown as { link: { connected: boolean } }).link.connected);
     await assert.rejects(soon(second.callExtensionTool('s', 'tabs_context_mcp'), 15_000), /other accounts could read the keys/);
     assert.equal(second.isPrimaryHub, false);
+  });
+
+  test('may refuse to show the paired browsers for a moment: a new one is not saved, and those from before stay', async (t) => {
+    const work = await pair({ id: 'brw_work', label: 'Work' });
+    const before = fs.readdirSync(stateFile('.')).map((name) => [name, fs.readFileSync(stateFile(name), 'utf8')]);
+    const code = newPairingCode();
+    const { answer } = await offerCode(code);
+    const readable = deny(stateFile('pairings.json'));
+    try {
+      // A browser uses a code that the hub has already, and a code comes when nobody can say whether it was used.
+      await assert.rejects(browser({ id: 'brw_new', secret: code, mode: 'pairing' }), /closed with 1011/);
+      for (const said of [await soon(answer), await giveCode(newPairingCode())]) {
+        assert.equal(said.ok, false);
+        assert.match(String(said.error), /^The pairing was not saved, try the same command again\. Browsers paired before stay paired\. \((EPERM|EACCES).*pairings\.json/);
+      }
+      const { pairedBrowsers, pairingFileDamaged } = hub.fullStatus();
+      assert.deepEqual([pairedBrowsers, pairingFileDamaged], [null, false]);
+      const lines: string[] = [];
+      t.mock.method(console, 'log', (line: string) => lines.push(line));
+      process.env.NSM_PORT = String(port);
+      assert.equal(await doctor('index.js'), false);
+      assert.match(lines.join('\n'), /Pairing +: UNKNOWN, .*(EPERM|EACCES).*stay paired/);
+      assert.equal((await call('tabs_context_mcp')).from, 'brw_work');
+    } finally {
+      readable();
+    }
+    assert.deepEqual(fs.readdirSync(stateFile('.')).map((name) => [name, fs.readFileSync(stateFile(name), 'utf8')]), before);
+    // The same command again.
+    const again = giveCode(code);
+    await until('the code works', () => browser({ id: 'brw_new', secret: code, mode: 'pairing' }).then(() => true, () => false));
+    assert.equal((await again).paired, true);
+    await restartHub();
+    assert.equal((await browser({ id: 'brw_work', secret: work.key })).closed, null);
   });
 
   test('takes a new pairing even when Windows refuses to move a file for a moment', async (t) => {
