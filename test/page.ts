@@ -123,7 +123,7 @@ export function openPage(html: string, url = 'https://a.example/', layout?: Layo
   // The options of a closed list have no box in Chrome.
   Object.defineProperty(proto, 'offsetWidth', { get(this: HTMLElement) { return this.tagName === 'OPTION' ? 0 : 100; } });
   Object.defineProperty(proto, 'offsetHeight', { get(this: HTMLElement) { return this.tagName === 'OPTION' ? 0 : 20; } });
-  Object.defineProperty(proto, 'innerText', { get(this: HTMLElement) { return this.textContent; } });
+  Object.defineProperty(proto, 'innerText', { configurable: true, get(this: HTMLElement) { return this.textContent; } });
   Object.assign(window.performance, { getEntriesByType: () => [] });
   window.Element.prototype.scrollIntoView = () => {};
   addMissingApis(window);

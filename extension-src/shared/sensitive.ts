@@ -242,7 +242,8 @@ export function secretTexts(root: Element): string[] {
     if (!isSensitiveField(el)) continue;
     // Rendered text and markup text break lines differently, so they are compared line by line.
     for (const line of `${el.innerText || ''}\n${el.textContent || ''}`.split('\n')) {
-      if (line.trim()) secrets.add(line.trim());
+      // Also with single spaces, the way a text is written down.
+      for (const text of [line.trim(), line.trim().replace(/\s+/g, ' ')]) if (text) secrets.add(text);
     }
   }
   return [...secrets].sort((a, b) => b.length - a.length);

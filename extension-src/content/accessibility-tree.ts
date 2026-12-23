@@ -345,18 +345,28 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return el.getAttribute('role') !== null || Boolean(getLabel(el));
   }
 
+  type AroundText = Pick<NsmFindItem, 'containerText' | 'containerMarkup'>;
+
+  function textIn(container: Element): AroundText {
+    const squeezed = (text: string) => text.trim().replace(/\s+/g, ' ');
+    const markup = squeezed(container.textContent || '');
+    if (markup.length >= 220) return { containerText: '' };
+    // CSS may change the letters of what a person has typed for an agent, and in other letters it is not recognised.
+    const drawn = hideProtected(markup) === markup ? squeezed((container as HTMLElement).innerText ?? markup) : markup;
+    // In one go, because it takes time to find what the page masks. No line break is left in either text.
+    const [containerText, containerMarkup] = redactText(container, `${drawn}\n${markup}`).split('\n');
+    return containerMarkup === containerText ? { containerText } : { containerText, containerMarkup };
+  }
+
   /** Many elements lie in one container: `containerTexts` keeps what was read of it. */
-  function extractFindMetadata(el: Element, containerTexts: Map<Element, string>) {
+  function extractFindMetadata(el: Element, containerTexts: Map<Element, AroundText>) {
     const wrapper = el.closest('label');
     const labelText = labelTextOf(el) || (wrapper && wrapper !== el ? ownText(wrapper) : '');
-    let containerText = '';
     const container = el.closest('li, tr, [role="listitem"], [role="row"], fieldset, article, section');
+    let around: AroundText = { containerText: '' };
     if (container && container !== el) {
-      if (!containerTexts.has(container)) {
-        const txt = (container.textContent || '').trim().replace(/\s+/g, ' ');
-        containerTexts.set(container, txt.length < 220 ? redactText(container, txt) : '');
-      }
-      containerText = containerTexts.get(container) ?? '';
+      around = containerTexts.get(container) ?? textIn(container);
+      containerTexts.set(container, around);
     }
     const testId =
       el.getAttribute('data-testid') ||
@@ -370,7 +380,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       labelText,
       title: el.getAttribute('title') || '',
       alt: el.getAttribute('alt') || '',
-      containerText,
+      ...around,
       idAttr: idOf(el) || el.getAttribute('name') || '',
       testId,
       tag: el.tagName.toLowerCase(),
@@ -484,7 +494,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const lines: string[] = [];
       const items: NsmFindItem[] = [];
       const refSignatures: Record<string, string> = {};
-      const containerTexts = new Map<Element, string>();
+      const containerTexts = new Map<Element, AroundText>();
       /** The listed elements around the one that is read. */
       const around: NsmFindItem[] = [];
       let totalChars = 0;

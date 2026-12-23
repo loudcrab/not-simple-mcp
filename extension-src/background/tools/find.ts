@@ -55,7 +55,9 @@ const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scrip
 
 const plain = (text: string) => text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase();
 /** `C++` and `C#` are different words. */
-const wordsOf = (text = ''): string[] => plain(text).match(/[\p{L}\p{M}\p{N}]+[+#]*/gu) ?? [];
+const wordsOf = (text = ''): string[] => (text.trim() && plain(text).match(/[\p{L}\p{M}\p{N}]+[+#]*/gu)) || [];
+/** The words of a text one after another, where "42EUR" is the same as "42 EUR". */
+const wordsApart = (text: string) => ` ${(plain(text).match(/(?:\p{N}+|[\p{L}\p{M}]+)[+#]*/gu) ?? []).join(' ')} `;
 /** `searchInput` is "search input" as well. */
 const idWordsOf = (text: string): string[] => [...wordsOf(text), ...wordsOf(text.replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, '$1 $2'))];
 
@@ -90,6 +92,10 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
   const significant = naming.some((word) => !SMALL_WORDS.has(word)) ? naming.filter((word) => !SMALL_WORDS.has(word)) : naming;
   const phrases = [words.join(' '), naming.join(' ')].filter(Boolean);
 
+  /** All elements of a row have the same text around them. */
+  const known = new Map<string, string>();
+  const wordsIn = (text = '') => known.get(text) ?? known.set(text, wordsApart(text)).get(text)!;
+
   const ranked: Ranked[] = [];
   for (const item of items) {
     const texts = [item.name, item.ariaLabel, item.labelText, item.placeholder, item.title, item.alt].filter(Boolean);
@@ -97,7 +103,6 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
     const label = labels.flatMap((text) => text.split(' '));
     const ids = idWordsOf(`${item.testId} ${item.idAttr}`);
     const value = wordsOf(item.value);
-    const context = wordsOf(item.containerText);
 
     const spotOf = (word: string): Spot | null => {
       if (label.includes(word) || (NO_SPACES.test(word) && labels.some((text) => text.includes(word)))) return 'label';
@@ -105,7 +110,7 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
       if (value.includes(word)) return 'value';
       if (word.length >= 3 && label.some((other) => other.startsWith(word))) return 'begins';
       if (label.some((other) => oneTypo(word, other))) return 'typo';
-      return context.includes(word) ? 'context' : null;
+      return [item.containerText, item.containerMarkup].some((text) => wordsIn(text).includes(wordsIn(word))) ? 'context' : null;
     };
 
     // Nothing but signs ("×", "+"): only the very same name counts.

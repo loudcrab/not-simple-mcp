@@ -33,7 +33,10 @@ declare global {
     labelText: string;
     title: string;
     alt: string;
+    /** What the page shows around it: the text of its row, list item or section. */
     containerText: string;
+    /** The same text as it stands in the markup, when that differs: blocks without a space between them, and what is not drawn. */
+    containerMarkup?: string;
     idAttr: string;
     testId: string;
     tag?: string;
