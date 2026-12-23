@@ -313,7 +313,7 @@ export class TabUiOverlayManager {
       type: 'TAB_UI_SHOW_ASK',
       requestId,
       ...identityOf(session, 'default'),
-      title: String(args.title || 'Agent Input Required').slice(0, 140),
+      title: String(args.title || '').slice(0, 140),
       description: args.description ? String(args.description).slice(0, 800) : '',
       fields,
       submitLabel: args.submitLabel ? String(args.submitLabel).slice(0, 40) : '',
