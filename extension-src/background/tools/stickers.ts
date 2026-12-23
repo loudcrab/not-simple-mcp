@@ -35,6 +35,11 @@ export class Stickers {
     this.tabStickers.delete(tabId);
   }
 
+  /** The user opens note mode from the menu or the panel; nobody waits for the result. */
+  start(tabId: number) {
+    return this.handleAction(tabId, { action: 'start_stickers', waitForDone: false });
+  }
+
   controller(accentColor?: string): StickerController {
     return {
       ensureVisualIndicator,

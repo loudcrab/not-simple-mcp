@@ -1,0 +1,316 @@
+import type { RuntimeMessage } from '../shared/messages.ts';
+import type { CDPDebuggerManager } from './cdp-manager.ts';
+import type { SecurityManager } from './security-manager.ts';
+import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
+import type { TabGroupManager } from './tab-group-manager.ts';
+import type { TabUiOverlayManager } from './tab-ui-manager.ts';
+import type { BrowserToolExecutor } from './tools.ts';
+import type { UserscriptManager } from './userscript-manager.ts';
+import type { SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
+import type { WebSocketBridge } from './ws-bridge.ts';
+
+interface UiApiDeps {
+  tabGroupManager: TabGroupManager;
+  cdpManager: CDPDebuggerManager;
+  securityManager: SecurityManager;
+  tabUiManager: TabUiOverlayManager;
+  traceManager: SessionTraceManager;
+  workflowManager: WorkflowManager;
+  userscriptManager: UserscriptManager;
+  toolExecutor: BrowserToolExecutor;
+  wsBridge: WebSocketBridge;
+  emergencyStopAll(): Promise<{ stopped: true; ts: number }>;
+}
+
+type Sender = chrome.runtime.MessageSender;
+type MessageOf<T, M = RuntimeMessage> = M extends { type: infer U } ? (T extends U ? M : never) : never;
+type Handlers = { [T in RuntimeMessage['type']]: (msg: MessageOf<T>, sender: Sender) => unknown };
+
+/** What each message is answered with; the pages take their types from here. */
+export type UiApi = ReturnType<typeof createUiApi>;
+
+async function requireActiveTab() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab?.id) throw new Error('No active tab');
+  return { ...tab, id: tab.id };
+}
+
+export function createUiApi(deps: UiApiDeps) {
+  const { tabGroupManager, cdpManager, securityManager, tabUiManager, traceManager } = deps;
+  const { workflowManager, userscriptManager, toolExecutor, wsBridge, emergencyStopAll } = deps;
+
+  async function uiState() {
+    const soundSettings = await loadSoundSettings();
+    await securityManager.loadSettings();
+    await tabGroupManager.loadLifecycleSettings();
+    await workflowManager.init();
+    await userscriptManager.init();
+    const [activeTab] = await chrome.tabs
+      .query({ active: true, lastFocusedWindow: true })
+      .catch((): chrome.tabs.Tab[] => []);
+    const [sessions, usList, hasMgmtPerm] = await Promise.all([
+      tabGroupManager.listAllSessions(),
+      userscriptManager.list({ url: activeTab?.url || '' }),
+      chrome.permissions.contains({ permissions: ['management'] }).catch(() => false),
+    ]);
+    return {
+      name: 'Not Simple MCP',
+      version: chrome.runtime.getManifest().version,
+      extensionId: chrome.runtime.id,
+      uiLang: securityManager.uiLang || 'en',
+      bridgeConnected: wsBridge.connected,
+      bridgeUrl: wsBridge.bridgeUrl,
+      browserId: wsBridge.browserId,
+      browserLabel: wsBridge.browserLabel,
+      hasToken: Boolean(wsBridge.bridgeToken),
+      securitySettings: securityManager.getSettings(),
+      soundSettings,
+      permissionMode: securityManager.getSettings().preset,
+      lifecycleSettings: tabGroupManager.lifecycleSettings,
+      pendingApprovals: securityManager.listPendingApprovals(),
+      sessions,
+      workflows: Array.from(workflowManager.workflows.values()).map((w) => ({
+        id: w.id,
+        name: w.name,
+        stepCount: w.stepCount,
+        startUrl: w.startUrl,
+      })),
+      activeRecordings: workflowManager.getActiveRecordings(),
+      schedules: Array.from(workflowManager.schedules.values()),
+      userscripts: usList.scripts,
+      userScriptsApiAvailable: usList.userScriptsApiAvailable,
+      managementPermissionGranted: Boolean(hasMgmtPerm),
+      activeTabId: activeTab?.id || null,
+      activeTabUrl: activeTab?.url || '',
+      lastUserPick: toolExecutor.picker.lastUserPick,
+      tracePillEnabled: Boolean(traceManager.showTracePill),
+      traceSpanCount: traceManager.spans.length,
+      auditLog: securityManager.getAuditLog({ limit: 80 }),
+    };
+  }
+
+  function exportTrace(download: boolean) {
+    const exported = traceManager.exportJsonl({ limit: 2000 });
+    if (download) {
+      chrome.downloads
+        .download({
+          url: 'data:application/jsonl;charset=utf-8,' + encodeURIComponent(exported.jsonl || ''),
+          filename: `nsm-trace-${Date.now()}.jsonl`,
+          saveAs: false,
+        })
+        .catch(() => {});
+    }
+    return { ok: true as const, ...exported };
+  }
+
+  async function saveBridge(msg: { bridgeUrl?: string; bridgeToken?: string }) {
+    await wsBridge.saveEndpoint(msg);
+    return { ok: true as const };
+  }
+
+  const pageTab = (msg: { tabId?: number }, sender: Sender) => (msg.tabId || sender.tab?.id) as number;
+
+  return {
+    KEEPALIVE_PING() {
+      wsBridge.ensureConnected();
+      return { alive: true, bridgeConnected: wsBridge.connected };
+    },
+
+    // ---- from content scripts
+    async OPEN_BG_TAB_FROM_GUARD(msg, sender) {
+      const srcTab = sender.tab;
+      const targetUrl = String(msg.url || '');
+      if (!srcTab || !srcTab.groupId || srcTab.groupId === -1 || !/^https?:/i.test(targetUrl)) return { ok: false };
+      await securityManager.loadSettings();
+      if (
+        securityManager.isBlockedScheme(targetUrl) ||
+        securityManager.isDomainBlocked(securityManager.extractDomain(targetUrl))
+      ) {
+        return { ok: false, error: 'Blocked destination URL' };
+      }
+      const newTab = await chrome.tabs.create({ windowId: srcTab.windowId, url: targetUrl, active: false });
+      const newTabId = newTab.id as number;
+      await tabGroupManager.markAgentOpenedTab(newTabId);
+      await chrome.tabs.group({ tabIds: [newTabId], groupId: srcTab.groupId });
+      return { ok: true, tabId: newTabId };
+    },
+    async STOP_AGENT_FROM_PAGE(_msg, sender) {
+      const srcTab = sender.tab;
+      if (srcTab?.id) {
+        const session = tabGroupManager.findSessionByTab(srcTab);
+        if (session) await tabGroupManager.markCompletedNow(session.sessionId, { collapseIfInactive: false });
+        else await cdpManager.detach(srcTab.id);
+        await tabUiManager.dismiss(srcTab.id, 'all').catch(() => {});
+      }
+      return { ok: true };
+    },
+    PERMISSION_PROMPT_RESPONSE: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
+    TAB_ASK_RESPONSE: (msg) => ({ ok: toolExecutor.tabs.tabAsks.answer(msg.requestId, msg.decision) }),
+    NSM_PICKER_RESULT: (msg) => ({ ok: toolExecutor.picker.pickers.answer(msg.requestId, msg) }),
+    async NSM_STICKER_ADDED(msg, sender) {
+      const sticker = await toolExecutor.stickers.recordStickerFromPage(sender.tab?.id, msg.sticker);
+      return { ok: Boolean(sticker), sticker };
+    },
+    NSM_STICKER_SESSION_DONE: (msg) => ({ ok: toolExecutor.stickers.sessions.answer(msg.requestId, msg) }),
+    WORKFLOW_RECORDER_STEP(msg, sender) {
+      const tabId = sender.tab?.id;
+      return { ok: tabId ? workflowManager.recordIncomingStep(tabId, msg.step) : false };
+    },
+    EXFILTRATION_BLOCKED_AUDIT(msg, sender) {
+      securityManager.recordAudit({
+        sessionId: 'guard',
+        agentName: 'FormSendGuard',
+        tabId: sender.tab?.id ?? null,
+        tool: 'url_exfiltration_guard',
+        domain: securityManager.extractDomain(msg.destination || msg.url || ''),
+        riskTier: 'blocked',
+        decision: 'blocked_exfiltration',
+        status: 'denied',
+        summary: `Blocked secret exfiltration to ${msg.destination || 'external URL'}`,
+      });
+      playSound('error').catch(() => {});
+      return { ok: true };
+    },
+    UI_DOWNLOAD_TRACE_FROM_PILL: () => exportTrace(true),
+    TAB_UI_RESPONSE: (msg) => ({ ok: tabUiManager.handleTabResponse(msg.requestId, msg.payload || {}) }),
+    TAB_UI_APPLY_MOCK_PRESET: (msg, sender) =>
+      tabUiManager.applyMockPreset(pageTab(msg, sender), msg.presetId, Boolean(msg.autoReload)),
+    TAB_UI_PROGRESS_ACTION: (msg, sender) => tabUiManager.handleProgressAction(pageTab(msg, sender), msg.action),
+    TAB_UI_DISMISS_FROM_PAGE: async (msg, sender) => ({
+      ok: true,
+      res: await tabUiManager.dismiss(pageTab(msg, sender), msg.target || 'all'),
+    }),
+
+    // ---- from the extension's own pages
+    UI_GET_STATE: uiState,
+    POPUP_GET_STATE: uiState,
+    UI_RESOLVE_APPROVAL: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
+    DEVTOOLS_SELECTION_UPDATED(msg) {
+      toolExecutor.setDevToolsSelection(msg.tabId, msg.selection);
+      return { ok: true };
+    },
+    async UI_START_STICKERS() {
+      const tab = await requireActiveTab();
+      const result = await toolExecutor.stickers.start(tab.id);
+      return { ok: true, result };
+    },
+    async UI_USERSCRIPT_ACTION(msg) {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const payload = { ...(msg.payload || {}) };
+      if (payload.action === 'run_now' && !payload.tabId && activeTab?.id) payload.tabId = activeTab.id;
+      const result = await toolExecutor.userscripts.handleUserscriptManager(payload, activeTab?.url || '');
+      return { ok: true as const, result };
+    },
+    UI_EXPORT_TRACE: (msg) => exportTrace(Boolean(msg.downloadDirect)),
+    async UI_TOGGLE_TRACE_PILL(msg) {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const res = await toolExecutor.diagnostics.handleSessionTrace('ui', {
+        action: 'toggle_pill',
+        enabled: Boolean(msg.enabled),
+        tabId: activeTab?.id,
+      });
+      return { ok: true, ...res };
+    },
+    UI_START_PICKER: async (msg) => ({
+      ok: true,
+      result: await toolExecutor.picker.handlePickFromPage('ui-picker', { mode: msg.mode || 'element' }),
+    }),
+    async UI_SHARE_ACTIVE_TAB(msg) {
+      const tab = await requireActiveTab();
+      const sessionId = msg.sessionId || tabGroupManager.sessions.keys().next().value || 'nsm-default';
+      await tabGroupManager.grantSharedTab(sessionId, tab.id);
+      return { ok: true, tabId: tab.id, sessionId };
+    },
+    UI_WORKFLOW_ACTION: async (msg) => ({
+      ok: true,
+      result: await toolExecutor.workflows.handleWorkflowRecorder('ui-workflow', msg.payload || {}),
+    }),
+    UI_SET_LANGUAGE: async (msg) => ({ ok: true, uiLang: await securityManager.setUiLang(msg.lang) }),
+    async UI_UPDATE_SECURITY(msg) {
+      const securitySettings = await securityManager.saveSettings(msg.settings || {});
+      if (msg.settings?.enableInteractiveTabUi === false) {
+        await tabUiManager.cancelAll('disabled_by_user').catch(() => {});
+      }
+      await userscriptManager.syncRegisteredUserScripts().catch(() => {});
+      return { ok: true, securitySettings };
+    },
+    UI_UPDATE_SOUND: async (msg) => ({ ok: true, soundSettings: await saveSoundSettings(msg.settings || {}) }),
+    async UI_TEST_SOUND(msg) {
+      await playSound(msg.kind || 'action_required', { tone: msg.tone, volume: msg.volume });
+      return { ok: true };
+    },
+    async POPUP_SET_PERMISSION_MODE(msg) {
+      const saved = await securityManager.setPreset(msg.mode);
+      await userscriptManager.syncRegisteredUserScripts().catch(() => {});
+      return { ok: true, mode: saved.preset };
+    },
+    UI_UPDATE_LIFECYCLE: async (msg) => ({
+      ok: true,
+      lifecycleSettings: await tabGroupManager.saveLifecycleSettings(msg.settings || {}),
+    }),
+    async UI_TOGGLE_PIN_SESSION(msg) {
+      const session = tabGroupManager.sessions.get(msg.sessionId);
+      if (!session) return { ok: false, error: 'Session not found' };
+      const lifecycle = session.lifecycle === 'keep' ? 'auto' : 'keep';
+      await tabGroupManager.manageSessionGroup(msg.sessionId, { action: 'set_lifecycle', lifecycle });
+      return { ok: true, lifecycle };
+    },
+    UI_FOCUS_SESSION: async (msg) => ({
+      ok: true,
+      res: await tabGroupManager.manageSessionGroup(msg.sessionId, { action: 'present_result', focusWindow: true }),
+    }),
+    UI_CLOSE_SESSION_GROUP: async (msg) => ({ ok: true, res: await tabGroupManager.closeSessionGroup(msg.sessionId) }),
+    UI_CLEANUP_COMPLETED: async () => ({ ok: true, ...(await tabGroupManager.cleanupCompletedGroups()) }),
+    UI_EMERGENCY_STOP: async () => ({ ok: true, ...(await emergencyStopAll()) }),
+    UI_GET_AUDIT_LOG: (msg) => ({
+      ok: true,
+      auditLog: securityManager.getAuditLog({
+        limit: msg.limit || 200,
+        sessionId: msg.sessionId,
+        riskTier: msg.riskTier,
+      }),
+    }),
+    async UI_CLEAR_AUDIT_LOG() {
+      await securityManager.clearAuditLog();
+      return { ok: true };
+    },
+    UI_PAIR_BRIDGE: async () => ({ ok: true as const, ...(await wsBridge.pairWithLocalHub()) }),
+    async UI_OPEN_SIDEPANEL() {
+      const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+      if (win?.id) await chrome.sidePanel.open({ windowId: win.id }).catch(() => {});
+      return { ok: true };
+    },
+    UI_OPEN_OPTIONS() {
+      chrome.runtime.openOptionsPage();
+      return { ok: true };
+    },
+    POPUP_EXECUTE_TOOL: async (msg) => ({
+      ok: true,
+      result: await toolExecutor.executeTool(msg.sessionId || 'popup-demo', msg.tool, msg.arguments || {}),
+    }),
+    POPUP_RECONNECT_BRIDGE: saveBridge,
+    UI_SAVE_BRIDGE: saveBridge,
+  } satisfies Handlers;
+}
+
+/** Only the extension's own pages may send these; a content script has a tab. */
+const isPrivileged = (type: string) =>
+  (type.startsWith('UI_') && type !== 'UI_DOWNLOAD_TRACE_FROM_PILL') ||
+  type.startsWith('POPUP_') ||
+  type === 'DEVTOOLS_SELECTION_UPDATED';
+
+export function routeMessages(api: UiApi) {
+  return (msg: unknown, sender: Sender, sendResponse: (reply: unknown) => void): boolean => {
+    const type = (msg as { type?: unknown } | null)?.type;
+    if (typeof type !== 'string' || !Object.hasOwn(api, type)) return false;
+    if (isPrivileged(type) && (sender.id !== chrome.runtime.id || sender.tab)) {
+      sendResponse({ ok: false, error: 'Unauthorized message sender' });
+      return false;
+    }
+    const handler = api[type as keyof UiApi] as (msg: unknown, sender: Sender) => unknown;
+    Promise.resolve()
+      .then(() => handler(msg, sender))
+      .then(sendResponse, (err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    return true;
+  };
+}
