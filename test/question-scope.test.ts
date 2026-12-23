@@ -9,6 +9,7 @@ const HTML = `<title>Inbox</title><main>
   <label>Password <input type="password" id="pw"></label><textarea></textarea><textarea></textarea>
   <button id="send" type="button">Send</button><button id="post">Reply (3)</button><button id="pay">Pay $5</button><button id="open">Open</button>
   <input type="checkbox" id="copy" aria-label="Send me a copy"></main>`;
+const NAMESAKES = '<button id="send">Send</button><a href="/sent" id="link">Send</a><textarea id="field" aria-label="Send"></textarea><nav inert><button id="closed">Send</button></nav>';
 interface Env {
   document: Document;
   at: (id: string) => HTMLElement;
@@ -17,7 +18,7 @@ interface Env {
 type Step = [tool: string, args: object | ((env: Env) => object)];
 
 async function browser(answers: ApprovalDecision[] = []) {
-  const env = openBrowser({ answer: () => answers.shift() ?? 'allow_session', sites: (url) => (url.startsWith('http') ? HTML : undefined) });
+  const env = openBrowser({ answer: () => answers.shift() ?? 'allow_session', sites: (url) => (url.endsWith('/namesakes') ? NAMESAKES : url.startsWith('http') ? HTML : undefined) });
   await env.permissions.saveSettings({ allowedDomains: ['a.example', 'b.example'] });
   const open = async (url: string) => {
     const tabId = await env.openTab(url);
@@ -108,6 +109,24 @@ test('a field that is not there yet: which one it will be nobody knows, so the a
   // By its name a field may be one for a secret, and a cookie of the same name another thing.
   await env.run(['form_input', { fields: [{ query: 'Session', value: 'send it at noon' }, { query: 'Access code', value: 'hunter2' }] }]);
   assert.match(env.questions[2].detailPreview, /Session: send it at noon\nAccess code: \[REDACTED\]/);
+});
+
+test('of several under one name the question says which one it is, and a longer answer is for that one', async () => {
+  const meant: Step = ['smart_act', { instruction: 'click Send button' }];
+  const others: [Step, target: string][] = [
+    [click('link'), '"Send" (link)'],
+    [click('closed'), '"Send" (button, menu)'],
+    [click('field'), '"Send" (textarea)'],
+    [['smart_act', { instruction: 'type "send it" into Send' }], '"Send" (textarea)'],
+  ];
+  for (const [other, target] of others) {
+    const env = await (await browser()).open('https://a.example/namesakes');
+    env.questions.length = 0;
+    for (const step of [meant, click('send'), other]) assert.equal(await env.run(step), '', JSON.stringify(step));
+    assert.equal(env.questions.length, 2);
+    const shown = env.questions.map((q) => /target=(.*)/.exec(q.detailPreview)?.[1]);
+    assert.deepEqual(shown, ['"Send" (button)', target]);
+  }
 });
 
 test('the question about typing says how far a longer answer goes, and names the field instead of the text', async () => {

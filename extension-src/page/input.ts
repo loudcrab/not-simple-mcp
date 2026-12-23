@@ -230,8 +230,8 @@ export type PressKey = 'Enter' | 'Space' | null;
 /**
  * What the page calls the elements a call acts on, and whether one of them holds a secret. `key` is pressed on the last
  * of them, or on the focused one: on a button it is a click, and Enter in a field sends its form. An answer of the person
- * holds for the names in `pressed` and `fields`, so they are whole there. Each field that is written into has its place
- * in `fields`: null when it is not there, and a box that is ticked is pressed.
+ * holds for the names in `pressed` and `fields`, so they are whole there, and `at` tells several under one name apart. Each
+ * field that is written into has its place in `fields`: null when it is not there, and a box that is ticked is pressed.
  */
 export function labelTargets(targets: TargetPointer[], key: PressKey) {
   const BUTTONS = 'button, a[href], summary, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
@@ -243,6 +243,18 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     const src = (el as HTMLIFrameElement | null)?.src || '';
     unseenIn = (/^https?:/.test(src) ? src : location.href).split(/[?#]/)[0];
     return null;
+  };
+  /** What kind of thing it is, and the parts of the page it stands in. */
+  const at = (el: Element) => {
+    const parts = {
+      dialog: 'dialog, [role="dialog"], [role="alertdialog"]',
+      menu: 'nav, [role="navigation"], [role="menu"], [role="menubar"]',
+      form: 'form, [role="form"], [role="search"]',
+      header: 'header, [role="banner"]',
+      footer: 'footer, [role="contentinfo"]',
+    };
+    const kind = el.getAttribute('role') || (el.matches('a[href]') ? 'link' : el.matches(BUTTONS) ? 'button' : el.tagName.toLowerCase());
+    return [kind, ...Object.entries(parts).flatMap(([part, selector]) => (el.closest(selector) ? [part] : []))].join(', ');
   };
   const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
@@ -267,7 +279,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     return (cover = onTop);
   };
   const pressed: Element[] = [];
-  const fields: ({ name: string; isSecret: boolean; isTicked?: true } | null)[] = [];
+  const fields: ({ name: string; at: string; isSecret: boolean; isTicked?: true } | null)[] = [];
   const found = targets.flatMap((target) => {
     const el = target.typed ? find(target) : taker(target);
     if (!target.typed) pressed.push(...(el ? [el] : []));
@@ -277,15 +289,15 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
       const field = inner.closest('input, textarea, select, [contenteditable]') ?? inner;
       const isTicked = field.matches('input[type="checkbox"], input[type="radio"], [aria-checked]');
       if (isTicked) pressed.push(field);
-      fields.push({ name: window.__nsmFieldName?.(field) ?? '', isSecret: Boolean(window.__nsmIsSensitive?.(field)), ...(isTicked && { isTicked }) });
+      fields.push({ name: window.__nsmFieldName?.(field) ?? '', at: at(field), isSecret: Boolean(window.__nsmIsSensitive?.(field)), ...(isTicked && { isTicked }) });
     }
     return el ? [el] : [];
   });
-  const at = key && ((found.at(-1) ?? focused()) as HTMLInputElement | null);
-  const sent = at?.matches(BUTTONS)
-    ? at
-    : at?.tagName === 'INPUT' && key === 'Enter' && at.form
-      ? [...at.form.elements, ...at.form.querySelectorAll('input[type="image"]')].find((el) => el.matches(SUBMITS))
+  const last = key && ((found.at(-1) ?? focused()) as HTMLInputElement | null);
+  const sent = last?.matches(BUTTONS)
+    ? last
+    : last?.tagName === 'INPUT' && key === 'Enter' && last.form
+      ? [...last.form.elements, ...last.form.querySelectorAll('input[type="image"]')].find((el) => el.matches(SUBMITS))
       : null;
   if (sent) {
     found.push(sent);
@@ -317,7 +329,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
   return {
     targetLabel: labels.join(' | ').slice(0, 240),
     isSensitiveField,
-    pressed: [...new Set(pressed)].map(wholeName),
+    pressed: [...new Set(pressed)].map((el) => ({ name: wholeName(el), at: at(el) })),
     fields,
     ...(unseenIn && { unseenIn }),
     ...(cover && { coveredBy: wholeName(cover) }),

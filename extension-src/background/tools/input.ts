@@ -54,7 +54,7 @@ export interface Aim {
   targetLabel?: string;
   isSensitiveField?: boolean;
   /** The whole names of what is pressed and of the fields that are written into, see `labelTargets`. */
-  pressed?: string[];
+  pressed?: ReturnType<typeof labelTargets>['pressed'];
   fields?: ReturnType<typeof labelTargets>['fields'];
   /** The button or link that lies on the one to be clicked and takes the click: `targetLabel` names it instead. */
   coveredBy?: string;
@@ -358,6 +358,8 @@ export class InputTools {
           filled.push(await this.fillSingleFormControl(session, tabId, { ref, selector: item.selector, value: item.value }));
         } catch (err) {
           if (err instanceof NsmError) throw err;
+          // The error may name what is on the page now.
+          await assertPage(tabId);
           throw new Error(`Field ${filled.length + 1} of ${fields.length} (${item.ref || item.selector || query || 'no target'}): ${messageOf(err)} Fields filled before it: ${filled.length}. Nothing was submitted.`);
         }
       }

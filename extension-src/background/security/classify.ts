@@ -169,10 +169,11 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   const { urls = [] } = context;
   const site = [...new Set(urls.map(hostOf).filter(Boolean))].join(', ');
   const place = site || t('ask_page');
-  const target = context.pressed?.filter(Boolean).join(' | ') || context.targetLabel;
+  const names = (context.pressed?.length ? context.pressed : (context.fields ?? [])).flatMap((one) => (one?.name ? [`"${one.name}" (${one.at})`] : []));
+  const target = names.length ? names.join(' | ') : context.targetLabel && `"${context.targetLabel}"`;
   /** The whole call, for a person to read. */
   const theCall = (shown = args) =>
-    [`tool=${toolName}${args.action ? ` action=${args.action}` : ''}${target ? ` target="${target}"` : ''}`, listed(shown, context)].filter(Boolean).join('\n');
+    [`tool=${toolName}${args.action ? ` action=${args.action}` : ''}${target ? ` target=${target}` : ''}`, listed(shown, context)].filter(Boolean).join('\n');
   // An answer holds for exactly what was asked, unless the question itself speaks of more.
   const ask = (reason: string, summary: string, detail: unknown, covers: string | string[] = `${summary}\n${detail}`): Classification => ({
     tier: 'sensitive',
@@ -342,7 +343,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
 /**
  * What a question about input is about, and what a longer answer holds for: this button, whichever tool presses it and
- * whatever was typed before, or this field, whatever is typed into it. `exactly` stands for a call that has neither.
+ * whatever was typed before, or this field, whatever is typed into it. Another element of the same name is another one. `exactly` stands for a call that has neither.
  */
 function inQuestion(args: ActionArgs, { pressed = [], fields = [], unseenIn }: ActionContext, exactly: string): { presses: string[]; typings: string[]; covers: string[] } {
   if (unseenIn) return { presses: [], typings: [], covers: [`typing in ${unseenIn}`] };
@@ -352,17 +353,17 @@ function inQuestion(args: ActionArgs, { pressed = [], fields = [], unseenIn }: A
     const { selector = '', value = args.text ?? args.instruction } = given[i] ?? {};
     const name = field ? field.name : asCalled(given[i] ?? {});
     // Which field it will be shows only when it is there: until then the answer is for this value.
-    const cover = field ? `${field.isSecret ? 'a secret' : 'typing'} in ${name}` : `typing in what the agent calls ${name}\n${value}`;
+    const cover = field ? `${field.isSecret ? 'a secret' : 'typing'} in ${field.at} ${name}` : `typing in what the agent calls ${name}\n${value}`;
     return [{ name, cover, isSecret: field?.isSecret, isRisky: field?.isSecret || isDangerous(`${name} ${selector} ${value}`) }];
   });
   const isDrag = args.action === 'left_click_drag';
-  const all = isDrag && pressed.length ? [pressed.join(' | ')] : pressed;
-  const risky = all.filter(isDangerous);
+  const all = isDrag && pressed.length ? [{ name: pressed.map(({ name }) => name).join(' | '), at: pressed.map(({ at }) => at).join(' | ') }] : pressed;
+  const risky = all.filter(({ name }) => isDangerous(name));
   const risks = typed.filter(({ isRisky }) => isRisky);
   const typings = risky.length ? typed.filter(({ isSecret }) => isSecret) : risks.length ? risks : typed;
-  const presses = risky.length ? risky : typings.length || !all.every(Boolean) ? [] : all;
-  const covers = [...presses.map((name) => `${isDrag ? 'dragging' : 'pressing'} ${name}`), ...typings.map(({ cover }) => cover)];
-  return { presses, typings: typings.map(({ name }) => name), covers: covers.length ? covers : [exactly] };
+  const presses = risky.length ? risky : typings.length || !all.every(({ name }) => name) ? [] : all;
+  const covers = [...presses.map(({ name, at }) => `${isDrag ? 'dragging' : 'pressing'} ${at} ${name}`), ...typings.map(({ cover }) => cover)];
+  return { presses: presses.map(({ name }) => name), typings: typings.map(({ name }) => name), covers: covers.length ? covers : [exactly] };
 }
 
 const SCRIPT_ACTIONS = new Set(['create', 'update', 'run_now', 'delete', 'on', 'off']);

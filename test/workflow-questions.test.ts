@@ -6,7 +6,7 @@ import { stopCalls, stoppedByUser } from '../extension-src/background/running-ca
 import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
 import { openBrowser } from './sites.ts';
 
-const PAGE = '<title>P</title><button data-testid="one">One</button><button data-testid="two">Two</button>';
+const PAGE = '<title>P</title><button data-testid="one">One</button><button data-testid="two">Two</button><label>Send to <input></label>';
 const steps = [{ type: 'click', selector: '[data-testid="one"]' }, { type: 'click', selector: '[data-testid="two"]' }];
 
 async function browser(answer: ApprovalDecision = 'deny') {
@@ -58,6 +58,19 @@ test('the question names the workflow, says when it runs and shows its real step
   const [summary, detail] = await asked({ action: 'delete', workflowId: own });
   assert.equal(summary, 'Delete the recorded flow "Morning report"');
   assert.match(detail, /every 90 min/, 'its schedule goes with it');
+});
+
+test('a recorded click into a field: the schedule shows it, and its run asks about that field', async () => {
+  const { recorder, questions } = await browser('allow_once');
+  const recorded = [{ type: 'click', tag: 'input', label: 'Send to', selector: '#gone' }];
+  const { workflow } = await recorder<{ workflow: { id: string } }>({ action: 'save', name: 'Mail', startUrl: 'https://a.example/', steps: recorded });
+  questions.length = 0;
+  await recorder({ action: 'schedule', workflowId: workflow.id, intervalMinutes: 60 });
+  assert.match(questions[0].detailPreview, /\n1\. click Send to #gone$/);
+  await recorder({ action: 'run', workflowId: workflow.id });
+  assert.equal(questions.length, 2);
+  assert.match(questions[1].summary, /"Send to"/);
+  assert.match(questions[1].detailPreview, /target="Send to" \(input\)\ninstruction: open Send to/);
 });
 
 test('what does not exist or cannot be set is an error before any question', async () => {

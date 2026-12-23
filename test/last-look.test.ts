@@ -52,6 +52,14 @@ test('a part of the site that is closed is not touched when the page has gone th
   assert.deepEqual(sent('Runtime.evaluate'), []);
 });
 
+test('a list of what is on the page is not given out from a site the page has gone to meanwhile', async () => {
+  const { goesTo, outcome, tabId, pageOf } = await browser({ allowedDomains: ['a.example'] });
+  pageOf(tabId).document.getElementById('name')!.addEventListener('change', () => goesTo(B));
+  const told = await outcome('form_input', { fields: [{ selector: '#name', value: 'x' }, { query: 'City', value: 'Riga' }] });
+  assert.match(told, /went from 'a\.example' to 'b\.example'/);
+  assert.doesNotMatch(told, /button|Go/);
+});
+
 test('nor a site the person has closed while the question was open', async () => {
   const { person, permissions, outcome, sent } = await browser();
   person.meanwhile = () => void permissions.saveSettings({ blockedDomains: ['a.example'] });

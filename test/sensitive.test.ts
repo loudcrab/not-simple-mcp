@@ -165,5 +165,5 @@ test('inspection and approval texts do not carry the value of a masked field', (
   openPage(el('body', { children: [input] }), input);
   const described = describeElement(null, 'input', 'mark') as { attributes: Record<string, string> };
   assert.equal(described.attributes.value, '[REDACTED]');
-  assert.deepEqual(labelTargets([{ point: [1, 1] }], null), { targetLabel: 'Access code', isSensitiveField: true, pressed: ['Access code'], fields: [] });
+  assert.deepEqual(labelTargets([{ point: [1, 1] }], null), { targetLabel: 'Access code', isSensitiveField: true, pressed: [{ name: 'Access code', at: 'input' }], fields: [] });
 });
