@@ -11,11 +11,12 @@ type ElementBox =
     };
 
 export function measureElement(targetRef: string | null, sel: string | null, shouldIsolate: boolean): ElementBox {
-  const el = targetRef
-    ? window.__nsmElementMap?.[targetRef]?.deref()
-    : sel
-      ? document.querySelector(sel)
-      : null;
+  let el: Element | null | undefined;
+  try {
+    el = targetRef ? window.__nsmElementMap?.[targetRef]?.deref() : sel ? document.querySelector(sel) : null;
+  } catch {
+    return { error: `'${sel}' is not a valid CSS selector.` };
+  }
   if (!el || !el.isConnected) return { error: `Element ${targetRef || sel} not found` };
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const r = el.getBoundingClientRect();

@@ -142,3 +142,79 @@ test('elements that left the page and are still held are found', async () => {
   const only = await call<{ trees: object[] }>('memory_diagnostics', { tabId, action: 'detached_dom', targetFilter: 'MENU' });
   assert.equal(only.trees.length, 1);
 });
+
+test('what an earlier call has set stays when a later one sets something else', async () => {
+  const agentFirst = await browser(clock());
+  await agentFirst.emulate({ userAgent: 'Bot/1' });
+  await agentFirst.emulate({ locale: 'de-DE' });
+  assert.deepEqual(agentFirst.sent('Emulation.setUserAgentOverride').at(-1), { userAgent: 'Bot/1', acceptLanguage: 'de-DE' });
+
+  const languageFirst = await browser(clock());
+  await languageFirst.emulate({ locale: 'de-DE' });
+  await languageFirst.emulate({ userAgent: 'Bot/1' });
+  await languageFirst.emulate({ userAgent: 'Bot/2' });
+  assert.deepEqual(languageFirst.sent('Emulation.setUserAgentOverride').at(-1), { userAgent: 'Bot/2', acceptLanguage: 'de-DE' });
+
+  const media = await browser();
+  await media.emulate({ colorScheme: 'dark' });
+  await media.emulate({ reducedMotion: true });
+  await media.emulate({ colorScheme: 'light' });
+  assert.deepEqual(media.sent('Emulation.setEmulatedMedia').at(-1), {
+    features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+});
+
+test('nothing of before comes back after a reset, a reset that Chrome refused in part, or the end of the debugger', async () => {
+  let refusing = false;
+  const answers = clock();
+  const ends: [string, (env: Awaited<ReturnType<typeof browser>>) => Promise<unknown>][] = [
+    ['reset', ({ emulate }) => emulate({ preset: 'reset' })],
+    ['refused reset', async ({ emulate }) => {
+      refusing = true;
+      await assert.rejects(emulate({ preset: 'reset' }), /setCPUThrottlingRate/);
+      refusing = false;
+    }],
+    ['debugger gone', async (env) => {
+      await env.fire('debugger.onDetach', { tabId: env.tabId }, 'canceled_by_user');
+      env.attached.delete(env.tabId);
+    }],
+  ];
+  for (const [name, end] of ends) {
+    const env = await browser((method, params, tabId) => {
+      if (refusing && method === 'Emulation.setCPUThrottlingRate') throw new Error('refused');
+      return answers(method, params, tabId);
+    });
+    await env.emulate({ userAgent: 'Bot/1', colorScheme: 'dark' });
+    await end(env);
+    await env.emulate({ locale: 'de-DE', reducedMotion: true });
+    assert.deepEqual(env.sent('Emulation.setUserAgentOverride').at(-1), { userAgent: '', acceptLanguage: 'de-DE' }, name);
+    assert.deepEqual(env.sent('Emulation.setEmulatedMedia').at(-1), { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, name);
+  }
+});
+
+test('an error of a call that has set something says what', async () => {
+  const wrong: [object, RegExp][] = [
+    [{ timezone: 'Berlin' }, /'Berlin' is not known/],
+    [{ cpuThrottlingRate: 0.5 }, /cpuThrottlingRate/],
+    [{ geolocation: { latitude: 5 } }, /longitude/],
+    [{ locale: 'zz_' }, /'zz-' is not known/],
+    [{ userAgent: 'Bot/1' }, /refused by Chrome/],
+  ];
+  for (const [setting, reason] of wrong) {
+    const { emulate } = await browser((method) => {
+      if (method === 'Emulation.setUserAgentOverride') throw new Error('refused by Chrome');
+      return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+    });
+    const error: Error = await emulate({ preset: 'mobile', network: 'slow_3g', ...setting }).then(() => assert.fail(JSON.stringify(setting)), (e) => e);
+    assert.match(error.message, reason);
+    assert.match(error.message, /Already set: viewport=390x844@3x, network=slow_3g\./, JSON.stringify(setting));
+  }
+  // The screen is there as soon as Chrome has taken it, also when the zoom could not be read.
+  const blind = await browser((method) => {
+    if (method === 'Page.getLayoutMetrics') throw new Error('no metrics');
+    return {};
+  });
+  await assert.rejects(blind.emulate({ preset: 'mobile' }), /no metrics.*Already set: viewport=390x844@3x/);
+  const nothing: Error = await blind.emulate({ timezone: 'Berlin' }).then(() => assert.fail(), (e) => e);
+  assert.doesNotMatch(nothing.message, /Already set/);
+});

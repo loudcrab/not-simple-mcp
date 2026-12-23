@@ -55,13 +55,30 @@ async function setLocale(session: CdpSession, tabId: number, locale: string) {
   await confirm(session, tabId, `locale '${locale}'`, 'Intl.DateTimeFormat().resolvedOptions().locale', wanted);
 }
 
+/** Chrome replaces these as a whole, so a later call has to repeat what an earlier one has set. */
+export interface Emulated {
+  userAgent?: string;
+  acceptLanguage?: string;
+  media?: Record<string, string>;
+}
+
 /** `emulated` has an entry for a tab while anything is emulated on it. */
-export async function emulateEnvironment(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>>, emulated: Map<number, true>) {
-  await session.ensureAttached(tabId);
+export async function emulateEnvironment(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>>, emulated: Map<number, Emulated>) {
   const applied: string[] = [];
+  try {
+    return await emulate(session, tabId, opts, emulated, applied);
+  } catch (err) {
+    if (applied.length) (err as Error).message += `. Already set: ${applied.join(', ')}.`;
+    throw err;
+  }
+}
+
+async function emulate(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>>, emulated: Map<number, Emulated>, applied: string[]) {
+  await session.ensureAttached(tabId);
+  const kept = emulated.get(tabId) ?? {};
   const add = (setting: string) => {
     applied.push(setting);
-    emulated.set(tabId, true);
+    emulated.set(tabId, kept);
   };
 
   if (opts.preset === 'reset') {
@@ -76,6 +93,8 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
       ['Emulation.setLocaleOverride', { locale: '' }],
       ['Emulation.setUserAgentOverride', { userAgent: '' }],
     ];
+    // Also when Chrome refuses a part: a later call must not bring anything back.
+    if (emulated.has(tabId)) emulated.set(tabId, {});
     const failed: string[] = [];
     await Promise.all(steps.map(([method, params]) => session.sendCommand(tabId, method, params).catch((err: Error) => failed.push(`${method}: ${err.message}`))));
     if (failed.length) throw new Error(`Not everything was reset: ${failed.join('; ')}`);
@@ -91,6 +110,7 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
     const dsf = Number(opts.deviceScaleFactor || vp?.deviceScaleFactor || 1);
     const mobile = opts.mobile != null ? Boolean(opts.mobile) : Boolean(vp?.mobile);
     await session.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dsf, mobile });
+    add(`viewport=${width || 'auto'}x${height || 'auto'}@${dsf}x`);
     const zoom = (await session.sendCommand<LayoutMetrics>(tabId, 'Page.getLayoutMetrics')).cssVisualViewport.zoom || 1;
     if (zoom !== 1) {
       // Browser zoom shrinks the emulated screen as it does a real one: take it out, so the page gets the size asked for.
@@ -104,7 +124,6 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
     await session.sendCommand(tabId, 'Emulation.setTouchEmulationEnabled', {
       enabled: opts.touch != null ? Boolean(opts.touch) : Boolean(vp?.touch || mobile),
     });
-    add(`viewport=${width || 'auto'}x${height || 'auto'}@${dsf}x`);
   }
 
   if (opts.network) {
@@ -120,12 +139,12 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
   }
 
   if (opts.colorScheme || opts.reducedMotion != null) {
-    const features: { name: string; value: string }[] = [];
-    if (opts.colorScheme) features.push({ name: 'prefers-color-scheme', value: opts.colorScheme });
-    if (opts.reducedMotion != null) {
-      features.push({ name: 'prefers-reduced-motion', value: opts.reducedMotion ? 'reduce' : 'no-preference' });
-    }
+    const media = { ...kept.media };
+    if (opts.colorScheme) media['prefers-color-scheme'] = opts.colorScheme;
+    if (opts.reducedMotion != null) media['prefers-reduced-motion'] = opts.reducedMotion ? 'reduce' : 'no-preference';
+    const features = Object.entries(media).map(([name, value]) => ({ name, value }));
     await session.sendCommand(tabId, 'Emulation.setEmulatedMedia', { features });
+    kept.media = media;
     add(`media=${JSON.stringify(features)}`);
   }
 
@@ -153,10 +172,10 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
   }
 
   if (opts.userAgent || locale) {
-    await session.sendCommand(tabId, 'Emulation.setUserAgentOverride', {
-      userAgent: opts.userAgent || '',
-      ...(locale ? { acceptLanguage: locale } : {}),
-    });
+    const userAgent = opts.userAgent || kept.userAgent || '';
+    const acceptLanguage = locale || kept.acceptLanguage;
+    await session.sendCommand(tabId, 'Emulation.setUserAgentOverride', { userAgent, ...(acceptLanguage ? { acceptLanguage } : {}) });
+    Object.assign(kept, { userAgent, acceptLanguage });
     if (opts.userAgent) add('userAgent=custom');
   }
 

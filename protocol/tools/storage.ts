@@ -66,10 +66,10 @@ export const chrome_context = defineTool({
     extensionId: z.string().describe('Extension ID or "self" for reload_extension.').optional(),
     unpackedOnly: z.boolean().optional(),
     limit: z.number().optional(),
+    startTime: z.number().describe('search_history: visits since this moment, in ms since 1970 (default: the last 7 days).').optional(),
   },
   hidden: {
     action: contextAction.optional(),
-    startTime: z.number().optional(),
     parentId: z.string().optional(),
   },
 });

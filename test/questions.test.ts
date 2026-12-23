@@ -98,6 +98,14 @@ test('a password is asked about however it is typed, an ordinary field is not', 
   assert.equal((await run('form_input', { fields: [{ query: 'password', value: 'abc' }] })).questions.length, 1);
 });
 
+test('a field for a card is asked about by the same rule that hides its value, a field that only has "card" in its name is not', async () => {
+  const { run } = openShop(`<input name="ccnum"><input name="x1" autocomplete="billing cc-number"><label>Номер карты <input name="x2"></label><input name="cvv">
+    <input name="discard_reason"><input name="postcard_text"><input name="cardholder">`);
+  const isAsked = async (name: string) => (await run('form_input', { selector: `[name="${name}"]`, value: 'abc' })).questions.length === 1;
+  for (const name of ['ccnum', 'x1', 'x2', 'cvv']) assert.equal(await isAsked(name), true, name);
+  for (const name of ['discard_reason', 'postcard_text', 'cardholder']) assert.equal(await isAsked(name), false, name);
+});
+
 test('what is not found is named only after the permission', async () => {
   const { run } = openShop('<button>Secret name</button>', { url: 'https://new.example/' });
   const refused = await run('smart_act', { instruction: 'click other name' });

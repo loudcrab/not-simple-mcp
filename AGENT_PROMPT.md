@@ -67,7 +67,7 @@ The usual fields of each tool. `tools/list` has all of them with their meaning. 
 23. `tab_ui_overlay`: `{ tabId, action: "ask"|"handoff"|"mock_switcher"|"progress"|"get_state"|"dismiss", title?, description?, instructions?, fields?, presets?, steps?, timeoutSec?, blocking? }`
 24. `pick_from_page`: `{ mode?: "element"|"region"|"get_last", tabId?, prompt?, includeCrop?, timeoutSec?, savePath?, overwrite? }`
 25. `protected_input`: `{ tabId, ref?, selector? }` — the person types a password or a code in a window of the extension, the value goes straight into the field and you never see it. It opens only on a page where your code (`javascript_tool`, userscripts, logpoints, mocks, `initScript`) has not run; reload the page first if it has. While that page is open, such tools and raw data (cookies, storage, heap, request bodies) are closed for that site.
-26. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, framework?, variables?, intervalMinutes?, dailyAt?, savePath?, overwrite? }`
+26. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, variables?, intervalMinutes?, dailyAt?, savePath?, overwrite? }`
 
 ### Persistent Automation & QA Userscripts (.user.js / GM_* Engine)
 27. `userscript_manager`: `{ action: "list"|"get"|"create"|"update"|"toggle"|"delete"|"run_now"|"export_userjs"|"check_api", scriptId?, name?, description?, enabled?, matches?, excludeMatches?, runAt?: "document_start"|"document_end"|"document_idle", world?: "USER_SCRIPT"|"MAIN", js?, css?, rules?: [{ type: "hide"|"remove"|"click"|"fill"|"setText"|"setAttr"|"setStorage", selector?, value?, attr?, key?, persist? }], url?, tabId?, savePath?, overwrite? }`
@@ -91,7 +91,7 @@ The usual fields of each tool. `tools/list` has all of them with their meaning. 
 41. `memory_diagnostics`: `{ tabId, action?: "snapshot"|"gc"|"diff"|"count_instances"|"detached_dom", constructorName?, targetFilter?, maxRetainers? }`
 42. `capture_page`: `{ tabId, mode?: "fullpage_screenshot"|"pdf"|"element"|"screencast_start"|"screencast_stop", ref?, selector?, omitBackground?, isolateElement?, padding?, format?, quality?, fps?, maxWidth?, maxHeight?, landscape?, printBackground?, savePath?, overwrite? }`
 43. `storage_manager`: `{ tabId, action: "get_cookies"|"set_cookie"|"delete_cookie"|"get_storage"|"set_storage"|"remove_storage"|"clear_storage"|"export_state"|"import_state", storageType?, url?, name?, key?, value?, includeSecrets?, cookies?, localStorage? }`
-44. `chrome_context`: `{ action: "list_all_tabs"|"search_history"|"search_bookmarks"|"add_bookmark"|"delete_bookmark"|"search_downloads"|"list_extensions"|"reload_extension", query?, title?, url?, bookmarkId?, extensionId?, limit? }`
+44. `chrome_context`: `{ action: "list_all_tabs"|"search_history"|"search_bookmarks"|"add_bookmark"|"delete_bookmark"|"search_downloads"|"list_extensions"|"reload_extension", query?, title?, url?, bookmarkId?, extensionId?, limit?, startTime? }`
 45. `upload_image`: `{ tabId, imageId?, base64Data?, ref?, coordinate?, cssPerPixel?, filename? }`
 46. `file_upload`: `{ tabId, paths, ref?, coordinate?, cssPerPixel? }`
 47. `gif_creator`: `{ tabId, action: "start_recording"|"stop_recording"|"export"|"clear", filename?, download?, includeBase64?, savePath?, overwrite?, options? }`

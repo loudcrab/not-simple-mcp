@@ -5,6 +5,7 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import '../shared/i18n.ts';
 import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../page/workflow-recorder.ts';
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
+import { REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
@@ -249,7 +250,6 @@ export interface Recording {
   tabId: number;
   startUrl: string;
   paused: boolean;
-  skipSensitiveInputs: boolean;
   startedAt: number;
   steps: WorkflowStep[];
 }
@@ -276,6 +276,42 @@ function stepProblem(s: WorkflowStep): string | null {
     default:
       return 'a step is { type: "navigate" | "click" | "input" | "key", url?, selector?, label?, coordinate?, value?, key? }';
   }
+}
+
+function describeStep(s: WorkflowStep): string {
+  const target = s.label || s.selector;
+  if (s.type === 'click') return `Click "${target}"`;
+  if (s.type === 'input') return `Fill "${target}" ${s.leftOut ? 'yourself: the value is a secret and was left out' : `with "${String(s.value).slice(0, 30)}"`}`;
+  return s.type === 'key' ? `Press ${s.key}` : `Navigate to ${s.url}`;
+}
+
+/** Earlier versions could save this word in place of a secret, and a replay typed it. */
+function withoutRedactedWord(s: WorkflowStep): WorkflowStep {
+  if (s?.type !== 'input' || s.value !== REDACTED) return s;
+  const step = { ...s, value: undefined, leftOut: true };
+  return { ...step, description: describeStep(step) };
+}
+
+/** What a replay cannot do, because the recording has left a secret out. */
+export function leftOutNote({ steps }: Workflow): { note?: string } {
+  const fields = steps.flatMap((s, i) => (s.leftOut ? [`step ${i + 1} (${s.label || s.selector})`] : []));
+  if (!fields.length) return {};
+  return { note: `Not in this workflow, because the value is a secret: ${fields.join(', ')}. Fill it with protected_input, or ask the person to do it.` };
+}
+
+const VARIABLE_RE = /\{\{(\w+)\}\}/g;
+
+/** The names of the {{variables}} a run needs. When it opens a page itself, `opens` takes the place of the first navigate step. */
+function variablesOf({ steps }: Workflow, opens = ''): string[] {
+  const rest = opens && steps[0]?.type === 'navigate' ? steps.slice(1) : steps;
+  const texts = [opens, ...rest.map((s) => (s.type === 'navigate' ? s.url : s.type === 'input' ? s.value : ''))];
+  return [...new Set(texts.flatMap((text) => [...String(text ?? '').matchAll(VARIABLE_RE)].map(([, name]) => name)))];
+}
+
+/** What has to be put into the steps before somebody else runs them. */
+export function variablesNote(wf: Workflow): string | undefined {
+  const names = variablesOf(wf);
+  return names.length ? `Put the real values in place of ${names.map((name) => `{{${name}}}`).join(', ')} first.` : undefined;
 }
 
 /** When the alarm of a schedule rings next: a run that is overdue starts in a minute. */
@@ -318,7 +354,7 @@ export class WorkflowManager {
         const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
         if (Array.isArray(data.nsmWorkflows)) {
           for (const wf of data.nsmWorkflows) {
-            if (wf && wf.id) this.workflows.set(wf.id, wf);
+            if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: (wf.steps || []).map(withoutRedactedWord) });
           }
         }
         if (Array.isArray(data.nsmWorkflowSchedules)) {
@@ -358,12 +394,16 @@ export class WorkflowManager {
     await sessionStore.set({ nsmRecordings: [...this.activeRecordings.values()] }).catch(console.error);
   }
 
-  async startRecording(tabId: number, { name = '', skipSensitiveInputs = true, sessionId = PERSON } = {}) {
+  async startRecording(tabId: number, { name = '', sessionId = PERSON } = {}) {
     await this.init();
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error(`Tab ${tabId} not found`);
     if (!tab.url || /^(?:chrome|chrome-extension|edge|about):/i.test(tab.url)) {
       throw new Error(`Cannot record workflow on protected page: ${tab.url || 'about:blank'}`);
+    }
+    const running = this.activeRecordings.get(tabId);
+    if (running) {
+      throw new Error(`Tab ${tabId} is already being recorded ${running.sessionId === sessionId ? `("${running.name}"): stop that recording first` : 'by somebody else: that recording goes on'}`);
     }
 
     const id = `wf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -375,19 +415,26 @@ export class WorkflowManager {
       tabId,
       startUrl: tab.url,
       paused: false,
-      skipSensitiveInputs: skipSensitiveInputs !== false,
       startedAt: Date.now(),
       steps: [{ type: 'navigate', url: tab.url, ts: Date.now(), description: `Open ${tab.url}` }],
     };
     this.activeRecordings.set(tabId, rec);
     await this.keepRecordings();
-    await this.injectRecorderListeners(tabId, rec.skipSensitiveInputs);
+    try {
+      await this.injectRecorderListeners(tabId);
+    } catch (err) {
+      this.activeRecordings.delete(tabId);
+      await this.keepRecordings();
+      throw err;
+    }
     return { status: 'recording', workflowId: id, name: wfName, tabId, startUrl: tab.url };
   }
 
-  async injectRecorderListeners(tabId: number, skipSensitive = true) {
+  private async injectRecorderListeners(tabId: number) {
     if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return;
-    await runInPage(tabId, startWorkflowRecorder, Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')).catch(() => {});
+    const { t } = globalThis.NsmI18n;
+    await ensureAccessibilityScript(tabId);
+    await runInPage(tabId, startWorkflowRecorder, t('recording_badge'), t('recording_left_out'));
   }
 
   async recordIncomingStep(tabId: number, step: WorkflowStep): Promise<boolean> {
@@ -401,28 +448,9 @@ export class WorkflowManager {
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !step) return false;
     const prev = rec.steps[rec.steps.length - 1];
-    // Deduplicate rapid identical inputs on the same selector
-    if (
-      prev &&
-      prev.type === 'input' &&
-      step.type === 'input' &&
-      prev.selector &&
-      prev.selector === step.selector
-    ) {
-      prev.value = step.value;
-      prev.ts = step.ts;
-      prev.description = `Fill "${step.label || step.selector}" with "${String(step.value).slice(0, 30)}"`;
-      return true;
-    }
-    const desc =
-      step.type === 'click'
-        ? `Click "${step.label || step.selector}"`
-        : step.type === 'input'
-          ? `Fill "${step.label || step.selector}" with "${String(step.value).slice(0, 30)}"`
-          : step.type === 'key'
-            ? `Press ${step.key}`
-            : `Navigate to ${step.url}`;
-    rec.steps.push({ ...step, description: desc });
+    // Several inputs into one field are one step, with what is in it at the end.
+    if (prev?.type === 'input' && step.type === 'input' && prev.selector && prev.selector === step.selector) rec.steps.pop();
+    rec.steps.push({ ...step, description: describeStep(step) });
     return true;
   }
 
@@ -430,7 +458,7 @@ export class WorkflowManager {
     await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !url) return;
-    this.injectRecorderListeners(tabId, rec.skipSensitiveInputs).catch(() => {});
+    this.injectRecorderListeners(tabId).catch(() => {});
     const last = rec.steps[rec.steps.length - 1];
     if (!last || last.url !== url) {
       rec.steps.push({ type: 'navigate', url, ts: Date.now(), description: `Navigate to ${url}` });
@@ -501,6 +529,7 @@ export class WorkflowManager {
       const problem = stepProblem(s);
       if (problem) throw new NsmError('INVALID_ARGS', `Step ${i + 1} would do nothing: ${problem}`);
     });
+    if (!steps.length && !payload.startUrl) throw new NsmError('INVALID_ARGS', 'save needs steps, or a startUrl to open: this workflow would do nothing');
     const wf = {
       id,
       name: String(payload.name || id).trim().slice(0, 80),
@@ -523,18 +552,13 @@ export class WorkflowManager {
     return { deleted: wf.id, name: wf.name };
   }
 
-  toPlaywrightSpec(wf: Workflow, { testName = '', framework = 'playwright' } = {}) {
-    const title = String(testName || wf.name || 'Recorded flow').replace(/'/g, "\\'");
-    const importLine =
-      framework === 'vitest'
-        ? `import { test, expect } from 'vitest';`
-        : `import { test, expect } from '@playwright/test';`;
-
+  toPlaywrightSpec(wf: Workflow, { testName = '' } = {}) {
     const buildLocatorCode = (s: WorkflowStep) => {
       const sel = String(s.selector || '');
-      const tid = sel.match(/\[data-(?:testid|test-id|qa|cy)="([^"]+)"\]/i);
+      const tid = sel.match(/\[data-(testid|test-id|qa|cy)="([^"]+)"\]/i);
       if (tid) {
-        return `page.getByTestId(${JSON.stringify(tid[1])})`;
+        // The only one of them that getByTestId looks at.
+        return tid[1].toLowerCase() === 'testid' ? `page.getByTestId(${JSON.stringify(tid[2])})` : `page.locator(${JSON.stringify(sel)})`;
       }
       const aria = sel.match(/\[aria-label="([^"]+)"\]/i);
       if (aria) {
@@ -558,9 +582,9 @@ export class WorkflowManager {
     };
 
     const lines = [
-      importLine,
+      `import { test, expect } from '@playwright/test';`,
       '',
-      `test('${title}', async ({ page }) => {`,
+      `test(${JSON.stringify(String(testName || wf.name || 'Recorded flow'))}, async ({ page }) => {`,
     ];
 
     const steps = wf.steps || [];
@@ -578,6 +602,8 @@ export class WorkflowManager {
         } else if (Array.isArray(s.coordinate)) {
           lines.push(`  await page.mouse.click(${s.coordinate[0]}, ${s.coordinate[1]});`);
         }
+      } else if (s.leftOut) {
+        lines.push(`  // ${String(s.description).replace(/\s+/g, ' ')}`);
       } else if (s.type === 'input') {
         const loc = buildLocatorCode(s);
         if (loc) {
@@ -605,7 +631,8 @@ export class WorkflowManager {
   }
 
   toBrowserBatchSteps(wf: Workflow) {
-    return (wf.steps || []).map((s, i) => {
+    return (wf.steps || []).flatMap<{ tool: string; arguments: object }>((s, i) => {
+      if (s.leftOut) return [];
       const problem = stepProblem(s);
       if (problem) throw new Error(`Step ${i + 1} of '${wf.name}' has no batch form: ${problem}`);
       if (s.type === 'navigate') {
@@ -645,18 +672,21 @@ export class WorkflowManager {
     if (!executor) throw new Error('Tool executor unavailable');
 
     let targetTabId = typeof tabId === 'number' ? tabId : 0;
+    const opens = targetTabId ? '' : startUrl || wf.startUrl || '';
+    const missing = variablesOf(wf, opens).filter((name) => variables[name] == null);
+    if (missing.length) {
+      const [name] = missing;
+      throw new NsmError('INVALID_ARGS', `Nothing was started, no value for: ${missing.join(', ')}. Pass it in variables. For a text that really has {{${name}}} in it pass {"${name}": "{{${name}}}"}.`);
+    }
+    const applyVars = (val: unknown) => (typeof val === 'string' ? val.replace(VARIABLE_RE, (_, name) => String(variables[name])) : val);
+
     if (!targetTabId) {
       const created = (await executor.executeTool(sessionId, 'tabs_create_mcp', {
-        url: startUrl || wf.startUrl || 'about:blank',
+        url: applyVars(opens) || 'about:blank',
         displayName: `Flow: ${wf.name.slice(0, 18)}`,
       }, { call })) as { createdTabId: number };
       targetTabId = created.createdTabId;
     }
-
-    const applyVars = (val: unknown) => {
-      if (typeof val !== 'string') return val;
-      return val.replace(/\{\{(\w+)\}\}/g, (_, k) => (variables[k] !== undefined ? String(variables[k]) : `{{${k}}}`));
-    };
 
     const run = (tool: string, args: Record<string, unknown>) =>
       executor.executeTool(sessionId, tool, { tabId: targetTabId, ...args }, { call });
@@ -678,12 +708,16 @@ export class WorkflowManager {
       return run('computer', { action: 'left_click', coordinate: s.coordinate, cssPerPixel: 1 });
     };
 
-    const stepResults: { step: number; type: string; description?: string; status: 'ok' | 'error'; url?: string; error?: string }[] = [];
+    const stepResults: { step: number; type: string; description?: string; status: 'ok' | 'error' | 'skipped'; url?: string; error?: string }[] = [];
     for (let i = 0; i < wf.steps.length; i++) {
       call?.throwIfStopped();
       const s = wf.steps[i];
-      if (i === 0 && s.type === 'navigate' && !tabId && (startUrl || wf.startUrl)) {
-        stepResults.push({ step: 1, type: 'navigate', status: 'ok', url: startUrl || wf.startUrl });
+      if (i === 0 && s.type === 'navigate' && opens) {
+        stepResults.push({ step: 1, type: 'navigate', status: 'ok', url: String(applyVars(opens)) });
+        continue;
+      }
+      if (s.leftOut) {
+        stepResults.push({ step: i + 1, type: s.type, description: s.description, status: 'skipped' });
         continue;
       }
       try {
@@ -708,8 +742,9 @@ export class WorkflowManager {
       workflowId: wf.id,
       name: wf.name,
       tabId: targetTabId,
-      status: call?.dialog ? 'dialog_open' : stepResults.at(-1)?.status || 'ok',
+      status: call?.dialog ? 'dialog_open' : stepResults.at(-1)?.status === 'error' ? 'error' : 'ok',
       ...(call?.dialog ? { dialog: call.dialog } : {}),
+      ...leftOutNote(wf),
       executedSteps: stepResults.length,
       totalSteps: wf.steps.length,
       results: stepResults,
@@ -735,6 +770,11 @@ export class WorkflowManager {
     if (time && !TIME_OF_DAY_RE.test(time)) {
       throw new NsmError('INVALID_ARGS', `dailyAt '${dailyAt}' is not a time of day: use HH:MM from 00:00 to 23:59`);
     }
+    const opens = startUrl || wf.startUrl || '';
+    const missing = variablesOf(wf, opens);
+    if (missing.length) {
+      throw new NsmError('INVALID_ARGS', `Not scheduled: the workflow needs ${missing.join(', ')}, and a schedule has no variables to give. Save a workflow with the real values in its steps and schedule that.`);
+    }
 
     const scheduleId = `sched_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
     const alarmName = `${WORKFLOW_ALARM_PREFIX}${scheduleId}`;
@@ -746,7 +786,7 @@ export class WorkflowManager {
       workflowName: wf.name,
       intervalMinutes: time ? 24 * 60 : Math.max(1, Number(intervalMinutes || 60)),
       dailyAt: time || undefined,
-      startUrl: startUrl || wf.startUrl,
+      startUrl: opens,
       lifecycle,
       createdAt: Date.now(),
       lastRunAt: null,
@@ -813,8 +853,8 @@ export class WorkflowManager {
       // Everything may have been stopped while the group was made.
       const now = this.schedules.get(scheduleId);
       if (!now || now.paused) throw stoppedByUser();
-      const { status, executedSteps, results } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
-      if (status !== 'ok') lastStatus = `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
+      const { status, executedSteps, results, note } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
+      lastStatus = status === 'ok' ? ['ok', note].filter(Boolean).join('. ') : `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
     } catch (err) {
       lastStatus = `error: ${(err as Error)?.message || String(err)}`;
     } finally {

@@ -8,6 +8,7 @@ import { assertNoSecret } from '../page-marks.ts';
 import { holderOf } from '../running-call.ts';
 import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
+import { containsPattern } from '../url-pattern.ts';
 import type { ToolContext } from './context.ts';
 import { ensureAccessibilityScript, waitForTabLoad } from './page-scripts.ts';
 import { framesNotRead } from './read.ts';
@@ -196,7 +197,7 @@ export class NavigationTools {
 
       if (urlPattern) {
         const t = await chrome.tabs.get(tabId).catch(() => null);
-        if (!t || !String(t.url || '').includes(urlPattern)) ok = false;
+        if (!containsPattern(t?.url || '', urlPattern)) ok = false;
       }
 
       if (ok && (selector || text)) {

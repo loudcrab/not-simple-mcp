@@ -238,7 +238,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
   let isSensitiveField = false;
   const nameOf = (el: HTMLInputElement): string => {
     const isSecret = Boolean(window.__nsmIsSensitive?.(el));
-    if (isSecret || (el.tagName === 'INPUT' && (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))) isSensitiveField = true;
+    isSensitiveField ||= isSecret;
     const attr = (name: string, from: Element | null = el) => from?.getAttribute(name);
     const icon = el.querySelector('[alt], [aria-label], svg title');
     const shown = window.__nsmRedactText?.(el, el.innerText || '') ?? el.innerText;
@@ -363,20 +363,38 @@ export function scrollAtPoint(cx: number, cy: number, dx: number, dy: number) {
   window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
 }
 
-export function describeFocus() {
-  const el = document.activeElement as HTMLInputElement | null;
-  const designOn = document.designMode === 'on' || Boolean(document.body?.isContentEditable);
+export function describeFocus(): { hasEditableFocus: boolean; tag: string; inOtherSite?: true; isSecret?: boolean } {
+  let el = document.activeElement as HTMLInputElement | null;
+  // The field itself may be in a shadow root, a closed one too, or in a frame.
+  for (let inner: Element | null | undefined = el; inner; ) {
+    el = inner as HTMLInputElement;
+    if (/^I?FRAME$/.test(el.tagName)) {
+      const { contentDocument } = el as unknown as HTMLIFrameElement;
+      if (!contentDocument) return { hasEditableFocus: false, tag: el.tagName.toLowerCase(), inOtherSite: true };
+      inner = contentDocument.activeElement;
+    } else {
+      try {
+        inner = chrome.dom.openOrClosedShadowRoot(el)?.activeElement;
+      } catch {
+        // Not an HTML element.
+        inner = null;
+      }
+    }
+  }
+  const { designMode, body, documentElement } = el?.ownerDocument ?? document;
+  const designOn = designMode === 'on' || Boolean(body?.isContentEditable);
   if (designOn) return { hasEditableFocus: true, tag: 'body[designMode]' };
-  if (!el || el === document.body || el === document.documentElement) {
+  if (!el || el === body || el === documentElement) {
     return { hasEditableFocus: false, tag: el ? el.tagName.toLowerCase() : 'none' };
   }
   const tag = el.tagName.toLowerCase();
-  if (el.isContentEditable) return { hasEditableFocus: true, tag };
-  if (tag === 'textarea') return { hasEditableFocus: !el.disabled && !el.readOnly, tag };
+  const isSecret = window.__nsmIsSensitive?.(el) ?? true;
+  if (el.isContentEditable) return { hasEditableFocus: true, tag, isSecret };
+  if (tag === 'textarea') return { hasEditableFocus: !el.disabled && !el.readOnly, tag, isSecret };
   if (tag === 'input') {
     const nonText = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
     const t = (el.type || 'text').toLowerCase();
-    return { hasEditableFocus: !nonText.has(t) && !el.disabled && !el.readOnly, tag: `input[${t}]` };
+    return { hasEditableFocus: !nonText.has(t) && !el.disabled && !el.readOnly, tag: `input[${t}]`, isSecret };
   }
   return { hasEditableFocus: false, tag };
 }
@@ -411,7 +429,12 @@ export function putFiles(items: PageFile[], targetRef: string | null, coord: num
 
   const dt = new DataTransfer();
   for (const f of items) {
-    const bin = atob(f.base64);
+    let bin: string;
+    try {
+      bin = atob(f.base64);
+    } catch {
+      return { error: `Nothing was uploaded: the contents of ${f.name} are not valid base64.` };
+    }
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const fileObj = new File([bytes], f.name, {

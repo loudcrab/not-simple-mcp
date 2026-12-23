@@ -86,7 +86,7 @@ export const wipe_logs = defineTool({
     clearConsole: z.boolean().describe('Clear console buffer (default: true).').optional(),
     clearNetwork: z.boolean().describe('Clear network waterfall buffer (default: true).').optional(),
     clearDialogs: z.boolean().describe('Clear last dialog record (default: true).').optional(),
-    clearTraces: z.boolean().describe('Also clear session_trace spans (default: false).').optional(),
+    clearTraces: z.boolean().describe('Also clear session_trace spans (default: false). The only thing that can be cleared without tabId.').optional(),
     clearSnapshotCache: z.boolean().describe('Reset read_page diff baseline for this tab.').optional(),
     preserveLog: z.boolean().describe('Preserve console & network buffers across cross-domain redirects.').optional(),
   },

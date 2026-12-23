@@ -101,6 +101,7 @@ test('what reading hides is what a picture hides, in every kind of field', async
     <input id="code" type="number" autocomplete="one-time-code" value="123456"><textarea id="secret">v-secret</textarea>
     <input id="tel" type="tel" autocomplete="cc-number" value="v-tel"><input id="month" type="month" autocomplete="cc-exp" value="2029-11">
     <input id="styled" class="dots" value="v-styled"><input id="font" class="font" value="v-font"><input id="closed" type="password" value="v-closed">
+    <label>API key <input id="label" value="v-label"></label><input id="hint" placeholder="Card number" value="v-hint">
     <input id="shown" value="typed-in-the-window"><input id="field" value="typed-in-the-window">
     <input id="city" value="Oslo"><input id="passenger" name="passenger" value="v-passenger"><textarea id="note">v-note</textarea>`);
   site.page.run(() => { window.__nsmProtectedFields = [document.getElementById('field') as HTMLInputElement]; });
@@ -263,14 +264,18 @@ test('a tab closed in the middle ends the call with its own error', async () => 
   await assert.rejects(site.fullPage(), /Target closed/);
 });
 
-test('when the service worker ends in the middle, the page puts itself back', async () => {
+test('when the service worker ends in the middle, the page puts itself back', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const site = openSite(FORM);
   const before = site.html();
   site.page.inject('content/cover-secrets.js');
-  assert.equal(await site.page.run(coverSecrets, 60), 1);
+  const covering = site.page.run(coverSecrets, 5000);
+  await pass(1, t);
+  assert.equal(await covering, 1);
   assert.notEqual(site.html(), before);
-  await new Promise((r) => setTimeout(r, 200));
+  await pass(5, t);
   assert.equal(site.html(), before);
+  t.mock.timers.reset();
 
   await site.screenshot();
   await site.call('capture_page', { mode: 'pdf' });

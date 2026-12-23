@@ -11,10 +11,10 @@ import { openBrowser } from './sites.ts';
 const MB = 1024 * 1024;
 const picture = 'A'.repeat(10 * MB);
 
-async function recording() {
+async function recording(shot = picture) {
   const env = openBrowser({ sites: () => '<input name="q"><input name="pw" type="password">' });
   const tabId = await env.openTab('https://shop.example/');
-  Object.assign(env.cdp, { captureScreenshot: async () => ({ base64: picture, dataUrl: `data:image/png;base64,${picture}` }) });
+  Object.assign(env.cdp, { captureScreenshot: async () => ({ base64: shot, dataUrl: `data:image/png;base64,${shot}` }) });
   let frames: GifFrame[] = [];
   const { sendMessage } = env.fake.runtime;
   env.fake.runtime.sendMessage = async (message) => {
@@ -102,4 +102,20 @@ test('kept screenshots have a limit in bytes, and one copy each', () => {
   const huge = images.add({ base64: 'A'.repeat(70 * MB) });
   assert.ok(images.get(huge), 'the newest one always stays');
   assert.equal(images.get(ids[9]), undefined);
+});
+
+test('a GIF shows what was typed into a plain field, never what went into a password or card field', async () => {
+  const { gif, sent, call, pageOf, tabs } = await recording('A');
+  const tabId = [...tabs.values()].findLast((tab) => tab.url === 'https://shop.example/')?.id as number;
+  const { document } = pageOf(tabId);
+  const root = document.body.appendChild(document.createElement('my-pay')).attachShadow({ mode: 'closed' });
+  root.innerHTML = '<input id="city"><input id="pw" type="password"><input id="card" autocomplete="cc-number">';
+  await gif('start_recording');
+  for (const id of ['city', 'pw', 'card']) {
+    root.querySelector<HTMLElement>(`#${id}`)?.focus();
+    await call('computer', { tabId, action: 'type', text: `text-${id}` });
+  }
+  await gif('stop_recording');
+  await gif('export');
+  assert.deepEqual(sent().map(({ label }) => label).slice(1, -1), ['Type "text-city"', 'Type 7 characters', 'Type 9 characters']);
 });

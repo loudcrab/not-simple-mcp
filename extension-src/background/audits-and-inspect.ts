@@ -14,6 +14,8 @@ import {
   writeLocalStorage,
 } from '../page/audits.ts';
 import type { DevToolsSelection } from '../shared/messages.ts';
+import { isSecretName, REDACTED } from '../shared/sensitive.ts';
+import { redactSecrets } from './cdp/secrets.ts';
 import { frameworkOf, runInPage, withMark } from './in-page.ts';
 import { isOwnWindow } from './own-windows.ts';
 import { assertNoSecret } from './page-marks.ts';
@@ -24,15 +26,13 @@ interface AuditCdp {
   startTrace(tabId: number, categories?: string[]): Promise<object>;
   stopTrace(tabId: number): Promise<object>;
   getPerformanceMetrics(tabId: number): Promise<Record<string, number>>;
-  getCssCascadeForElement(tabId: number, mark: string): Promise<unknown>;
+  getCssCascadeForElement(tabId: number, mark: string): Promise<object>;
 }
 
 export interface StickerController {
   ensureVisualIndicator(tabId: number): Promise<void>;
   handleAction(tabId: number, args: Partial<ToolArgs<'page_annotate'>>): Promise<unknown>;
 }
-
-const SENSITIVE_STORAGE_RE = /(?:token|session|auth|jwt|password|passwd|secret|key|sid|csrf)/i;
 
 export async function handleA11ySeoAudit(tabId: number, args: ToolArgs<'a11y_seo_audit'>) {
   const maxIssues = Number(args.maxIssues || 60);
@@ -64,7 +64,7 @@ export async function handlePerformanceAudit(cdp: AuditCdp, tabId: number, args:
     action,
     webVitals: { ...pagePerf, lcpMs: insights.lcpCulprit?.lcpMs ?? null, cls: insights.totalCls },
     cdpMetrics: {
-      JSHeapUsedMB: Number(((cdpMetrics.JSHeapUsedSize || 0) / (1024 * 1024)).toFixed(2)),
+      JSHeapUsedMB: cdpMetrics.JSHeapUsedSize === undefined ? null : Number((cdpMetrics.JSHeapUsedSize / (1024 * 1024)).toFixed(2)),
       Nodes: cdpMetrics.Nodes ?? null,
       Documents: cdpMetrics.Documents ?? null,
       ScriptDurationSec: cdpMetrics.ScriptDuration ?? null,
@@ -108,10 +108,10 @@ export async function handleInspectElement(
     }
 
     const { secret, ...element } = data;
-    const framework = args.includeFramework !== false && (await frameworkOf(tabId, mark, secret));
+    const component = args.includeFramework !== false && (await frameworkOf(tabId, mark, secret));
     const cssCascade =
-      args.includeCascade !== false && args.includeCssCascade !== false && (await cdp?.getCssCascadeForElement?.(tabId, mark).catch(() => null));
-    return { ...element, ...(framework ? { framework } : {}), ...(cssCascade ? { cssCascade } : {}), ...(fromDevTools ? { fromDevTools } : {}) };
+      args.includeCascade !== false && args.includeCssCascade !== false && (await cdp.getCssCascadeForElement(tabId, mark).catch((err: Error) => ({ error: `not read: ${err.message}` })));
+    return { ...element, ...component, ...(cssCascade ? { cssCascade } : {}), ...(fromDevTools ? { fromDevTools } : {}) };
   });
 }
 
@@ -125,7 +125,9 @@ export async function handlePageAnnotate(
   if (action === 'freeze_animations' || action === 'unfreeze_animations') {
     const frozen = action === 'freeze_animations';
     await stickerManager.ensureVisualIndicator(tabId);
-    await tellPage(tabId, { type: 'NSM_SET_ANIMATION_FREEZE', frozen });
+    if (!(await tellPage(tabId, { type: 'NSM_SET_ANIMATION_FREEZE', frozen }))) {
+      throw new Error('The page did not answer, so its animations stay as they were. A page behind an open dialog or an internal page of Chrome cannot answer.');
+    }
     return { status: frozen ? 'animations_frozen' : 'animations_resumed', tabId, frozen };
   }
 
@@ -144,9 +146,9 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
   const includeSecrets = Boolean(args.includeSecrets);
   await assertNoSecret(tabId, args.url);
 
-  const redactValue = (k: string, v: unknown) => {
-    if (!includeSecrets && SENSITIVE_STORAGE_RE.test(String(k))) return '[REDACTED]';
-    return String(v ?? '');
+  const redactValue = (name: string, value: string) => {
+    if (includeSecrets) return value;
+    return isSecretName(name) ? REDACTED : redactSecrets(value);
   };
 
   // Cookies do not know ports, whatever opens on this host gets them all.
@@ -198,10 +200,12 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
   if (action === 'get_storage' || action === 'set_storage' || action === 'remove_storage' || action === 'clear_storage') {
     const storeType = args.storageType === 'session' ? 'sessionStorage' : 'localStorage';
     if ((action === 'set_storage' || action === 'remove_storage') && !args.key) throw new NsmError('INVALID_ARGS', `key is required for ${action}`);
-    const done = await runInPage(tabId, accessStorage, action, storeType, args.key || null, args.value ?? null, includeSecrets);
+    if (action === 'set_storage' && args.value === undefined) throw new NsmError('INVALID_ARGS', 'value is required for set_storage. For an empty one send "".');
+    const done = await runInPage(tabId, accessStorage, action, storeType, args.key || null, args.value ?? null);
     if (!done) throw refusedStorage(storeType);
     if ('error' in done) throw new Error(done.error);
-    return done;
+    if (!done.items) return done;
+    return { ...done, items: Object.fromEntries(Object.entries(done.items).map(([name, value]) => [name, redactValue(name, value).slice(0, 4000)])) };
   }
 
   if (action === 'export_state') {

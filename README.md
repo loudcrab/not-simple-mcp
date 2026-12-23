@@ -10,7 +10,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
    - Persistent `// ==UserScript==` scripts via MV3 `chrome.userScripts` (`USER_SCRIPT` / `MAIN` worlds, `document_start` / `document_end` / `document_idle`) with `GM_addStyle`, `GM_getValue`/`GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_xmlhttpRequest` (domain-guarded), `GM_notification`, `GM_setClipboard`, and `.user.js` import/export.
    - Instant **Custom CSS** (`chrome.scripting.insertCSS`) and **Declarative DOM/Storage rules** (`hide`, `remove`, `click`, `fill`, `setText`, `setAttr`, `setStorage`) + one-click Side Panel ON/OFF toggles.
 2. **React 16–19 / Vue / Svelte Source Inspector, F12 `$0` Bridge & Full CSS Cascade (`inspect_element`)**
-   - Extracts exact component `fileName:lineNumber:columnNumber`, component hierarchy, sanitized props & MobX store state, DevTools `$0` selection (`fromDevTools: true`), and full CDP `CSS.getMatchedStylesForNode` cascade (`[overloaded]` overridden properties, `@media`/`@layer`, and resolved `var(--token)` values).
+   - Extracts the source file of the component (with line and column when the page has them), component hierarchy, sanitized props & MobX store state, DevTools `$0` selection (`fromDevTools: true`), and full CDP `CSS.getMatchedStylesForNode` cascade (`[overloaded]` overridden properties, `@media`/`@layer`, and resolved `var(--token)` values).
 3. **Multi-Sticker Visual Feedback Pins & Animation Freeze (`page_annotate`)**
    - Pin numbered visual notes directly onto live DOM elements (`start_stickers`, `list_stickers`, `resolve_sticker`, `clear_stickers`) and freeze CSS animations/transitions/videos (`freeze_animations`) for deterministic visual diffs.
 4. **Live Runtime Logpoints (`set_logpoints`)**

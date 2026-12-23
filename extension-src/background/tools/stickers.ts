@@ -36,7 +36,7 @@ export class Stickers {
     if (sticker.selector && typeof chrome !== 'undefined' && chrome.scripting) {
       const meta = await describePicked(tabId, sticker.selector);
       if (meta?.ref) enriched.ref = meta.ref;
-      if (meta?.framework) enriched.framework = meta.framework;
+      Object.assign(enriched, meta?.component);
     }
     const list = this.tabStickers.get(tabId) || [];
     const idx = list.findIndex((s) => s.id === enriched.id);

@@ -323,7 +323,7 @@ test('the recorder notes neither the filling nor the value', async () => {
   page.chrome.runtime.sendMessage = async (m) => void (await ask(m as { type: string }, { url: `${SITE}/login`, tab: tabs.get(tabId) }));
   const add = page.document.addEventListener;
   page.document.addEventListener = (type: string, listener: never) => void listeners.set(type, listener);
-  await call(me, 'workflow_recorder', { action: 'start', tabId, name: 'w', skipSensitiveInputs: false });
+  await call(me, 'workflow_recorder', { action: 'start', tabId, name: 'w' });
   page.document.addEventListener = add;
   await fillIn();
   listeners.get('change')?.({ isTrusted: false, target: inPage('#f1') });

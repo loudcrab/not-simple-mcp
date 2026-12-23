@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "Modifica",
   "sp_wf_steps": "Passaggi: {n}",
+  "sp_wf_left_out": "valori segreti non registrati: {n}",
   "sp_audit_sub": "{agent} su {domain}",
   "setup_first_title": "Collega il tuo agente",
   "setup_first_text": "Copia questo testo e invialo al tuo agente IA. Configura tutto lui.",
@@ -226,6 +227,7 @@
   "sp_rec_start_btn": "Registra percorso",
   "sp_rec_stop_btn": "Ferma e salva",
   "recording_badge": "Registrazione",
+  "recording_left_out": "Valore segreto non registrato: {name}",
   "sp_trace_export_btn": "Esporta traccia",
   "sp_trace_pill_toggle": "Indicatore della traccia sulle pagine",
   "sp_run_wf_btn": "Esegui",

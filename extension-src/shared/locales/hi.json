@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "बदलें",
   "sp_wf_steps": "{n} चरण",
+  "sp_wf_left_out": "रिकॉर्ड नहीं हुए गुप्त मान: {n}",
   "sp_audit_sub": "{domain} पर {agent}",
   "setup_first_title": "अपना एजेंट जोड़ें",
   "setup_first_text": "इसे कॉपी करके अपने AI एजेंट को भेजें। वह सब कुछ सेट कर देगा।",
@@ -226,6 +227,7 @@
   "sp_rec_start_btn": "फ़्लो रिकॉर्ड करें",
   "sp_rec_stop_btn": "रोकें और सेव करें",
   "recording_badge": "रिकॉर्डिंग जारी है",
+  "recording_left_out": "गुप्त मान रिकॉर्ड नहीं हुआ: {name}",
   "sp_trace_export_btn": "ट्रेस निर्यात करें",
   "sp_trace_pill_toggle": "पेज पर ट्रेस का निशान",
   "sp_run_wf_btn": "चलाएँ",

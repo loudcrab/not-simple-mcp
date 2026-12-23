@@ -1,6 +1,7 @@
 /**
  * The React, Vue or Svelte component around an element. They keep it on the element itself, where only the page's own world
  * sees it, so this is what the page says about itself. `target` is the element, or the mark that `withMark` put on it.
+ * What props with secret names hold is still in the answer: whoever calls this takes it out with `hideMembers`.
  */
 export function inspectFramework(target: Element | string, secret: PageSecret): NsmFrameworkInfo | null {
   /** The element and everything it is in. A page can turn the way up into a circle. */
@@ -12,7 +13,6 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
     }
   }
 
-  const PROP_SECRET_RE = /(?:pass(?:word|wd)?|secret|token|api[_-]?key|jwt|bearer|authorization|cookie)/i;
   const JWT_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/;
 
   /** A page can put anything where a framework keeps a name. */
@@ -78,8 +78,6 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
             const children = read();
             return typeof children === 'string' ? children : '[ReactChildren]';
           });
-        } else if (PROP_SECRET_RE.test(k)) {
-          out[k] = '[REDACTED]';
         } else {
           out[k] = summarizePropValue(read, depth + 1);
         }
@@ -119,6 +117,7 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
     pendingProps?: FiberProps;
     _debugSource?: DebugSource;
     _debugOwner?: Fiber;
+    _debugStack?: { stack?: unknown };
   }
 
   function getFiberComponentName(fiber: Fiber) {
@@ -133,6 +132,19 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
     return '';
   }
 
+  /** Newer versions of React keep only the stack of the place that made the element: its files are right, its lines are those of the compiled code. */
+  function fileOfStack(fiber: Fiber) {
+    const { stack } = fiber._debugStack || {};
+    if (typeof stack !== 'string') return null;
+    for (const frame of stack.slice(0, 5000).split('\n')) {
+      const url = /(?:\(|at )(\S+):\d+:\d+\)?$/.exec(frame)?.[1];
+      if (!url || url.includes('/node_modules/')) continue;
+      const file = textOf(url.replace(/^https?:\/\/[^/]+/, '').replace(/[?#].*$/, ''));
+      return { fileName: file, lineNumber: null, columnNumber: null, formatted: file };
+    }
+    return null;
+  }
+
   function extractDebugSource(fiber: Fiber) {
     const src =
       fiber._debugSource ||
@@ -140,7 +152,7 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
       fiber.pendingProps?.__source ||
       fiber._debugOwner?._debugSource ||
       null;
-    if (!src || !src.fileName) return null;
+    if (!src || !src.fileName) return fileOfStack(fiber);
     const file = textOf(src.fileName).replace(/\\/g, '/');
     const line = Number(src.lineNumber) || null;
     const col = Number(src.columnNumber) || null;
@@ -220,6 +232,13 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
         componentName: primaryComponent || '(host)',
         source: primarySource ? primarySource.formatted : null,
         sourceDetail: primarySource,
+        ...(primarySource?.lineNumber
+          ? {}
+          : {
+              sourceNote: primarySource
+                ? 'The line is not known: React kept only the place in the compiled code. With some bundlers the file is the bundle.'
+                : 'The page does not say where the source is: this is a production build, or its version of React does not keep it. Search the project for the name of the component.',
+            }),
         componentStack,
         props: primaryProps,
         hooksCount: hookCount || undefined,

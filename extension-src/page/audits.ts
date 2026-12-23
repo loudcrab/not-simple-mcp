@@ -3,7 +3,9 @@
 export function auditA11ySeo(limit: number) {
   type Rgb = { r: number; g: number; b: number; a: number };
   type Severity = 'critical' | 'serious' | 'moderate' | 'minor';
-  const issues: { severity: Severity; category: string; message: string; ref: string | null; tag: string | null }[] = [];
+  const found: { severity: Severity; category: string; message: string; el: Element | null; tag: string | null }[] = [];
+  /** Text whose contrast is not known, because of these colours. */
+  const contrastNotChecked = { elements: 0, colors: [] as string[] };
   let critical = 0;
   let serious = 0;
   let moderate = 0;
@@ -21,20 +23,33 @@ export function auditA11ySeo(limit: number) {
     else if (severity === 'serious') serious++;
     else if (severity === 'moderate') moderate++;
     else minor++;
-    if (issues.length < limit) {
-      issues.push({
-        severity,
-        category,
-        message,
-        ref: el ? assignRef(el) : null,
-        tag: el?.tagName?.toLowerCase() || null,
-      });
-    }
+    found.push({ severity, category, message, el, tag: el?.tagName?.toLowerCase() || null });
   }
 
-  function parseRgb(str: string): Rgb | null {
-    const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-    if (!m) return null;
+  let pen: OffscreenCanvasRenderingContext2D | null = null;
+  /** Chrome gives oklch(), lab() and color() back as they are written; painted on a canvas they become numbers. */
+  function paint(color: string): Rgb | null {
+    pen ??= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    if (!pen) return null;
+    // A colour the canvas does not know leaves the one before it.
+    const before = '#010203';
+    pen.fillStyle = before;
+    pen.fillStyle = color;
+    if (pen.fillStyle === before) return null;
+    pen.clearRect(0, 0, 1, 1);
+    pen.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+    return { r, g, b, a: a / 255 };
+  }
+
+  let unread = '';
+  function readColor(str: string): Rgb | null {
+    const m = str.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
+    if (!m) {
+      const painted = paint(str);
+      if (!painted) unread = str;
+      return painted;
+    }
     return {
       r: Number(m[1]),
       g: Number(m[2]),
@@ -51,15 +66,15 @@ export function auditA11ySeo(limit: number) {
     return 0.2126 * conv(r) + 0.7152 * conv(g) + 0.0722 * conv(b);
   }
 
-  /** null: there is a picture behind the text, its colours are not known. */
+  /** null: there is a picture or a colour that cannot be read behind the text. */
   function getEffectiveBg(el: Element): Rgb | null {
     let cur: Element | null = el;
     // A page can turn the way up into a circle.
     for (let depth = 0; cur?.nodeType === 1 && depth < 512; depth++) {
       const { backgroundColor, backgroundImage } = window.getComputedStyle(cur);
       if (backgroundImage && backgroundImage !== 'none') return null;
-      const c = parseRgb(backgroundColor);
-      if (c && c.a > 0.15) return c;
+      const c = readColor(backgroundColor);
+      if (!c || c.a > 0.15) return c;
       cur = cur.parentElement;
     }
     return { r: 255, g: 255, b: 255, a: 1 };
@@ -121,11 +136,16 @@ export function auditA11ySeo(limit: number) {
   });
 
   // 5. Form inputs missing accessible label
-  each(document.querySelectorAll('input:not([type="hidden"]), select, textarea'), (el) => {
+  each(document.querySelectorAll<HTMLInputElement>('input:not([type="hidden"]), select, textarea'), (el) => {
     const hasLabel =
       Boolean(el.getAttribute('aria-label')) ||
       Boolean(el.getAttribute('aria-labelledby')) ||
       Boolean(el.getAttribute('placeholder')) ||
+      Boolean(el.getAttribute('title')) ||
+      // The browser itself names these two.
+      ['submit', 'reset'].includes(el.type) ||
+      (el.type === 'button' && Boolean(el.getAttribute('value'))) ||
+      (el.type === 'image' && Boolean(el.getAttribute('alt'))) ||
       Boolean(el.closest('label')) ||
       (el.id && Boolean(document.querySelector(`label[for="${CSS.escape(el.id)}"]`)));
     if (!hasLabel) {
@@ -165,14 +185,20 @@ export function auditA11ySeo(limit: number) {
       const st = window.getComputedStyle(el);
       const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
       const ownText = window.__nsmRedactText?.(el, own) ?? own;
-      const fg = parseRgb(st.color);
+      unread = '';
+      const fg = readColor(st.color);
       const bg = getEffectiveBg(el);
+      if (unread) {
+        contrastNotChecked.elements++;
+        if (!contrastNotChecked.colors.includes(unread) && contrastNotChecked.colors.length < 10) contrastNotChecked.colors.push(unread);
+      }
       if (fg && bg && fg.a > 0.2) {
         const l1 = relLuminance(fg);
         const l2 = relLuminance(bg);
         const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
         const fontSize = parseFloat(st.fontSize) || 14;
-        const isLarge = fontSize >= 18 || (fontSize >= 14 && parseInt(st.fontWeight, 10) >= 700);
+        // 18 and 14 points in CSS pixels.
+        const isLarge = fontSize >= 24 || (fontSize >= 18.66 && parseInt(st.fontWeight, 10) >= 700);
         const minRatio = isLarge ? 3.0 : 4.5;
         if (ratio < minRatio) {
           addIssue(
@@ -193,6 +219,12 @@ export function auditA11ySeo(limit: number) {
   const penalty = critical * 12 + serious * 6 + moderate * 3 + minor * 1;
   const a11yScore = Math.max(0, 100 - penalty);
 
+  const order = ['critical', 'serious', 'moderate', 'minor'];
+  const issues = found
+    .sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity))
+    .slice(0, limit)
+    .map(({ el, tag, ...issue }) => ({ ...issue, ref: el && assignRef(el), tag }));
+
   return {
     url: location.href,
     a11yScore,
@@ -204,6 +236,7 @@ export function auditA11ySeo(limit: number) {
       h1Count,
       hasOgImage: Boolean(document.querySelector('meta[property="og:image"]')),
     },
+    ...(contrastNotChecked.elements ? { contrastNotChecked } : {}),
     issues,
   };
 }
@@ -445,7 +478,11 @@ export function describeElement(targetRef: string | null, sel: string | null, ma
   if (targetRef && window.__nsmElementMap?.[targetRef]) {
     el = window.__nsmElementMap[targetRef].deref() as HTMLElement | undefined;
   } else if (sel) {
-    el = document.querySelector<HTMLElement>(sel);
+    try {
+      el = document.querySelector<HTMLElement>(sel);
+    } catch {
+      return { error: `'${sel}' is not a valid CSS selector.` };
+    }
   }
   if (!el || !el.isConnected) {
     return { error: `Element ${targetRef || sel} not found or detached` };
@@ -572,11 +609,9 @@ export function accessStorage(
   act: string,
   sType: 'localStorage' | 'sessionStorage',
   k: string | null,
-  val: string | number | boolean | null,
-  reveal: boolean
+  val: string | number | boolean | null
 ) {
   const store = window[sType];
-  const secRe = /(?:token|session|auth|jwt|password|passwd|secret|key|sid|csrf)/i;
   if (act === 'set_storage') {
     store.setItem(k as string, String(val ?? ''));
     return { set: true, key: k };
@@ -594,8 +629,8 @@ export function accessStorage(
   for (let i = 0; i < store.length; i++) {
     const itemKey = store.key(i) ?? '';
     if (k && itemKey !== k) continue;
-    const raw = store.getItem(itemKey) || '';
-    items[itemKey] = !reveal && secRe.test(itemKey) ? '[REDACTED]' : raw.slice(0, 4000);
+    // The caller hides secrets in it and then shows half of this: a secret that is cut in two is known by its beginning.
+    items[itemKey] = (store.getItem(itemKey) || '').slice(0, 8000);
   }
   return { storageType: sType, count: Object.keys(items).length, items };
 }

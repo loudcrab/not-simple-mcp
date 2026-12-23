@@ -3,6 +3,7 @@ import { VERSION } from '../../../protocol/version.ts';
 import { NsmError } from '../../../protocol/errors.ts';
 import { REDACTED } from '../../shared/sensitive.ts';
 import { holdsSecret } from '../page-marks.ts';
+import { containsPattern } from '../url-pattern.ts';
 import { showValue, type RemoteObject } from './remote-object.ts';
 import { redactHeaders, redactSecrets } from './secrets.ts';
 import type { CdpParams, CdpSession } from './session.ts';
@@ -29,6 +30,8 @@ export interface NetworkEntry {
   resourceType: string;
   requestHeaders: Headers;
   postData?: string;
+  /** `postData` is only the beginning, or missing because Chrome found it too long for the event. */
+  postDataTruncated?: true;
   timestamp: number;
   startedDateTime: string;
   status: number | null;
@@ -60,7 +63,7 @@ interface ExceptionEvent {
 }
 interface RequestEvent {
   type?: string;
-  request?: { url?: string; method?: string; headers?: Headers; postData?: string };
+  request?: { url?: string; method?: string; headers?: Headers; postData?: string; hasPostData?: boolean };
   /** The answer to the request before this one: both have the same id. */
   redirectResponse?: ResponseInfo;
 }
@@ -87,6 +90,20 @@ function decodeText(base64: string, headers: Headers = {}): string {
     return new TextDecoder().decode(bytes);
   }
 }
+
+/** The last `limit` of what was found, and what the answer has to say about the rest. `kept` is the size of the log. */
+function lastOf<T>(found: T[], limit: number, kept: number): [shown: T[], about: { count: number; total?: number; truncated?: string }] {
+  const shown = found.slice(-limit);
+  const isCut = shown.length < found.length;
+  const missing = [
+    ...(isCut ? [`the last ${shown.length} of ${found.length}: pass limit or a filter for the others`] : []),
+    ...(kept === MAX_BUFFER_SIZE ? [`the log keeps only the last ${MAX_BUFFER_SIZE}, older ones are gone`] : []),
+  ];
+  return [shown, { count: shown.length, ...(isCut ? { total: found.length } : {}), ...(missing.length ? { truncated: missing.join('; ') } : {}) }];
+}
+
+const cut = (text: string, maxChars: number) =>
+  text.length > maxChars ? `${text.slice(0, maxChars)}\n...[truncated, ${text.length} characters in all]` : text;
 
 function domainOf(url: string) {
   try {
@@ -246,16 +263,19 @@ export class PageLog {
       // A socket stays open for as long as the page lives: it does not keep the network busy.
       if (!isSocket) inflight.add(requestId);
 
+      const sent = request?.postData ?? '';
+      // A secret that is cut in two is recognised by its name, so the text is cut again after the check.
+      const postData = redactSecrets(sent.slice(0, 2 * MAX_POST_CHARS));
+      const postDataTruncated = postData.length > MAX_POST_CHARS || sent.length > 2 * MAX_POST_CHARS || (!sent && request?.hasPostData);
+
       const entry: NetworkEntry = {
         requestId,
         url: cleanUrl(request?.url ?? (params as { url?: string }).url),
         method: request?.method || 'GET',
         resourceType: isSocket ? 'WebSocket' : type || 'Other',
         requestHeaders: redactHeaders(request?.headers),
-        // A secret that is cut in two is recognised by its name, so the text is cut again after the check.
-        postData: request?.postData
-          ? redactSecrets(String(request.postData).slice(0, 2 * MAX_POST_CHARS)).slice(0, MAX_POST_CHARS)
-          : undefined,
+        postData: postData.slice(0, MAX_POST_CHARS) || undefined,
+        ...(postDataTruncated ? { postDataTruncated } : {}),
         timestamp: Date.now(),
         startedDateTime: new Date().toISOString(),
         status: null,
@@ -272,7 +292,7 @@ export class PageLog {
         const ids = this.withheld.get(tabId) || new Set();
         this.withheld.set(tabId, ids.add(requestId));
         const origin = URL.canParse(entry.url) ? new URL(entry.url).origin : '';
-        Object.assign(entry, { url: `${origin}/${REDACTED}`, requestHeaders: {}, postData: undefined });
+        Object.assign(entry, { url: `${origin}/${REDACTED}`, requestHeaders: {}, postData: undefined, postDataTruncated: undefined });
       }
       buf.push(entry);
       map.set(requestId, entry);
@@ -331,6 +351,16 @@ export class PageLog {
     }
   }
 
+  /** All that a request has sent. Chrome gives it raw: it is cleaned here, as a whole, before anything cuts it. */
+  private async wholePostData(tabId: number, { requestId, requestHeaders }: NetworkEntry) {
+    try {
+      const sent = await this.session.sendCommand<{ postData: string; base64Encoded?: boolean }>(tabId, 'Network.getRequestPostData', { requestId });
+      return redactSecrets(sent.base64Encoded ? decodeText(sent.postData, requestHeaders) : sent.postData);
+    } catch {
+      return null;
+    }
+  }
+
   async getNetworkResponseBody(tabId: number, requestId: string, { maxChars = 25000 } = {}) {
     if (this.withheld.get(tabId)?.has(requestId)) {
       throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent while the page held a value the person typed, so it stays closed.');
@@ -338,11 +368,17 @@ export class PageLog {
     await this.session.ensureAttached(tabId);
     const map = this.networkById.get(tabId);
     const meta = map?.get(requestId) || null;
-    const res = await this.session.sendCommand<{ body?: string; base64Encoded?: boolean }>(
-      tabId,
-      'Network.getResponseBody',
-      { requestId }
-    );
+    let bodyNote = '';
+    const res = await this.session
+      .sendCommand<{ body?: string; base64Encoded?: boolean }>(tabId, 'Network.getResponseBody', { requestId })
+      .catch((err: Error) => {
+        // A 204, a redirect, or a body Chrome has already dropped. What was sent and the headers are still known.
+        if (!meta) throw err;
+        bodyNote = `Chrome has no body for this request: ${err.message}`;
+        return null;
+      });
+    const whole = meta?.postDataTruncated ? await this.wholePostData(tabId, meta) : null;
+    const postData = whole ?? meta?.postData;
     let body = res?.body || '';
     if (res?.base64Encoded && !String(meta?.mimeType || '').includes('text') && !String(meta?.mimeType || '').includes('json')) {
       return {
@@ -356,7 +392,6 @@ export class PageLog {
     }
     if (res?.base64Encoded) body = decodeText(body, meta?.responseHeaders);
     body = redactSecrets(body);
-    const truncated = body.length > maxChars;
     return {
       requestId,
       url: meta?.url || '',
@@ -365,14 +400,17 @@ export class PageLog {
       mimeType: meta?.mimeType || '',
       requestHeaders: meta?.requestHeaders || {},
       responseHeaders: meta?.responseHeaders || {},
-      postData: meta?.postData,
-      truncated,
-      body: truncated ? body.slice(0, maxChars) + '\n...[truncated]' : body,
+      postData: postData && cut(postData, maxChars),
+      ...(meta?.postDataTruncated && whole === null ? { postDataTruncated: `At most the first ${MAX_POST_CHARS} characters: Chrome no longer has the rest` } : {}),
+      truncated: body.length > maxChars,
+      body: cut(body, maxChars),
+      ...(bodyNote ? { bodyNote } : {}),
     };
   }
 
-  exportHar(tabId: number, { urlPattern }: { urlPattern?: string } = {}) {
-    const entries = this.getNetworkRequests(tabId, { urlPattern, limit: MAX_BUFFER_SIZE }).map((r) => ({
+  exportHar(tabId: number, args: Partial<ToolArgs<'read_network_requests'>> = {}) {
+    const { requests, ...about } = this.getNetworkRequests(tabId, { ...args, limit: args.limit || MAX_BUFFER_SIZE });
+    const entries = requests.map((r) => ({
       startedDateTime: r.startedDateTime || new Date(r.timestamp).toISOString(),
       time: r.durationMs ?? 0,
       request: {
@@ -382,7 +420,16 @@ export class PageLog {
         headers: Object.entries(r.requestHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
         queryString: [],
         headersSize: -1,
-        bodySize: r.postData ? r.postData.length : 0,
+        bodySize: r.postDataTruncated ? -1 : r.postData?.length ?? 0,
+        ...(r.postData || r.postDataTruncated
+          ? {
+              postData: {
+                mimeType: Object.entries(r.requestHeaders).find(([name]) => name.toLowerCase() === 'content-type')?.[1] || '',
+                text: r.postData || '',
+                ...(r.postDataTruncated ? { comment: `At most the first ${MAX_POST_CHARS} characters, read_network_body has all of it` } : {}),
+              },
+            }
+          : {}),
       },
       response: {
         status: r.status || 0,
@@ -401,13 +448,7 @@ export class PageLog {
       timings: { send: 0, wait: r.durationMs ?? 0, receive: 0 },
     }));
 
-    return {
-      log: {
-        version: '1.2',
-        creator: { name: 'Not Simple MCP', version: VERSION },
-        entries,
-      },
-    };
+    return { ...about, har: { log: { version: '1.2', creator: { name: 'Not Simple MCP', version: VERSION }, entries } } };
   }
 
   getInFlightCount(tabId: number) {
@@ -452,11 +493,11 @@ export class PageLog {
       }
     }
 
-    const result = filtered.slice(-limit);
+    const [messages, about] = lastOf(filtered, limit, buf.length);
     if (clear) {
       this.consoleBuffers.set(tabId, []);
     }
-    return result;
+    return { ...about, messages };
   }
 
   getNetworkRequests(tabId: number, { urlPattern, clear = false, preserveLog, limit = 100 }: Partial<ToolArgs<'read_network_requests'>> = {}) {
@@ -464,16 +505,13 @@ export class PageLog {
     const buf = this.networkBuffers.get(tabId) || [];
     let filtered = buf;
 
-    if (urlPattern) {
-      const lower = String(urlPattern).toLowerCase();
-      filtered = filtered.filter((r) => r.url.toLowerCase().includes(lower));
-    }
+    if (urlPattern) filtered = filtered.filter((r) => containsPattern(r.url, urlPattern));
 
-    const result = filtered.slice(-limit);
+    const [requests, about] = lastOf(filtered, limit, buf.length);
     if (clear) {
       this.networkBuffers.set(tabId, []);
       this.networkById.set(tabId, new Map());
     }
-    return result;
+    return { ...about, requests };
   }
 }

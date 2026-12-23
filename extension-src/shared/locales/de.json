@@ -1,6 +1,7 @@
 {
   "opt_us_edit_btn": "Bearbeiten",
   "sp_wf_steps": "Schritte: {n}",
+  "sp_wf_left_out": "geheime Werte ausgelassen: {n}",
   "sp_audit_sub": "{agent} auf {domain}",
   "setup_first_title": "Agenten verbinden",
   "setup_first_text": "Kopieren Sie diesen Text und senden Sie ihn an Ihren KI-Agenten. Er richtet alles ein.",
@@ -226,6 +227,7 @@
   "sp_rec_start_btn": "Ablauf aufnehmen",
   "sp_rec_stop_btn": "Stoppen und speichern",
   "recording_badge": "Aufnahme läuft",
+  "recording_left_out": "Geheimer Wert nicht aufgenommen: {name}",
   "sp_trace_export_btn": "Trace exportieren",
   "sp_trace_pill_toggle": "Trace-Anzeige auf Seiten",
   "sp_run_wf_btn": "Ausführen",

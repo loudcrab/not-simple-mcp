@@ -140,7 +140,7 @@ test('the recorder keeps no masked text', async () => {
   // Only what the person does is recorded, and events of a test are never that.
   const listeners = new Map<string, (event: object) => void>();
   page.document.addEventListener = (type: string, listener: never) => void listeners.set(type, listener);
-  await call('s', 'workflow_recorder', { action: 'start', tabId, name: 'w', skipSensitiveInputs: false });
+  await call('s', 'workflow_recorder', { action: 'start', tabId, name: 'w' });
   for (const selector of ['#line', '#go', '#code', 'tr', '#free']) listeners.get('click')?.({ isTrusted: true, target: at(selector) });
   for (const selector of ['#code', '#note', '#secret', '#pick', '#city']) listeners.get('change')?.({ isTrusted: true, target: at(selector) });
   await settle();
