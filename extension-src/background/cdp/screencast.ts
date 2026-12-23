@@ -50,6 +50,7 @@ export class Screencast {
     }: Partial<ToolArgs<'capture_page'>> = {},
     ensureOffscreen: (() => Promise<unknown>) | null = null
   ) {
+    if (this.screencasts.has(tabId)) throw new Error(`Tab ${tabId} is already being recorded. Call screencast_stop first.`);
     await this.session.ensureAttached(tabId);
     if (typeof ensureOffscreen === 'function') await ensureOffscreen();
 
