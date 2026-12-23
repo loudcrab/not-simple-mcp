@@ -196,3 +196,10 @@ test('colours of the new kind are read, and one that cannot be read is named ins
   assert.deepEqual(contrastNotChecked, { elements: 2, colors: ['color(--mine 1 2 3)'] });
   assert.equal((await audited('<p>x</p>')).contrastNotChecked, undefined);
 });
+
+test('text over a picture or a gradient is counted as not checked', async () => {
+  const css = (el: Element) => (({ picture: { backgroundImage: 'url("a.png")' }, gradient: { backgroundImage: 'linear-gradient(red, blue)' }, plate: { backgroundColor: 'rgb(255, 255, 255)' }, odd: { color: 'color(--mine 1 2 3)' } }) as Record<string, Record<string, string>>)[el.id];
+  const page = '<div id="picture"><p>One</p><p>Two</p><div id="plate"><p>On a plate</p></div></div><p id="gradient">Three</p>';
+  assert.deepEqual((await audited(page, { css })).contrastNotChecked, { elements: 3, colors: [], overPicture: 3 });
+  assert.deepEqual((await audited(`${page}<p id="odd">Odd</p>`, { css })).contrastNotChecked, { elements: 4, colors: ['color(--mine 1 2 3)'], overPicture: 3 });
+});
