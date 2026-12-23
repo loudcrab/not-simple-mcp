@@ -296,3 +296,21 @@ test('wait_for names a wrong selector at once, and frames when time runs out', a
   await assert.rejects(call('wait_for', { selector: '#none', timeoutMs: 500 }), /timed out after 500ms.*pay\.example/);
   assert.equal((await call('wait_for', { text: 'Ready' })).matched, true);
 });
+
+/** What a page shows on a line of its own, and what it does not, however it is written. */
+const LINES: [html: string, markdown: string][] = [
+  ['<div>Total</div><div>42 EUR</div><section>One</section><section>Two</section><dl><dt>Name</dt><dd>Ann</dd></dl>', 'Total\n42 EUR\nOne\nTwo\nName\nAnn'],
+  ['<span style="display:block">Total</span><strong style="display:block">42 EUR</strong><div style="display:inline">4</div><div style="display:inline">2</div>', 'Total\n**42 EUR**\n42'],
+  ['<div style="display:table-row"><div style="display:table-cell">Total</div><div style="display:table-cell">42 EUR</div></div><div>End</div>', 'Total 42 EUR\nEnd'],
+  ['Total<div></div>42 EUR<div style="display:none">x</div>.<span>1</span><button>+</button><span>2</span><button style="display:none">+</button><span>5 EUR</span>', 'Total\n42 EUR.1 25 EUR'],
+  ['<div> <div>\n<div>A</div> </div></div> <div><p>B</p></div><div><div>C</div></div>D<br><div>E</div><br><br><div>F</div>', 'A\n\nB\n\nC\nD\nE\n\nF'],
+  ['<h2><span style="display:block">Total</span><span style="display:block">42 EUR</span></h2><a href="/x"><div>Order</div><div>7 items</div></a>', '## Total 42 EUR\n\n[Order\n7 items](https://a.example/x)'],
+  ['<ul><li><div>Total</div><div>42 EUR</div></li><li>Next<ul><li><div>Deep</div></li></ul></li></ul><blockquote><div>Q</div><div>A</div></blockquote>', '- Total\n  42 EUR\n- Next\n\n  - Deep\n\n> Q\n> A'],
+  ['<div>Code</div><div><pre><code class="language-js">if (a) {\n    b();\n\n}</code></pre></div><div>End</div>', 'Code\n\n```js\nif (a) {\n    b();\n\n}\n```\n\nEnd'],
+  ['<div>Prices</div><div><table><tr><td><div>Total</div></td><td>42 EUR</td></tr></table></div><hr><div>End</div>', 'Prices\n\n| Total | 42 EUR |\n| --- | --- |\n\n---\nEnd'],
+];
+test('Markdown puts on a line of its own what the page shows on one, and nothing else', async () => {
+  const seen = [];
+  for (const [html] of LINES) seen.push([html, (await openBrowser(`<main>${html}</main>`).call('extract_markdown', { mode: 'markdown' })).markdown]);
+  assert.deepEqual(seen, LINES);
+});

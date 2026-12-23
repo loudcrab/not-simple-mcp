@@ -120,6 +120,37 @@ test('what is said about a secret is not hidden with it: yes or no, nothing, a n
   assert.deepEqual((await call<{ framework: { props: object } }>('inspect_element', { selector: 'button' })).framework.props, expected);
 });
 
+test('a name beside a value counts like the name of the value: in a body, in the result of a script or of a page tool and in props', async () => {
+  const rows = {
+    plain: { name: 'password', value: 'made-up-1' },
+    turned: { value: 'made-up-1', type: 'text', name: 'password' },
+    letters: { id: 'f7', Name: 'password', Value: 'made-up-1' },
+    whole: { key: 'password', value: ['made-up-1', 'made-up-2'] },
+    number: { field: 'pin', value: 1234 },
+    city: { name: 'city', value: 'Riga', note: 'password' },
+    sum: { name: 'tokens', value: 42 },
+    isShown: { name: 'password', value: true },
+    empty: { id: 'password', value: null, label: 'Password' },
+  };
+  const hidden = '[REDACTED]';
+  const expected = {
+    ...rows,
+    plain: { ...rows.plain, value: hidden },
+    turned: { ...rows.turned, value: hidden },
+    letters: { ...rows.letters, Value: hidden },
+    whole: { ...rows.whole, value: hidden },
+    number: { ...rows.number, value: hidden },
+  };
+  const { call, emit, page, tabId } = await site('<button>Save</button>', (method) => (method === 'Runtime.evaluate' ? { result: { type: 'object', value: [rows, Object.values(rows)] } } : {}));
+  await call('read_network_requests');
+  emit(tabId, 'Network.requestWillBeSent', { requestId: '1', type: 'Fetch', request: { method: 'POST', url: SITE, headers: {}, postData: JSON.stringify(rows) } });
+  const { requests } = await call<{ requests: { postData: string }[] }>('read_network_requests');
+  assert.deepEqual(JSON.parse(requests[0].postData), expected);
+  assert.deepEqual((await call('javascript_tool', { text: 'x' })).result, [expected, Object.values(expected)]);
+  Object.assign(page.document.querySelector('button')!, { __reactFiber$x: { type: { displayName: 'Save' }, memoizedProps: rows } });
+  assert.deepEqual((await call<{ framework: { props: object } }>('inspect_element', { selector: 'button' })).framework.props, expected);
+});
+
 test('an element chosen in the developer tools of Chrome brings no secret props either', async () => {
   const { page } = await site('<button>Save</button>');
   Object.assign(page.document.querySelector('button')!, { __reactFiber$x: { type: { displayName: 'Save' }, memoizedProps: { accessToken: 'opaque-77', title: 'Kept' } } });

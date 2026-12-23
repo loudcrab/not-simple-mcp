@@ -25,8 +25,9 @@ export function sanitizeJsValue(val: unknown, limits = DEFAULT_JS_LIMITS): unkno
   }
   if (val && typeof val === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (isSecretMember(k, v)) {
+    const members = Object.entries(val);
+    for (const [k, v] of members) {
+      if (isSecretMember(k, v, members)) {
         out[k] = REDACTED;
       } else {
         out[k] = sanitizeJsValue(v, limits);
