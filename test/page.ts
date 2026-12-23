@@ -19,7 +19,7 @@ export type World = 'MAIN' | 'ISOLATED';
  */
 function isolatedWorld(window: DOMWindow, own: Record<PropertyKey, unknown>): object {
   // Chrome has it, jsdom does not: a test that needs it puts it on the window.
-  const native = new Set<PropertyKey>(['PerformanceObserver', 'navigation']);
+  const native = new Set<PropertyKey>(['PerformanceObserver', 'navigation', 'OffscreenCanvas']);
   for (let from: object | null = window; from; from = Object.getPrototypeOf(from)) for (const key of Reflect.ownKeys(from)) native.add(key);
   const world: object = new Proxy({}, {
     // Under another name `eval` would run its code outside of this world.
