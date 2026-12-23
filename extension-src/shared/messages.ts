@@ -212,7 +212,9 @@ export interface WorkflowStep {
   url?: string;
   selector?: string;
   label?: string;
-  value?: string;
+  tag?: string;
+  description?: string;
+  value?: string | boolean;
   key?: string;
   coordinate?: number[];
   ref?: string | null;

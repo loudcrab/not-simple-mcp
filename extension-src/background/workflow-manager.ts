@@ -1,26 +1,51 @@
 // Not Simple MCP v2.2 — Download Tracker, Span Waterfall Tracer (JSONL) & Human Workflow Recorder / Scheduler
 
+import type { ToolArgs } from '../../protocol/tools/index.ts';
+import {
+  clickBySelector,
+  fillBySelector,
+  startWorkflowRecorder,
+  stopWorkflowRecorder,
+} from '../page/workflow-recorder.ts';
+import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
+import type { TraceSpan } from './dispatch.ts';
+import { runInPage } from './in-page.ts';
+import type { TabGroupManager } from './tab-group-manager.ts';
+import { tellPage } from './to-page.ts';
+
 const TRACKED_DOWNLOAD_WINDOW_MS = 2 * 60 * 1000;
 const MAX_TRACE_SPANS = 2000;
 const WORKFLOW_ALARM_PREFIX = 'nsm-wf-sched:';
 
 // ==================== 1. AUTOMATIC DOWNLOAD TRACKER ====================
 
+interface TrackedDownload {
+  id: number;
+  tabId: number | null;
+  filename: string;
+  fullPath: string;
+  ext: string;
+  mime: string;
+  url: string;
+  referrer: string;
+  state: string;
+  bytesReceived: number;
+  totalBytes: number;
+  startedAt: number;
+  updatedAt: number;
+}
+
 export class DownloadTracker {
-  constructor() {
-    /** @type {Map<string, { id: number, tabId: number | null, filename: string, ext: string, mime: string, url: string, referrer: string, state: string, bytesReceived: number, totalBytes: number, startedAt: number, updatedAt: number }>} */
-    this.items = new Map();
-    /** @type {Map<number, number>} */
-    this.recentActiveTabs = new Map();
-    this.bound = false;
-  }
+  private readonly items = new Map<string, TrackedDownload>();
+  private readonly recentActiveTabs = new Map<number, number>();
+  private bound = false;
 
   init() {
     if (this.bound || typeof chrome === 'undefined' || !chrome.downloads) return;
     this.bound = true;
 
     chrome.downloads.onCreated?.addListener((dl) => {
-      const tabId = this.inferTabId(dl);
+      const tabId = this.inferTabId();
       const rawName = dl.filename ? String(dl.filename).split(/[\\/]/).pop() || '' : '';
       const urlPath = (() => {
         try {
@@ -60,21 +85,20 @@ export class DownloadTracker {
       }
       if (delta.state?.current) rec.state = delta.state.current;
       if (delta.mime?.current) rec.mime = delta.mime.current;
-      if (delta.bytesReceived?.current !== undefined) rec.bytesReceived = delta.bytesReceived.current;
       if (delta.totalBytes?.current !== undefined) rec.totalBytes = delta.totalBytes.current;
       rec.updatedAt = Date.now();
     });
   }
 
-  noteTabAction(tabId) {
+  noteTabAction(tabId: number) {
     if (typeof tabId === 'number') {
       this.recentActiveTabs.set(tabId, Date.now());
     }
   }
 
-  inferTabId(dl) {
-    if (typeof dl.tabId === 'number' && dl.tabId >= 0) return dl.tabId;
-    let bestTabId = null;
+  /** Chrome does not say which tab started a download: take the tab an agent acted in last. */
+  private inferTabId() {
+    let bestTabId: number | null = null;
     let bestTs = 0;
     const now = Date.now();
     for (const [tid, ts] of this.recentActiveTabs.entries()) {
@@ -93,10 +117,10 @@ export class DownloadTracker {
     }
   }
 
-  getRecentForTab(tabId, sinceTs = 0) {
+  getRecentForTab(tabId: number, sinceTs = 0) {
     this.prune();
     const minTs = sinceTs > 0 ? sinceTs - 500 : Date.now() - TRACKED_DOWNLOAD_WINDOW_MS;
-    const out = [];
+    const out: object[] = [];
     for (const v of this.items.values()) {
       if ((v.tabId === tabId || v.tabId === null) && v.updatedAt >= minTs) {
         out.push({
@@ -118,15 +142,12 @@ export class DownloadTracker {
 // ==================== 2. JSONL WATERFALL TRACE MANAGER ====================
 
 export class SessionTraceManager {
-  constructor() {
-    /** @type {Array<object>} */
-    this.spans = [];
-    this.spanCounter = 0;
-    this.showTracePill = false;
-  }
+  spans: ReturnType<SessionTraceManager['toEntry']>[] = [];
+  private spanCounter = 0;
+  showTracePill = false;
 
-  recordSpan(span) {
-    const entry = {
+  private toEntry(span: TraceSpan) {
+    return {
       spanId: `sp_${++this.spanCounter}_${Date.now().toString(36)}`,
       traceId: `tr_${span.sessionId || 'default'}`,
       sessionId: span.sessionId || 'default',
@@ -141,31 +162,33 @@ export class SessionTraceManager {
       status: span.status || 'ok',
       error: span.error || undefined,
     };
+  }
+
+  recordSpan(span: TraceSpan) {
+    const entry = this.toEntry(span);
     this.spans.push(entry);
     if (this.spans.length > MAX_TRACE_SPANS) {
       this.spans.splice(0, this.spans.length - MAX_TRACE_SPANS);
     }
     if (this.showTracePill && typeof entry.tabId === 'number' && typeof chrome !== 'undefined') {
-      chrome.tabs
-        ?.sendMessage(entry.tabId, {
-          type: 'UPDATE_TRACE_PILL',
-          visible: true,
-          spanCount: this.getSpans({ sessionId: entry.sessionId }).length,
-          lastTool: entry.tool,
-          lastDurationMs: entry.durationMs,
-        })
-        .catch(() => {});
+      tellPage(entry.tabId, {
+        type: 'UPDATE_TRACE_PILL',
+        visible: true,
+        spanCount: this.getSpans({ sessionId: entry.sessionId }).length,
+        lastTool: entry.tool,
+        lastDurationMs: entry.durationMs,
+      });
     }
     return entry;
   }
 
-  getSpans({ sessionId, limit = 500 } = {}) {
+  getSpans({ sessionId, limit = 500 }: { sessionId?: string; limit?: number } = {}) {
     let list = this.spans;
     if (sessionId) list = list.filter((s) => s.sessionId === sessionId);
     return list.slice(-Math.min(MAX_TRACE_SPANS, Math.max(1, Number(limit || 500))));
   }
 
-  exportJsonl({ sessionId, limit = 1000 } = {}) {
+  exportJsonl({ sessionId, limit = 1000 }: { sessionId?: string; limit?: number } = {}) {
     const list = this.getSpans({ sessionId, limit });
     const jsonl = list.map((s) => JSON.stringify(s)).join('\n');
     const totalDurationMs = list.reduce((acc, s) => acc + (s.durationMs || 0), 0);
@@ -179,7 +202,7 @@ export class SessionTraceManager {
     };
   }
 
-  clear(sessionId) {
+  clear(sessionId?: string) {
     if (!sessionId) {
       const removed = this.spans.length;
       this.spans = [];
@@ -193,18 +216,64 @@ export class SessionTraceManager {
 
 // ==================== 3. HUMAN WORKFLOW RECORDER & ALARM SCHEDULER ====================
 
+interface Workflow {
+  id: string;
+  name: string;
+  startUrl?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  stepCount?: number;
+  steps: WorkflowStep[];
+}
+
+interface Schedule {
+  id: string;
+  alarmName: string;
+  workflowId: string;
+  workflowName: string;
+  intervalMinutes: number;
+  dailyAt?: string;
+  startUrl?: string;
+  lifecycle: Lifecycle;
+  createdAt: number;
+  lastRunAt: number | null;
+  lastStatus: string | null;
+}
+
+interface Recording {
+  id: string;
+  name: string;
+  tabId: number;
+  startUrl: string;
+  paused: boolean;
+  skipSensitiveInputs: boolean;
+  startedAt: number;
+  steps: WorkflowStep[];
+}
+
+/** What a replay needs from the tools. */
+interface StepRunner {
+  executeTool(sessionId: string, name: string, args: Record<string, unknown>): Promise<unknown>;
+  waitForTabLoad?(tabId: number, timeoutMs: number): Promise<unknown>;
+}
+
+type RecorderArgs = Partial<ToolArgs<'workflow_recorder'>>;
+
 export class WorkflowManager {
-  constructor({ tabGroupManager, getToolExecutor } = {}) {
+  private readonly tabGroupManager: TabGroupManager | null;
+  private readonly getToolExecutor: () => StepRunner | null;
+  readonly activeRecordings = new Map<number, Recording>();
+  readonly workflows = new Map<string, Workflow>();
+  readonly schedules = new Map<string, Schedule>();
+  private loaded = false;
+  private initPromise: Promise<void> | null = null;
+
+  constructor({
+    tabGroupManager,
+    getToolExecutor,
+  }: { tabGroupManager?: TabGroupManager; getToolExecutor?: () => StepRunner | null } = {}) {
     this.tabGroupManager = tabGroupManager || null;
     this.getToolExecutor = getToolExecutor || (() => null);
-    /** @type {Map<number, { id: string, name: string, tabId: number, paused: boolean, skipSensitiveInputs: boolean, startedAt: number, steps: Array<object> }>} */
-    this.activeRecordings = new Map();
-    /** @type {Map<string, object>} */
-    this.workflows = new Map();
-    /** @type {Map<string, object>} */
-    this.schedules = new Map();
-    this.loaded = false;
-    this.initPromise = null;
   }
 
   async init() {
@@ -212,7 +281,10 @@ export class WorkflowManager {
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
       try {
-        const data = await chrome.storage?.local?.get(['nsmWorkflows', 'nsmWorkflowSchedules']);
+        const data = await chrome.storage?.local?.get<{
+          nsmWorkflows?: Workflow[];
+          nsmWorkflowSchedules?: Schedule[];
+        }>(['nsmWorkflows', 'nsmWorkflowSchedules']);
         if (Array.isArray(data?.nsmWorkflows)) {
           for (const wf of data.nsmWorkflows) {
             if (wf && wf.id) this.workflows.set(wf.id, wf);
@@ -242,7 +314,7 @@ export class WorkflowManager {
     } catch {}
   }
 
-  async startRecording(tabId, { name = '', skipSensitiveInputs = true } = {}) {
+  async startRecording(tabId: number, { name = '', skipSensitiveInputs = true } = {}) {
     await this.init();
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error(`Tab ${tabId} not found`);
@@ -252,7 +324,7 @@ export class WorkflowManager {
 
     const id = `wf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const wfName = String(name || tab.title || 'Recorded Workflow').trim().slice(0, 80);
-    const rec = {
+    const rec: Recording = {
       id,
       name: wfName,
       tabId,
@@ -267,164 +339,18 @@ export class WorkflowManager {
     return { status: 'recording', workflowId: id, name: wfName, tabId, startUrl: tab.url };
   }
 
-  async injectRecorderListeners(tabId, skipSensitive = true) {
+  async injectRecorderListeners(tabId: number, skipSensitive = true) {
     if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return;
     await chrome.scripting
       .executeScript({
         target: { tabId },
-        func: (skipSens) => {
-          if (window.__nsmWorkflowRecorderActive) {
-            window.__nsmWorkflowRecorderSkipSensitive = skipSens;
-            return;
-          }
-          window.__nsmWorkflowRecorderActive = true;
-          window.__nsmWorkflowRecorderSkipSensitive = skipSens;
-
-          const SENS_RE =
-            /(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|cvv|cvc|cc[_-]?num|card[_-]?num|otp|one[_-]?time|pin)/i;
-
-          function isSensitive(el) {
-            if (!el || !el.tagName) return false;
-            const type = (el.getAttribute('type') || '').toLowerCase();
-            if (type === 'password') return true;
-            const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-            if (ac.includes('password') || ac.startsWith('cc-') || ac === 'one-time-code') return true;
-            const attrs = `${el.name || ''} ${el.id || ''} ${el.getAttribute('aria-label') || ''}`;
-            return SENS_RE.test(attrs);
-          }
-
-          function buildSelector(el) {
-            if (!el || !el.tagName) return '';
-            if (el.id && !/^\d/.test(el.id)) {
-              return `#${CSS.escape(el.id)}`;
-            }
-            for (const attr of ['data-testid', 'data-test-id', 'data-qa', 'data-cy', 'name', 'aria-label']) {
-              const v = el.getAttribute(attr);
-              if (v && v.length < 80) {
-                return `${el.tagName.toLowerCase()}[${attr}="${v.replace(/"/g, '\\"')}"]`;
-              }
-            }
-            const parts = [];
-            let cur = el;
-            let depth = 0;
-            while (cur && cur.nodeType === 1 && depth < 4 && cur !== document.body) {
-              let seg = cur.tagName.toLowerCase();
-              if (cur.id && !/^\d/.test(cur.id)) {
-                parts.unshift(`#${CSS.escape(cur.id)}`);
-                break;
-              }
-              const parent = cur.parentElement;
-              if (parent) {
-                const sameTag = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
-                if (sameTag.length > 1) {
-                  seg += `:nth-of-type(${sameTag.indexOf(cur) + 1})`;
-                }
-              }
-              parts.unshift(seg);
-              cur = parent;
-              depth++;
-            }
-            return parts.join(' > ');
-          }
-
-          function getElementLabel(el) {
-            return (
-              el.getAttribute?.('aria-label') ||
-              el.getAttribute?.('placeholder') ||
-              el.innerText ||
-              el.value ||
-              el.getAttribute?.('name') ||
-              el.id ||
-              el.tagName?.toLowerCase() ||
-              ''
-            )
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 80);
-          }
-
-          const onClick = (e) => {
-            if (!window.__nsmWorkflowRecorderActive || !e.isTrusted) return;
-            const target = e.target?.closest?.('button, a, input, select, textarea, [role="button"], [onclick]') || e.target;
-            if (!target || target.id?.startsWith('nsm-')) return;
-            const rect = target.getBoundingClientRect();
-            chrome.runtime
-              .sendMessage({
-                type: 'WORKFLOW_RECORDER_STEP',
-                step: {
-                  type: 'click',
-                  selector: buildSelector(target),
-                  label: getElementLabel(target),
-                  tag: target.tagName?.toLowerCase() || '',
-                  coordinate: [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)],
-                  url: location.href,
-                  ts: Date.now(),
-                },
-              })
-              .catch(() => {});
-          };
-
-          const onChange = (e) => {
-            if (!window.__nsmWorkflowRecorderActive || !e.isTrusted) return;
-            const target = e.target;
-            if (!target || !target.tagName) return;
-            const sens = isSensitive(target);
-            if (sens && window.__nsmWorkflowRecorderSkipSensitive) return;
-            const val =
-              target.type === 'checkbox' || target.type === 'radio'
-                ? Boolean(target.checked)
-                : sens
-                  ? '[REDACTED]'
-                  : String(target.value ?? '');
-            chrome.runtime
-              .sendMessage({
-                type: 'WORKFLOW_RECORDER_STEP',
-                step: {
-                  type: 'input',
-                  selector: buildSelector(target),
-                  label: getElementLabel(target),
-                  value: val,
-                  url: location.href,
-                  ts: Date.now(),
-                },
-              })
-              .catch(() => {});
-          };
-
-          const onKeyDown = (e) => {
-            if (!window.__nsmWorkflowRecorderActive || !e.isTrusted) return;
-            if (e.key === 'Enter' || e.key === 'Escape') {
-              chrome.runtime
-                .sendMessage({
-                  type: 'WORKFLOW_RECORDER_STEP',
-                  step: {
-                    type: 'key',
-                    key: e.key,
-                    url: location.href,
-                    ts: Date.now(),
-                  },
-                })
-                .catch(() => {});
-            }
-          };
-
-          document.addEventListener('click', onClick, true);
-          document.addEventListener('change', onChange, true);
-          document.addEventListener('keydown', onKeyDown, true);
-
-          window.__nsmTeardownWorkflowRecorder = () => {
-            window.__nsmWorkflowRecorderActive = false;
-            document.removeEventListener('click', onClick, true);
-            document.removeEventListener('change', onChange, true);
-            document.removeEventListener('keydown', onKeyDown, true);
-          };
-        },
+        func: startWorkflowRecorder,
         args: [Boolean(skipSensitive)],
       })
       .catch(() => {});
   }
 
-  recordIncomingStep(tabId, step) {
+  recordIncomingStep(tabId: number, step: WorkflowStep) {
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !step) return false;
     const prev = rec.steps[rec.steps.length - 1];
@@ -453,7 +379,7 @@ export class WorkflowManager {
     return true;
   }
 
-  onTabNavigated(tabId, url) {
+  onTabNavigated(tabId: number, url: string) {
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !url) return;
     this.injectRecorderListeners(tabId, rec.skipSensitiveInputs).catch(() => {});
@@ -463,14 +389,14 @@ export class WorkflowManager {
     }
   }
 
-  pauseRecording(tabId, paused = true) {
+  pauseRecording(tabId: number, paused = true) {
     const rec = this.activeRecordings.get(tabId);
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
     rec.paused = Boolean(paused);
     return { status: rec.paused ? 'paused' : 'recording', tabId, stepCount: rec.steps.length };
   }
 
-  async stopRecording(tabId, { save = true, name } = {}) {
+  async stopRecording(tabId: number, { save = true, name }: { save?: boolean; name?: string } = {}) {
     await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
@@ -480,7 +406,7 @@ export class WorkflowManager {
       await chrome.scripting
         .executeScript({
           target: { tabId },
-          func: () => window.__nsmTeardownWorkflowRecorder?.(),
+          func: stopWorkflowRecorder,
         })
         .catch(() => {});
     }
@@ -513,9 +439,10 @@ export class WorkflowManager {
     }));
   }
 
-  findWorkflow(idOrName) {
+  findWorkflow(idOrName: string | undefined): Workflow | null {
     if (!idOrName) return null;
-    if (this.workflows.has(idOrName)) return this.workflows.get(idOrName);
+    const byId = this.workflows.get(idOrName);
+    if (byId) return byId;
     const low = String(idOrName).toLowerCase().trim();
     for (const wf of this.workflows.values()) {
       if (String(wf.name || '').toLowerCase() === low || wf.id.toLowerCase() === low) return wf;
@@ -523,10 +450,10 @@ export class WorkflowManager {
     return null;
   }
 
-  async saveCustomWorkflow(payload = {}) {
+  async saveCustomWorkflow(payload: RecorderArgs = {}) {
     await this.init();
     const id = payload.id || `wf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const steps = Array.isArray(payload.steps) ? payload.steps : [];
+    const steps = Array.isArray(payload.steps) ? (payload.steps as unknown as WorkflowStep[]) : [];
     const wf = {
       id,
       name: String(payload.name || id).trim().slice(0, 80),
@@ -541,7 +468,7 @@ export class WorkflowManager {
     return wf;
   }
 
-  async deleteWorkflow(idOrName) {
+  async deleteWorkflow(idOrName: string | undefined) {
     await this.init();
     const wf = this.findWorkflow(idOrName);
     if (!wf) throw new Error(`Workflow '${idOrName}' not found`);
@@ -555,14 +482,14 @@ export class WorkflowManager {
     return { deleted: wf.id, name: wf.name };
   }
 
-  toPlaywrightSpec(wf, { testName = '', framework = 'playwright' } = {}) {
+  toPlaywrightSpec(wf: Workflow, { testName = '', framework = 'playwright' } = {}) {
     const title = String(testName || wf.name || 'Recorded flow').replace(/'/g, "\\'");
     const importLine =
       framework === 'vitest'
         ? `import { test, expect } from 'vitest';`
         : `import { test, expect } from '@playwright/test';`;
 
-    const buildLocatorCode = (s) => {
+    const buildLocatorCode = (s: WorkflowStep) => {
       const sel = String(s.selector || '');
       const tid = sel.match(/\[data-(?:testid|test-id|qa|cy)="([^"]+)"\]/i);
       if (tid) {
@@ -636,7 +563,7 @@ export class WorkflowManager {
     return lines.join('\n');
   }
 
-  toBrowserBatchSteps(wf) {
+  toBrowserBatchSteps(wf: Workflow) {
     return (wf.steps || []).map((s) => {
       if (s.type === 'navigate') {
         return { tool: 'navigate', arguments: { url: s.url } };
@@ -662,28 +589,36 @@ export class WorkflowManager {
     });
   }
 
-  async runWorkflow(sessionId, idOrName, { tabId = null, startUrl = '', variables = {} } = {}) {
+  async runWorkflow(
+    sessionId: string,
+    idOrName: string | undefined,
+    {
+      tabId = null,
+      startUrl = '',
+      variables = {},
+    }: { tabId?: number | null; startUrl?: string; variables?: Record<string, unknown> } = {}
+  ) {
     await this.init();
     const wf = this.findWorkflow(idOrName);
     if (!wf) throw new Error(`Workflow '${idOrName}' not found`);
     const executor = this.getToolExecutor();
     if (!executor) throw new Error('Tool executor unavailable');
 
-    let targetTabId = typeof tabId === 'number' ? tabId : null;
+    let targetTabId = typeof tabId === 'number' ? tabId : 0;
     if (!targetTabId) {
-      const created = await executor.executeTool(sessionId, 'tabs_create_mcp', {
+      const created = (await executor.executeTool(sessionId, 'tabs_create_mcp', {
         url: startUrl || wf.startUrl || 'about:blank',
         displayName: `Flow: ${wf.name.slice(0, 18)}`,
-      });
-      targetTabId = created.createdTabId || created.tabs?.[0]?.tabId;
+      })) as { createdTabId: number };
+      targetTabId = created.createdTabId;
     }
 
-    const applyVars = (val) => {
+    const applyVars = (val: unknown) => {
       if (typeof val !== 'string') return val;
       return val.replace(/\{\{(\w+)\}\}/g, (_, k) => (variables[k] !== undefined ? String(variables[k]) : `{{${k}}}`));
     };
 
-    const stepResults = [];
+    const stepResults: object[] = [];
     for (let i = 0; i < wf.steps.length; i++) {
       const s = wf.steps[i];
       if (i === 0 && s.type === 'navigate' && !tabId && (startUrl || wf.startUrl)) {
@@ -697,21 +632,7 @@ export class WorkflowManager {
           await executor.executeTool(sessionId, 'computer', { tabId: targetTabId, action: 'key', text: s.key });
         } else if (s.type === 'click') {
           const clickedViaSelector = s.selector
-            ? await chrome.scripting
-                .executeScript({
-                  target: { tabId: targetTabId },
-                  world: 'MAIN',
-                  args: [s.selector],
-                  func: (sel) => {
-                    const el = document.querySelector(sel);
-                    if (!el) return false;
-                    el.scrollIntoView({ block: 'center', behavior: 'instant' });
-                    el.click();
-                    return true;
-                  },
-                })
-                .then((r) => Boolean(r?.[0]?.result))
-                .catch(() => false)
+            ? await runInPage(targetTabId, clickBySelector, s.selector).catch(() => false)
             : false;
           if (!clickedViaSelector) {
             if (s.label) {
@@ -730,33 +651,7 @@ export class WorkflowManager {
         } else if (s.type === 'input') {
           const val = applyVars(s.value);
           const filledViaSelector = s.selector
-            ? await chrome.scripting
-                .executeScript({
-                  target: { tabId: targetTabId },
-                  world: 'MAIN',
-                  args: [s.selector, val],
-                  func: (sel, v) => {
-                    const el = document.querySelector(sel);
-                    if (!el) return false;
-                    el.focus();
-                    if (el.type === 'checkbox' || el.type === 'radio') {
-                      el.checked = Boolean(v);
-                    } else {
-                      const proto =
-                        el.tagName.toLowerCase() === 'textarea'
-                          ? window.HTMLTextAreaElement.prototype
-                          : window.HTMLInputElement.prototype;
-                      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                      if (setter) setter.call(el, String(v));
-                      else el.value = String(v);
-                    }
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
-                    el.dispatchEvent(new Event('change', { bubbles: true }));
-                    return true;
-                  },
-                })
-                .then((r) => Boolean(r?.[0]?.result))
-                .catch(() => false)
+            ? await runInPage(targetTabId, fillBySelector, s.selector, val).catch(() => false)
             : false;
           if (!filledViaSelector && s.label) {
             await executor.executeTool(sessionId, 'smart_act', {
@@ -774,7 +669,7 @@ export class WorkflowManager {
           type: s.type,
           description: s.description,
           status: 'error',
-          error: err?.message || String(err),
+          error: (err as Error)?.message || String(err),
         });
         break;
       }
@@ -790,7 +685,13 @@ export class WorkflowManager {
     };
   }
 
-  async scheduleWorkflow({ workflowId, intervalMinutes = 60, dailyAt = '', startUrl = '', lifecycle = 'ephemeral' } = {}) {
+  async scheduleWorkflow({
+    workflowId,
+    intervalMinutes = 60,
+    dailyAt = '',
+    startUrl = '',
+    lifecycle = 'ephemeral',
+  }: RecorderArgs = {}) {
     await this.init();
     const wf = this.findWorkflow(workflowId);
     if (!wf) throw new Error(`Workflow '${workflowId}' not found`);
@@ -798,7 +699,7 @@ export class WorkflowManager {
     const scheduleId = `sched_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
     const alarmName = `${WORKFLOW_ALARM_PREFIX}${scheduleId}`;
 
-    let when;
+    let when: number | undefined;
     let periodInMinutes = Math.max(1, Number(intervalMinutes || 60));
     if (dailyAt && /^\d{1,2}:\d{2}$/.test(dailyAt.trim())) {
       const [hh, mm] = dailyAt.trim().split(':').map(Number);
@@ -809,7 +710,7 @@ export class WorkflowManager {
       periodInMinutes = 24 * 60;
     }
 
-    const sched = {
+    const sched: Schedule = {
       id: scheduleId,
       alarmName,
       workflowId: wf.id,
@@ -831,11 +732,11 @@ export class WorkflowManager {
     return sched;
   }
 
-  async unscheduleWorkflow(scheduleId) {
+  async unscheduleWorkflow(scheduleId: string | undefined) {
     await this.init();
-    const sc = this.schedules.get(scheduleId);
+    const sc = this.schedules.get(scheduleId || '');
     if (!sc) throw new Error(`Schedule '${scheduleId}' not found`);
-    this.schedules.delete(scheduleId);
+    this.schedules.delete(sc.id);
     if (typeof chrome !== 'undefined' && chrome.alarms?.clear) {
       await chrome.alarms.clear(sc.alarmName);
     }
@@ -843,7 +744,7 @@ export class WorkflowManager {
     return { unscheduled: scheduleId };
   }
 
-  async handleAlarm(alarm) {
+  async handleAlarm(alarm: chrome.alarms.Alarm) {
     if (!alarm?.name?.startsWith(WORKFLOW_ALARM_PREFIX)) return false;
     await this.init();
     const scheduleId = alarm.name.slice(WORKFLOW_ALARM_PREFIX.length);
@@ -866,7 +767,7 @@ export class WorkflowManager {
       }
     } catch (err) {
       sc.lastRunAt = Date.now();
-      sc.lastStatus = `error: ${err?.message || String(err)}`;
+      sc.lastStatus = `error: ${(err as Error)?.message || String(err)}`;
     }
     await this.persist();
     return true;

@@ -808,7 +808,7 @@ async function testV22GuardFallbackAndTracing() {
 
   // 3. Verify SessionTraceManager JSONL waterfall + savePath disk export, WorkflowManager & browser_batch failure screenshot
   const wfUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'workflow-manager.js')
+    path.join(EXT_SRC, 'background', 'workflow-manager.ts')
   ).href;
   const { SessionTraceManager, WorkflowManager, DownloadTracker } = await import(wfUrl);
   const tracer = new SessionTraceManager();
@@ -1419,7 +1419,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 
   // 3. Playwright .spec.ts Codegen + savePath disk write
   const wfUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'workflow-manager.js')
+    path.join(EXT_SRC, 'background', 'workflow-manager.ts')
   ).href;
   const { WorkflowManager } = await import(wfUrl);
   const wfMgr = new WorkflowManager();

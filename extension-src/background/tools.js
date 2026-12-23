@@ -17,7 +17,7 @@ import {
   handleStorageManager,
   handleChromeContext,
 } from './audits-and-inspect.ts';
-import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.js';
+import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
 import { UserscriptManager, formatUserScript } from './userscript-manager.js';
 import { ToolDispatcher } from './dispatch.ts';
 
