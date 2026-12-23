@@ -89,6 +89,24 @@ function parseKey(combo: string, extraModifiers: number): KeyPress {
   return { ...key, modifiers, ...(bare ? { text: key.key } : {}) };
 }
 
+const MAC_COMMANDS = new Map([
+  ['KeyA', 'selectAll'], ['KeyC', 'copy'], ['KeyX', 'cut'], ['KeyV', 'paste'], ['KeyZ', 'undo'],
+  ['ArrowLeft', 'moveToLeftEndOfLine'], ['ArrowRight', 'moveToRightEndOfLine'],
+  ['ArrowUp', 'moveToBeginningOfDocument'], ['ArrowDown', 'moveToEndOfDocument'], ['Backspace', 'deleteToBeginningOfLine'],
+]);
+
+/** On macOS these come from the menu and the text system, which a key event of the debugger never reaches. */
+export function macCommand({ code, modifiers }: KeyPress): string | undefined {
+  const command = MAC_COMMANDS.get(code);
+  if (modifiers === META) return command;
+  if (modifiers !== (META | SHIFT)) return undefined;
+  if (code === 'KeyZ') return 'redo';
+  return code.startsWith('Arrow') ? `${command}AndModifySelection` : undefined;
+}
+
+/** Ctrl+A and its like, which mean something else on macOS. */
+export const isCtrlShortcut = ({ code, modifiers }: KeyPress) => modifiers === CTRL && /^Key[ACVXZ]$/.test(code);
+
 /** "ctrl+a Delete" → two presses. Throws before anything is sent when one of them is unknown. */
 export function parseKeys(text: string, modifiers = ''): KeyPress[] {
   const extra = parseModifiers(modifiers);

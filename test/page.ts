@@ -171,6 +171,7 @@ export function chromeWith(page: Page, tab: Partial<chrome.tabs.Tab> = {}) {
   const fake = {
     tabs: { get: async () => shown, query: async () => [shown], sendMessage: async () => {}, update: async () => shown },
     windows: { get: async () => ({ id: 1, state: 'normal' }) },
+    runtime: { getPlatformInfo: async () => ({ os: 'win' }) },
     scripting: {
       executeScript: async ({ func, args = [], files = [], world = 'ISOLATED' }: { func?: (...a: unknown[]) => unknown; args?: unknown[]; files?: string[]; world?: World }) => {
         // Chrome sends JSON both ways, and a function that throws gives an empty result, not an error.
