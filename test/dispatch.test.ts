@@ -85,7 +85,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
 test('a tab call is confined, permitted, run, then audited', async () => {
   const { log, dispatcher } = harness();
   await dispatcher.execute('s', 'navigate', { tabId: 7, url: 'https://b.example/' });
-  assert.deepEqual(log, ['confine 7', 'permission https://b.example/', 'running', 'audit ok', 'trace ok', 'completed']);
+  assert.deepEqual(log, ['confine 7', 'permission https://b.example/', 'running', 'completed', 'audit ok', 'trace ok']);
 });
 
 test('navigate without tabId acts on the tab the session owns, other tools still need one', async () => {

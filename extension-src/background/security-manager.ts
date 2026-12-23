@@ -208,10 +208,16 @@ export class SecurityManager {
     const domains = [...new Set(urls.map(hostOf))];
     const { tier, code, reason, summary, detailPreview, covers } = classify(this.settings, toolName, args, { ...context, urls });
     const subject = covers === undefined ? toolName : await printOf(covers);
-    const session = this.tabGroupManager?.sessions?.get(sessionId);
-    const agentName = context.agentName || session?.agentName || session?.baseTitle || sessionId;
-    const logRefusal = (asked: string[], decision: string, why: string) =>
-      this.recordAudit({ sessionId, agentName, tabId, tool: toolName, domain: asked.join(', '), riskTier: tier, decision, status: 'denied', summary: why });
+    const agentName = context.agentName || this.nameOf(sessionId);
+    const { note } = context;
+    const logRefusal = (asked: string[], decision: string, why: string) => {
+      if (note) note.refused = true;
+      this.recordAudit({ sessionId, agentName, tabId, tool: note?.tool ?? toolName, domain: asked.join(', '), riskTier: tier, decision, status: 'denied', summary: why });
+    };
+    const allow = (decision: string): PermissionResult => {
+      if (note) Object.assign(note, { riskTier: tier, decision });
+      return { allowed: true, tier, decision };
+    };
     const refuse = (asked: string[], decision: string, why: string, errorCode: NsmError['code'], error: string): PermissionResult => {
       logRefusal(asked, decision, why);
       return { allowed: false, tier, code: errorCode, error };
@@ -221,7 +227,7 @@ export class SecurityManager {
     if (verdict === 'block') return refuse(domains, 'blocked_policy', reason, code || 'SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
     if (verdict === 'allow') {
       if (toolName === 'navigate') for (const domain of domains) await this.rememberSite(sessionId, domain);
-      return { allowed: true, tier, decision: 'auto' };
+      return allow('auto');
     }
 
     // Asked on every surface at once: the page, the popup, the side panel, a notification.
@@ -253,7 +259,7 @@ export class SecurityManager {
       const moved = `The tab went from '${siteBefore || 'a blank page'}' to '${siteNow || 'a blank page'}' while the user was answering.`;
       return refuse(asked, 'page_changed', moved, 'PERMISSION_DENIED', `PermissionDeniedError: ${moved} Nothing was done. Look at the page and repeat the call.`);
     }
-    return { allowed: true, tier, decision };
+    return allow(decision);
   }
 
   /**
@@ -309,12 +315,17 @@ export class SecurityManager {
     } catch {}
   }
 
+  private nameOf(sessionId: string) {
+    const session = this.tabGroupManager?.sessions?.get(sessionId);
+    return session?.agentName || session?.baseTitle || sessionId;
+  }
+
   recordAudit(entry: AuditEntry) {
     const item: AuditItem = {
       id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       ts: Date.now(),
       sessionId: entry.sessionId || 'default',
-      agentName: entry.agentName || entry.sessionId || 'Agent',
+      agentName: entry.agentName || this.nameOf(entry.sessionId) || 'Agent',
       tabId: entry.tabId ?? null,
       tool: entry.tool || '',
       domain: entry.domain || '',

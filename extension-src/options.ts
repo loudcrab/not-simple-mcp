@@ -271,7 +271,7 @@ async function showLists(state: UiState) {
     const c3 = document.createElement('td');
     const code = document.createElement('code');
     code.className = 'nsm-mono';
-    code.textContent = row.tool;
+    code.textContent = row.summary.startsWith(row.tool) ? row.summary : `${row.tool}: ${row.summary}`;
     c3.append(code);
     const c4 = document.createElement('td');
     c4.textContent = row.domain || '—';

@@ -1,4 +1,3 @@
-import type { ToolDef } from '../../protocol/define.ts';
 import { type ErrorCode, NsmError } from '../../protocol/errors.ts';
 import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
 import { findArgProblems } from '../../protocol/validate.ts';
@@ -58,9 +57,24 @@ export interface SessionInfo {
   heldState?: Record<number, string[]>;
 }
 
+/** What the history says about a call besides its end. Whoever learns it writes it here. */
+export interface CallNote {
+  tool: ToolName;
+  agentName?: string;
+  tabId?: number;
+  url?: string;
+  /** What is pressed, opened or searched for. */
+  about?: string;
+  riskTier?: string;
+  decision?: string;
+  /** The answer to the question has its own line already. */
+  refused?: boolean;
+}
+
 export interface SessionCall {
   sessionId: string;
   call: RunningCall;
+  note: CallNote;
   startTs: number;
   /** The call already holds the locks of its tabs. */
   skipLock?: boolean;
@@ -102,6 +116,7 @@ export interface PermissionContext {
   isSensitiveField?: boolean;
   /** A question to the user ends with the call that asked it. */
   call?: RunningCall;
+  note?: CallNote;
 }
 
 export interface DispatcherDeps {
@@ -202,7 +217,7 @@ const shownDialog = ({ type, message, defaultPrompt }: PageDialog) => ({
   next: 'Answer it with handle_dialog, action "respond". Nothing else runs on this tab until then.',
 });
 
-/** validate → confine to the session's tab → permission → per-tab lock → handler → audit and trace. */
+/** validate → per-tab lock → confine to the session's tab → permission → handler → history and trace. */
 export class ToolDispatcher {
   private readonly deps: DispatcherDeps;
   private readonly tabLock = new KeyedLock();
@@ -241,27 +256,74 @@ export class ToolDispatcher {
     const { sessionId } = call;
     call.throwIfStopped();
     const startTs = Date.now();
-    const def: ToolDef | undefined = isToolName(name) ? TOOLS[name] : undefined;
-    if (!def || def.scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
+    if (!isToolName(name) || TOOLS[name].scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
 
-    const problems = findArgProblems(def, rawArgs);
+    const problems = findArgProblems(TOOLS[name], rawArgs);
     if (problems.length > 0) throw new NsmError('INVALID_ARGS', `InvalidArgsError: ${name}: ${problems.join('; ')}`);
 
     // An agent may send "12"; the tools compare numbers.
     const args = rawArgs.tabId == null ? rawArgs : { ...rawArgs, tabId: Number(rawArgs.tabId) };
+    const info: SessionCall = { sessionId, startTs, call, skipLock, note: { tool: name, tabId: args.tabId as number | undefined } };
+    try {
+      const out = await this.route(name, args, info);
+      this.record(info, args.action);
+      return out;
+    } catch (err) {
+      if (!info.note.refused) this.record(info, args.action, messageOf(err));
+      throw err;
+    }
+  }
+
+  /** The one place that writes the history: a call that has begun leaves a line, however it ends. */
+  private record({ sessionId, startTs, note }: SessionCall, action: unknown, error?: string) {
+    const { permissions, traceManager } = this.deps;
+    const { tool, agentName, tabId, url, about, riskTier = 'safe_read', decision = 'auto' } = note;
+    const endTs = Date.now();
+    const status = error === undefined ? 'ok' : 'error';
+    const what = `${tool}${action ? `.${action}` : ''}${about ? ` ${about}` : ''}`;
+    permissions.recordAudit({
+      sessionId,
+      agentName,
+      tabId,
+      tool,
+      domain: permissions.extractDomain(url),
+      riskTier,
+      decision,
+      status,
+      durationMs: endTs - startTs,
+      summary: error === undefined ? what : `${what}: ${error}`,
+    });
+    if (TOOLS[tool].scope !== 'tab') return;
+    traceManager.recordSpan({
+      sessionId,
+      agentName,
+      tool,
+      action: action as string | undefined,
+      tabId,
+      url,
+      startTs,
+      endTs,
+      status,
+      ...(error === undefined ? {} : { error }),
+    });
+  }
+
+  private async route(name: ToolName, args: RawArgs, info: SessionCall): Promise<unknown> {
+    const { sessionId, call, skipLock } = info;
     const { session, tab } = this.deps.handlers;
-    if (def.scope === 'session' || needsNoTab(name, args)) {
+    if (TOOLS[name].scope === 'session' || needsNoTab(name, args)) {
       if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
-      return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs, call, skipLock });
+      return (session as unknown as Record<string, SessionHandler>)[name](args, info);
     }
 
     const { tabGroupManager } = this.deps;
     // `navigate` and `pick_from_page` may come without tabId, the others require it.
     const tabId = typeof args.tabId === 'number' ? args.tabId : await (name === 'navigate' ? tabGroupManager.ownTabId(sessionId) : tabGroupManager.onlyTabId(sessionId));
+    info.note.tabId = tabId;
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => {
       call.throwIfStopped();
-      return this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId, call }, skipLock);
+      return this.runInTab(name, handler, args, { ...info, tabId });
     };
     if (skipsQueue(name, args)) return run();
     const hold = () => holdTab(tabId, call, run);
@@ -275,25 +337,28 @@ export class ToolDispatcher {
     name: ToolName,
     handler: TabHandler,
     rawArgs: RawArgs,
-    { sessionId, startTs, tabId, call }: SessionCall & { tabId: number },
-    keepRunning: boolean
+    info: SessionCall & { tabId: number }
   ): Promise<unknown> {
-    const { tabGroupManager, permissions, traceManager, downloadTracker } = this.deps;
+    const { sessionId, startTs, tabId, call, note } = info;
+    const { tabGroupManager, permissions, downloadTracker } = this.deps;
     const held = this.deps.held();
     let { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
+    Object.assign(note, { agentName, url: tab.url });
     const openDialog = this.deps.openDialog(tabId);
     if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
 
     let aim = await this.deps.aim(name, tabId, withFullAddress(name, rawArgs));
     const { args } = aim;
+    const goesTo = name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : undefined;
+    Object.assign(note, { url: goesTo ?? tab.url, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
     const perm = await permissions.checkToolPermission(
       sessionId,
       tabId,
       name,
-      name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : tab.url || '',
+      goesTo ?? (tab.url || ''),
       args,
-      { agentName, call, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField }
+      { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField }
     );
     assertAllowed(perm);
     if (perm.decision && perm.decision !== 'auto') {
@@ -312,46 +377,18 @@ export class ToolDispatcher {
     downloadTracker.noteTabAction(tabId);
     held.recall(tabId, session.heldState?.[tabId]);
 
-    const finish = (status: 'ok' | 'error', summary: string, error?: string) => {
-      const endTs = Date.now();
-      permissions.recordAudit({
-        sessionId,
-        agentName,
-        tabId,
-        tool: name,
-        domain: permissions.extractDomain(tab.url),
-        riskTier: perm.tier || 'safe_read',
-        decision: perm.decision || 'auto',
-        status,
-        durationMs: endTs - startTs,
-        summary,
-      });
-      traceManager.recordSpan({
-        sessionId,
-        agentName,
-        tool: name,
-        action: args.action as string | undefined,
-        tabId,
-        url: tab.url,
-        startTs,
-        endTs,
-        status,
-        ...(error === undefined ? {} : { error }),
-      });
-    };
 
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
       if (aim.error) throw aim.error;
       if (ACTS_ON_PAGE.has(name)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
-      const out = await handler(aim.args, { sessionId, startTs, tabId, tab, session, call, aim });
+      const out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
       // A new address has had its question; where it leads may be another site.
-      const allowed = name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : urlBefore;
-      if (ACTS_ON_PAGE.has(name) || name === 'navigate') await this.checkDomainTransition(call, tabId, allowed, agentName, out);
+      if (ACTS_ON_PAGE.has(name) || name === 'navigate') await this.checkDomainTransition(call, tabId, goesTo ?? urlBefore, agentName, out);
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       if (isObject(out)) {
         const lost = held.takeLost(tabId);
@@ -360,19 +397,15 @@ export class ToolDispatcher {
         if (lost.length) notices.push(`No longer set on this tab, because the debugger has left it since: ${lost.join(', ')}. Set again what you still need.`);
         if (notices.length) out.notice = notices.join(' ');
       }
-      finish('ok', `${name}${args.action ? '.' + args.action : ''}`);
       return out;
     } catch (err) {
-      if (call.dialog) {
-        finish('ok', `${name}: dialog`);
-        return { status: 'dialog_open', dialog: shownDialog(call.dialog) };
-      }
-      finish('error', messageOf(err), messageOf(err));
-      throw err;
+      if (!call.dialog) throw err;
+      note.about = [note.about, '(a dialog opened)'].filter(Boolean).join(' ');
+      return { status: 'dialog_open', dialog: shownDialog(call.dialog) };
     } finally {
       const kept = held.record(tabId);
       if (kept.length || session.heldState?.[tabId]) session.heldState = { ...session.heldState, [tabId]: kept };
-      if (!keepRunning) tabGroupManager.scheduleIdle(sessionId);
+      if (!info.skipLock) tabGroupManager.scheduleIdle(sessionId);
     }
   }
 

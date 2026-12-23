@@ -156,6 +156,12 @@ test('a schedule that could not be saved keeps its switch and says why', async (
   assert.match(toast()!, /not found/);
 });
 
+test('the history says what was done and how it ended', async () => {
+  await assert.rejects(call('me', 'workflow_recorder', { action: 'delete', workflowId: 'nope' }));
+  const { document } = await openSettings();
+  assert.match(document.getElementById('opt-audit-rows')!.textContent!, /workflow_recorder\.delete: Workflow 'nope' not found/);
+});
+
 test('a userscript and the history are deleted only after a question', async () => {
   await ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'create', name: 'Dark shop', js: 'void 0', matches: ['*://*/*'] } });
   const { document, field, settle, confirms } = await openSettings();

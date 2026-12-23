@@ -16,9 +16,10 @@ export class UserscriptTools {
     return script;
   }
 
-  async runUserscriptManager(rawArgs: ToolArgs<'userscript_manager'>, { sessionId, startTs, call }: SessionCall) {
+  async runUserscriptManager(rawArgs: ToolArgs<'userscript_manager'>, { sessionId, call, note }: SessionCall) {
     await this.ctx.userscripts.init();
     const script = this.scriptMeant(rawArgs);
+    note.about = script && `"${script.name}"`;
     // Without `enabled` it is the other way round from now, not from whenever the person answers.
     const args = rawArgs.action === 'toggle' ? { ...rawArgs, enabled: rawArgs.enabled ?? !script?.enabled } : rawArgs;
     let targetTabUrl: string | null = null;
@@ -32,21 +33,10 @@ export class UserscriptTools {
       'userscript_manager',
       targetTabUrl,
       args,
-      { call, script }
+      { call, note, script }
     );
     assertAllowed(perm);
-    const res = await this.handleUserscriptManager(args, targetTabUrl, script, (code) => this.syntaxError(sessionId, args.tabId, code));
-    this.ctx.permissions.recordAudit({
-      sessionId,
-      tabId: args.tabId || null,
-      tool: 'userscript_manager',
-      riskTier: perm.tier || 'safe_read',
-      decision: perm.decision || 'auto',
-      status: 'ok',
-      durationMs: Date.now() - startTs,
-      summary: `userscript_manager.${args.action || 'list'}`,
-    });
-    return res;
+    return this.handleUserscriptManager(args, targetTabUrl, script, (code) => this.syntaxError(sessionId, args.tabId, code));
   }
 
   /** `undefined` when there is no tab to read the code in. */
