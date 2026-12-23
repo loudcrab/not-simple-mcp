@@ -31,7 +31,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   /** The text of the label a person reads next to a control, without the text of the control itself. */
   function labelTextOf(el: Element): string {
-    const labels = labelsIn(el.getRootNode());
+    const labels = labelsIn(el.getRootNode?.() ?? document);
     const id = idOf(el);
     const found = labels.get(el) ?? (labels.get(id) ?? labelsIn(document).get(id))?.slice(0, 1) ?? [];
     return found.map(ownText).filter(Boolean).join(' ');
