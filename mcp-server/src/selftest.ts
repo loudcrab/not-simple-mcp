@@ -559,7 +559,8 @@ async function testInteractiveTabUiAndI18n() {
 }
 
 async function testSavePathAndJavaScriptToolLimits() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-savepath-'));
+  // The hub returns the real path, and TEMP may be a short 8.3 name.
+  const tmpDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-savepath-')));
   try {
     const outPng = path.join(tmpDir, 'shots', 'crop.png');
     const sampleBytes = Buffer.from('not-simple-mcp-png-payload');
