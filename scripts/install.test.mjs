@@ -1,6 +1,7 @@
 // Runs install.ps1 from a temp copy against temp HOME folders, with npm stubbed. Windows only.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,7 @@ function setup(name, files = {}, { sources = true } = {}) {
   const repo = path.join(dir, 'repo');
   const stub = path.join(dir, 'stub');
   for (const d of [home, repo, stub]) fs.mkdirSync(d, { recursive: true });
-  for (const f of ['install.ps1', 'skill', 'scripts']) {
+  for (const f of ['install.cmd', 'install.ps1', 'skill', 'scripts']) {
     fs.cpSync(path.join(root, f), path.join(repo, f), { recursive: true });
   }
   if (sources) fs.mkdirSync(path.join(repo, 'extension-src'));
@@ -40,8 +41,13 @@ function setup(name, files = {}, { sources = true } = {}) {
   return { home, repo, stub };
 }
 
-function install(shell, { home, repo, stub }, failingNpm = '') {
-  const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH');
+const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH');
+const testEnv = ({ home, stub }, failingNpm) => ({
+  ...process.env, USERPROFILE: home, HOME: home, NPM_STUB_FAIL: failingNpm, [pathKey]: `${stub};${process.env[pathKey]}`,
+});
+
+function install(shell, s, failingNpm = '') {
+  const { repo, stub } = s;
   const script = path.join(repo, 'install.ps1');
   const res = spawnSync(
     shell,
@@ -50,7 +56,7 @@ function install(shell, { home, repo, stub }, failingNpm = '') {
       `[Console]::OutputEncoding = [Text.Encoding]::UTF8; function Set-Clipboard {}; & '${script}'; exit $LASTEXITCODE`],
     {
       encoding: 'utf8',
-      env: { ...process.env, USERPROFILE: home, HOME: home, NPM_STUB_FAIL: failingNpm, [pathKey]: `${stub};${process.env[pathKey]}` },
+      env: testEnv(s, failingNpm),
     }
   );
   const log = path.join(stub, 'npm.log');
@@ -161,3 +167,43 @@ for (const shell of ['powershell', 'pwsh']) {
     });
   });
 }
+
+describe('install.cmd', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  // stdin stays open, as in a script that never answers a "press any key" prompt
+  async function runCmd(s, { hidden, failingNpm = '' }) {
+    const child = spawn('cmd.exe', ['/d', '/c', path.join(s.repo, 'install.cmd')], {
+      env: testEnv(s, failingNpm), windowsHide: hidden, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (out += d));
+    let waited = false;
+    const timer = setTimeout(() => {
+      waited = true;
+      spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']);
+    }, 20_000);
+    const [code] = await once(child, 'close');
+    clearTimeout(timer);
+    assert.ok(!waited, `waited for a key: ${out}`);
+    return { code, out };
+  }
+
+  for (const hidden of [false, true]) {
+    test(`returns the installer's exit code and does not wait for a key ${hidden ? 'without a visible console' : 'from a script'}`, async () => {
+      for (const code of [0, 3]) {
+        const s = setup(`cmd-${hidden}-${code}`);
+        fs.writeFileSync(path.join(s.repo, 'install.ps1'), `Write-Host "ran"; exit ${code}\n`);
+        const res = await runCmd(s, { hidden });
+        assert.match(res.out, /ran/);
+        assert.equal(res.code, code, res.out);
+      }
+    });
+  }
+
+  test('returns an error when an npm step fails', async () => {
+    const s = setup('cmd-npm');
+    const res = await runCmd(s, { hidden: true, failingNpm: 'run build' });
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, /npm run build/);
+  });
+});
