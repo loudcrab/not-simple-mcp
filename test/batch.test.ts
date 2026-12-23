@@ -24,7 +24,7 @@ function setup() {
         return { tab: { id: tabId, url: 'https://a.example/' }, session: { sessionId: 's' } };
       },
       markRunning: async () => {},
-      scheduleMarkCompleted: () => {},
+      scheduleIdle: () => {},
     },
     permissions: {
       checkToolPermission: async () => ({ allowed: true }),

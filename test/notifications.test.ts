@@ -1,54 +1,218 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { notifyAgent, parseAgentNotification } from '../extension-src/background/notifications.ts';
-import { saveSoundSettings } from '../extension-src/background/sound.ts';
+import { parseAgentNotification } from '../extension-src/background/notifications.ts';
 import { TabGroupManager } from '../extension-src/background/tab-group-manager.ts';
 import { installFakeChrome } from './fake-chrome.ts';
+import { settle, startWorker } from './worker.ts';
 
-const agent = { sessionId: 'mcp:1:a', agentName: 'Claude' };
+const worker = await startWorker();
+const { ask, call, fire, notifications, tabs, toPages, toExtension, sounds } = worker;
 
-function withNotifications() {
-  const chromeParts = installFakeChrome();
-  const shown: string[] = [];
-  Object.assign(chromeParts.fake, { notifications: { create: (id: string) => shown.push(id), clear() {} } });
-  return { ...chromeParts, shown };
+/** What is on the screen now, as `title: message`. */
+const shown = () => [...notifications.values()].map((n) => `${n.title}: ${n.message}`);
+const statusOf = async (sessionId: string) => {
+  const { sessions } = (await ask({ type: 'UI_GET_STATE' })) as { sessions: { sessionId: string; status: string }[] };
+  return sessions.find((s) => s.sessionId === sessionId)?.status;
+};
+
+/** An agent that has just used its own tab. */
+async function agent(sessionId: string) {
+  notifications.clear();
+  toPages.length = 0;
+  toExtension.length = 0;
+  const { createdTabId } = await call(sessionId, 'tabs_create_mcp', { displayName: `Agent ${sessionId}` });
+  const tabId = createdTabId as number;
+  await call(sessionId, 'handle_dialog', { tabId, action: 'get_last' });
+  return tabId;
 }
+
+const requestTo = (tabId: number, type: string) => {
+  const sent = toPages.findLast((m) => m.tabId === tabId && m.message.type === type);
+  assert.ok(sent, `${type} was not sent to the page`);
+  return sent.message.requestId;
+};
+
+test('silence only makes the session idle; the end of the session is what is reported, once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabId = await agent('quiet');
+  assert.equal(await statusOf('quiet'), 'running');
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(await statusOf('quiet'), 'idle');
+  assert.deepEqual([shown(), sounds()], [[], []]);
+
+  await call('quiet', 'tabs_manage_mcp', { action: 'complete' });
+  await settle();
+  assert.deepEqual(shown(), ['Agent quiet: Finished']);
+  assert.deepEqual([...notifications.keys()], [`nsm-agent:${tabId}:quiet`]);
+  assert.deepEqual(sounds(), ['complete']);
+
+  await call('quiet', 'tabs_manage_mcp', { action: 'complete' });
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.deepEqual(sounds(), ['complete'], 'no second report without new work');
+});
+
+test('a click opens the tab in its window, or another tab of the agent when that one is gone', async () => {
+  const tabId = await agent('clicked');
+  await call('clicked', 'tabs_manage_mcp', { action: 'complete' });
+  await settle();
+  const [id] = notifications.keys();
+  Object.assign(tabs.get(tabId) as object, { windowId: 7 });
+  await fire('notifications.onClicked', id);
+  assert.equal(tabs.get(tabId)?.active, true, 'its own tab');
+  assert.deepEqual(await chrome.windows.get(7), { id: 7, focused: true, state: 'normal' });
+  assert.equal(notifications.size, 0);
+
+  const { createdTabId } = await call('clicked', 'tabs_create_mcp', {});
+  tabs.delete(tabId);
+  await fire('notifications.onClicked', id);
+  assert.equal(tabs.get(createdTabId as number)?.active, true);
+  worker.focus(1);
+});
+
+test('a question on a page is announced and goes away with its answer', async () => {
+  const tabId = await agent('asks');
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { enableInteractiveTabUi: true } });
+  const answer = call('asks', 'tab_ui_overlay', { tabId, action: 'ask', title: 'Which one?', focusTab: false });
+  await settle();
+  assert.deepEqual(shown(), ['Agent asks: Waiting for you']);
+  assert.equal(await statusOf('asks'), 'waiting');
+  await ask({ type: 'TAB_UI_RESPONSE', requestId: requestTo(tabId, 'TAB_UI_SHOW_ASK'), payload: { status: 'submitted' } });
+  await answer;
+  await settle();
+  assert.deepEqual(shown(), []);
+  assert.equal(await statusOf('asks'), 'running');
+});
+
+for (const [what, tool, args, shownBy, reply] of [
+  ['the element picker', 'pick_from_page', {}, 'NSM_START_PICKER', { type: 'NSM_PICKER_RESULT', status: 'cancelled' }],
+  ['the question about a tab', 'request_user_tab', {}, 'SHOW_TAB_ASK', { type: 'TAB_ASK_RESPONSE', decision: 'deny' }],
+  ['notes on the page', 'page_annotate', { action: 'start_stickers' }, 'NSM_START_STICKER_MODE', { type: 'NSM_STICKER_SESSION_DONE', status: 'done' }],
+] as const) {
+  test(`${what} is announced and goes away with its answer`, async () => {
+    const tabId = await agent(tool);
+    worker.focus(7);
+    const done = call(tool, tool, { tabId, ...args }).catch(() => 'declined');
+    await settle();
+    assert.deepEqual(shown(), [`Agent ${tool}: Waiting for you`]);
+    await ask({ ...reply, requestId: requestTo(tabId, shownBy) });
+    await done;
+    await settle();
+    assert.deepEqual(shown(), []);
+    worker.focus(1);
+  });
+}
+
+test('an agent without a tab group is announced too when it asks for a tab of the person', async () => {
+  notifications.clear();
+  const tabId = worker.addTab({ url: 'https://dash.example/', windowId: 7 }).id as number;
+  const done = call('newcomer', 'request_user_tab', { tabId }).catch(() => 'declined');
+  await settle();
+  assert.deepEqual(shown(), ['newcomer: Waiting for you']);
+  await ask({ type: 'TAB_ASK_RESPONSE', decision: 'deny', requestId: requestTo(tabId, 'SHOW_TAB_ASK') });
+  await done;
+  await settle();
+  assert.deepEqual(shown(), []);
+});
+
+test('an answer that comes before the notification was made leaves none behind', async () => {
+  const tabId = await agent('fast');
+  const release = Promise.withResolvers<void>();
+  const { get } = worker.fake.windows;
+  worker.focus(7);
+  // The browser is slow to say whether the tab is on the screen.
+  worker.fake.windows.get = async (id: number) => (await release.promise, get(id));
+  const waiting = call('fast', 'pick_from_page', { tabId });
+  await settle();
+  const answered = ask({ type: 'NSM_PICKER_RESULT', requestId: requestTo(tabId, 'NSM_START_PICKER'), status: 'cancelled' });
+  await settle();
+  worker.fake.windows.get = get;
+  release.resolve();
+  await Promise.all([waiting, answered]);
+  await settle();
+  assert.deepEqual(shown(), []);
+  worker.focus(1);
+});
+
+test('nothing is shown for a tab the person looks at', async () => {
+  const tabId = await agent('visible');
+  Object.assign(tabs.get(tabId) as object, { active: true });
+  await call('visible', 'tabs_manage_mcp', { action: 'complete' });
+  await settle();
+  assert.deepEqual([shown(), sounds()], [[], ['complete']]);
+});
+
+test('the switch turns off these notifications and leaves permission requests alone', async () => {
+  const tabId = await agent('muted');
+  await ask({ type: 'UI_UPDATE_SOUND', settings: { systemNotifications: false } });
+  const script = call('muted', 'javascript_tool', { tabId, text: '1' }).catch(() => 'denied');
+  await settle();
+  const [[id, request]] = notifications;
+  assert.match(id, /^perm_/);
+  assert.match(String(request.title), /Agent muted/);
+  assert.equal(request.buttons?.length, 2);
+
+  await fire('notifications.onClicked', id);
+  assert.equal(tabs.get(tabId)?.active, true, 'a click leads to the page that is asked about');
+  Object.assign(tabs.get(tabId) as object, { active: false });
+  await fire('notifications.onButtonClicked', id, 1);
+  assert.equal(await script, 'denied');
+
+  await call('muted', 'tabs_manage_mcp', { action: 'complete' });
+  await settle();
+  assert.deepEqual(shown(), []);
+  await ask({ type: 'UI_UPDATE_SOUND', settings: { systemNotifications: true } });
+});
+
+test('what the person did is not reported: closing the group, stopping the agent', async () => {
+  await agent('closed');
+  await ask({ type: 'UI_CLOSE_SESSION_GROUP', sessionId: 'closed' });
+  await settle();
+  assert.deepEqual([shown(), sounds()], [[], []]);
+  const tabId = await agent('stopped');
+  await ask({ type: 'STOP_AGENT_FROM_PAGE' }, { tab: tabs.get(tabId) });
+  await call('stopped', 'tabs_manage_mcp', { action: 'close_group' });
+  await settle();
+  assert.deepEqual([shown(), sounds()], [[], []]);
+  await agent('emergency');
+  await ask({ type: 'UI_EMERGENCY_STOP' });
+  await call('emergency', 'tabs_manage_mcp', { action: 'close_group' });
+  await settle();
+  assert.deepEqual([shown(), sounds()], [[], ['error']]);
+});
 
 test('the id of a notification leads back to its tab and session', () => {
   assert.deepEqual(parseAgentNotification('nsm-agent:42:mcp:1:a'), { tabId: 42, sessionId: 'mcp:1:a' });
   assert.equal(parseAgentNotification('perm_1_x'), null);
 });
 
-test('no notification for the tab the person looks at, and none when turned off', async () => {
-  const { shown, addTab } = withNotifications();
-  await saveSoundSettings({ systemNotifications: true });
-  await notifyAgent('waiting', agent, addTab({ active: true }).id as number);
-  assert.deepEqual(shown, []);
-  const hidden = addTab().id as number;
-  await notifyAgent('waiting', agent, hidden);
-  assert.deepEqual(shown, [`nsm-agent:${hidden}:mcp:1:a`]);
-  await saveSoundSettings({ systemNotifications: false });
-  await notifyAgent('finished', agent, hidden);
-  assert.equal(shown.length, 1);
-});
-
-test('the end is reported once, with the last tab, and not when the person closed the group', async () => {
-  installFakeChrome();
+test('a closed connection is the end, also after silence and after a restart of the service worker', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { areas } = installFakeChrome();
   const states: [string, number | undefined][] = [];
-  const manager = new TabGroupManager({
-    onAgentState: (state, _session, tabId) => {
-      if (state !== 'running') states.push([state, tabId]);
-    },
-  });
+  const create = () =>
+    new TabGroupManager({
+      onAgentState: (state, _session, tabId) => {
+        if (state !== 'running') states.push([state, tabId]);
+      },
+    });
+  const manager = create();
   const tabId = await manager.ownTabId('s');
   await manager.assertTabConfinement('s', tabId);
   await manager.markRunning('s');
-  await manager.manageSessionGroup('s', { action: 'complete' });
-  await manager.handleSessionDisconnected('s');
+  manager.scheduleIdle('s');
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.deepEqual(states, []);
+
+  assert.ok(areas.session.nsmSessions);
+  const restarted = create();
+  await restarted.init();
+  await restarted.handleSessionDisconnected('s');
   assert.deepEqual(states, [['finished', tabId]]);
 
-  await manager.ownTabId('other');
-  await manager.markRunning('other');
-  await manager.closeSessionGroup('other');
-  assert.equal(states.length, 1);
+  await restarted.ownTabId('unused');
+  await restarted.handleSessionDisconnected('unused');
+  assert.equal(states.length, 1, 'an agent that did nothing has not finished anything');
 });

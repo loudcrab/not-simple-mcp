@@ -8,6 +8,7 @@ import { installClickGuard } from '../page/click-guard.ts';
 import { localStore, sessionStore } from './storage.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
 import { KeyedLock } from './keyed-lock.ts';
+import type { AgentName, AgentState } from './notifications.ts';
 
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
 export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
@@ -26,6 +27,8 @@ export interface AgentSession {
   sharedTabIds: number[];
   /** The tab the agent used last. */
   lastTabId?: number;
+  /** It has worked since its end was last reported. */
+  hasWorked?: boolean;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -102,7 +105,7 @@ export const DEFAULT_LIFECYCLE_SETTINGS: LifecycleSettings = {
 
 const STATUS_PREFIX_RE = /^(?:⌛|🔔|✅|📌)\s*/gu;
 const IDLE_SWEEP_ALARM = 'tab-group-idle-sweep';
-const COMPLETION_DELAY_MS = 18000;
+const IDLE_DELAY_MS = 18000;
 
 const isLifecycle = (value: unknown): value is Lifecycle =>
   value === 'auto' || value === 'ephemeral' || value === 'keep';
@@ -113,26 +116,30 @@ export class TabGroupManager {
   private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private colorCursor = 0;
   private readonly ownTabQueue = new KeyedLock<string>();
-  private readonly onSessionCompleted: (sessionId: string, tabIds: number[]) => void;
+  private readonly onSessionQuiet: (sessionId: string, tabIds: number[]) => void;
   private readonly closeTab: (tabId: number) => Promise<boolean>;
-  private readonly onAgentState: (state: 'finished' | 'waiting' | 'running', session: AgentSession, tabId?: number) => void;
+  private readonly onAgentState: (state: AgentState, session: AgentName, tabId?: number) => void;
   lifecycleSettings: LifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
   private initialized = false;
   private initPromise: Promise<void> | null = null;
 
   constructor({
-    onSessionCompleted,
+    onSessionQuiet,
     closeTab,
     onAgentState,
   }: {
-    onSessionCompleted?: (sessionId: string, tabIds: number[]) => void;
+    /** No call for a while, or the end: whatever is held on these tabs can go. */
+    onSessionQuiet?: (sessionId: string, tabIds: number[]) => void;
     /** False when the tab stayed open. */
     closeTab?: (tabId: number) => Promise<boolean>;
-    /** Only what the agent did itself; a group closed or stopped by the person is not reported. */
-    onAgentState?: (state: 'finished' | 'waiting' | 'running', session: AgentSession, tabId?: number) => void;
+    /**
+     * Only what the agent did itself; a group closed or stopped by the person is not reported.
+     * 'finished' is the end of its session or connection: silence may just as well mean that it thinks.
+     */
+    onAgentState?: (state: AgentState, session: AgentName, tabId?: number) => void;
   } = {}) {
     this.onAgentState = onAgentState || (() => {});
-    this.onSessionCompleted = onSessionCompleted || (() => {});
+    this.onSessionQuiet = onSessionQuiet || (() => {});
     this.closeTab = closeTab || ((tabId) => chrome.tabs.remove(tabId).then(() => true));
   }
 
@@ -605,6 +612,7 @@ export class TabGroupManager {
     const session = this.sessions.get(sessionId);
     if (session) {
       session.lastActivityAt = Date.now();
+      session.lastTabId = newTabId;
       await this.persistToStorage();
     }
 
@@ -742,39 +750,47 @@ export class TabGroupManager {
     this.clearCompletionTimer(sessionId);
     this.clearDisconnectTimer(sessionId);
     const session = this.sessions.get(sessionId);
-    if (session) this.onAgentState('running', session);
+    if (session) session.hasWorked = true;
+    this.onAgentState('running', session ?? { sessionId, agentName: sessionId });
     await this.updateGroupBadge(sessionId, 'running', { collapsed: false });
   }
 
-  /** The agent asks something on this tab. */
-  reportWaiting(sessionId: string, tabId: number) {
-    const session = this.sessions.get(sessionId);
-    if (session) this.onAgentState('waiting', session, tabId);
+  /** The agent asks something on this tab and does nothing else until `answer` comes. */
+  async whileWaiting<T>(sessionId: string, tabId: number, answer: Promise<T>): Promise<T> {
+    await this.markWaitingForAck(sessionId, tabId);
+    try {
+      return await answer;
+    } finally {
+      await this.markRunning(sessionId);
+      this.scheduleIdle(sessionId);
+    }
   }
 
   private reportFinished(sessionId: string) {
     const session = this.sessions.get(sessionId);
-    if (session && (session.status === 'running' || session.status === 'waiting')) {
-      this.onAgentState('finished', session, session.lastTabId);
-    }
+    if (!session?.hasWorked) return;
+    session.hasWorked = false;
+    this.onAgentState('finished', session, session.lastTabId);
   }
 
   /** With a tab, the question is on that page and the person is told where. */
   async markWaitingForAck(sessionId: string, tabId?: number) {
     this.clearCompletionTimer(sessionId);
-    if (tabId !== undefined) this.reportWaiting(sessionId, tabId);
+    // An agent may ask for a tab of the person before it has one of its own.
+    const session = this.sessions.get(sessionId) ?? { sessionId, agentName: sessionId };
+    if (tabId !== undefined) this.onAgentState('waiting', session, tabId);
     await this.updateGroupBadge(sessionId, 'waiting', { collapsed: false });
   }
 
-  scheduleMarkCompleted(sessionId: string, delayMs = COMPLETION_DELAY_MS) {
+  /** The session turns idle unless another call comes; an ephemeral one is closed. */
+  scheduleIdle(sessionId: string, delayMs = IDLE_DELAY_MS) {
     this.clearCompletionTimer(sessionId);
     const session = this.sessions.get(sessionId);
-    // Ephemeral sessions wait until explicit complete/close_group or disconnect unless timer fires
-    const effectiveDelay = session?.lifecycle === 'ephemeral' ? Math.min(delayMs, 5000) : delayMs;
+    if (!session) return;
+    const effectiveDelay = session.lifecycle === 'ephemeral' ? Math.min(delayMs, 5000) : delayMs;
     const timer = setTimeout(() => {
       this.completionTimers.delete(sessionId);
-      this.reportFinished(sessionId);
-      this.markCompletedNow(sessionId).catch(() => {});
+      this.settleSession(sessionId, 'idle').catch(() => {});
     }, effectiveDelay);
     this.completionTimers.set(sessionId, timer);
   }
@@ -788,7 +804,7 @@ export class TabGroupManager {
     const groupTabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
     const sharedSet = new Set(Array.isArray(session.sharedTabIds) ? session.sharedTabIds : []);
     const tabIds = Array.from(new Set([...groupTabs.map((t) => t.id as number).filter(Boolean), ...sharedSet]));
-    this.onSessionCompleted(sessionId, tabIds);
+    this.onSessionQuiet(sessionId, tabIds);
 
     let closedTabs = 0;
     let ungroupedTabs = 0;
@@ -824,6 +840,16 @@ export class TabGroupManager {
 
   async markCompletedNow(
     sessionId: string,
+    options: { collapseIfInactive?: boolean; forceLifecycle?: Lifecycle | null } = {}
+  ): Promise<ClosedSession | undefined> {
+    const session = this.sessions.get(sessionId);
+    if (session) session.hasWorked = false;
+    return this.settleSession(sessionId, 'completed', options);
+  }
+
+  private async settleSession(
+    sessionId: string,
+    status: 'idle' | 'completed',
     { collapseIfInactive = true, forceLifecycle = null }: { collapseIfInactive?: boolean; forceLifecycle?: Lifecycle | null } = {}
   ): Promise<ClosedSession | undefined> {
     this.clearCompletionTimer(sessionId);
@@ -840,12 +866,12 @@ export class TabGroupManager {
     const hasActiveTab = groupTabs.some((t) => t.active);
     const shouldCollapse = effectiveLifecycle === 'keep' ? false : collapseIfInactive && !hasActiveTab;
 
-    await this.updateGroupBadge(sessionId, 'completed', {
+    await this.updateGroupBadge(sessionId, status, {
       collapsed: shouldCollapse ? true : undefined,
     });
 
     const tabIds = groupTabs.map((t) => t.id as number).filter(Boolean);
-    this.onSessionCompleted(sessionId, tabIds);
+    this.onSessionQuiet(sessionId, tabIds);
   }
 
   async handleSessionDisconnected(sessionId: string) {

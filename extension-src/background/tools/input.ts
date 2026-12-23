@@ -15,7 +15,7 @@ import {
 } from '../../page/input.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
-import { holderOf } from '../running-call.ts';
+import { holderOf, inTab } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { type KeyPress, parseKeys, parseModifiers } from './keys.ts';
@@ -33,11 +33,56 @@ interface TargetArgs {
   fields?: { ref?: string; selector?: string }[];
 }
 
+/** Pixels of a screenshot are CSS pixels of the visible page, and so are the coordinates of mouse events. */
+function pointOf(coordinate: number[] | undefined): [number, number] {
+  if (!Array.isArray(coordinate) || coordinate.length < 2) throw new Error('coordinate must be [x, y]');
+  return [Math.round(coordinate[0]), Math.round(coordinate[1])];
+}
+
+interface MouseButton {
+  x: number;
+  y: number;
+  button: string;
+  clickCount: number;
+  modifiers?: number;
+}
+
+/** Waits, but no longer than the call that holds the tab lives. */
+async function pause(tabId: number, sec: number) {
+  const { promise: over, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, sec * 1000);
+  try {
+    await (holderOf(tabId)?.race(over) ?? over);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class InputTools {
   constructor(
     private readonly ctx: ToolContext,
     private readonly read: ReadTools
   ) {}
+
+  /**
+   * Presses the button, waits for `during` and lets go at the point it returns. A stopped call can send
+   * nothing more, but the button must not stay down in the page: it is let go where it was pressed.
+   */
+  private async holdButton(tabId: number, at: MouseButton, during?: () => Promise<Partial<MouseButton> | void>) {
+    const method = 'Input.dispatchMouseEvent';
+    let released: Promise<unknown> | undefined;
+    const release = (to: object = {}) =>
+      (released ??= this.ctx.cdp.sendRaw(tabId, method, { type: 'mouseReleased', ...at, ...to }));
+    try {
+      await this.ctx.cdp.sendCommand(tabId, method, { type: 'mousePressed', ...at });
+      const to = await during?.();
+      await inTab(tabId, method, () => release(to || {}));
+    } catch (err) {
+      // Not when the person has taken the debugger away: sending would attach it again.
+      if (this.ctx.cdp.attachedTabs.has(tabId)) release().catch(() => {});
+      throw err;
+    }
+  }
 
   async resolveTargetLabelForSecurity(tabId: number, args: TargetArgs) {
     const refs: string[] = [];
@@ -182,7 +227,7 @@ export class InputTools {
       return [data.x, data.y, data.label || args.ref];
     }
     if (Array.isArray(args.coordinate) && args.coordinate.length >= 2) {
-      const [x, y] = this.ctx.cdp.scaleCoordinateToViewport(tabId, args.coordinate);
+      const [x, y] = pointOf(args.coordinate);
       return [x, y, `${x},${y}`];
     }
     throw new Error('Either coordinate: [x, y] or ref: "ref_N" is required for this action');
@@ -211,8 +256,7 @@ export class InputTools {
 
     if (action === 'wait') {
       const sec = Math.min(30, Math.max(0.1, Number(args.duration || 1)));
-      const pause = new Promise((r) => setTimeout(r, sec * 1000));
-      await (holderOf(tabId)?.race(pause) ?? pause);
+      await pause(tabId, sec);
       return { action: 'wait', duration: sec };
     }
 
@@ -234,19 +278,20 @@ export class InputTools {
       if (!Array.isArray(region) || region.length < 4) {
         throw new Error('region: [x0, y0, x1, y1] is required for zoom');
       }
-      const [x0, y0] = this.ctx.cdp.scaleCoordinateToViewport(tabId, [region[0], region[1]]);
-      const [x1, y1] = this.ctx.cdp.scaleCoordinateToViewport(tabId, [region[2], region[3]]);
+      const [x0, y0] = pointOf([region[0], region[1]]);
+      const [x1, y1] = pointOf([region[2], region[3]]);
       const clip = {
         x: Math.min(x0, x1),
         y: Math.min(y0, y1),
         width: Math.max(10, Math.abs(x1 - x0)),
         height: Math.max(10, Math.abs(y1 - y0)),
-        scale: 2,
       };
-      const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png', clip });
+      const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png', clip, scale: 2 });
+      const shown = shot.region ?? clip;
       return {
         action: 'zoom',
-        region,
+        region: [shown.x, shown.y, shown.x + shown.width, shown.y + shown.height],
+        coordinates: `To click something at (x, y) in this picture, send [${shown.x} + x / 2, ${shown.y} + y / 2].`,
         base64: shot.base64,
         mimeType: 'image/png',
       };
@@ -326,22 +371,8 @@ export class InputTools {
 
           for (let c = 1; c <= clickCount; c++) {
             pressed = true;
-            await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-              type: 'mousePressed',
-              x,
-              y,
-              button,
-              clickCount: c,
-              modifiers,
-            });
-            if (holdSec) await new Promise((r) => setTimeout(r, holdSec * 1000));
-            await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-              type: 'mouseReleased',
-              x,
-              y,
-              button,
-              clickCount: c,
-              modifiers,
+            await this.holdButton(tabId, { x, y, button, clickCount: c, modifiers }, async () => {
+              if (holdSec) await pause(tabId, holdSec);
             });
           }
         }
@@ -381,7 +412,7 @@ export class InputTools {
       if (args.start_ref) {
         [sx, sy] = await this.resolveActionCoordinates(tabId, { ref: args.start_ref });
       } else if (Array.isArray(args.start_coordinate)) {
-        [sx, sy] = this.ctx.cdp.scaleCoordinateToViewport(tabId, args.start_coordinate);
+        [sx, sy] = pointOf(args.start_coordinate);
       } else {
         throw new Error('Provide start_ref or start_coordinate for left_click_drag');
       }
@@ -389,7 +420,7 @@ export class InputTools {
       if (args.ref) {
         [ex, ey] = await this.resolveActionCoordinates(tabId, { ref: args.ref });
       } else if (Array.isArray(args.coordinate)) {
-        [ex, ey] = this.ctx.cdp.scaleCoordinateToViewport(tabId, args.coordinate);
+        [ex, ey] = pointOf(args.coordinate);
       } else {
         throw new Error('Provide ref or coordinate for left_click_drag destination');
       }
@@ -406,32 +437,19 @@ export class InputTools {
       });
 
       await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy });
-      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mousePressed',
-        x: sx,
-        y: sy,
-        button: 'left',
-        clickCount: 1,
-      });
-
-      const steps = 10;
-      for (let i = 1; i <= steps; i++) {
-        const ix = Math.round(sx + ((ex - sx) * i) / steps);
-        const iy = Math.round(sy + ((ey - sy) * i) / steps);
-        await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-          type: 'mouseMoved',
-          x: ix,
-          y: iy,
-          button: 'left',
-        });
-      }
-
-      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        x: ex,
-        y: ey,
-        button: 'left',
-        clickCount: 1,
+      await this.holdButton(tabId, { x: sx, y: sy, button: 'left', clickCount: 1 }, async () => {
+        const steps = 10;
+        for (let i = 1; i <= steps; i++) {
+          const ix = Math.round(sx + ((ex - sx) * i) / steps);
+          const iy = Math.round(sy + ((ey - sy) * i) / steps);
+          await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: ix,
+            y: iy,
+            button: 'left',
+          });
+        }
+        return { x: ex, y: ey };
       });
 
       if (args.start_ref && typeof chrome !== 'undefined' && chrome.scripting) {
@@ -455,7 +473,7 @@ export class InputTools {
 
     if (action === 'scroll') {
       const [x, y] = args.coordinate
-        ? this.ctx.cdp.scaleCoordinateToViewport(tabId, args.coordinate)
+        ? pointOf(args.coordinate)
         : [640, 400];
       const dir = args.scroll_direction || 'down';
       const ticks = Number(args.scroll_amount || 3);

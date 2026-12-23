@@ -48,7 +48,6 @@ export class PickerTools {
     await ensureAccessibilityScript(targetTabId);
     await ensureVisualIndicator(targetTabId);
     this.ctx.playSound('action_required');
-    this.ctx.tabGroups.reportWaiting(sessionId, targetTabId);
 
     const requestId = `pick_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const timeoutMs = Math.min(600, Math.max(15, Number(args.timeoutSec || 180))) * 1000;
@@ -69,7 +68,8 @@ export class PickerTools {
           error: 'Cannot inject visual picker on this page (protected or non-scriptable tab).',
         });
       });
-    const picked = await answer;
+    // Without a call the person has started the picker.
+    const picked = await (call ? this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer) : answer);
     if (picked.status === 'timeout') await tellPage(targetTabId, { type: 'NSM_STOP_PICKER' });
     call?.throwIfStopped();
 
@@ -99,14 +99,14 @@ export class PickerTools {
     }
 
     const cropRegion = mode === 'region' ? picked.region : args.includeCrop !== false ? picked.element?.region : null;
-    if (Array.isArray(cropRegion) && cropRegion.length >= 4 && this.ctx.cdp.captureScreenshot) {
+    if (Array.isArray(cropRegion) && cropRegion.length >= 4) {
       const [x0, y0, x1, y1] = cropRegion;
       const w = Math.max(12, Math.abs(x1 - x0));
       const h = Math.max(12, Math.abs(y1 - y0));
       const shot = await this.ctx.cdp
         .captureScreenshot(targetTabId, {
           format: 'png',
-          clip: picked.fullViewport ? undefined : { x: Math.min(x0, x1), y: Math.min(y0, y1), width: w, height: h, scale: 2 },
+          ...(picked.fullViewport ? {} : { clip: { x: Math.min(x0, x1), y: Math.min(y0, y1), width: w, height: h }, scale: 2 }),
         })
         .catch(() => null);
       if (shot?.base64) {
