@@ -3,7 +3,7 @@ import { generateTree, readVisibleText } from '../../page/read.ts';
 import { timesTooLarge } from '../cdp/image.ts';
 import { runInPage } from '../in-page.ts';
 import { MAX_MATCHES, scoreFindItems } from './find.ts';
-import { ensureAccessibilityScript } from './page-scripts.ts';
+import { ensureAccessibilityScript, messageOf } from './page-scripts.ts';
 
 export function computeSnapshotDiff(
   prevSignatures: Record<string, string> = {},
@@ -127,8 +127,9 @@ export class ReadTools {
         filter: includeSnapshot === 'interactive' ? 'interactive' : 'all',
       });
       return { ...out, snapshot };
-    } catch {}
-    return out;
+    } catch (err) {
+      return { ...out, snapshot: { error: `The action is done, but the page could not be read after it: ${messageOf(err)}` } };
+    }
   }
 
   /** Every element of the page a person could get to, for find and smart_act. */

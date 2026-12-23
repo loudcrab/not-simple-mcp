@@ -22,7 +22,7 @@ interface UiApiDeps {
   userscriptManager: UserscriptManager;
   toolExecutor: BrowserToolExecutor;
   bridge: HubBridge;
-  emergencyStopAll(): Promise<{ stopped: true; ts: number }>;
+  emergencyStopAll(): Promise<{ stopped: true; ts: number; note: string; error: string }>;
 }
 
 type Sender = chrome.runtime.MessageSender;
@@ -226,6 +226,10 @@ export function createUiApi(deps: UiApiDeps) {
       ok: true,
       result: await toolExecutor.workflows.handleWorkflowRecorder('ui-workflow', msg.payload || {}),
     }),
+    async UI_PAUSE_SCHEDULE(msg) {
+      await workflowManager.setSchedulePaused(msg.scheduleId, msg.paused);
+      return { ok: true };
+    },
     async UI_UPDATE_SECURITY(msg) {
       const securitySettings = await securityManager.saveSettings(msg.settings || {});
       if (msg.settings?.enableInteractiveTabUi === false) {
@@ -264,7 +268,10 @@ export function createUiApi(deps: UiApiDeps) {
       return { ok: true, res: await tabGroupManager.closeSessionGroup(msg.sessionId) };
     },
     UI_CLEANUP_COMPLETED: async () => ({ ok: true, ...(await tabGroupManager.cleanupCompletedGroups()) }),
-    UI_EMERGENCY_STOP: async () => ({ ok: true, ...(await emergencyStopAll()) }),
+    async UI_EMERGENCY_STOP() {
+      const stop = await emergencyStopAll();
+      return { ok: !stop.error, ...stop };
+    },
     UI_GET_AUDIT_LOG: (msg) => ({
       ok: true,
       auditLog: securityManager.getAuditLog({

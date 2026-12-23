@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { parseHtmlToStructured } from '../extension-src/background/research-engine.ts';
 import { openBrowser, type Site } from './sites.ts';
 
 const sample = (name: string) => fs.readFileSync(path.join(import.meta.dirname, 'serp', `${name}.html`), 'utf8');
@@ -161,4 +162,57 @@ test('a search over all tabs asks about their text and skips protected sites', a
   assert.deepEqual(matches.map((m) => [m.url, m.excerpt]), [['https://a.example/', 'invoice for June']]);
   assert.match(env.questions[0].summary, /text of all open tabs/);
   assert.ok(read.length > 0);
+});
+
+test('a wrong selector is an error that names it, for one page, for several and in a batch', async () => {
+  const { call, commands, openTab } = openBrowser({ sites: () => '<article><h1>Shop</h1></article>' });
+  const tabId = await openTab('https://a.example/');
+  const cssSelectors = { title: 'h1', price: 'div[' };
+  const named = /price.*'div\['.*not a valid CSS selector/;
+  await assert.rejects(call('extract_markdown', { tabId, cssSelectors }), named);
+  const { succeeded, failed, pages } = await call<Extracted>('parallel_extract', { urls: ['https://a.example/1', 'https://a.example/2'], cssSelectors });
+  assert.deepEqual([succeeded, failed, pages.map((p) => p.status)], [0, 2, ['error', 'error']]);
+  for (const { error } of pages) assert.match(error ?? '', named);
+  const steps = [{ tool: 'extract_markdown', arguments: { cssSelectors } }, { tool: 'computer', arguments: { action: 'left_click', coordinate: [5, 5], cssPerPixel: 1 } }];
+  const { results } = await call<{ results: { status: string; error?: string }[] }>('browser_batch', { tabId, steps, screenshotOnFailure: false });
+  assert.deepEqual(results.map((r) => r.status), ['error']);
+  assert.match(results[0].error ?? '', named);
+  assert.deepEqual(commands.filter((c) => c.method === 'Input.dispatchMouseEvent'), []);
+});
+
+test('a page that has not finished loading is read and says so', async () => {
+  const { call, fake, openTab } = openBrowser({ sites: () => '<article>Loading…</article>' });
+  const tabId = await openTab('https://slow.example/');
+  type Read = { markdown: string; stillLoading?: boolean };
+  assert.equal((await call<Read>('extract_markdown', { tabId })).stillLoading, undefined);
+  const { get } = fake.tabs;
+  fake.tabs.get = async (id: number) => ({ ...(await get(id)), status: 'loading' });
+  const read = await call<Read>('extract_markdown', { tabId });
+  assert.deepEqual([read.markdown, read.stillLoading], ['Loading…', true]);
+  const { pages } = await call<{ pages: (Read & { status: string })[] }>('parallel_extract', { urls: ['https://slow.example/2'], timeoutMs: 3000 });
+  assert.deepEqual(pages.map((p) => [p.status, p.stillLoading]), [['ok', true]]);
+});
+
+const times = (count: number, html: (i: number) => string) => Array.from({ length: count }, (_, i) => html(i)).join('');
+test('what an extract leaves out is counted, in a page and in one read without a tab', async () => {
+  const big = (links: number, rows: number, headings: number, data: number, fields: number) =>
+    `<main>${times(links, (i) => `<a href="/${i}">Link ${i}</a>`)}${times(headings, (i) => `<h2>Part ${i}</h2>`)}<table>${times(rows, (i) => `<tr><td>Row ${i}</td></tr>`)}</table>${times(fields, () => '<b class="price">1</b>')}</main>${times(data, () => '<script type="application/ld+json">{"a":1}</script>')}`;
+  type Read = { links: object[]; tables: object[][]; markdown: string; metadata: { headings: object[]; jsonLd: object[] }; extractedFields: Record<string, object[]>; truncated?: string[] };
+  const read = async (html: string, args: object = {}) => {
+    const { call, openTab } = openBrowser({ sites: () => html });
+    return call<Read>('extract_markdown', { tabId: await openTab('https://a.example/'), mode: 'all', cssSelectors: { price: '.price' }, ...args });
+  };
+  const cut = await read(big(200, 100, 60, 7, 70));
+  assert.deepEqual([cut.links.length, cut.tables[0].length, cut.metadata.headings.length, cut.metadata.jsonLd.length, cut.extractedFields.price.length], [120, 80, 40, 5, 50]);
+  assert.deepEqual(cut.truncated, ['headings: the first 40 of 60', 'jsonLd: the first 5 of 7', 'extractedFields.price: the first 50 of 70', 'links: the first 120 of 200', 'rows of table 1: the first 80 of 100']);
+  assert.match(cut.markdown, /Row 59 \|\n+40 more rows/);
+  assert.equal((await read(big(120, 60, 40, 5, 50))).truncated, undefined);
+  assert.doesNotMatch((await read(big(1, 60, 1, 1, 1))).markdown, /more rows/);
+  // Only what was asked for is spoken about.
+  assert.equal((await read(big(200, 100, 60, 7, 1), { mode: 'markdown' })).truncated, undefined);
+  assert.match((await read(big(200, 1, 1, 1, 1), { mode: 'markdown', maxChars: 100 })).markdown, /\[truncated, \d{4} characters in all\]$/);
+
+  const fetched = parseHtmlToStructured(big(200, 1, 60, 7, 1), 'https://a.example/');
+  assert.deepEqual(fetched.truncated, ['headings: the first 40 of 60', 'jsonLd: the first 5 of 7', 'links: the first 120 of 200']);
+  assert.equal(parseHtmlToStructured(big(1, 1, 1, 1, 1), 'https://a.example/').truncated, undefined);
 });

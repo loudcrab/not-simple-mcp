@@ -22,11 +22,18 @@ export const inputById = (id: string) => document.getElementById(id) as HTMLInpu
 
 export const t = (key: string, vars?: Record<string, unknown>) => globalThis.NsmI18n.t(key, vars);
 
-/** Does what the person has pressed. When that fails, the page says why: the lists are read again and look as if nothing was pressed. */
+/** Does what the person has pressed. When that fails, the page says why: the lists are read again and look as if nothing was pressed. A note says what else was done. */
 export async function perform<M extends UiMessage>(message: M): Promise<Reply<M['type']>> {
   const reply = await ask(message);
   byId('page-error').textContent = errorOf(reply);
+  byId('page-note').textContent = 'note' in reply && typeof reply.note === 'string' ? reply.note : '';
   return reply;
+}
+
+/** Asks before a recorded flow is deleted: its schedules go with it. */
+export async function mayDeleteFlow({ id, name }: { id: string; name: string }) {
+  const isScheduled = (await getState())?.schedules.some((sc) => sc.workflowId === id);
+  return confirm(t(isScheduled ? 'confirm_delete_flow' : 'confirm_delete', { name }));
 }
 
 /** Tells about a version that waits; only a click installs it. */

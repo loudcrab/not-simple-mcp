@@ -50,7 +50,10 @@ export class DiagnosticsTools {
 
   /** wipe_logs without a tab. */
   wipeSessionTraces(sessionId: string, args: ToolArgs<'wipe_logs'>) {
-    const { cleared } = args.clearTraces !== false ? this.ctx.traces.clear(sessionId) : { cleared: 0 };
+    if (!args.clearTraces) {
+      throw new NsmError('INVALID_ARGS', 'wipe_logs needs tabId, or clearTraces: true to clear the trace of the session. Nothing was cleared.');
+    }
+    const { cleared } = this.ctx.traces.clear(sessionId);
     return { status: 'wiped', scope: 'session', traceSpansCleared: cleared };
   }
 
@@ -64,11 +67,12 @@ export class DiagnosticsTools {
       this.ctx.traces.showTracePill = Boolean(args.enabled);
       if (typeof args.tabId === 'number' && typeof chrome !== 'undefined') {
         await ensureVisualIndicator(args.tabId);
-        await tellPage(args.tabId, {
+        const shownOnPage = await tellPage(args.tabId, {
           type: 'UPDATE_TRACE_PILL',
           visible: this.ctx.traces.showTracePill,
           spanCount: this.ctx.traces.getSpans({ sessionId }).length,
         });
+        if (!shownOnPage) return { showTracePill: this.ctx.traces.showTracePill, shownOnPage };
       }
       return { showTracePill: this.ctx.traces.showTracePill };
     }

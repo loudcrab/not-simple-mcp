@@ -10,7 +10,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
    - Persistent `// ==UserScript==` scripts via MV3 `chrome.userScripts` (`USER_SCRIPT` / `MAIN` worlds, `document_start` / `document_end` / `document_idle`) with `GM_addStyle`, `GM_getValue`/`GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_xmlhttpRequest` (domain-guarded), `GM_notification`, `GM_setClipboard`, and `.user.js` import/export.
    - Instant **Custom CSS** (`chrome.scripting.insertCSS`) and **Declarative DOM/Storage rules** (`hide`, `remove`, `click`, `fill`, `setText`, `setAttr`, `setStorage`) + one-click Side Panel ON/OFF toggles.
 2. **React 16–19 / Vue / Svelte Source Inspector, F12 `$0` Bridge & Full CSS Cascade (`inspect_element`)**
-   - Extracts exact component `fileName:lineNumber:columnNumber`, component hierarchy, sanitized props & MobX store state, DevTools `$0` selection (`fromDevTools: true`), and full CDP `CSS.getMatchedStylesForNode` cascade (`[overloaded]` overridden properties, `@media`/`@layer`, and resolved `var(--token)` values).
+   - Extracts the source file of the component (with line and column when the page has them), component hierarchy, sanitized props & MobX store state, DevTools `$0` selection (`fromDevTools: true`), and full CDP `CSS.getMatchedStylesForNode` cascade (`[overloaded]` overridden properties, `@media`/`@layer`, and resolved `var(--token)` values).
 3. **Multi-Sticker Visual Feedback Pins & Animation Freeze (`page_annotate`)**
    - Pin numbered visual notes directly onto live DOM elements (`start_stickers`, `list_stickers`, `resolve_sticker`, `clear_stickers`) and freeze CSS animations/transitions/videos (`freeze_animations`) for deterministic visual diffs.
 4. **Live Runtime Logpoints (`set_logpoints`)**
@@ -37,6 +37,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 ## 🧑 What you see and decide
 
 - **Questions of agents** open in a small window of the extension, outside of every page. Answer once, for the session or for one hour. Closing the window refuses.
+- **Risky buttons** (pay, delete, send) are asked about by their words, and only English and Russian words are known. On a site in another language this question does not come. Strict Ask asks about every action.
 - **Blocked sites** can be whole sites or paths, such as `example.com/admin`.
 - **Passwords and codes** go from a window of the extension straight into the field of the page (`protected_input`). The agent only learns that the field is filled. What stays readable for an agent is listed in the [Privacy Policy](./PRIVACY.md).
 - **Pictures for agents**: a password, a card number or a code that is open in a field is drawn as dots in screenshots, GIFs and PDFs. Screen recordings show it; the limits are in the [Privacy Policy](./PRIVACY.md).

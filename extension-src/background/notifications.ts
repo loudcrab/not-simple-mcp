@@ -46,6 +46,9 @@ export function notifyPermission(requestId: string, agentName: string, summary: 
   });
 }
 
+/** What "Stop all" did to the schedules, for the ways to it that have no page to say it on. */
+export const notifySchedules = (message: string) => show('nsm-schedules', { title: t('emergency_stop_btn'), message });
+
 const inOrder = new KeyedLock<string>();
 /** The question an agent waits with; it leaves the screen once the agent goes on. */
 const waiting = new Map<string, string>();

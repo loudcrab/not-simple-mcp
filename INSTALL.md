@@ -11,23 +11,23 @@ This bundle includes everything needed to control your real Google Chrome browse
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), installs the real-Chrome usage rule, runs `setup` (see below) and copies the `extension/` folder path to your clipboard.
+   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), writes the rule to use your real Chrome where a folder `~/.gemini` exists, runs `setup` (see below) and copies the `extension/` folder path to your clipboard.
 3. Open `chrome://extensions/` in Google Chrome, enable **Developer mode**, click **Load unpacked**, and paste the extension path (`Ctrl+V`).
 4. Open **Details** on the **Not Simple MCP** card in `chrome://extensions/` and enable **"Allow User Scripts"** (required by Chrome Manifest V3 for persistent `.user.js` automation scripts).
-5. Pair the browser: click the **Not Simple MCP** toolbar icon, copy the setup prompt and send it to your agent.
+5. Pair the browser: click the **Not Simple MCP** toolbar icon, copy the setup prompt and send it to your agent. Tell the agent to run `node C:\projects\not-simple-mcp\mcp-server\dist\index.js setup --pair <code>` with your folder instead of the `npx` command: agents use the program that ran `setup` last.
 
 ---
 
 ## 🛠️ Option 2: npm or a source checkout (Windows / macOS / Linux)
 
-1. Get the program (`Node.js >= 18`). From npm there is nothing to do: `npx -y not-simple-mcp@latest <command>` brings it. From a source checkout, build it in the repository root, and read `node mcp-server/dist/index.js` wherever this guide says `not-simple-mcp`:
+1. Get the program. It needs Node.js 18 or newer, building and testing a source checkout needs 22 or newer. From npm there is nothing to do: `npx -y not-simple-mcp@latest <command>` brings it. From a source checkout, build it in the repository root, and read `node mcp-server/dist/index.js` wherever this guide says `not-simple-mcp`:
    ```
    npm install
    npm --prefix mcp-server install
    npm run build
    npm test
    ```
-2. Load the extension as in steps 3 and 4 above.
+2. Load the extension: download `not-simple-mcp-cws-extension.zip` from the [latest release](https://github.com/loudcrab/not-simple-mcp/releases/latest) and unzip it into a folder that stays (a source checkout has it in `extension/` after the build). Open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked** and choose that folder. Then turn on **Allow User Scripts** as in step 4 above.
 3. Copy the setup prompt from the extension and send it to your agent, or run its command yourself:
    ```
    npx -y not-simple-mcp@latest setup --pair <code from the extension>
@@ -47,7 +47,7 @@ Running it again changes nothing that is already right. It leaves no hub running
 
 The entry points to the program that ran `setup`. After `npx` that is npm's own npx folder. If you clear it, `doctor` says so and `setup` repairs it. For a place that stays, use `npm install -g not-simple-mcp` and `not-simple-mcp setup`.
 
-Another stdio client takes this entry:
+Another stdio client takes this entry. Gemini CLI is one of them: it reads `~/.gemini/settings.json`, which `setup` does not write.
 ```json
 {
   "mcpServers": {
@@ -72,6 +72,8 @@ not-simple-mcp --hub-only
 ```
 
 A command uses the hub that is running. If there is none, the command is the hub until it ends, and then it waits a few seconds for the browser. For many calls without an agent, keep `not-simple-mcp --hub-only` open in a terminal.
+
+Commands without `--session` are all one agent, `nsm-default`, and HTTP calls without `sessionId` are all `http-session`. A permission you give one of them for the session holds for the next program too, so give each program a name of its own.
 
 ## Streamable HTTP and the local API
 
@@ -135,7 +137,7 @@ Pair the browser first: only paired extensions may start the host. It is registe
 
 1. Close the agents.
 2. Run `npx -y not-simple-mcp@latest setup`, or `install.cmd` of the new bundle.
-3. Reload the extension in `chrome://extensions/` with its new files.
+3. Put the new files of the extension into the folder it was loaded from, in place of the old ones, and press the reload arrow on its card in `chrome://extensions/`. Loaded from another folder it is a second extension with empty settings.
 4. If the extension asks for pairing, send its prompt to your agent.
 5. Start the agents again.
 6. From version 2.4 or older: a client that you connected to `/mcp` or `/api/tool` by hand now needs the hub key, see [Streamable HTTP and the local API](#streamable-http-and-the-local-api). `setup` changes such entries only for the agents it finds.
@@ -146,7 +148,7 @@ If an agent says that the port is held by an older version, some process of it s
 
 1. `not-simple-mcp native-host --remove`, if you registered it.
 2. Take the `not-simple-mcp` entry out of each agent: `claude mcp remove --scope user not-simple-mcp`, `codex mcp remove not-simple-mcp`, and by hand in the files of Cursor and Gemini.
-3. Delete the skill folders `not-simple-mcp` in `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills`, and the folder `~/.not-simple-mcp` with the keys.
+3. Delete the skill folders `not-simple-mcp` in `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills`, the rule `~/.gemini/config/rules/real-chrome-browser.md` that `install.cmd` wrote, and the folder `~/.not-simple-mcp` with the keys.
 4. Remove the extension in `chrome://extensions/`.
 
 ---
@@ -160,7 +162,7 @@ For Chrome Web Store Developer Dashboard uploads, use **`not-simple-mcp-cws-exte
 ---
 
 ## Rules for a whole organisation
-An administrator can lock settings of the extension with Chrome's policies for extensions (`3rdparty` → `extensions` → *extension id* → `policy`). All keys and their meaning are in [`managed-schema.json`](./extension-src/managed-schema.json). Example:
+An administrator can lock settings of the extension with Chrome's policies for extensions (`3rdparty` → `extensions` → *extension id* → `policy`). All keys and their meaning are in [`managed-schema.json`](https://github.com/loudcrab/not-simple-mcp/blob/main/extension-src/managed-schema.json). Example:
 
 ```json
 { "minimumPreset": "smart_guard", "confirmJsExecution": true, "allowFileUrls": false, "blockedDomains": ["*.bank.example", "wiki.example/hr"] }

@@ -8,6 +8,7 @@ export function installFakeChrome() {
   const areas = { local: {} as Record<string, unknown>, session: {} as Record<string, unknown>, managed: {} as Record<string, unknown> };
   const listeners = new Map<string, Listener[]>();
   const notifications = new Map<string, chrome.notifications.NotificationCreateOptions>();
+  const alarms = new Map<string, chrome.alarms.AlarmCreateInfo>();
   /** What was sent to the pages of tabs. */
   const toPages: { tabId: number; message: { type: string; requestId?: string; [field: string]: unknown } }[] = [];
   /** What was sent to the other parts of the extension: popup, side panel, offscreen page. */
@@ -123,7 +124,12 @@ export function installFakeChrome() {
       onRemoved: event('windows.onRemoved'),
     },
     storage: { local: area('local'), session: area('session'), managed: area('managed'), onChanged: event('storage.onChanged') },
-    alarms: { create: async () => {}, clear: async () => true, onAlarm: event('alarms.onAlarm') },
+    alarms: {
+      create: async (name: string, info: chrome.alarms.AlarmCreateInfo) => void alarms.set(name, info),
+      get: async (name: string) => (alarms.has(name) ? { name, ...alarms.get(name) } : undefined),
+      clear: async (name: string) => alarms.delete(name),
+      onAlarm: event('alarms.onAlarm'),
+    },
     scripting: { executeScript: async (): Promise<{ result?: unknown }[]> => [] },
     notifications: {
       create: (id: string, options: chrome.notifications.NotificationCreateOptions, done?: () => void) => {
@@ -181,5 +187,5 @@ export function installFakeChrome() {
     },
   };
   Object.assign(globalThis, { chrome: fake });
-  return { fake, tabs, areas, attached, addTab, fire, closeWindow, documentOf, showPage, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
+  return { fake, tabs, areas, attached, addTab, fire, closeWindow, documentOf, showPage, listeners, notifications, alarms, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
 }

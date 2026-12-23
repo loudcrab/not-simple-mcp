@@ -7,6 +7,8 @@ declare global {
     componentName: string;
     source: string | null;
     sourceDetail?: { fileName: string; lineNumber: number | null; columnNumber: number | null; formatted: string } | null;
+    /** Why the source has no line, or is not known. */
+    sourceNote?: string;
     componentStack?: string[];
     props?: unknown;
     hooksCount?: number;
@@ -99,7 +101,6 @@ declare global {
   interface Window {
     __nsmBgClickGuard?: boolean;
     __nsmWorkflowRecorderActive?: boolean;
-    __nsmWorkflowRecorderSkipSensitive?: boolean;
     __nsmTeardownWorkflowRecorder?: () => void;
     __nsmElementMap: Record<string, WeakRef<Element>>;
     __nsmElementReverseMap: WeakMap<Element, string>;

@@ -25,11 +25,11 @@ export const read_network_requests = defineTool({
   risk: 'safe_read',
   params: {
     tabId: z.number(),
-    urlPattern: z.string().optional(),
+    urlPattern: z.string().describe('Part of the address, found anywhere in it and in any case; * stands for any characters ("*.js" also finds data.json).').optional(),
     format: z.enum(['list', 'har']).optional(),
     clear: z.boolean().optional(),
     preserveLog: z.boolean().describe('Keep network waterfall across cross-domain redirects.').optional(),
-    limit: z.number().optional(),
+    limit: z.number().describe('The last so many requests (default: 100, for format="har" all of them).').optional(),
   },
 });
 
@@ -42,7 +42,7 @@ export const read_network_body = defineTool({
   params: {
     tabId: z.number(),
     requestId: z.string(),
-    maxChars: z.number().optional(),
+    maxChars: z.number().describe('Limit for the response body and for the POST data, each (default: 25000).').optional(),
   },
   hidden: {
     max_chars: z.number().optional(),
@@ -78,7 +78,7 @@ export const network_intercept = defineTool({
     ).optional(),
     body: z.union([z.string(), freeObject()]).optional(),
     errorReason: z.enum(['Failed', 'Aborted', 'TimedOut', 'AccessDenied', 'BlockedByClient']).optional(),
-    delayMs: z.number().optional(),
+    delayMs: z.number().describe('Wait this long before the answer, at most 10 seconds (10000).').optional(),
     routeId: z.string().optional(),
   },
   hidden: {

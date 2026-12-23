@@ -1,11 +1,7 @@
 /** Runs in the isolated world: page scripts cannot see or feed it. `leftOutText` tells the person about a secret, with {name} in it. */
-export function startWorkflowRecorder(skipSens: boolean, badgeText: string, leftOutText: string) {
-  if (window.__nsmWorkflowRecorderActive) {
-    window.__nsmWorkflowRecorderSkipSensitive = skipSens;
-    return;
-  }
+export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
+  if (window.__nsmWorkflowRecorderActive) return;
   window.__nsmWorkflowRecorderActive = true;
-  window.__nsmWorkflowRecorderSkipSensitive = skipSens;
 
   const badge = document.createElement('div');
   badge.id = 'nsm-recording';
@@ -126,16 +122,10 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string, left
 
   function sendValue(target: HTMLInputElement | null) {
     if (!target || !target.tagName) return;
-    const sens = isSensitive(target) || repeatsSecret(String(target.value ?? ''));
-    const leftOut = sens && window.__nsmWorkflowRecorderSkipSensitive;
+    const leftOut = isSensitive(target) || repeatsSecret(String(target.value ?? ''));
     const label = getElementLabel(target);
     if (leftOut) badge.textContent = `● ${badgeText}. ${leftOutText.split('{name}').join(label)}`;
-    const val =
-      target.type === 'checkbox' || target.type === 'radio'
-        ? Boolean(target.checked)
-        : sens
-          ? '[REDACTED]'
-          : String(target.value ?? '');
+    const value = target.type === 'checkbox' || target.type === 'radio' ? Boolean(target.checked) : String(target.value ?? '');
     chrome.runtime
       .sendMessage({
         type: 'WORKFLOW_RECORDER_STEP',
@@ -143,7 +133,7 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string, left
           type: 'input',
           selector: buildSelector(target),
           label,
-          ...(leftOut ? { leftOut } : { value: val }),
+          ...(leftOut ? { leftOut } : { value }),
           url: location.href,
           ts: Date.now(),
         },

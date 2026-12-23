@@ -77,6 +77,7 @@ test('the settings page says "saved" only when every part was saved', async () =
   const real = chrome.runtime.sendMessage;
   const save = async (failing = '') => {
     chrome.runtime.sendMessage = async (message) => (message.type === failing ? { ok: false, error: `No: ${failing}` } : real(message));
+    (document.getElementById('opt-bridge-url') as HTMLInputElement).value = 'ws://127.0.0.1:19500/extension';
     document.getElementById('btn-save-all')!.click();
     await page.settle();
     return document.getElementById('saved-toast')!.textContent;

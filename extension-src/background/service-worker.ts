@@ -10,7 +10,7 @@ import { UserscriptManager } from './userscript-manager.ts';
 import { BrowserToolExecutor } from './tools.ts';
 import { createUiApi, routeMessages } from './ui-api.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
-import { clearNotification, parseAgentNotification, showAgentState, showTab } from './notifications.ts';
+import { clearNotification, notifySchedules, parseAgentNotification, showAgentState, showTab } from './notifications.ts';
 import { ApprovalWindow } from './own-windows.ts';
 import { loadPageMarks, registerPageMarkListeners } from './page-marks.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
@@ -76,6 +76,12 @@ const toolExecutor: BrowserToolExecutor = new BrowserToolExecutor({
 });
 
 async function emergencyStopAll() {
+  // First, or an alarm that rings meanwhile would start a run nobody stops.
+  let failure = '';
+  const paused = await workflowManager.pauseAllSchedules().catch((err: Error) => {
+    failure = err.message;
+    return 0;
+  });
   stopCalls(stoppedByUser());
   securityManager.cancelAllPending();
   await securityManager.endGrants();
@@ -85,7 +91,18 @@ async function emergencyStopAll() {
     await tabGroupManager.markCompletedNow(session.sessionId, { collapseIfInactive: false }).catch(() => {});
   }
   playSound('error').catch(() => {});
-  return { stopped: true as const, ts: Date.now() };
+  return {
+    stopped: true as const,
+    ts: Date.now(),
+    note: paused ? t('schedules_paused', { n: paused, tab: t('opt_nav_workflows') }) : '',
+    error: failure && t('schedules_not_paused', { reason: failure }),
+  };
+}
+
+/** The key and the menu have no page that could say what became of the schedules. */
+async function stopAndNotify() {
+  const { note, error } = await emergencyStopAll();
+  if (note || error) notifySchedules(error || note);
 }
 
 const bridge = new HubBridge({
@@ -121,7 +138,7 @@ function registerContextMenus() {
 chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
   try {
     if (info.menuItemId === 'nsm-emergency-stop') {
-      await emergencyStopAll();
+      await stopAndNotify();
       return;
     }
     if (!tab?.id) return;
@@ -193,13 +210,15 @@ async function dropOldGifs() {
   await chrome.storage.local.remove(keys.filter((key) => key.startsWith('nsmGif_')));
 }
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(({ reason, previousVersion = '' }) => {
   bootstrap()
     // A new version may have new texts in the chosen language.
     .then(async () => (await chrome.storage.local.get('nsmUiPack')).nsmUiPack && i18n.setLang(i18n.getLang()))
     .catch(console.error);
   dropOldGifs().catch(console.error);
-  if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(console.error);
+  // Before version 3 nothing had to be paired, and without pairing no agent works.
+  const needsPairing = reason === 'update' && Number.parseInt(previousVersion) < 3;
+  if (reason === 'install' || needsPairing) chrome.tabs.create({ url: chrome.runtime.getURL(`welcome.html${needsPairing ? '?updated' : ''}`) }).catch(console.error);
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -253,7 +272,7 @@ chrome.commands?.onCommand?.addListener((command, tab) => {
   // Chrome opens the panel only while the key press counts: nothing may be awaited before this call.
   if (command === 'open-side-panel' && tab) chrome.sidePanel.open({ windowId: tab.windowId }).catch(console.error);
   if (command === 'emergency-stop-all') {
-    emergencyStopAll().catch(console.error);
+    return stopAndNotify().catch(console.error);
   }
 });
 

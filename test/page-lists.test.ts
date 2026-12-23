@@ -88,6 +88,28 @@ test('side panel: the workflows, the userscripts and the log keep their elements
   assert.equal(box.checked, true, 'the switch shows what is saved');
 });
 
+test('sidepanel: a recorded flow, a script and the history are deleted only after a question', async () => {
+  const page = await openPage('sidepanel', { health: 'connected', paired: true });
+  const { document } = page.window;
+  page.state.workflows = [{ id: 'w1', name: 'checkout', stepCount: 2 }];
+  page.state.schedules = [{ id: 'sc1', workflowId: 'w1' }];
+  page.state.userscripts = [{ id: 'u1', name: 'Hide banners', enabled: true, matches: ['*://*/*'] }];
+  await page.tick();
+  const asked: string[] = [];
+  const press = async (selector: string, answer: boolean) => {
+    page.window.confirm = (text) => (asked.push(text ?? ''), answer);
+    page.sent.length = 0;
+    document.querySelector<HTMLElement>(selector)!.click();
+    await page.settle();
+    return page.sent.map((m) => m.type).filter((type) => type !== 'UI_GET_STATE');
+  };
+  for (const [button, message] of [['#sp-workflows .danger', 'UI_WORKFLOW_ACTION'], ['#sp-userscripts .danger', 'UI_USERSCRIPT_ACTION'], ['#sp-clear-audit', 'UI_CLEAR_AUDIT_LOG']]) {
+    assert.deepEqual(await press(button, false), [], button);
+    assert.deepEqual(await press(button, true), [message], button);
+  }
+  assert.deepEqual(asked.filter((_, i) => i % 2 === 0), ['Delete "checkout" and its schedules?', 'Delete "Hide banners"?', 'Clear the whole history?']);
+});
+
 test('popup: the address a person has typed stays until it is saved', async () => {
   const page = await openPage('popup');
   const input = page.window.document.getElementById('bridge-url') as HTMLInputElement;
@@ -116,6 +138,24 @@ for (const [name, button, part] of [['popup', '[data-preset=autopilot]', 'POPUP_
     assert.equal(await press(), 'Chrome did not save this');
     await page.tick();
     assert.equal(document.getElementById('page-error')!.textContent, 'Chrome did not save this', 'a redraw must not take it away');
+    chrome.runtime.sendMessage = real;
+    assert.equal(await press(), '');
+  });
+}
+
+for (const [name, button] of [['popup', '#btn-kill-all'], ['sidepanel', '#sp-kill']] as const) {
+  test(`${name}: "Stop all" says what became of the schedules, until the next action`, async () => {
+    const page = await openPage(name, { health: 'connected', paired: true });
+    const { document, chrome } = page.window as unknown as { document: Document; chrome: { runtime: { sendMessage(m: { type: string }): Promise<unknown> } } };
+    const real = chrome.runtime.sendMessage;
+    const press = async () => {
+      document.querySelector<HTMLElement>(button)!.click();
+      await page.settle();
+      await page.tick();
+      return document.querySelector('[role="status"].nsm-window-note')?.textContent;
+    };
+    chrome.runtime.sendMessage = async (message) => (message.type === 'UI_EMERGENCY_STOP' ? { ok: true, note: 'Schedules paused: 2.', error: '' } : real(message));
+    assert.equal(await press(), 'Schedules paused: 2.');
     chrome.runtime.sendMessage = real;
     assert.equal(await press(), '');
   });

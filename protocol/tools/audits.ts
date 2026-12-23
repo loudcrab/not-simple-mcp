@@ -30,7 +30,7 @@ export const performance_audit = defineTool({
 export const inspect_element = defineTool({
   name: 'inspect_element',
   description:
-    'Inspect an element by ref_N, CSS selector, or currently selected $0 node in F12 DevTools Elements (fromDevTools=true): returns React/Vue/Svelte component stack + exact source file.tsx:line:col + props/MobX stores, full CDP CSS cascade with [overloaded] rules & resolved var(--token) values, box model, and attributes.',
+    'Inspect an element by ref_N, CSS selector, or currently selected $0 node in F12 DevTools Elements (fromDevTools=true): returns React/Vue/Svelte component stack + source file (with line:col when the page has it, sourceNote says why not) + props/MobX stores, full CDP CSS cascade with [overloaded] rules & resolved var(--token) values, box model, and attributes.',
   scope: 'tab',
   risk: 'safe_read',
   params: {

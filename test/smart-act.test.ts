@@ -130,7 +130,7 @@ test('a recorded click is found again by its label, however long the name', asyn
   document.addEventListener = ((type: string, record: (e: object) => void) => {
     if (type === 'click') record({ isTrusted: true, target: document.querySelector('button') });
   }) as typeof document.addEventListener;
-  page.run(startWorkflowRecorder, false, 'Recording', '');
+  page.run(startWorkflowRecorder, 'Recording', '');
   const [{ step }] = page.sent as { step: { label: string } }[];
   assert.ok(step.label.length <= 80);
   await say(`click ${step.label}`);

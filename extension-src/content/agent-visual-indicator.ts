@@ -12,6 +12,7 @@ import type {
   Sticker,
   StickerSessionResult,
 } from '../shared/messages.ts';
+import { ClickGuard } from '../shared/click-guard.ts';
 import { redactText } from '../shared/sensitive.ts';
 
 declare global {
@@ -103,6 +104,20 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
   function nameIcon(btn: HTMLElement, name: string) {
     btn.title = name;
     btn.setAttribute('aria-label', name);
+  }
+
+  /** For all our questions together: one may stand behind another. */
+  const guard = new ClickGuard();
+
+  function onAnswer(btn: HTMLElement, act: (e: MouseEvent) => void) {
+    btn.addEventListener('click', (e) => {
+      if (guard.counts()) act(e);
+    });
+  }
+
+  function hidePanel(panel: HTMLElement) {
+    panel.classList.remove('visible');
+    guard.changed();
   }
 
   /** Moves the focus into a card; the returned function gives it back to the page. */
@@ -719,6 +734,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
   function renderPermissionBanner(msg: PermissionPromptPayload) {
     lastPermPayload = msg;
     ensureShadowHost();
+    guard.changed();
     permissionBanner.replaceChildren();
 
     const isSensitive = msg.riskTier === 'sensitive';
@@ -757,9 +773,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     ] as const;
     for (const [dec, cls, text] of btns) {
       const b = el('button', `nsm-btn-ui ${cls}`, text);
-      b.addEventListener('click', (e) => {
+      onAnswer(b, (e) => {
         if (!e.isTrusted) return;
-        permissionBanner.classList.remove('visible');
+        hidePanel(permissionBanner);
         lastPermPayload = null;
         send({ type: 'PERMISSION_PROMPT_RESPONSE', requestId: msg.requestId, decision: dec });
       });
@@ -776,13 +792,14 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
   function closeAskCard() {
     releaseAskFocus();
-    askCard.classList.remove('visible');
+    hidePanel(askCard);
     lastAskPayload = null;
   }
 
   function renderAskCard(msg: AskPayload) {
     lastAskPayload = msg;
     ensureShadowHost();
+    guard.changed();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     askCard.replaceChildren();
     askCard.className = `nsm-panel visible pos-${msg.position || 'center'}`;
@@ -795,7 +812,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     brand.append(badge, title);
     const closeBtn = el('button', 'nsm-mini-icon-btn', '×');
     nameIcon(closeBtn, msg.cancelLabel || tr('page_ask_cancel'));
-    closeBtn.addEventListener('click', () => {
+    onAnswer(closeBtn, () => {
       closeAskCard();
       send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values: {} } });
     });
@@ -848,7 +865,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         const grid = el('div', 'nsm-choice-grid');
         for (const opt of f.options || []) {
           const btn = el('button', 'nsm-btn-ui primary', opt.label);
-          btn.addEventListener('click', () => {
+          onAnswer(btn, () => {
             values[f.id] = opt.value;
             submit(opt.value);
           });
@@ -948,7 +965,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const footer = el('div', 'nsm-ask-footer');
     const cancelBtn = el('button', 'nsm-btn-ui', msg.cancelLabel || tr('page_ask_cancel'));
-    cancelBtn.addEventListener('click', () => {
+    onAnswer(cancelBtn, () => {
       closeAskCard();
       send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values } });
     });
@@ -956,7 +973,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     if (!hasOnlyButtons) {
       const subBtn = el('button', 'nsm-btn-ui primary', msg.submitLabel || tr('page_ask_submit'));
-      subBtn.addEventListener('click', () => submit(undefined));
+      onAnswer(subBtn, () => submit());
       footer.append(subBtn);
     }
     askCard.append(footer);
@@ -966,6 +983,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
   function renderHandoffBar(msg: HandoffPayload) {
     lastHandoffPayload = msg;
     ensureShadowHost();
+    guard.changed();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     handoffBar.replaceChildren();
     handoffBar.className = 'nsm-panel visible';
@@ -985,14 +1003,14 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const actions = el('div', 'nsm-handoff-actions');
     const contBtn = el('button', 'nsm-btn-ui primary', msg.continueLabel || tr('page_handoff_continue'));
-    contBtn.addEventListener('click', () => {
-      handoffBar.classList.remove('visible');
+    onAnswer(contBtn, () => {
+      hidePanel(handoffBar);
       lastHandoffPayload = null;
       send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'continued' } });
     });
     const cancelBtn = el('button', 'nsm-btn-ui danger', msg.cancelLabel || tr('page_handoff_cancel'));
-    cancelBtn.addEventListener('click', () => {
-      handoffBar.classList.remove('visible');
+    onAnswer(cancelBtn, () => {
+      hidePanel(handoffBar);
       lastHandoffPayload = null;
       send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled' } });
     });
@@ -1030,7 +1048,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const closeBtn = el('button', 'nsm-mini-icon-btn', '×');
     nameIcon(closeBtn, tr('page_close'));
     closeBtn.addEventListener('click', () => {
-      mockDock.classList.remove('visible');
+      hidePanel(mockDock);
       lastMockPayload = null;
       send({ type: 'TAB_UI_DISMISS_FROM_PAGE', target: 'mock_switcher' });
     });
@@ -1071,7 +1089,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       const cont = el('button', 'nsm-btn-ui primary', tr('page_mock_continue'));
       cont.style.height = '25px';
       cont.style.fontSize = '11px';
-      cont.addEventListener('click', () => {
+      onAnswer(cont, () => {
         send({ type: 'TAB_UI_RESPONSE', requestId, payload: { status: 'submitted' } });
       });
       footer.append(cont);
@@ -1099,7 +1117,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const closeBtn = el('button', 'nsm-mini-icon-btn', '×');
     nameIcon(closeBtn, tr('page_close'));
     closeBtn.addEventListener('click', () => {
-      progressCard.classList.remove('visible');
+      hidePanel(progressCard);
       lastProgressPayload = null;
       send({ type: 'TAB_UI_DISMISS_FROM_PAGE', target: 'progress' });
     });
@@ -1357,6 +1375,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
   function renderTabAskBar(msg: MessageOf<'SHOW_TAB_ASK'>) {
     ensureShadowHost();
+    guard.changed();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     tabAskBar.replaceChildren();
     let dockedBottom = msg.position === 'bottom';
@@ -1389,15 +1408,15 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     });
 
     const allowBtn = el('button', 'nsm-btn-ui primary', tr('page_tab_ask_allow'));
-    allowBtn.addEventListener('click', (e) => {
+    onAnswer(allowBtn, (e) => {
       if (!e.isTrusted) return;
-      tabAskBar.classList.remove('visible');
+      hidePanel(tabAskBar);
       send({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'allow' });
     });
 
     const denyBtn = el('button', 'nsm-btn-ui danger', tr('page_tab_ask_deny'));
-    denyBtn.addEventListener('click', () => {
-      tabAskBar.classList.remove('visible');
+    onAnswer(denyBtn, () => {
+      hidePanel(tabAskBar);
       send({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'deny' });
     });
 
@@ -1875,7 +1894,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     glowBorder.classList.remove('active');
     stopContainer.classList.remove('active');
     cursorEl.classList.remove('visible');
-    permissionBanner.classList.remove('visible');
+    hidePanel(permissionBanner);
   }
 
   chrome.runtime.onMessage.addListener((msg: PageMessage, _sender, sendResponse) => {
@@ -1959,7 +1978,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     }
 
     if (msg.type === 'HIDE_TAB_ASK') {
-      if (tabAskBar) tabAskBar.classList.remove('visible');
+      if (tabAskBar) hidePanel(tabAskBar);
       sendResponse({ success: true });
       return false;
     }
@@ -2018,7 +2037,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     if (msg.type === 'HIDE_PERMISSION_PROMPT') {
       if (lastPermPayload?.requestId === msg.requestId) {
-        permissionBanner.classList.remove('visible');
+        hidePanel(permissionBanner);
         lastPermPayload = null;
       }
       sendResponse({ success: true });
@@ -2040,6 +2059,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     if (msg.type === 'TAB_UI_SHOW_MOCK_SWITCHER') {
       mockDockCollapsed = false;
       renderMockDock(msg);
+      guard.changed();
       sendResponse({ success: true });
       return false;
     }
@@ -2065,15 +2085,15 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       const target = msg.target || 'all';
       if ((target === 'all' || target === 'ask') && askCard) closeAskCard();
       if ((target === 'all' || target === 'handoff') && handoffBar) {
-        handoffBar.classList.remove('visible');
+        hidePanel(handoffBar);
         lastHandoffPayload = null;
       }
       if ((target === 'all' || target === 'mock_switcher') && mockDock) {
-        mockDock.classList.remove('visible');
+        hidePanel(mockDock);
         lastMockPayload = null;
       }
       if ((target === 'all' || target === 'progress') && progressCard) {
-        progressCard.classList.remove('visible');
+        hidePanel(progressCard);
         lastProgressPayload = null;
       }
       sendResponse({ success: true });
