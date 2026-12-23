@@ -5,7 +5,7 @@ import { nativeAllowed } from './hub-link.ts';
 import { showSession } from './notifications.ts';
 import type { ApprovalWindow } from './own-windows.ts';
 import type { SecurityManager } from './security-manager.ts';
-import { stopCalls, stoppedByUser } from './running-call.ts';
+import { holderOf, stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
 import { sessionStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -122,7 +122,9 @@ export function createUiApi(deps: UiApiDeps) {
     async OPEN_BG_TAB_FROM_GUARD(msg, sender) {
       const srcTab = sender.tab;
       const targetUrl = String(msg.url || '');
-      if (!srcTab || !srcTab.groupId || srcTab.groupId === -1 || !/^https?:/i.test(targetUrl)) return { ok: false };
+      // Only what a call clicked: scripts of the page click links as well.
+      if (!srcTab?.id || !holderOf(srcTab.id)) return { ok: false };
+      if (!srcTab.groupId || srcTab.groupId === -1 || !/^https?:/i.test(targetUrl)) return { ok: false };
       await securityManager.loadSettings();
       if (securityManager.blockedBy(targetUrl)) {
         return { ok: false, error: 'Blocked destination URL' };
