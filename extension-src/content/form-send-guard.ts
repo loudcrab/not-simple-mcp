@@ -2,23 +2,23 @@
 // Blocks cross-origin navigations and GET redirects that leak sensitive tokens/passwords entered on the page,
 // even when obfuscated with up to 3 layers of %XX percent-encoding, '+' space encoding, or Base64.
 (function () {
-  if (window.__nsmSendGuard) return;
+  if ('__nsmSendGuard' in window && window.__nsmSendGuard) return;
 
   const SENSITIVE_FIELD_RE =
     /(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?token|cvv|cvc|csc|cc[_-]?num|card[_-]?num|otp|one[_-]?time|pin[_-]?code)/i;
 
-  function decodePercentOnce(str, plusAsSpace) {
+  function decodePercentOnce(str: string, plusAsSpace: boolean) {
     let out = plusAsSpace ? str.replace(/\+/g, ' ') : str;
     try {
       out = decodeURIComponent(out);
     } catch {
-      out = out.replace(/%([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      out = out.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
     }
     return out;
   }
 
-  function buildCandidateVariants(urlStr) {
-    const variants = new Set();
+  function buildCandidateVariants(urlStr: string) {
+    const variants = new Set<string>();
     let raw = String(urlStr || '');
     let plus = raw;
     for (let i = 0; i <= 3; i++) {
@@ -30,7 +30,7 @@
     return Array.from(variants);
   }
 
-  function checkUrlExfiltration(destUrl, currentUrl, secretsList) {
+  function checkUrlExfiltration(destUrl: string, currentUrl: string | null, secretsList: string[]) {
     if (!destUrl || !Array.isArray(secretsList) || secretsList.length === 0) return false;
     let destParsed;
     let currParsed;
@@ -71,9 +71,9 @@
   }
 
   // Keep captured secrets strictly inside private closure (never readable via window.__nsmSendGuard)
-  const capturedSecrets = [];
+  const capturedSecrets: string[] = [];
 
-  function rememberSecret(val) {
+  function rememberSecret(val: string) {
     const clean = String(val || '').trim();
     if (clean.length < 6 || clean.length > 512) return;
     if (!capturedSecrets.includes(clean)) {
@@ -94,7 +94,10 @@
     writable: false,
   });
 
-  function isSensitiveInput(el) {
+  type TextField = HTMLInputElement | HTMLTextAreaElement;
+
+  function isSensitiveInput(node: EventTarget | null): node is TextField {
+    const el = node as Element | null;
     if (!el || !el.tagName) return false;
     const tag = el.tagName.toLowerCase();
     if (tag !== 'input' && tag !== 'textarea') return false;
@@ -107,7 +110,7 @@
   }
 
   if (typeof document !== 'undefined' && document.addEventListener) {
-    const captureSecret = (e) => {
+    const captureSecret = (e: Event) => {
       const t = e && e.target;
       if (isSensitiveInput(t) && t.value) {
         rememberSecret(t.value);
@@ -118,7 +121,7 @@
     document.addEventListener(
       'submit',
       (e) => {
-        const form = e && e.target;
+        const form = (e && e.target) as HTMLFormElement | null;
         if (!form || !form.querySelectorAll) return;
         form.querySelectorAll('input, textarea').forEach((inp) => {
           if (isSensitiveInput(inp) && inp.value) rememberSecret(inp.value);
@@ -133,9 +136,10 @@
         : document;
     submitBubbleTarget.addEventListener(
       'submit',
-      (e) => {
+      (event) => {
+        const e = event as SubmitEvent;
         if (!e || e.defaultPrevented) return;
-        const form = e.target;
+        const form = e.target as HTMLFormElement | null;
         if (!form || !form.querySelectorAll) return;
         const submitter = e.submitter;
         const formAction =

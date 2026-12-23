@@ -1,5 +1,43 @@
-(function () {
-  const COLOR_MAP = {
+import type { ApprovalDecision, Lifecycle } from './messages.ts';
+
+type Translate = (key: string, vars?: Record<string, unknown>) => string;
+type IconKind = 'pin' | 'focus' | 'close' | 'play' | 'trash';
+
+export interface ApprovalView {
+  requestId: string;
+  agentName: string;
+  toolName: string;
+  domain?: string;
+  riskTier: string;
+  summary?: string;
+  detailPreview?: string;
+}
+
+export interface SessionView {
+  sessionId: string;
+  groupTitle: string;
+  groupColor: string;
+  status: string;
+  lifecycle: Lifecycle;
+  tabCount?: number;
+  tabs?: { title: string; url: string }[];
+}
+
+interface SessionHandlers {
+  showTabs?: boolean;
+  onPin(sessionId: string): void;
+  onFocus(sessionId: string): void;
+  onClose(sessionId: string): void;
+}
+
+type UiParts = ReturnType<typeof createUiParts>;
+
+declare global {
+  var NsmUiParts: UiParts;
+}
+
+function createUiParts() {
+  const COLOR_MAP: Record<string, string> = {
     blue: '#1d9bf0',
     cyan: '#06b6d4',
     purple: '#7856ff',
@@ -11,7 +49,7 @@
   };
 
   const NS = 'http://www.w3.org/2000/svg';
-  const ICONS = {
+  const ICONS: Record<IconKind, string[]> = {
     pin: [
       'M12 17v5',
       'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
@@ -22,12 +60,12 @@
     trash: ['M3 6h18', 'M8 6V4h8v2', 'M6 6l1 14h10l1-14'],
   };
 
-  function icon(kind) {
+  function icon(kind: IconKind) {
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'nsm-ico');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
-    for (const d of ICONS[kind] || []) {
+    for (const d of ICONS[kind]) {
       const p = document.createElementNS(NS, 'path');
       p.setAttribute('d', d);
       svg.appendChild(p);
@@ -35,14 +73,14 @@
     return svg;
   }
 
-  function el(tag, className, text) {
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
     return node;
   }
 
-  function iconButton(kind, label, onClick, extraClass = '') {
+  function iconButton(kind: IconKind, label: string, onClick: () => void, extraClass = '') {
     const btn = el('button', `nsm-btn icon sm ${extraClass}`.trim());
     btn.type = 'button';
     btn.title = label;
@@ -52,19 +90,24 @@
     return btn;
   }
 
-  function textButton(label, onClick, extraClass = '') {
+  function textButton(label: string, onClick: () => void, extraClass = '') {
     const btn = el('button', `nsm-btn sm ${extraClass}`.trim(), label);
     btn.type = 'button';
     btn.addEventListener('click', onClick);
     return btn;
   }
 
-  function tabCountLabel(t, lang, count) {
+  function tabCountLabel(t: Translate, lang: string | undefined, count: number) {
     const form = new Intl.PluralRules(lang || 'en').select(count);
     return t(`tabs_${form}`, { n: count });
   }
 
-  function renderApprovals(container, approvals, t, onResolve) {
+  function renderApprovals(
+    container: HTMLElement,
+    approvals: ApprovalView[],
+    t: Translate,
+    onResolve: (requestId: string, decision: ApprovalDecision) => void
+  ) {
     container.replaceChildren();
     for (const app of approvals) {
       const box = el('div', `nsm-approval-card ${app.riskTier === 'sensitive' ? 'sensitive' : ''}`.trim());
@@ -80,7 +123,7 @@
         ['deny', 'danger', 'deny_btn'],
         ['allow_session', '', 'allow_session'],
         ['allow_domain', '', 'allow_domain'],
-      ]) {
+      ] as const) {
         btns.append(textButton(t(key), () => onResolve(app.requestId, decision), cls));
       }
       box.append(btns);
@@ -88,7 +131,13 @@
     }
   }
 
-  function renderSessions(container, sessions, t, lang, handlers) {
+  function renderSessions(
+    container: HTMLElement,
+    sessions: SessionView[],
+    t: Translate,
+    lang: string | undefined,
+    handlers: SessionHandlers
+  ) {
     container.replaceChildren();
     if (sessions.length === 0) {
       container.append(el('div', 'nsm-empty', t('no_sessions')));
@@ -122,5 +171,7 @@
     }
   }
 
-  globalThis.NsmUiParts = { COLOR_MAP, icon, el, iconButton, textButton, tabCountLabel, renderApprovals, renderSessions };
-})();
+  return { COLOR_MAP, icon, el, iconButton, textButton, tabCountLabel, renderApprovals, renderSessions };
+}
+
+globalThis.NsmUiParts = createUiParts();

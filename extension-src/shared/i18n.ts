@@ -1,7 +1,23 @@
 // Not Simple MCP v2.1 — Shared Bilingual i18n Dictionary (EN / RU)
 // Loaded both in extension HTML pages (<script src="shared/i18n.js">) and classic content scripts.
+type Lang = 'en' | 'ru';
+type LangListener = (lang: Lang) => void;
+
+export interface I18n {
+  DICT: Record<Lang, Record<string, string>>;
+  getLang(): Lang;
+  init(onChange?: LangListener): Promise<Lang>;
+  setLang(lang: string): Promise<Lang>;
+  t(key: string, vars?: Record<string, unknown>): string;
+  applyDom(root?: ParentNode): void;
+}
+
+declare global {
+  var NsmI18n: I18n;
+}
+
 (function () {
-  const DICT = {
+  const DICT: I18n['DICT'] = {
     en: {
       opt_us_edit_btn: 'Edit',
       sp_wf_steps: '{n} steps',
@@ -456,15 +472,15 @@
     },
   };
 
-  let currentLang = 'en';
-  const listeners = new Set();
+  let currentLang: Lang = 'en';
+  const listeners = new Set<LangListener>();
   let storageBound = false;
 
-  function normalizeLang(lang) {
+  function normalizeLang(lang: unknown): Lang {
     return lang === 'ru' ? 'ru' : 'en';
   }
 
-  function t(key, vars = {}) {
+  function t(key: string, vars: Record<string, unknown> = {}) {
     const pack = DICT[currentLang] || DICT.en;
     let str = pack[key] !== undefined ? pack[key] : DICT.en[key] !== undefined ? DICT.en[key] : key;
     if (vars && typeof vars === 'object') {
@@ -475,7 +491,7 @@
     return str;
   }
 
-  function applyDom(root = document) {
+  function applyDom(root: ParentNode = document) {
     if (!root || !root.querySelectorAll) return;
     if (root === document && document.documentElement) {
       document.documentElement.lang = currentLang;
@@ -513,7 +529,7 @@
     }
   }
 
-  async function init(onChange) {
+  async function init(onChange?: LangListener) {
     if (typeof onChange === 'function') listeners.add(onChange);
     try {
       if (typeof chrome !== 'undefined' && chrome.storage?.local) {
@@ -537,7 +553,7 @@
     return currentLang;
   }
 
-  async function setLang(lang) {
+  async function setLang(lang: string) {
     const next = normalizeLang(lang);
     currentLang = next;
     try {

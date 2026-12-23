@@ -1,5 +1,30 @@
 // Not Simple MCP v2.3 — Closed Shadow DOM Visual Indicator, Per-Agent Color Accent,
 // Phantom Cursor, 4-Button Risk Confirmation Card, Multi-Sticker Annotations & In-Tab Widgets
+import type {
+  AskPayload,
+  ContentMessage,
+  HandoffPayload,
+  MockSwitcherPayload,
+  PageMessage,
+  PermissionPromptPayload,
+  PickerResult,
+  ProgressPayload,
+  Sticker,
+  StickerSessionResult,
+} from '../shared/messages.ts';
+
+declare global {
+  interface Window {
+    __nsmVisualIndicatorInitialized?: boolean;
+    webkitAudioContext?: typeof AudioContext;
+  }
+  interface WindowEventMap {
+    'nsm-exfiltration-blocked': CustomEvent<{ destination?: string }>;
+  }
+}
+
+type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }>;
+
 (function () {
   if (window.__nsmVisualIndicatorInitialized) return;
   window.__nsmVisualIndicatorInitialized = true;
@@ -7,66 +32,69 @@
   const motion = globalThis.NsmCursorMotion;
   const i18n = globalThis.NsmI18n;
 
-  function tr(key, vars) {
+  function tr(key: string, vars?: Record<string, unknown>) {
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, vars) : key;
   }
 
-  let hostEl = null;
-  let shadowRoot = null;
-  let glowBorder = null;
-  let stopContainer = null;
-  let cursorEl = null;
-  let cursorBadge = null;
-  let cursorArrow = null;
-  let permissionBanner = null;
-  let askCard = null;
-  let handoffBar = null;
-  let mockDock = null;
-  let progressCard = null;
-  let tabAskBar = null;
-  let tracePill = null;
-  let pickerOverlay = null;
-  let stickerLayer = null;
+  function send(message: ContentMessage) {
+    chrome.runtime.sendMessage(message).catch(() => {});
+  }
+
+  // Set by ensureShadowHost(); undefined until the first overlay is shown.
+  let hostEl!: HTMLElement;
+  let shadowRoot!: ShadowRoot;
+  let glowBorder!: HTMLElement;
+  let stopContainer!: HTMLElement;
+  let cursorEl!: HTMLElement;
+  let cursorBadge!: HTMLElement;
+  let cursorArrow!: SVGPathElement;
+  let permissionBanner!: HTMLElement;
+  let askCard!: HTMLElement;
+  let handoffBar!: HTMLElement;
+  let mockDock!: HTMLElement;
+  let progressCard!: HTMLElement;
+  let tabAskBar!: HTMLElement;
+  let tracePill!: HTMLButtonElement;
+  let pickerOverlay!: HTMLElement;
+  let stickerLayer!: HTMLElement;
   let animationsFrozen = false;
   let stopDockedTop = false;
   let batchStepLabel = '';
 
   const faviconState = {
-    originalHref: null,
-    linkEl: null,
+    originalHref: null as string | null,
+    linkEl: null as Element | null,
     createdLink: false,
     cspBlocked: false,
-    activeColor: null,
   };
 
-  let isAgentActive = false;
   let isHiddenForScreenshot = false;
   let currentAccent = '#1d9bf0';
   let customStopLabel = '';
 
-  let lastPermPayload = null;
-  let lastAskPayload = null;
-  let lastHandoffPayload = null;
-  let lastMockPayload = null;
-  let lastProgressPayload = null;
+  let lastPermPayload: PermissionPromptPayload | null = null;
+  let lastAskPayload: AskPayload | null = null;
+  let lastHandoffPayload: HandoffPayload | null = null;
+  let lastMockPayload: MockSwitcherPayload | null = null;
+  let lastProgressPayload: ProgressPayload | null = null;
   let mockDockCollapsed = false;
 
   let cursorPos = {
     x: Math.round((window.innerWidth || 1280) * 0.5),
     y: Math.round((window.innerHeight || 800) * 0.5),
   };
-  let animRafId = null;
-  let audioCtx = null;
-  let keepAliveSource = null;
+  let animRafId: number | null = null;
+  let audioCtx: AudioContext | null = null;
+  let keepAliveSource: AudioBufferSourceNode | null = null;
 
-  function applyAccentColor(hex) {
+  function applyAccentColor(hex: string) {
     if (!hex) return;
     currentAccent = hex;
     if (hostEl) hostEl.style.setProperty('--nsm-accent', hex);
     if (cursorArrow) cursorArrow.setAttribute('fill', hex);
   }
 
-  function el(tag, className, text) {
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined && text !== null) node.textContent = String(text);
@@ -577,7 +605,7 @@
     const stopBtn = el('button', 'nsm-stop-btn', tr('page_stop_btn'));
     stopBtn.id = 'nsm-stop-btn';
     stopBtn.addEventListener('click', () => {
-      chrome.runtime.sendMessage({ type: 'STOP_AGENT_FROM_PAGE' }).catch(() => {});
+      send({ type: 'STOP_AGENT_FROM_PAGE' });
       hideIndicators();
     });
     stopContainer.append(dot, lbl, moveBtn, stopBtn);
@@ -624,7 +652,7 @@
     tracePill.type = 'button';
     tracePill.title = 'Click to download JSONL waterfall trace';
     tracePill.addEventListener('click', () => {
-      chrome.runtime.sendMessage({ type: 'UI_DOWNLOAD_TRACE_FROM_PILL' }).catch(() => {});
+      send({ type: 'UI_DOWNLOAD_TRACE_FROM_PILL' });
     });
 
     pickerOverlay = el('div', '');
@@ -654,7 +682,7 @@
     updateCursorTransform(cursorPos.x, cursorPos.y, 0);
   }
 
-  function renderPermissionBanner(msg) {
+  function renderPermissionBanner(msg: PermissionPromptPayload) {
     lastPermPayload = msg;
     ensureShadowHost();
     permissionBanner.replaceChildren();
@@ -690,15 +718,13 @@
       ['allow_session', '', tr('allow_session')],
       ['allow_domain', '', tr('allow_domain')],
       ['deny', 'danger', tr('deny_btn')],
-    ];
+    ] as const;
     for (const [dec, cls, text] of btns) {
       const b = el('button', `nsm-btn-ui ${cls}`, text);
       b.addEventListener('click', () => {
         permissionBanner.classList.remove('visible');
         lastPermPayload = null;
-        chrome.runtime
-          .sendMessage({ type: 'PERMISSION_PROMPT_RESPONSE', requestId: msg.requestId, decision: dec })
-          .catch(() => {});
+        send({ type: 'PERMISSION_PROMPT_RESPONSE', requestId: msg.requestId, decision: dec });
       });
       actions.append(b);
     }
@@ -706,7 +732,7 @@
     permissionBanner.classList.add('visible');
   }
 
-  function renderAskCard(msg) {
+  function renderAskCard(msg: AskPayload) {
     lastAskPayload = msg;
     ensureShadowHost();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
@@ -722,9 +748,7 @@
     closeBtn.addEventListener('click', () => {
       askCard.classList.remove('visible');
       lastAskPayload = null;
-      chrome.runtime
-        .sendMessage({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values: {} } })
-        .catch(() => {});
+      send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values: {} } });
     });
     head.append(brand, closeBtn);
     askCard.append(head);
@@ -733,20 +757,18 @@
       askCard.append(el('div', 'nsm-desc', msg.description));
     }
 
-    const values = {};
+    const values: Record<string, unknown> = {};
     const fields = Array.isArray(msg.fields) ? msg.fields : [];
     const hasOnlyButtons = fields.length > 0 && fields.every((f) => f.type === 'buttons');
 
-    const submit = (btnValue) => {
+    const submit = (btnValue?: string) => {
       askCard.classList.remove('visible');
       lastAskPayload = null;
-      chrome.runtime
-        .sendMessage({
-          type: 'TAB_UI_RESPONSE',
-          requestId: msg.requestId,
-          payload: { status: 'submitted', button: btnValue, values },
-        })
-        .catch(() => {});
+      send({
+        type: 'TAB_UI_RESPONSE',
+        requestId: msg.requestId,
+        payload: { status: 'submitted', button: btnValue, values },
+      });
     };
 
     for (const f of fields) {
@@ -785,7 +807,7 @@
         wrap.append(list);
       } else if (f.type === 'checkbox') {
         if (Array.isArray(f.options) && f.options.length > 0) {
-          const selected = new Set(Array.isArray(f.defaultValue) ? f.defaultValue : []);
+          const selected = new Set<unknown>(Array.isArray(f.defaultValue) ? f.defaultValue : []);
           values[f.id] = Array.from(selected);
           const list = el('div', 'nsm-radio-list');
           for (const opt of f.options) {
@@ -807,7 +829,7 @@
           const row = el('label', 'nsm-radio-opt');
           const inp = document.createElement('input');
           inp.type = 'checkbox';
-          inp.checked = values[f.id];
+          inp.checked = Boolean(f.defaultValue);
           inp.addEventListener('change', () => {
             values[f.id] = inp.checked;
           });
@@ -823,7 +845,7 @@
           sel.append(o);
         }
         values[f.id] = f.defaultValue || (f.options?.[0]?.value ?? '');
-        sel.value = values[f.id];
+        sel.value = String(values[f.id]);
         sel.addEventListener('change', () => {
           values[f.id] = sel.value;
         });
@@ -833,7 +855,7 @@
         ta.rows = 3;
         ta.placeholder = f.placeholder || '';
         values[f.id] = f.defaultValue !== undefined ? String(f.defaultValue) : '';
-        ta.value = values[f.id];
+        ta.value = String(values[f.id]);
         ta.addEventListener('input', () => {
           values[f.id] = ta.value;
         });
@@ -857,9 +879,7 @@
     cancelBtn.addEventListener('click', () => {
       askCard.classList.remove('visible');
       lastAskPayload = null;
-      chrome.runtime
-        .sendMessage({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values } })
-        .catch(() => {});
+      send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values } });
     });
     footer.append(cancelBtn);
 
@@ -871,7 +891,7 @@
     askCard.append(footer);
   }
 
-  function renderHandoffBar(msg) {
+  function renderHandoffBar(msg: HandoffPayload) {
     lastHandoffPayload = msg;
     ensureShadowHost();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
@@ -895,24 +915,20 @@
     contBtn.addEventListener('click', () => {
       handoffBar.classList.remove('visible');
       lastHandoffPayload = null;
-      chrome.runtime
-        .sendMessage({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'continued' } })
-        .catch(() => {});
+      send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'continued' } });
     });
     const cancelBtn = el('button', 'nsm-btn-ui danger', msg.cancelLabel || tr('page_handoff_cancel'));
     cancelBtn.addEventListener('click', () => {
       handoffBar.classList.remove('visible');
       lastHandoffPayload = null;
-      chrome.runtime
-        .sendMessage({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled' } })
-        .catch(() => {});
+      send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled' } });
     });
     actions.append(contBtn, cancelBtn);
     row.append(info, actions);
     handoffBar.append(row);
   }
 
-  function renderMockDock(msg) {
+  function renderMockDock(msg: MockSwitcherPayload) {
     lastMockPayload = msg;
     ensureShadowHost();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
@@ -934,13 +950,13 @@
     const minBtn = el('button', 'nsm-mini-icon-btn', mockDockCollapsed ? '+' : '−');
     minBtn.addEventListener('click', () => {
       mockDockCollapsed = !mockDockCollapsed;
-      renderMockDock(lastMockPayload);
+      if (lastMockPayload) renderMockDock(lastMockPayload);
     });
     const closeBtn = el('button', 'nsm-mini-icon-btn', '×');
     closeBtn.addEventListener('click', () => {
       mockDock.classList.remove('visible');
       lastMockPayload = null;
-      chrome.runtime.sendMessage({ type: 'TAB_UI_DISMISS_FROM_PAGE', target: 'mock_switcher' }).catch(() => {});
+      send({ type: 'TAB_UI_DISMISS_FROM_PAGE', target: 'mock_switcher' });
     });
     winBtns.append(minBtn, closeBtn);
     head.append(brand, winBtns);
@@ -954,9 +970,7 @@
       const chip = el('button', `nsm-mock-chip ${p.id === msg.activePresetId ? 'active' : ''}`, p.label);
       if (p.description) chip.title = p.description;
       chip.addEventListener('click', () => {
-        chrome.runtime
-          .sendMessage({ type: 'TAB_UI_APPLY_MOCK_PRESET', presetId: p.id, autoReload })
-          .catch(() => {});
+        send({ type: 'TAB_UI_APPLY_MOCK_PRESET', presetId: p.id, autoReload });
       });
       chips.append(chip);
     }
@@ -975,21 +989,20 @@
     reloadLbl.append(chk, el('span', '', tr('page_mock_reload')));
     footer.append(reloadLbl);
 
-    if (msg.blocking && msg.requestId) {
+    const { requestId } = msg;
+    if (msg.blocking && requestId) {
       const cont = el('button', 'nsm-btn-ui primary', tr('page_mock_continue'));
       cont.style.height = '25px';
       cont.style.fontSize = '11px';
       cont.addEventListener('click', () => {
-        chrome.runtime
-          .sendMessage({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'submitted' } })
-          .catch(() => {});
+        send({ type: 'TAB_UI_RESPONSE', requestId, payload: { status: 'submitted' } });
       });
       footer.append(cont);
     }
     mockDock.append(footer);
   }
 
-  function renderProgressCard(msg) {
+  function renderProgressCard(msg: ProgressPayload) {
     lastProgressPayload = msg;
     ensureShadowHost();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
@@ -1008,7 +1021,7 @@
     closeBtn.addEventListener('click', () => {
       progressCard.classList.remove('visible');
       lastProgressPayload = null;
-      chrome.runtime.sendMessage({ type: 'TAB_UI_DISMISS_FROM_PAGE', target: 'progress' }).catch(() => {});
+      send({ type: 'TAB_UI_DISMISS_FROM_PAGE', target: 'progress' });
     });
     head.append(brand, closeBtn);
     progressCard.append(head);
@@ -1033,23 +1046,21 @@
     if (msg.allowPause !== false) {
       const pBtn = el('button', 'nsm-btn-ui', msg.paused ? tr('page_prog_resume') : tr('page_prog_pause'));
       pBtn.addEventListener('click', () => {
-        chrome.runtime
-          .sendMessage({ type: 'TAB_UI_PROGRESS_ACTION', action: msg.paused ? 'resume' : 'pause' })
-          .catch(() => {});
+        send({ type: 'TAB_UI_PROGRESS_ACTION', action: msg.paused ? 'resume' : 'pause' });
       });
       actions.append(pBtn);
     }
     if (msg.allowSkip !== false) {
       const sBtn = el('button', 'nsm-btn-ui', tr('page_prog_skip'));
       sBtn.addEventListener('click', () => {
-        chrome.runtime.sendMessage({ type: 'TAB_UI_PROGRESS_ACTION', action: 'skip' }).catch(() => {});
+        send({ type: 'TAB_UI_PROGRESS_ACTION', action: 'skip' });
       });
       actions.append(sBtn);
     }
     if (msg.allowCancel !== false) {
       const cBtn = el('button', 'nsm-btn-ui danger', tr('page_prog_cancel'));
       cBtn.addEventListener('click', () => {
-        chrome.runtime.sendMessage({ type: 'TAB_UI_PROGRESS_ACTION', action: 'cancel' }).catch(() => {});
+        send({ type: 'TAB_UI_PROGRESS_ACTION', action: 'cancel' });
       });
       actions.append(cBtn);
     }
@@ -1076,12 +1087,12 @@
     i18n.init(() => refreshLocalizedLabels());
   }
 
-  function updateCursorTransform(x, y, angle = 0) {
+  function updateCursorTransform(x: number, y: number, angle = 0) {
     if (!cursorEl) return;
     cursorEl.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) rotate(${angle.toFixed(2)}deg)`;
   }
 
-  function spawnRipple(x, y, color = currentAccent) {
+  function spawnRipple(x: number, y: number, color = currentAccent) {
     ensureShadowHost();
     if (isHiddenForScreenshot) return;
     const ripple = el('div', 'nsm-click-ripple');
@@ -1092,7 +1103,11 @@
     setTimeout(() => ripple.remove(), 500);
   }
 
-  function animateCursorTo(targetX, targetY, opts = {}) {
+  function animateCursorTo(
+    targetX: number,
+    targetY: number,
+    opts: { label?: string; agentName?: string; isDrag?: boolean } = {}
+  ): Promise<void> {
     ensureShadowHost();
     if (!isHiddenForScreenshot) cursorEl.classList.add('visible');
     if (opts.label && cursorBadge) {
@@ -1121,7 +1136,7 @@
 
     return new Promise((resolve) => {
       const startTime = performance.now();
-      function step(now) {
+      function step(now: number) {
         const t = Math.min(1, (now - startTime) / traj.duration);
         const sample = traj.sample(t);
         cursorPos = { x: sample.x, y: sample.y };
@@ -1174,7 +1189,7 @@
     } catch {}
   }
 
-  function updateTabFavicon(accentColor) {
+  function updateTabFavicon(accentColor: string) {
     if (faviconState.cspBlocked || !document.head) return;
     try {
       const canvas = document.createElement('canvas');
@@ -1203,7 +1218,7 @@
       ctx.fill();
 
       const dataUrl = canvas.toDataURL('image/png');
-      let link = faviconState.linkEl || document.querySelector('link[rel*="icon"]');
+      const link = faviconState.linkEl || document.querySelector('link[rel*="icon"]');
       if (link) {
         if (faviconState.originalHref === null) {
           faviconState.originalHref = link.getAttribute('href') || '';
@@ -1211,14 +1226,13 @@
         faviconState.linkEl = link;
         link.setAttribute('href', dataUrl);
       } else {
-        link = document.createElement('link');
-        link.rel = 'icon';
-        link.href = dataUrl;
-        document.head.appendChild(link);
-        faviconState.linkEl = link;
+        const created = document.createElement('link');
+        created.rel = 'icon';
+        created.href = dataUrl;
+        document.head.appendChild(created);
+        faviconState.linkEl = created;
         faviconState.createdLink = true;
       }
-      faviconState.activeColor = accentColor;
     } catch {}
   }
 
@@ -1232,7 +1246,6 @@
       faviconState.linkEl = null;
       faviconState.originalHref = null;
       faviconState.createdLink = false;
-      faviconState.activeColor = null;
     } catch {}
   }
 
@@ -1247,13 +1260,11 @@
 
   // Forward MAIN-world URL exfiltration block events to Service Worker audit log
   window.addEventListener('nsm-exfiltration-blocked', (ev) => {
-    chrome.runtime
-      .sendMessage({
-        type: 'EXFILTRATION_BLOCKED_AUDIT',
-        destination: ev?.detail?.destination || '',
-        url: location.href,
-      })
-      .catch(() => {});
+    send({
+      type: 'EXFILTRATION_BLOCKED_AUDIT',
+      destination: ev?.detail?.destination || '',
+      url: location.href,
+    });
   });
 
   // Escape key collapses non-blocking status pill when no picker is active
@@ -1267,7 +1278,7 @@
     true
   );
 
-  function renderTabAskBar(msg) {
+  function renderTabAskBar(msg: MessageOf<'SHOW_TAB_ASK'>) {
     ensureShadowHost();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     tabAskBar.replaceChildren();
@@ -1301,17 +1312,13 @@
     const allowBtn = el('button', 'nsm-btn-ui primary', tr('page_tab_ask_allow'));
     allowBtn.addEventListener('click', () => {
       tabAskBar.classList.remove('visible');
-      chrome.runtime
-        .sendMessage({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'allow' })
-        .catch(() => {});
+      send({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'allow' });
     });
 
     const denyBtn = el('button', 'nsm-btn-ui danger', tr('page_tab_ask_deny'));
     denyBtn.addEventListener('click', () => {
       tabAskBar.classList.remove('visible');
-      chrome.runtime
-        .sendMessage({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'deny' })
-        .catch(() => {});
+      send({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'deny' });
     });
 
     actions.append(posBtn, allowBtn, denyBtn);
@@ -1319,7 +1326,33 @@
     tabAskBar.append(row);
   }
 
-  function startInteractivePicker(msg) {
+  /** Topmost element of the page under the pointer, our own overlay excluded. */
+  function pageElementAt(e: MouseEvent) {
+    const path = (e.composedPath ? e.composedPath() : [e.target]) as (HTMLElement | null)[];
+    return path.find((n) => n && n.nodeType === 1 && n !== hostEl && !String(n.id || '').startsWith('nsm-'));
+  }
+
+  function buildCssPath(node: Element) {
+    if (node.id && !/^\d/.test(node.id)) return `#${CSS.escape(node.id)}`;
+    for (const a of ['data-testid', 'data-test-id', 'data-qa', 'data-cy', 'name', 'aria-label']) {
+      const v = node.getAttribute?.(a);
+      if (v && v.length < 80) return `${node.tagName.toLowerCase()}[${a}="${v.replace(/"/g, '\\"')}"]`;
+    }
+    const parts: string[] = [];
+    let cur: Element | null = node;
+    let d = 0;
+    while (cur && cur.nodeType === 1 && d < 4 && cur !== document.body) {
+      let seg = cur.tagName.toLowerCase();
+      const cls = typeof cur.className === 'string' ? cur.className.trim().split(/\s+/).filter(Boolean)[0] : '';
+      if (cls && !/[:[\]]/.test(cls)) seg += `.${CSS.escape(cls)}`;
+      parts.unshift(seg);
+      cur = cur.parentElement;
+      d++;
+    }
+    return parts.join(' > ');
+  }
+
+  function startInteractivePicker(msg: MessageOf<'NSM_START_PICKER'>) {
     ensureShadowHost();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     const mode = msg.mode === 'region' ? 'region' : 'element';
@@ -1344,29 +1377,8 @@
       pickerOverlay.style.background = 'rgba(9, 9, 11, 0.16)';
     }
 
-    let hoveredEl = null;
-    let dragStart = null;
-
-    function buildCssPath(node) {
-      if (!node || !node.tagName) return '';
-      if (node.id && !/^\d/.test(node.id)) return `#${CSS.escape(node.id)}`;
-      for (const a of ['data-testid', 'data-test-id', 'data-qa', 'data-cy', 'name', 'aria-label']) {
-        const v = node.getAttribute?.(a);
-        if (v && v.length < 80) return `${node.tagName.toLowerCase()}[${a}="${v.replace(/"/g, '\\"')}"]`;
-      }
-      const parts = [];
-      let cur = node;
-      let d = 0;
-      while (cur && cur.nodeType === 1 && d < 4 && cur !== document.body) {
-        let seg = cur.tagName.toLowerCase();
-        const cls = typeof cur.className === 'string' ? cur.className.trim().split(/\s+/).filter(Boolean)[0] : '';
-        if (cls && !/[:[\]]/.test(cls)) seg += `.${CSS.escape(cls)}`;
-        parts.unshift(seg);
-        cur = cur.parentElement;
-        d++;
-      }
-      return parts.join(' > ');
-    }
+    let hoveredEl: HTMLElement | null = null;
+    let dragStart: { x: number; y: number } | null = null;
 
     function cleanup() {
       pickerOverlay.classList.remove('visible');
@@ -1378,21 +1390,18 @@
       window.removeEventListener('keydown', onKey, true);
     }
 
-    function finish(payload) {
+    function finish(payload: PickerResult) {
       cleanup();
-      chrome.runtime
-        .sendMessage({
-          type: 'NSM_PICKER_RESULT',
-          requestId: msg.requestId,
-          ...payload,
-        })
-        .catch(() => {});
+      send({
+        type: 'NSM_PICKER_RESULT',
+        requestId: msg.requestId,
+        ...payload,
+      });
     }
 
-    function onMove(e) {
+    function onMove(e: MouseEvent) {
       if (mode === 'element') {
-        const path = e.composedPath ? e.composedPath() : [e.target];
-        const target = path.find((n) => n && n.nodeType === 1 && n !== hostEl && !String(n.id || '').startsWith('nsm-'));
+        const target = pageElementAt(e);
         if (!target) return;
         hoveredEl = target;
         const r = target.getBoundingClientRect();
@@ -1419,14 +1428,14 @@
       }
     }
 
-    function onDown(e) {
+    function onDown(e: MouseEvent) {
       if (mode !== 'region') return;
       e.preventDefault();
       e.stopPropagation();
       dragStart = { x: e.clientX, y: e.clientY };
     }
 
-    function onUp(e) {
+    function onUp(e: MouseEvent) {
       if (mode !== 'region' || !dragStart) return;
       e.preventDefault();
       e.stopPropagation();
@@ -1453,11 +1462,11 @@
       }
     }
 
-    function onClick(e) {
+    function onClick(e: MouseEvent) {
       if (mode !== 'element') return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const elNode = hoveredEl || e.target;
+      const elNode = hoveredEl || (e.target as HTMLElement | null);
       if (!elNode || !elNode.tagName) {
         finish({ status: 'cancelled', mode });
         return;
@@ -1501,7 +1510,7 @@
       });
     }
 
-    function onKey(e) {
+    function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1526,7 +1535,7 @@
     window.addEventListener('keydown', onKey, true);
   }
 
-  function setAnimationFreeze(freeze) {
+  function setAnimationFreeze(freeze: boolean) {
     animationsFrozen = Boolean(freeze);
     const STYLE_ID = 'nsm-freeze-animations-style';
     const existing = document.getElementById(STYLE_ID);
@@ -1550,7 +1559,7 @@
     return animationsFrozen;
   }
 
-  function renderPersistentStickerPins(stickers = []) {
+  function renderPersistentStickerPins(stickers: Sticker[] = []) {
     ensureShadowHost();
     if (!stickerLayer) return;
     // Keep active toolbar/popover if sticker mode is open, only replace pin badges
@@ -1570,7 +1579,7 @@
     });
   }
 
-  function startStickerAnnotationMode(msg) {
+  function startStickerAnnotationMode(msg: MessageOf<'NSM_START_STICKER_MODE'>) {
     ensureShadowHost();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     if (msg.freezeAnimations) setAnimationFreeze(true);
@@ -1600,31 +1609,10 @@
     const hoverBox = el('div', 'nsm-picker-box');
     stickerLayer.append(toolbar, hoverBox);
 
-    let activePopover = null;
-    let hoveredTarget = null;
+    let activePopover: HTMLElement | null = null;
+    let hoveredTarget: HTMLElement | null = null;
 
-    function buildSelector(node) {
-      if (!node || !node.tagName) return '';
-      if (node.id && !/^\d/.test(node.id)) return `#${CSS.escape(node.id)}`;
-      for (const a of ['data-testid', 'data-test-id', 'data-qa', 'data-cy', 'name', 'aria-label']) {
-        const v = node.getAttribute?.(a);
-        if (v && v.length < 80) return `${node.tagName.toLowerCase()}[${a}="${v.replace(/"/g, '\\"')}"]`;
-      }
-      const parts = [];
-      let cur = node;
-      let d = 0;
-      while (cur && cur.nodeType === 1 && d < 4 && cur !== document.body) {
-        let seg = cur.tagName.toLowerCase();
-        const cls = typeof cur.className === 'string' ? cur.className.trim().split(/\s+/).filter(Boolean)[0] : '';
-        if (cls && !/[:[\]]/.test(cls)) seg += `.${CSS.escape(cls)}`;
-        parts.unshift(seg);
-        cur = cur.parentElement;
-        d++;
-      }
-      return parts.join(' > ');
-    }
-
-    function teardown(status) {
+    function teardown(status: StickerSessionResult['status']) {
       window.removeEventListener('mousemove', onMove, true);
       window.removeEventListener('click', onClick, true);
       window.removeEventListener('keydown', onKey, true);
@@ -1632,14 +1620,12 @@
       hoverBox.remove();
       if (activePopover) activePopover.remove();
       renderPersistentStickerPins(localStickers);
-      chrome.runtime
-        .sendMessage({
-          type: 'NSM_STICKER_SESSION_DONE',
-          requestId: msg.requestId,
-          status,
-          stickers: localStickers,
-        })
-        .catch(() => {});
+      send({
+        type: 'NSM_STICKER_SESSION_DONE',
+        requestId: msg.requestId,
+        status,
+        stickers: localStickers,
+      });
     }
 
     doneBtn.addEventListener('click', (ev) => {
@@ -1651,14 +1637,14 @@
       teardown('cancelled');
     });
 
-    function onMove(e) {
+    function onMove(e: MouseEvent) {
       if (activePopover) return;
       const path = e.composedPath ? e.composedPath() : [e.target];
       if (path.includes(hostEl)) {
         hoverBox.style.display = 'none';
         return;
       }
-      const target = path.find((n) => n && n.nodeType === 1 && n !== hostEl && !String(n.id || '').startsWith('nsm-'));
+      const target = pageElementAt(e);
       if (!target) return;
       hoveredTarget = target;
       const r = target.getBoundingClientRect();
@@ -1669,13 +1655,13 @@
       hoverBox.style.height = `${Math.max(4, Math.round(r.height))}px`;
     }
 
-    function onClick(e) {
+    function onClick(e: MouseEvent) {
       const path = e.composedPath ? e.composedPath() : [e.target];
       if (path.includes(hostEl)) return;
       if (activePopover) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const target = hoveredTarget || e.target;
+      const target = hoveredTarget || (e.target as HTMLElement | null);
       if (!target || !target.tagName) return;
 
       const r = target.getBoundingClientRect();
@@ -1696,12 +1682,12 @@
         pop.remove();
         activePopover = null;
         if (!note) return;
-        const item = {
+        const item: Sticker = {
           id: `stk_${Date.now().toString(36)}_${localStickers.length + 1}`,
           index: localStickers.length + 1,
           note,
           status: 'open',
-          selector: buildSelector(target),
+          selector: buildCssPath(target),
           tagName: target.tagName.toLowerCase(),
           elementId: target.id || '',
           className: typeof target.className === 'string' ? target.className.slice(0, 120) : '',
@@ -1718,12 +1704,10 @@
         localStickers.push(item);
         doneBtn.textContent = `✓ Done (${localStickers.length})`;
         renderPersistentStickerPins(localStickers);
-        chrome.runtime
-          .sendMessage({
-            type: 'NSM_STICKER_ADDED',
-            sticker: item,
-          })
-          .catch(() => {});
+        send({
+          type: 'NSM_STICKER_ADDED',
+          sticker: item,
+        });
       };
 
       addB.addEventListener('click', commitNote);
@@ -1749,7 +1733,7 @@
       setTimeout(() => inp.focus(), 10);
     }
 
-    function onKey(e) {
+    function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape' && !activePopover) {
         e.preventDefault();
         teardown('done');
@@ -1761,10 +1745,9 @@
     window.addEventListener('keydown', onKey, true);
   }
 
-  function showIndicators(label, accentColor) {
+  function showIndicators(label?: string, accentColor?: string) {
     ensureShadowHost();
     if (accentColor) applyAccentColor(accentColor);
-    isAgentActive = true;
     startAudioKeepalive();
     updateTabFavicon(currentAccent);
     customStopLabel = label || '';
@@ -1778,7 +1761,6 @@
   }
 
   function hideIndicators() {
-    isAgentActive = false;
     batchStepLabel = '';
     stopAudioKeepalive();
     restoreTabFavicon();
@@ -1789,7 +1771,7 @@
     permissionBanner.classList.remove('visible');
   }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((msg: PageMessage, _sender, sendResponse) => {
     if (!msg || typeof msg.type !== 'string') return false;
 
     if (msg.type === 'SHOW_AGENT_INDICATORS') {

@@ -29,17 +29,17 @@
     }
   }
 
-  function getShadowRootSafe(el) {
+  function getShadowRootSafe(el: Element | null) {
     if (!el || typeof el !== 'object') return null;
     const id = el.id ? String(el.id) : '';
     if (id.startsWith('nsm-')) return null;
     return el.shadowRoot || (window.__nsmClosedShadows && window.__nsmClosedShadows.get(el)) || null;
   }
 
-  function queryLabelFor(el, id) {
+  function queryLabelFor(el: Element, id: string): Element | null {
     if (!id) return null;
     const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&');
-    const root = el && typeof el.getRootNode === 'function' ? el.getRootNode() : document;
+    const root = el && typeof el.getRootNode === 'function' ? (el.getRootNode() as ParentNode) : document;
     try {
       if (root && typeof root.querySelector === 'function') {
         const found = root.querySelector(`label[for="${escaped}"]`);
@@ -65,7 +65,7 @@
     /(?:^|[\s_\-.])(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|bearer|credit[_-]?card|card[_-]?num(?:ber)?|cc[_-]?num|cvv|cvc|csc|ssn|social[_-]?sec|pin[_-]?code|security[_-]?code)(?:$|[\s_\-.])/i;
   const CC_DIGITS_RE = /^(?:\d[ -]*?){13,19}$/;
 
-  function isSensitiveField(el) {
+  function isSensitiveField(el: Element) {
     const tag = el.tagName ? el.tagName.toLowerCase() : '';
     if (tag !== 'input' && tag !== 'textarea') return false;
     const type = (el.getAttribute('type') || '').toLowerCase();
@@ -74,13 +74,12 @@
     if (ac && SENSITIVE_AUTOCOMPLETE.has(ac)) return true;
     const idName = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('aria-label') || ''}`;
     if (SENSITIVE_NAME_RE.test(idName)) return true;
-    const val = (el.value || '').trim();
+    const val = ((el as HTMLInputElement).value || '').trim();
     if (val && CC_DIGITS_RE.test(val)) return true;
     return false;
   }
 
-  function getOrAssignRef(el) {
-    if (!el || typeof el !== 'object') return null;
+  function getOrAssignRef(el: Element): string {
     const existing = window.__nsmElementReverseMap.get(el);
     if (existing) {
       window.__nsmElementMap[existing] = new WeakRef(el);
@@ -91,13 +90,13 @@
     window.__nsmElementReverseMap.set(el, ref);
     return ref;
   }
-  window.__nsmGetOrAssignRef = getOrAssignRef;
+  window.__nsmGetOrAssignRef = (el) => (el && typeof el === 'object' ? getOrAssignRef(el) : null);
 
-  function getRole(el) {
+  function getRole(el: Element): string {
     const explicit = el.getAttribute('role');
     if (explicit) return explicit;
     const tag = el.tagName.toLowerCase();
-    const roleMap = {
+    const roleMap: Record<string, string> = {
       a: 'link',
       button: 'button',
       input: (() => {
@@ -139,11 +138,11 @@
     return roleMap[tag] || 'generic';
   }
 
-  function getLabel(el) {
+  function getLabel(el: Element): string {
     const tag = el.tagName.toLowerCase();
     if (tag === 'select') {
-      const selected =
-        el.querySelector('option[selected]') || el.options?.[el.selectedIndex];
+      const { options, selectedIndex } = el as HTMLSelectElement;
+      const selected = el.querySelector('option[selected]') || options?.[selectedIndex];
       if (selected && selected.textContent) return selected.textContent.trim();
     }
     const ariaLabel = el.getAttribute('aria-label');
@@ -179,13 +178,13 @@
         tag
       )
     ) {
-      const txt = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+      const txt = ((el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
       if (txt) return txt.slice(0, 140);
     }
     return '';
   }
 
-  function isVisible(el) {
+  function isVisible(el: Element) {
     const style = window.getComputedStyle(el);
     if (
       style.display === 'none' ||
@@ -194,10 +193,11 @@
     ) {
       return false;
     }
-    return el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0;
+    const { offsetWidth, offsetHeight } = el as HTMLElement;
+    return offsetWidth > 0 || offsetHeight > 0 || el.getClientRects().length > 0;
   }
 
-  function isInteractive(el) {
+  function isInteractive(el: Element) {
     const tag = el.tagName.toLowerCase();
     if (
       ['a', 'button', 'input', 'select', 'textarea', 'details', 'summary', 'option'].includes(
@@ -234,7 +234,7 @@
     return false;
   }
 
-  function isLandmarkOrSemantic(el) {
+  function isLandmarkOrSemantic(el: Element) {
     const tag = el.tagName.toLowerCase();
     if (
       [
@@ -267,7 +267,7 @@
     return el.getAttribute('role') !== null || Boolean(getLabel(el));
   }
 
-  function extractFindMetadata(el) {
+  function extractFindMetadata(el: Element) {
     const id = el.id || '';
     let labelText = '';
     if (id) {
@@ -277,7 +277,7 @@
     if (!labelText) {
       const parentLabel = el.closest('label');
       if (parentLabel) {
-        const clone = parentLabel.cloneNode(true);
+        const clone = parentLabel.cloneNode(true) as Element;
         clone
           .querySelectorAll('input, select, textarea, button')
           .forEach((n) => n.remove());
@@ -313,9 +313,14 @@
   const PROP_SECRET_RE = /(?:pass(?:word|wd)?|secret|token|api[_-]?key|jwt|bearer|authorization|cookie)/i;
   const JWT_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/;
 
-  function isMobxAdministration(obj) {
-    if (!obj || typeof obj !== 'object') return false;
-    if (obj.$mobx) return true;
+  const nameOf = (value: unknown) => {
+    const { displayName, name } = (value || {}) as { displayName?: string; name?: string };
+    return displayName || name || '';
+  };
+  const classOf = (value: object) => (value.constructor?.name !== 'Object' && value.constructor?.name) || '';
+
+  function isMobxAdministration(obj: object) {
+    if ('$mobx' in obj && obj.$mobx) return true;
     try {
       const syms = Object.getOwnPropertySymbols(obj);
       return syms.some((s) => String(s.description || s.toString()).toLowerCase().includes('mobx'));
@@ -324,7 +329,7 @@
     }
   }
 
-  function summarizePropValue(val, depth = 0) {
+  function summarizePropValue(val: unknown, depth = 0): unknown {
     if (val === null || val === undefined) return val;
     if (typeof val === 'boolean' || typeof val === 'number') return val;
     if (typeof val === 'string') {
@@ -332,18 +337,19 @@
       return val.length > 140 ? val.slice(0, 140) + '…' : val;
     }
     if (typeof val === 'function') {
-      return `[Function ${val.displayName || val.name || 'anonymous'}]`;
+      return `[Function ${nameOf(val) || 'anonymous'}]`;
     }
     if (typeof val === 'symbol') return val.toString();
     if (typeof val === 'object') {
-      if (val.$$typeof) return `[ReactElement ${val.type?.displayName || val.type?.name || val.type || ''}]`.trim();
+      const { $$typeof, type } = val as { $$typeof?: symbol; type?: unknown };
+      if ($$typeof) return `[ReactElement ${nameOf(type) || type || ''}]`.trim();
       if (val instanceof Element) return `<${val.tagName.toLowerCase()}>`;
       if (Array.isArray(val)) {
         if (depth >= 2) return `[Array(${val.length})]`;
         return val.slice(0, 6).map((v) => summarizePropValue(v, depth + 1));
       }
       if (isMobxAdministration(val)) {
-        const ctor = val.constructor?.name && val.constructor.name !== 'Object' ? val.constructor.name : 'MobXObservable';
+        const ctor = classOf(val) || 'MobXObservable';
         const keys = Object.keys(val).slice(0, 18);
         return `[MobX ${ctor} {${keys.join(', ')}}]`;
       }
@@ -351,7 +357,7 @@
         const ctor = val.constructor?.name || 'Object';
         return `[${ctor}]`;
       }
-      const out = {};
+      const out: Record<string, unknown> = {};
       const entries = Object.entries(val).slice(0, 15);
       for (const [k, v] of entries) {
         if (k === 'children') {
@@ -367,11 +373,33 @@
     return String(val);
   }
 
-  function getFiberComponentName(fiber) {
-    if (!fiber) return '';
+  interface FiberType {
+    displayName?: string;
+    name?: string;
+    render?: FiberType;
+    type?: FiberType;
+  }
+  interface DebugSource {
+    fileName?: string;
+    lineNumber?: number;
+    columnNumber?: number;
+  }
+  type FiberProps = Record<string, unknown> & { __source?: DebugSource };
+  interface Fiber {
+    elementType?: FiberType | string;
+    type?: FiberType | string;
+    return?: Fiber;
+    memoizedState?: { next?: unknown } | null;
+    memoizedProps?: FiberProps;
+    pendingProps?: FiberProps;
+    _debugSource?: DebugSource;
+    _debugOwner?: Fiber;
+  }
+
+  function getFiberComponentName(fiber: Fiber) {
     const t = fiber.elementType || fiber.type;
     if (!t || typeof t === 'string') return '';
-    if (typeof t === 'function') return t.displayName || t.name || '';
+    if (typeof t === 'function') return nameOf(t);
     if (typeof t === 'object') {
       if (t.displayName) return t.displayName;
       if (t.render) return t.render.displayName || t.render.name || 'ForwardRef';
@@ -380,12 +408,12 @@
     return '';
   }
 
-  function extractDebugSource(fiber) {
+  function extractDebugSource(fiber: Fiber) {
     const src =
-      fiber?._debugSource ||
-      fiber?.memoizedProps?.__source ||
-      fiber?.pendingProps?.__source ||
-      fiber?._debugOwner?._debugSource ||
+      fiber._debugSource ||
+      fiber.memoizedProps?.__source ||
+      fiber.pendingProps?.__source ||
+      fiber._debugOwner?._debugSource ||
       null;
     if (!src || !src.fileName) return null;
     const file = String(src.fileName).replace(/\\/g, '/');
@@ -399,27 +427,27 @@
     if (!el || typeof el !== 'object') return null;
 
     // 1. React 16-19 Fiber
-    let curEl = el;
-    let fiber = null;
+    let curEl: Element | null = el;
+    let fiber: Fiber | null = null;
     while (curEl && curEl.nodeType === 1 && !fiber) {
       const keys = Object.keys(curEl);
       const fiberKey = keys.find(
         (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
       );
-      if (fiberKey) fiber = curEl[fiberKey];
+      if (fiberKey) fiber = (curEl as unknown as Record<string, Fiber>)[fiberKey];
       else curEl = curEl.parentElement;
     }
 
     if (fiber) {
-      const componentStack = [];
-      const mobxStores = [];
+      const componentStack: string[] = [];
+      const mobxStores: NonNullable<NsmFrameworkInfo['mobxStores']> = [];
       const seenStores = new Set();
       let primaryComponent = null;
       let primarySource = extractDebugSource(fiber);
       let primaryProps = null;
       let hookCount = 0;
 
-      let cur = fiber;
+      let cur: Fiber | undefined = fiber;
       let guard = 0;
       while (cur && guard++ < 60) {
         const name = getFiberComponentName(cur);
@@ -431,7 +459,7 @@
             primaryComponent = name;
             primaryProps = summarizePropValue(cur.memoizedProps || cur.pendingProps || {}, 0);
             // Count hooks chain
-            let hs = cur.memoizedState;
+            let hs: unknown = cur.memoizedState;
             let hg = 0;
             while (hs && typeof hs === 'object' && 'next' in hs && hg++ < 25) {
               hookCount++;
@@ -448,7 +476,7 @@
         if (rawProps && typeof rawProps === 'object') {
           for (const [pk, pv] of Object.entries(rawProps)) {
             if (pv && typeof pv === 'object' && (isMobxAdministration(pv) || /store$/i.test(pk))) {
-              const storeLabel = pv.constructor?.name && pv.constructor.name !== 'Object' ? pv.constructor.name : pk;
+              const storeLabel = classOf(pv) || pk;
               if (!seenStores.has(storeLabel) && mobxStores.length < 8) {
                 seenStores.add(storeLabel);
                 mobxStores.push({
@@ -477,12 +505,22 @@
     }
 
     // 2. Vue 3 (__vueParentComponent) or Vue 2 (__vue__)
-    let vueEl = el;
+    interface VueComponent {
+      type?: { name?: string; __name?: string; __file?: string };
+      parent?: VueComponent;
+      props?: object;
+    }
+    interface Vue2Component {
+      $options?: { name?: string; _componentTag?: string; __file?: string };
+      $props?: object;
+    }
+    type VueElement = Element & { __vueParentComponent?: VueComponent; __vue__?: Vue2Component };
+    let vueEl: VueElement | null = el;
     while (vueEl && vueEl.nodeType === 1) {
       const v3 = vueEl.__vueParentComponent;
       if (v3) {
-        const stack = [];
-        let vc = v3;
+        const stack: string[] = [];
+        let vc: VueComponent | undefined = v3;
         let vg = 0;
         while (vc && vg++ < 15) {
           const vName = vc.type?.name || vc.type?.__name || '';
@@ -511,7 +549,10 @@
     }
 
     // 3. Svelte (__svelte_meta)
-    let svEl = el;
+    type SvelteElement = Element & {
+      __svelte_meta?: { loc?: { file?: string; line?: number; char?: number } };
+    };
+    let svEl: SvelteElement | null = el;
     while (svEl && svEl.nodeType === 1) {
       if (svEl.__svelte_meta?.loc) {
         const loc = svEl.__svelte_meta.loc;
@@ -530,7 +571,7 @@
 
   // ==================== SHADOW-PIERCING HIT-TEST / OCCLUSION CHECKER ====================
 
-  function deepElementFromPoint(x, y) {
+  function deepElementFromPoint(x: number, y: number) {
     let hit = document.elementFromPoint(x, y);
     let guard = 0;
     while (hit && guard++ < 10) {
@@ -543,7 +584,7 @@
     return hit;
   }
 
-  function isRelatedInteractiveTarget(target, hit) {
+  function isRelatedInteractiveTarget(target: Element, hit: Element) {
     if (!target || !hit) return false;
     if (target === hit) return true;
     if (target.contains && target.contains(hit)) return true;
@@ -556,12 +597,12 @@
       return true;
     }
     // Composed Shadow DOM containment check
-    let cur = hit;
+    let cur: Element | null = hit;
     let depth = 0;
     while (cur && depth++ < 25) {
       if (cur === target) return true;
-      const root = cur.getRootNode ? cur.getRootNode() : null;
-      cur = cur.parentElement || (root && root.host ? root.host : null);
+      const root: Node | null = cur.getRootNode ? cur.getRootNode() : null;
+      cur = cur.parentElement || ((root as ShadowRoot | null)?.host ?? null);
     }
     return false;
   }
@@ -574,7 +615,7 @@
     let hit = deepElementFromPoint(x, y);
     // Ignore our own overlay host if momentarily visible
     if (hit && hit.id && hit.id.startsWith('nsm-')) {
-      const overlayEl = hit;
+      const overlayEl = hit as HTMLElement;
       const prevPe = overlayEl.style ? overlayEl.style.pointerEvents : '';
       try {
         if (overlayEl.style) overlayEl.style.pointerEvents = 'none';
@@ -618,9 +659,9 @@
       const findDataMode = Boolean(options && options.findData);
       const snapshotMapMode = Boolean(options && options.snapshotMap);
       const readShadowRoots = options && options.shadowRoots !== false;
-      const lines = [];
-      const items = [];
-      const refSignatures = {};
+      const lines: string[] = [];
+      const items: NsmFindItem[] = [];
+      const refSignatures: Record<string, string> = {};
       let totalChars = 0;
       let truncated = false;
       let visitedNodes = 0;
@@ -628,10 +669,10 @@
       const shadowDeadline = Date.now() + 1500;
       const MAX_TRAVERSE_NODES = 20000;
 
-      function getChildElements(el) {
+      function getChildElements(el: Element): ArrayLike<Element> {
         const tag = el.tagName ? el.tagName.toLowerCase() : '';
-        if (tag === 'slot' && typeof el.assignedElements === 'function') {
-          const assigned = el.assignedElements();
+        if (tag === 'slot' && 'assignedElements' in el) {
+          const assigned = (el as HTMLSlotElement).assignedElements();
           if (assigned && assigned.length > 0) return assigned;
         }
         if (readShadowRoots) {
@@ -641,15 +682,13 @@
               shadowTruncated = true;
               return el.children || [];
             }
-            return Array.prototype.slice
-              .call(sr.children)
-              .concat(Array.prototype.slice.call(el.children || []));
+            return [...Array.prototype.slice.call(sr.children), ...Array.prototype.slice.call(el.children || [])];
           }
         }
         return el.children || [];
       }
 
-      function includeElement(el) {
+      function includeElement(el: Element) {
         const tag = el.tagName ? el.tagName.toLowerCase() : '';
         if (['script', 'style', 'meta', 'link', 'title', 'noscript', 'svg', 'path'].includes(tag)) {
           return false;
@@ -678,7 +717,7 @@
         return false;
       }
 
-      function traverse(el, depth) {
+      function traverse(el: Element, depth: number) {
         if (depth > maxDepth || truncated) return;
         if (!el || !el.tagName) return;
 
@@ -766,7 +805,7 @@
         if (!weak.deref()) delete window.__nsmElementMap[k];
       }
 
-      let rootEl = document.body || document.documentElement;
+      let rootEl: Element = document.body || document.documentElement;
       if (rootRefId) {
         const weak = window.__nsmElementMap[rootRefId];
         if (!weak) {
@@ -799,7 +838,7 @@
           '\n\n[Some large Shadow DOM web components exceeded the traversal budget. Pass ref_id of a parent component to inspect inside it.]';
       }
 
-      const result = {
+      const result: NsmTreeResult = {
         pageContent,
         viewport: { width: window.innerWidth, height: window.innerHeight },
         url: location.href,
@@ -810,7 +849,7 @@
       return result;
     } catch (err) {
       return {
-        error: err && err.message ? err.message : String(err),
+        error: err instanceof Error && err.message ? err.message : String(err),
         pageContent: '',
         viewport: { width: window.innerWidth, height: window.innerHeight },
       };

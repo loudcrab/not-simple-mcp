@@ -1,14 +1,45 @@
 // Not Simple MCP — Natural Cursor Motion Physics (Fitts's Law + Minimum-Jerk + Arc + Overshoot)
+interface MotionOptions {
+  durationOverride?: number;
+  isDrag?: boolean;
+  arcSign?: number;
+  arcScale?: number;
+  enableOvershoot?: boolean;
+  overshootScale?: number;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Trajectory {
+  duration: number;
+  distance: number;
+  sample(t: number): Point & { angle: number };
+}
+
+interface CursorMotion {
+  clamp(v: number, min: number, max: number): number;
+  quinticEase(u: number): number;
+  computeDuration(dist: number, opts?: MotionOptions): number;
+  buildTrajectory(start: Point, end: Point, opts?: MotionOptions): Trajectory;
+}
+
+declare global {
+  var NsmCursorMotion: CursorMotion;
+}
+
 (function () {
-  function clamp(v, min, max) {
+  function clamp(v: number, min: number, max: number) {
     return Math.min(max, Math.max(min, v));
   }
 
-  function quinticEase(u) {
+  function quinticEase(u: number) {
     return u * u * u * (10 + u * (-15 + 6 * u));
   }
 
-  function computeDuration(dist, opts) {
+  function computeDuration(dist: number, opts?: MotionOptions) {
     if (opts && typeof opts.durationOverride === 'number' && opts.durationOverride > 0) {
       return opts.durationOverride;
     }
@@ -18,7 +49,7 @@
     return Math.round(clamp(base * mult, 140, 620));
   }
 
-  function buildTrajectory(start, end, opts) {
+  function buildTrajectory(start: Point, end: Point, opts?: MotionOptions): Trajectory {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const dist = Math.hypot(dx, dy);
@@ -54,7 +85,7 @@
     return {
       duration,
       distance: dist,
-      sample(t) {
+      sample(t: number) {
         const u = clamp(t, 0, 1);
         let s;
         let arcOffset;
