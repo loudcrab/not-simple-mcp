@@ -8,7 +8,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   type TextField = HTMLInputElement | HTMLTextAreaElement;
   const WITHOUT_TEXT = ['password', 'hidden', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'image'];
-  let restore: (() => void)[] = [];
+  let restore: (() => () => void)[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   /** A half-typed number or date has no value, and the person sees it all the same. */
@@ -24,6 +24,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     });
   }
 
+  /** Reads, and returns what writes: a read after a write makes Chrome lay out the whole page again, for every field. */
   function drawDots(el: TextField) {
     const { style, scrollLeft: left, scrollTop: top } = el;
     const { fieldSizing, width, height } = getComputedStyle(el) as CSSStyleDeclaration & { fieldSizing?: string };
@@ -31,24 +32,28 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     // A field as wide as its text would get another size.
     const dots = Object.entries({ '-webkit-text-security': 'disc', ...(fieldSizing === 'content' ? { width, height } : {}) });
     const old = dots.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
-    for (const [name, value] of dots) style.setProperty(name, value, 'important');
-    const covered = el.getAttribute('style');
-    restore.push(() => {
-      const untouched = el.getAttribute('style') === covered;
-      for (const [name, value, priority] of old) {
-        if (value) style.setProperty(name, value, priority);
-        else style.removeProperty(name);
-      }
-      if (untouched && before === null) el.removeAttribute('style');
-      else if (untouched && before !== el.getAttribute('style')) el.setAttribute('style', before!);
-      // Dots are narrower than letters, so the text may have moved.
-      if (el.scrollLeft !== left || el.scrollTop !== top) el.scrollTo({ left, top, behavior: 'instant' });
-    });
+    return () => {
+      for (const [name, value] of dots) style.setProperty(name, value, 'important');
+      const covered = el.getAttribute('style');
+      restore.push(() => {
+        const untouched = el.getAttribute('style') === covered;
+        for (const [name, value, priority] of old) {
+          if (value) style.setProperty(name, value, priority);
+          else style.removeProperty(name);
+        }
+        if (untouched && before === null) el.removeAttribute('style');
+        else if (untouched && before !== el.getAttribute('style')) el.setAttribute('style', before!);
+        // Dots are narrower than letters, so the text may have moved.
+        return () => {
+          if (el.scrollLeft !== left || el.scrollTop !== top) el.scrollTo({ left, top, behavior: 'instant' });
+        };
+      });
+    };
   }
 
   function putBack() {
     clearTimeout(timer);
-    for (const undo of restore) undo();
+    restore.map((undo) => undo()).forEach((scrollBack) => scrollBack());
     restore = [];
   }
 
@@ -63,7 +68,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     putBack();
     const open = openFields();
     if (open.length === 0) return 0;
-    open.forEach(drawDots);
+    open.map(drawDots).forEach((draw) => draw());
     timer = setTimeout(putBack, ms);
     await painted();
     return open.length;

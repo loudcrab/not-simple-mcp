@@ -391,6 +391,27 @@ test('on a page without open fields nothing is touched, nothing waits, and the a
   assert.deepEqual([touched, frames], [[], []]);
 });
 
+test('a page with many open fields is laid out a few times, not once for every field', async () => {
+  const site = openSite(Array.from({ length: 50 }, (_, i) => `<input name="cvv" value="${100 + i}">`).join(''));
+  const { window } = site.page;
+  // Reading a size or a style after a change makes Chrome lay out the whole page.
+  let isChanged = false;
+  let layouts = 0;
+  const read = () => { if (isChanged) layouts++; isChanged = false; };
+  const styleOf = window.getComputedStyle;
+  window.getComputedStyle = (el: Element) => (read(), styleOf(el));
+  Object.defineProperty(window.Element.prototype, 'scrollLeft', { get: () => (read(), 0) });
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { get: () => (read(), 100) });
+  const style = window.CSSStyleDeclaration.prototype as unknown as Record<string, (...args: string[]) => string>;
+  for (const method of ['setProperty', 'removeProperty']) {
+    const real = style[method];
+    style[method] = function (this: unknown, ...args) { isChanged = true; return real.apply(this, args); };
+  }
+  await site.screenshot();
+  assert.deepEqual(site.pictures, [[]]);
+  assert.ok(layouts <= 4, `${layouts} layouts for 50 fields`);
+});
+
 test('a page Chrome shows instead of a site, and one of its own, have no fields to cover', async () => {
   const cases: [url: string, error: string][] = [
     ['https://down.example/', 'Frame with ID 0 is showing error page'],
