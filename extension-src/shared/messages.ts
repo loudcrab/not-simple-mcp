@@ -160,7 +160,6 @@ export type PageMessage =
   | { type: 'NSM_SYNC_STICKERS'; stickers: Sticker[] }
   | { type: 'NSM_CLEAR_STICKERS' }
   | { type: 'UPDATE_PHANTOM_CURSOR_STEP'; step: number; total: number; tool?: string }
-  | { type: 'UPDATE_TAB_ICON'; active?: boolean; accentColor?: string }
   | {
       type: 'SHOW_TAB_ASK';
       requestId: string;
@@ -312,7 +311,7 @@ export interface SecuritySettings {
 
 /** Popup, side panel, options and devtools → service worker. */
 export type UiMessage =
-  | { type: 'UI_GET_STATE' | 'POPUP_GET_STATE' }
+  | { type: 'UI_GET_STATE' }
   | { type: 'UI_RESOLVE_APPROVAL'; requestId: string; decision: ApprovalDecision }
   | { type: 'UI_GET_PROTECTED_INPUT'; requestId: string }
   | { type: 'UI_PROTECTED_INPUT_DONE'; requestId: string; filled: boolean }
@@ -339,7 +338,6 @@ export type UiMessage =
   | { type: 'UI_NEW_PAIRING_CODE' }
   | { type: 'UI_TAKE_GIF'; id: string }
   | { type: 'UI_OPEN_SIDEPANEL' }
-  | { type: 'UI_OPEN_OPTIONS' }
   | { type: 'UI_INSTALL_UPDATE' }
   | { type: 'POPUP_EXECUTE_TOOL'; tool: string; sessionId?: string; arguments?: Record<string, unknown> }
   | { type: 'UI_SAVE_BRIDGE'; bridgeUrl: string };

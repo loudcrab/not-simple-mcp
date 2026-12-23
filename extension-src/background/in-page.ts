@@ -2,7 +2,7 @@ import { inspectFramework } from '../page/framework.ts';
 import { hideInResult } from '../page/protected-field.ts';
 import { unmark } from '../page/read.ts';
 import { hideMembers } from '../shared/sensitive.ts';
-import { heldDocument } from './page-marks.ts';
+import { heldDocument, loadPageMarks } from './page-marks.ts';
 import { inTab, putBack } from './running-call.ts';
 
 async function run<Args extends unknown[], Result>(world: 'MAIN' | 'ISOLATED', tabId: number, func: (...args: Args) => Result, args: Args) {
@@ -15,7 +15,9 @@ async function run<Args extends unknown[], Result>(world: 'MAIN' | 'ISOLATED', t
 }
 
 /** For everything that comes from a page: it may show the value a person typed anywhere, and only that very document knows it. */
-export async function withoutSecret<Result>(tabId: number, result: Result, held = heldDocument(tabId)): Promise<Result> {
+export async function withoutSecret<Result>(tabId: number, result: Result, held?: string): Promise<Result> {
+  await loadPageMarks();
+  held ??= heldDocument(tabId);
   if (!held || !result) return result;
   const target = { tabId, documentIds: [held] };
   const clean = () => chrome.scripting.executeScript({ target, func: hideInResult, args: [result] });

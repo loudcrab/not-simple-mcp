@@ -1,6 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { forAgent } from '../cdp/image.ts';
-import { onlyForFile, type ToolContext } from './context.ts';
+import { checkFileSize, onlyForFile, type ToolContext } from './context.ts';
 import { ensureAccessibilityScript } from './page-scripts.ts';
 
 export class CaptureTools {
@@ -9,13 +9,15 @@ export class CaptureTools {
   async handleCapturePage(tabId: number, args: ToolArgs<'capture_page'>) {
     const mode = args.mode || 'fullpage_screenshot';
     if (mode === 'pdf') {
-      return this.ctx.cdp.printToPdf(tabId, args);
+      const pdf = await this.ctx.cdp.printToPdf(tabId, args);
+      checkFileSize('PDF', pdf, args);
+      return pdf;
     }
     if (mode === 'screencast_start') {
       return this.ctx.cdp.startScreencast(tabId, args, this.ctx.ensureOffscreen);
     }
     if (mode === 'screencast_stop') {
-      return this.ctx.cdp.stopScreencast(tabId);
+      return this.ctx.cdp.stopScreencast(tabId, (video) => checkFileSize('video', video, args));
     }
     const fullSize = onlyForFile(args);
     if (mode === 'element') {

@@ -49,7 +49,10 @@ function store<Keys extends object>(area: 'local' | 'session' | 'managed') {
   const target = () => (typeof chrome === 'undefined' ? undefined : chrome.storage?.[area]);
   return {
     async get<K extends keyof Keys & string>(...keys: K[]): Promise<Partial<Pick<Keys, K>>> {
-      return ((await target()?.get(keys.length > 0 ? keys : null)) ?? {}) as Partial<Pick<Keys, K>>;
+      const found = await target()?.get(keys.length > 0 ? keys : null).catch((err: unknown) => {
+        throw new Error(`Chrome could not read what the extension has saved: ${messageOf(err)}. Nothing was changed, try again.`);
+      });
+      return (found ?? {}) as Partial<Pick<Keys, K>>;
     },
     async set(values: Partial<Keys>): Promise<void> {
       await target()?.set(values).catch((err: unknown) => {
@@ -63,7 +66,21 @@ function store<Keys extends object>(area: 'local' | 'session' | 'managed') {
   };
 }
 
+/** Reads once. A failed read is an error for everyone who waits for it, not an empty storage to write back, and the next call reads again. */
+export function once(read: () => Promise<void>): () => Promise<void> {
+  let reading: Promise<void> | undefined;
+  return () =>
+    (reading ??= read().catch((err) => {
+      reading = undefined;
+      throw err;
+    }));
+}
+
 export const localStore = store<LocalKeys>('local');
 export const sessionStore = store<SessionKeys>('session');
-/** Set by an administrator, read-only. */
-export const managedRules = (): Promise<ManagedRules> => store<ManagedRules>('managed').get();
+/** Set by an administrator, read-only. A browser that has no such storage says so; any other error is no answer. */
+export const managedRules = (): Promise<ManagedRules> =>
+  store<ManagedRules>('managed').get().catch((err: unknown) => {
+    if (/not available in this instance/.test(messageOf(err))) return {};
+    throw err;
+  });

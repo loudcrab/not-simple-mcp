@@ -31,6 +31,11 @@ async function browser(html = '<title>App</title><p class="ad">ad</p>') {
   });
   const check = (script: Registered) => {
     if (script.matches?.some((m) => !/^(<all_urls>|(\*|https?):\/\/[^/]+\/|file:\/\/\/)/.test(m))) throw new Error('Invalid match pattern');
+    // extensions/common/url_pattern.cc: a star is the whole host or stands before its first dot, and the rest is a host that can exist.
+    for (const pattern of script.excludeMatches ?? []) {
+      const host = /^\*:\/\/(?:\*\.)?([^/]+)\//.exec(pattern)?.[1] ?? '';
+      if (host !== '*' && (host.includes('*') || !URL.canParse(`http://${host}/`))) throw new Error(`Invalid host in ${pattern}`);
+    }
   };
   Object.assign(env.fake, {
     userScripts: {
@@ -200,4 +205,31 @@ test('a test run that fails is an error', async () => {
   const good = await create({ name: 'good', matches, code: 'let a = 1;', rules: [{ type: 'hide', selector: '.ad' }] });
   const { jsExecuted, rulesApplied } = await run(good.script.id);
   assert.deepEqual([jsExecuted, rulesApplied], [true, 1]);
+});
+
+test('a blocked site keeps userscripts off it in every form it can be typed, and off no other site', async () => {
+  const { create, registered, permissions, userscripts } = await browser();
+  const { script } = await create({ js: '1', matches: ['*://*/*'] });
+  /** base/strings/pattern.h: ? is one character or none, \ takes the meaning from the next one. */
+  const matchesGlob = (url: string, glob: string) =>
+    new RegExp(`^${glob.replace(/\\(.)|[.+^${}()|[\]]|[*?]/g, (c, plain?: string) => (plain ? `\\${plain}` : c === '*' ? '.*' : c === '?' ? '.?' : `\\${c}`))}$`).test(url);
+  const runsOn = (url: string) => {
+    const { excludeMatches = [], excludeGlobs = [] } = registered.get(script.id) ?? assert.fail('Chrome has not taken the script');
+    return !excludeMatches.some((p) => urlMatchesPattern(url, p)) && !excludeGlobs.some((g) => matchesGlob(url, g));
+  };
+  const cases: [string, string[], string[]][] = [
+    ['*bank*', ['https://mybank.example/', 'http://www.bank.example:8080/pay?a=1'], ['https://shop.example/']],
+    ['*bank.example/pay', ['https://mybank.example/pay', 'https://mybank.example/pay?a=1', 'https://mybank.example:8443/pay/now'], ['https://mybank.example/payment', 'https://mybank.example/']],
+    ['192.168.1.1', ['http://192.168.1.1/admin'], ['http://192.168.1.2/']],
+    ['[::1]', ['http://[::1]:3000/'], ['https://shop.example/']],
+    ['my bank', [], ['https://shop.example/']],
+    ['*', ['https://shop.example/'], []],
+    ['*.shop.example', ['https://shop.example/', 'https://a.shop.example/'], ['https://myshop.example/']],
+  ];
+  for (const [rule, off, on] of cases) {
+    await permissions.saveSettings({ blockedDomains: [rule] });
+    await userscripts.syncRegisteredUserScripts();
+    for (const url of off) assert.deepEqual([rule, url, Boolean(permissions.blockedBy(url)), runsOn(url)], [rule, url, true, false]);
+    for (const url of on) assert.deepEqual([rule, url, Boolean(permissions.blockedBy(url)), runsOn(url)], [rule, url, false, true]);
+  }
 });

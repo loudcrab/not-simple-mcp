@@ -47,6 +47,6 @@ export class Grants {
 
   async clear() {
     this.grants = [];
-    await sessionStore.remove('nsmGrants').catch(() => {});
+    await sessionStore.remove('nsmGrants');
   }
 }

@@ -77,18 +77,20 @@ const toolExecutor: BrowserToolExecutor = new BrowserToolExecutor({
 
 async function emergencyStopAll() {
   stopCalls(stoppedByUser());
-  let failure = '';
+  const failures: string[] = [];
   const paused = await workflowManager.pauseAllSchedules().catch((err: Error) => {
-    failure = err.message;
+    failures.push(t('schedules_not_paused', { reason: err.message }));
     return 0;
   });
   // An alarm may have started a run before its schedule was paused.
   stopCalls(stoppedByUser());
 
   securityManager.cancelAllPending();
-  await securityManager.endGrants();
+  await securityManager.endGrants().catch((err: Error) => failures.push(t('permissions_not_ended', { reason: err.message })));
   await tabUiManager.cancelAll('emergency_stop');
   await cdpManager.detachAll();
+  // The key may be what has woken the service worker.
+  await tabGroupManager.init().catch(console.error);
   for (const session of Array.from(tabGroupManager.sessions.values())) {
     await tabGroupManager.markCompletedNow(session.sessionId, { collapseIfInactive: false }).catch(() => {});
   }
@@ -97,7 +99,7 @@ async function emergencyStopAll() {
     stopped: true as const,
     ts: Date.now(),
     note: paused ? t('schedules_paused', { n: paused, tab: t('opt_nav_workflows') }) : '',
-    error: failure && t('schedules_not_paused', { reason: failure }),
+    error: failures.join(' '),
   };
 }
 
@@ -157,7 +159,7 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
       return;
     }
     if (info.menuItemId === 'nsm-share-tab') {
-      const firstSession = tabGroupManager.latestSessionId() || 'nsm-default';
+      const firstSession = (await tabGroupManager.latestSessionId()) || 'nsm-default';
       await tabGroupManager.grantSharedTab(firstSession, tab.id);
       playSound('complete').catch(() => {});
       return;
@@ -188,6 +190,7 @@ toolExecutor.protectedInput.registerListeners();
 chrome.storage.onChanged.addListener(async (_changes, area) => {
   if (area !== 'managed') return;
   await securityManager.loadManagedRules();
+
   if (!securityManager.getSettings().enableInteractiveTabUi) await tabUiManager.cancelAll('disabled_by_user');
   await userscriptManager.syncRegisteredUserScripts();
 });
@@ -195,12 +198,9 @@ chrome.storage.onChanged.addListener(async (_changes, area) => {
 async function bootstrap() {
   await cdpManager.detachLeftovers();
   await i18n.init(registerContextMenus);
-  await loadSoundSettings();
-  await loadPageMarks();
-  await securityManager.loadSettings();
-  await tabGroupManager.init();
-  await workflowManager.init();
-  await userscriptManager.init();
+  const loads = [loadSoundSettings, loadPageMarks, () => securityManager.loadSettings(), tabGroupManager.init, workflowManager.init, userscriptManager.init];
+  // What Chrome cannot read now is read again by the first call that needs it. It holds up neither the others nor the connection.
+  for (const load of loads) await load().catch(console.error);
   await bridge.start();
   await chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
@@ -225,7 +225,10 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion = '' }) => {
     .then(async () => {
       if (reason === 'install') await i18n.setLang(browserLanguage());
       // A new version may have new texts in the chosen language.
-      else if ((await chrome.storage.local.get('nsmUiPack')).nsmUiPack) await i18n.setLang(i18n.getLang());
+      else {
+        const { nsmUiLang, nsmUiPack } = await chrome.storage.local.get<{ nsmUiLang?: string; nsmUiPack?: object }>(['nsmUiLang', 'nsmUiPack']);
+        if (nsmUiLang && nsmUiPack) await i18n.setLang(nsmUiLang);
+      }
     })
     .catch(console.error);
   dropOldGifs().catch(console.error);

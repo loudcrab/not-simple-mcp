@@ -35,7 +35,7 @@ function withDots(page: Page) {
 function fieldsOf({ document, chrome }: Page): Field[] {
   const inside = (root: ParentNode): Field[] =>
     [...root.querySelectorAll('*')].flatMap((el) => {
-      const inner = chrome.dom.openOrClosedShadowRoot(el);
+      const inner = 'offsetWidth' in el ? chrome.dom.openOrClosedShadowRoot(el) : null;
       return [...(el.matches('input, textarea') ? [el as Field] : []), ...(inner ? inside(inner) : [])];
     });
   return inside(document);
@@ -77,7 +77,8 @@ function openSite(html: string, { frames = [], meanwhile, reply, ...options }: S
   tabs.captureVisibleTab = async () => (await photograph(), captureVisibleTab());
   scripting.executeScript = async (injection: Injection) => {
     if (injection.target.allFrames) scripts.push(injection);
-    return (await Promise.all((injection.target.allFrames ? pages : [browser.page]).map((page) => executeIn(page, injection)))).flat();
+    const frames = injection.target.allFrames ? pages : [browser.page];
+    return (await Promise.all(frames.map(async (page) => (await executeIn(page, injection)).map((out) => ({ ...out, documentId: `doc${pages.indexOf(page)}` }))))).flat();
   };
   runtime.sendMessage = async () => ({ success: true, base64: 'R0lG', frameCount: 1, width: 1, height: 1, byteLength: 1 });
   return {
@@ -112,6 +113,15 @@ test('what reading hides is what a picture hides, in every kind of field', async
   assert.deepEqual(site.pictures, [others]);
 });
 
+test('a field that only a font hides has dots too: the file of the font may not have come', async () => {
+  const seen: string[] = [];
+  const site: Site = openSite('<style>.font { font-family: text-security-disc, Arial }</style><input id="pw" class="font" name="password" value="hunter2">', {
+    meanwhile: () => seen.push(site.field('pw').style.getPropertyValue(DOTS)),
+  });
+  assert.match((await site.screenshot()).note, NOTE);
+  assert.deepEqual(seen, ['disc']);
+});
+
 test('a half-typed number has no value, and is covered all the same', async () => {
   const site = openSite('<input id="code" type="number" name="cvv">');
   Object.defineProperty(site.field('code'), 'validity', { value: { badInput: true } });
@@ -131,11 +141,15 @@ test('a field in a frame of another site and in a closed shadow root is covered 
   assert.deepEqual([site.html(), ...closed.map((root) => root.innerHTML)], before);
 });
 
-const marksRegion = ({ tabs, executor, call }: Site) => {
+/** The person has marked a region when the picker opens. */
+const marksAtOnce = ({ tabs, executor }: Site) => {
   tabs.sendMessage = async (...[, { type, requestId }]: [number, { type: string; requestId: string }]) => {
     if (type === 'NSM_START_PICKER') executor.picker.pickers.answer(requestId, { status: 'picked', region: [0, 0, 50, 50] } as never);
   };
-  return call('pick_from_page', { mode: 'region' });
+};
+const marksRegion = (site: Site) => {
+  marksAtOnce(site);
+  return site.call('pick_from_page', { mode: 'region' });
 };
 const failingBatch = async ({ call }: Site) => call('browser_batch', { steps: [{ tool: 'computer', arguments: { action: 'scroll_to', ref: 'ref_0' } }] });
 const recordsGif = async ({ call }: Site) => {
@@ -323,6 +337,105 @@ test('a password that is opened while the picture is taken is not given out', as
   await assert.rejects(site.screenshot(), /No picture was taken/);
 });
 
+test('a password that is shown only for the moment of the picture is not given out', async () => {
+  // The page shows it while its button is pressed: open after the cover, hidden again before the last look.
+  const site: Site = openSite('<input id="closed" type="password" name="password" value="hunter2">', {
+    reply: (method) => void (method === 'Page.captureScreenshot' && (site.field('closed').type = 'text')),
+    meanwhile: () => { site.field('closed').type = 'password'; },
+  });
+  await assert.rejects(site.screenshot(), /No picture was taken: a password, a card number or a code was open on the page/);
+});
+
+/** Everything that gives an agent the text of a field. */
+const READS: Record<string, (site: Site) => Promise<unknown>> = {
+  'a picture': async (site) => (await site.fullPage(), site.pictures.splice(0)),
+  read_page: ({ call }) => call('read_page', { filter: 'all' }),
+  find: ({ call }) => call('find', { query: 'field' }),
+  inspect_element: ({ call }) => call('inspect_element', { selector: '#field1' }),
+};
+for (const first of ['a picture', 'read_page', 'a click elsewhere']) {
+  test(`a password with a name that does not say it stays hidden after its "show" button when an agent came before: ${first}`, async () => {
+    const site = openSite('<button id="city">Next</button><input id="field1" type="password"><input id="field2" value="hunter3">');
+    // The field is still empty.
+    await (READS[first]?.(site) ?? site.call('computer', { action: 'left_click', coordinate: [20, 15] }));
+    site.pictures.length = 0;
+    const field = site.field('field1');
+    field.value = 'hunter2';
+    field.type = 'text';
+    for (const [name, read] of Object.entries(READS)) {
+      const got = JSON.stringify(await read(site));
+      assert.doesNotMatch(got, /hunter2/, name);
+      // An ordinary field next to it is read as before.
+      if (['a picture', 'read_page'].includes(name)) assert.match(got, /hunter3/, name);
+    }
+  });
+}
+
+/** The person marks a region on the tab an agent works in: that picture is the first one, and it does not wait for the calls of the agent. */
+async function personAndAgent({ beforePhoto, afterPhoto }: { beforePhoto: (shoot: () => Promise<unknown>) => unknown; afterPhoto?: (shoot: () => Promise<unknown>) => unknown }) {
+  const ofAgent: Promise<unknown>[] = [];
+  /** The agent takes a picture now, or waits for its turn until that of the person is there. */
+  const shoot = () => {
+    ofAgent.push(site.screenshot().catch(() => {}));
+    return Promise.race([ofAgent.at(-1), new Promise((r) => setTimeout(r, 400))]);
+  };
+  let asked = 0;
+  let isOfPerson = false;
+  const site: Site = openSite(FORM, {
+    reply: async (method) => {
+      if (method !== 'Page.captureScreenshot' || ++asked > 1) return;
+      await beforePhoto(shoot);
+      isOfPerson = true;
+    },
+    meanwhile: async () => {
+      if (!isOfPerson) return;
+      isOfPerson = false;
+      await afterPhoto?.(shoot);
+    },
+  });
+  marksAtOnce(site);
+  const { imageId, note } = (await site.executor.picker.pick(1, { mode: 'region' })) as { imageId?: string; note?: string };
+  await Promise.all(ofAgent);
+  return { imageId, note, readable: site.pictures.flat().filter((text) => text !== 'Oslo') };
+}
+
+test('a picture is not lost because another one of the same tab ends first', async () => {
+  const { imageId, note } = await personAndAgent({ beforePhoto: (shoot) => shoot() });
+  assert.ok(imageId, note);
+});
+
+test('pictures of the person and of an agent on one tab do not open the fields for each other', async () => {
+  // One picture of the agent wants to begin and end before Chrome comes to that of the person, the next one to cover again before its last look.
+  const { readable } = await personAndAgent({ beforePhoto: (shoot) => shoot(), afterPhoto: (shoot) => shoot() });
+  assert.deepEqual(readable, []);
+});
+
+test('a stopped call does not wait for the picture of the person', async () => {
+  const { promise: goesOn, resolve } = Promise.withResolvers<void>();
+  const { promise: hasBegun, resolve: begin } = Promise.withResolvers<void>();
+  const site = openSite(FORM, { meanwhile: () => (begin(), goesOn) });
+  marksAtOnce(site);
+  const picked = site.executor.picker.pick(1, { mode: 'region' });
+  await hasBegun;
+  const failed = assert.rejects(site.screenshot(), /CancelledError/);
+  await settle();
+  stopCalls(stoppedByUser());
+  await failed;
+  resolve();
+  await picked;
+  assert.equal(site.pictures.length, 1);
+});
+
+test('a frame that comes while the picture is taken does not cost the picture, unless a field is open in it', async () => {
+  for (const [frame, isRefused] of [['<p>an ad</p>', false], [FORM, true]] as const) {
+    const site: Site = openSite(FORM, { meanwhile: () => site.pages.push(withDots(openPage(frame, 'https://ads.example/', undefined, { bare: true }))) });
+    const before = site.html();
+    const answer = await site.screenshot().catch((err: Error) => err);
+    assert.equal(answer instanceof Error && /No picture was taken/.test(answer.message), isRefused, frame);
+    assert.ok(site.html().startsWith(before), 'the page is as before');
+  }
+});
+
 test('a picture that is missing from a longer answer is named there with the reason', async () => {
   const opens = () => {
     const field = site().field('closed');
@@ -389,6 +502,90 @@ test('on a page without open fields nothing is touched, nothing waits, and the a
   }
   await settle();
   assert.deepEqual([touched, frames], [[], []]);
+});
+
+test('a frame that has no script yet does not make the others forget how their fields were', async () => {
+  const site = openSite(FORM);
+  await site.screenshot();
+  site.pages.push(withDots(openPage(FORM, 'https://pay.example/', undefined, { bare: true })));
+  const before = site.html();
+  await site.screenshot();
+  assert.deepEqual(site.pictures, [['Oslo'], ['Oslo', 'Oslo']]);
+  assert.equal(site.html(), before);
+});
+
+test('a cover over a cover counts the same fields, and one end puts them back', async () => {
+  const site = openSite(FORM);
+  const before = site.html();
+  site.page.inject('content/cover-secrets.js');
+  for (const cover of ['first', 'second']) assert.equal(await site.page.run(coverSecrets, 5000), 1, cover);
+  assert.equal(await site.page.run(uncoverSecrets), 0);
+  assert.equal(site.html(), before);
+});
+
+test('the time limit of one picture does not end the next one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const site = openSite(FORM);
+  site.page.inject('content/cover-secrets.js');
+  const cover = async () => {
+    const covering = site.page.run(coverSecrets, 10_000);
+    await pass(1, t);
+    assert.equal(await covering, 1);
+  };
+  await cover();
+  await site.page.run(uncoverSecrets);
+  await pass(6, t);
+  await cover();
+  await pass(5, t);
+  assert.equal(await site.page.run(uncoverSecrets), 0, 'the fields were covered until now');
+});
+
+test('the dots win over a rule of the page', async () => {
+  const seen: string[] = [];
+  const site: Site = openSite(FORM, { meanwhile: () => seen.push(site.field('pw').style.getPropertyPriority(DOTS)) });
+  await site.screenshot();
+  assert.deepEqual(seen, ['important']);
+});
+
+test('a picture does not wait for a page that is still loading', async () => {
+  const site = openSite(FORM);
+  await site.screenshot();
+  const ofPicture = site.scripts.filter(({ func, files }) => /coverSecrets/i.test(func?.name ?? '') || files?.[0] === 'content/cover-secrets.js');
+  assert.ok(ofPicture.length >= 3);
+  for (const script of ofPicture) assert.equal((script as { injectImmediately?: boolean }).injectImmediately, true);
+});
+
+test('a drawing on the page does not stop the search for fields', async () => {
+  const site = openSite(`<svg><path d="M0 0"/></svg>${FORM}`);
+  // As in Chrome: only HTML elements are taken.
+  const { dom } = site.page.chrome;
+  const real = dom.openOrClosedShadowRoot;
+  dom.openOrClosedShadowRoot = (el: Element) => {
+    if (!(el instanceof site.page.window.HTMLElement)) throw new TypeError('not an HTMLElement');
+    return real(el);
+  };
+  assert.match((await site.screenshot()).note, NOTE);
+});
+
+test('a page with many open fields is laid out a few times, not once for every field', async () => {
+  const site = openSite(Array.from({ length: 50 }, (_, i) => `<input name="cvv" value="${100 + i}">`).join(''));
+  const { window } = site.page;
+  // Reading a size or a style after a change makes Chrome lay out the whole page.
+  let isChanged = false;
+  let layouts = 0;
+  const read = () => { if (isChanged) layouts++; isChanged = false; };
+  const styleOf = window.getComputedStyle;
+  window.getComputedStyle = (el: Element) => (read(), styleOf(el));
+  Object.defineProperty(window.Element.prototype, 'scrollLeft', { get: () => (read(), 0) });
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { get: () => (read(), 100) });
+  const style = window.CSSStyleDeclaration.prototype as unknown as Record<string, (...args: string[]) => string>;
+  for (const method of ['setProperty', 'removeProperty']) {
+    const real = style[method];
+    style[method] = function (this: unknown, ...args) { isChanged = true; return real.apply(this, args); };
+  }
+  await site.screenshot();
+  assert.deepEqual(site.pictures, [[]]);
+  assert.ok(layouts <= 4, `${layouts} layouts for 50 fields`);
 });
 
 test('a page Chrome shows instead of a site, and one of its own, have no fields to cover', async () => {

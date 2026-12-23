@@ -112,6 +112,39 @@ test('storage that was not read, set or removed is an error', async () => {
   for (const action of ['get_storage', 'clear_storage', 'export_state']) await assert.rejects(storage({ action }), /localStorage/, action);
 });
 
+test('a stored value that was cut is named with its full length, and one key alone gives more of it', async () => {
+  const { call, tabId, window } = await shop();
+  type Stored = { items: Record<string, string>; truncated?: Record<string, number> };
+  const read = (args: object = {}) => call<Stored>('storage_manager', { tabId, action: 'get_storage', ...args });
+  const lengths = ({ items, truncated }: Stored) => [Object.fromEntries(Object.entries(items).map(([name, value]) => [name, value.length])), truncated];
+  window.localStorage.setItem('theme', 'x'.repeat(4000));
+  assert.deepEqual(lengths(await read()), [{ theme: 4000 }, undefined]);
+  window.localStorage.setItem('cart', 'x'.repeat(9000));
+  window.localStorage.setItem('huge', 'x'.repeat(250_000));
+  window.localStorage.setItem('accessToken', 'x'.repeat(9000));
+  assert.deepEqual(lengths(await read()), [{ theme: 4000, cart: 4000, huge: 4000, accessToken: '[REDACTED]'.length }, { cart: 9000, huge: 250_000 }]);
+  assert.deepEqual(lengths(await read({ key: 'cart' })), [{ cart: 9000 }, undefined]);
+  assert.deepEqual(lengths(await read({ key: 'huge' })), [{ huge: 100_000 }, { huge: 250_000 }]);
+  // A secret that lies across the end of what is shown is hidden whole.
+  const at = 99_990;
+  window.localStorage.setItem('note', `${'x '.repeat(at / 2)}eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U`);
+  assert.doesNotMatch((await read({ key: 'note' })).items.note.slice(at), /eyJ/);
+});
+
+test('a question about passkeys leaves the real ones to the page, and only a virtual device takes their place', async () => {
+  const { call, tabId, commands } = await (async () => {
+    const env = openBrowser({ sites: () => '<title>Shop</title>', debug: (method) => (method === 'WebAuthn.addVirtualAuthenticator' ? { authenticatorId: 'a1' } : {}) });
+    return { ...env, tabId: await env.openTab(SHOP) };
+  })();
+  const sent = () => commands.map((c) => c.method).filter((method) => method.startsWith('WebAuthn.'));
+  const passkeys = (action: string) => call('configure_webauthn', { tabId, action });
+  for (const action of ['list_credentials', 'clear_credentials', 'set_user_verified', 'add_credential']) await assert.rejects(passkeys(action), /No active virtual authenticator/, action);
+  assert.deepEqual(sent(), []);
+  await passkeys('enable');
+  await passkeys('list_credentials');
+  assert.deepEqual(sent(), ['WebAuthn.enable', 'WebAuthn.addVirtualAuthenticator', 'WebAuthn.getCredentials']);
+});
+
 test('an exported state comes back whole, and what did not come back is named', async () => {
   const { call, tabId, fake, window } = await shop();
   const jar = cookieJar(fake);

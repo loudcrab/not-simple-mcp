@@ -5,8 +5,12 @@ z.config({ jitless: true });
 
 /** 'session' tools need no tab, 'tab' tools act on a confined tab, 'hub' tools never reach the extension. */
 export type ToolScope = 'session' | 'tab' | 'hub';
-export type RiskTier = 'safe_read' | 'interact' | 'sensitive' | 'blocked';
-type BaseRisk = Extract<RiskTier, 'safe_read' | 'interact'>;
+/**
+ * The questions and the guards go by this, so every tool has to say it.
+ * safe_read: reads, or changes only what is the agent's own. interact: changes something, on a site that is allowed.
+ * acts_on_page: does so through the page, under the guard for forms. runs_code: runs what the agent wrote, and is always asked about.
+ */
+export type Risk = 'safe_read' | 'interact' | 'acts_on_page' | 'runs_code';
 type RawArgs = Record<string, unknown>;
 
 export interface ToolDef<
@@ -17,8 +21,9 @@ export interface ToolDef<
   name: string;
   description: string;
   scope: S;
-  /** Tier when none of the user's confirmation rules applies to the call. */
-  risk: BaseRisk | ((args: RawArgs) => BaseRisk);
+  risk: Risk;
+  /** Actions that only read, or take back what the agent has set. */
+  harmless?: readonly string[];
   /** The call waits for a person, so the hub gives it minutes instead of the default timeout. */
   waitsForUser?: (args: RawArgs) => boolean;
   /** With savePath the hub must ask the extension for base64, which it leaves out by default. */

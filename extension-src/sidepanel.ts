@@ -21,6 +21,7 @@ async function refresh() {
   const modeKey = { smart_guard: 'preset_smart_guard', strict_ask: 'preset_strict_ask', autopilot: 'preset_autopilot' }[state.permissionMode];
   byId('sp-mode').textContent = modeKey ? t(modeKey) : state.permissionMode;
 
+  for (const id of ['chk-sp-tab-ui', 'chk-sp-sound']) inputById(id).disabled = false;
   inputById('chk-sp-tab-ui').checked = state.securitySettings.enableInteractiveTabUi;
   inputById('chk-sp-sound').checked = state.soundSettings.enabled;
   inputById('chk-sp-trace-pill').checked = state.tracePillEnabled;

@@ -62,7 +62,7 @@ export const tabs_manage_mcp = defineTool({
     tabId: z.number().optional(),
     tabIds: z.array(z.number()).optional(),
     forceCloseShared: z.boolean().describe(
-      'Explicitly allow closing a user-shared tab granted via request_user_tab (default: false).'
+      'Close a tab of the user too, shared or taken over. The user is asked (default: false).'
     ).optional(),
     focusWindow: z.boolean().describe('Bring Chrome window forward during present_result.').optional(),
   },

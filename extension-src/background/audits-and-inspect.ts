@@ -201,11 +201,14 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
     const storeType = args.storageType === 'session' ? 'sessionStorage' : 'localStorage';
     if ((action === 'set_storage' || action === 'remove_storage') && !args.key) throw new NsmError('INVALID_ARGS', `key is required for ${action}`);
     if (action === 'set_storage' && args.value === undefined) throw new NsmError('INVALID_ARGS', 'value is required for set_storage. For an empty one send "".');
-    const done = await runInPage(tabId, accessStorage, action, storeType, args.key || null, args.value ?? null);
+    const maxChars = args.key ? 100_000 : 4000;
+    const done = await runInPage(tabId, accessStorage, action, storeType, args.key || null, args.value ?? null, maxChars);
     if (!done) throw refusedStorage(storeType);
     if ('error' in done) throw new Error(done.error);
     if (!done.items) return done;
-    return { ...done, items: Object.fromEntries(Object.entries(done.items).map(([name, value]) => [name, redactValue(name, value).slice(0, 4000)])) };
+    const items = Object.fromEntries(Object.entries(done.items).map(([name, value]) => [name, redactValue(name, value).slice(0, maxChars)]));
+    const truncated = Object.entries(done.truncated).filter(([name]) => items[name] !== REDACTED);
+    return { ...done, items, truncated: truncated.length ? Object.fromEntries(truncated) : undefined };
   }
 
   if (action === 'export_state') {

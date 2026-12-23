@@ -12,8 +12,8 @@ import { type Answer, type ApprovalSurface, Approvals } from './security/approva
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
-import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
-import { localStore, managedRules } from './storage.ts';
+import { blockedBy, blockedGlobs, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
+import { localStore, managedRules, once } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
@@ -49,8 +49,6 @@ export class SecurityManager {
   private readonly grants = new Grants();
   readonly approvals = new Approvals();
   auditLog: AuditItem[] = [];
-  loaded = false;
-  private loadPromise: Promise<void> | null = null;
   private auditPersistTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor({
@@ -68,34 +66,38 @@ export class SecurityManager {
     });
   }
 
+  /** A failed read fails the call that needs the rules, and the next one reads again: without them everything would be open. */
   async loadSettings() {
-    if (this.loaded) return;
-    this.loadPromise ??= this.load().finally(() => (this.loadPromise = null));
-    await this.loadPromise;
+    await this.loadOwn();
+    await this.loadManaged();
   }
 
-  private async load() {
-    try {
-      const { nsmSecuritySettings: saved, nsmAuditLog } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog');
-      if (saved && typeof saved === 'object') {
-        const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
-        this.own = {
-          ...DEFAULT_SECURITY_SETTINGS,
-          ...saved,
-          allowedDomains: Array.isArray(saved.allowedDomains) ? saved.allowedDomains : [...allowedDomains],
-          blockedDomains: Array.isArray(saved.blockedDomains) ? saved.blockedDomains : [...blockedDomains],
-        };
-      }
-      if (Array.isArray(nsmAuditLog)) this.auditLog = nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
-      await this.grants.load();
-    } catch {}
-    await this.loadManagedRules();
-    this.loaded = true;
-  }
+  private readonly loadOwn = once(async () => {
+    const { nsmSecuritySettings: saved, nsmAuditLog } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog');
+    await this.grants.load();
+    if (saved && typeof saved === 'object') {
+      const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
+      this.own = {
+        ...DEFAULT_SECURITY_SETTINGS,
+        ...saved,
+        allowedDomains: Array.isArray(saved.allowedDomains) ? saved.allowedDomains : [...allowedDomains],
+        blockedDomains: Array.isArray(saved.blockedDomains) ? saved.blockedDomains : [...blockedDomains],
+      };
+    }
+    // Lines of this start may be there already.
+    if (Array.isArray(nsmAuditLog)) this.auditLog = [...nsmAuditLog, ...this.auditLog].slice(-MAX_AUDIT_ENTRIES);
+  });
 
-  async loadManagedRules() {
-    this.locked = lockedBy(await managedRules().catch(() => ({})));
+  private readManaged = async () => {
+    this.locked = lockedBy(await managedRules());
     this.settings = tighten(this.own, this.locked);
+  };
+  private loadManaged = once(this.readManaged);
+
+  /** The administrator has changed them. */
+  async loadManagedRules() {
+    this.loadManaged = once(this.readManaged);
+    await this.loadSettings();
   }
 
   async saveSettings(partial: Partial<SecuritySettings> = {}) {
@@ -159,6 +161,10 @@ export class SecurityManager {
     return blockedMatchPatterns(this.settings);
   }
 
+  getProtectedExcludeGlobs() {
+    return blockedGlobs(this.settings);
+  }
+
   /** Addresses without a host (a blank page, an allowed file) are not a site that needs an answer. */
   isDomainAllowed(sessionId: string, domain: string) {
     return !domain || isAllowedSite(this.settings, domain) || this.grants.hasSite(sessionId, domain);
@@ -208,10 +214,16 @@ export class SecurityManager {
     const domains = [...new Set(urls.map(hostOf))];
     const { tier, code, reason, summary, detailPreview, covers } = classify(this.settings, toolName, args, { ...context, urls });
     const subject = covers === undefined ? toolName : await printOf(covers);
-    const session = this.tabGroupManager?.sessions?.get(sessionId);
-    const agentName = context.agentName || session?.agentName || session?.baseTitle || sessionId;
-    const logRefusal = (asked: string[], decision: string, why: string) =>
-      this.recordAudit({ sessionId, agentName, tabId, tool: toolName, domain: asked.join(', '), riskTier: tier, decision, status: 'denied', summary: why });
+    const agentName = context.agentName || this.nameOf(sessionId);
+    const { note } = context;
+    const logRefusal = (asked: string[], decision: string, why: string) => {
+      if (note) note.refused = true;
+      this.recordAudit({ sessionId, agentName, tabId, tool: note?.tool ?? toolName, domain: asked.join(', '), riskTier: tier, decision, status: 'denied', summary: why });
+    };
+    const allow = (decision: string): PermissionResult => {
+      if (note) Object.assign(note, { riskTier: tier, decision });
+      return { allowed: true, tier, decision };
+    };
     const refuse = (asked: string[], decision: string, why: string, errorCode: NsmError['code'], error: string): PermissionResult => {
       logRefusal(asked, decision, why);
       return { allowed: false, tier, code: errorCode, error };
@@ -221,7 +233,7 @@ export class SecurityManager {
     if (verdict === 'block') return refuse(domains, 'blocked_policy', reason, code || 'SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
     if (verdict === 'allow') {
       if (toolName === 'navigate') for (const domain of domains) await this.rememberSite(sessionId, domain);
-      return { allowed: true, tier, decision: 'auto' };
+      return allow('auto');
     }
 
     // Asked on every surface at once: the page, the popup, the side panel, a notification.
@@ -253,7 +265,7 @@ export class SecurityManager {
       const moved = `The tab went from '${siteBefore || 'a blank page'}' to '${siteNow || 'a blank page'}' while the user was answering.`;
       return refuse(asked, 'page_changed', moved, 'PERMISSION_DENIED', `PermissionDeniedError: ${moved} Nothing was done. Look at the page and repeat the call.`);
     }
-    return { allowed: true, tier, decision };
+    return allow(decision);
   }
 
   /**
@@ -309,12 +321,17 @@ export class SecurityManager {
     } catch {}
   }
 
+  private nameOf(sessionId: string) {
+    const session = this.tabGroupManager?.sessions?.get(sessionId);
+    return session?.agentName || session?.baseTitle || sessionId;
+  }
+
   recordAudit(entry: AuditEntry) {
     const item: AuditItem = {
       id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       ts: Date.now(),
       sessionId: entry.sessionId || 'default',
-      agentName: entry.agentName || entry.sessionId || 'Agent',
+      agentName: entry.agentName || this.nameOf(entry.sessionId) || 'Agent',
       tabId: entry.tabId ?? null,
       tool: entry.tool || '',
       domain: entry.domain || '',
@@ -336,7 +353,8 @@ export class SecurityManager {
     if (this.auditPersistTimer) return;
     this.auditPersistTimer = setTimeout(() => {
       this.auditPersistTimer = null;
-      localStore.set({ nsmAuditLog: this.auditLog }).catch(() => {});
+      // Not over lines that are still to be read.
+      this.loadSettings().then(() => localStore.set({ nsmAuditLog: this.auditLog })).catch(() => {});
     }, 600);
   }
 

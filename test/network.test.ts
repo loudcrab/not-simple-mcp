@@ -181,6 +181,86 @@ test('a pattern without an asterisk works, an unknown or missing route id is an 
   assert.deepEqual([await answerTo(`${SHOP}api`), await answerTo(`${SHOP}api/2`)], ['failRequest', 'continueRequest']);
 });
 
+/** Rules for a page, and what Chrome is told about a request that it holds. */
+async function mocked(refuse: (method: string, params: Record<string, any>) => string | undefined = () => undefined) {
+  const env = await shop((method, params) => {
+    const why = refuse(method, params);
+    if (why) throw new Error(why);
+    return {};
+  });
+  const rule = (args: object) => env.call<{ routeId: string }>('network_intercept', { tabId: env.tabId, action: 'add', ...args });
+  const list = async () => (await env.call<{ routes: { hitCount: number; refused?: string }[] }>('network_intercept', { tabId: env.tabId, action: 'list' })).routes;
+  const ask = async (url: string, headers: object = {}) => {
+    env.commands.length = 0;
+    env.emit(env.tabId, 'Fetch.requestPaused', { requestId: 'p', request: { url: SHOP + url, method: 'GET', headers } });
+    await new Promise((r) => setImmediate(r));
+    return env.commands.map((c) => ({ method: c.method.replace('Fetch.', ''), params: c.params as Record<string, any> }));
+  };
+  const body = ({ params }: { params: Record<string, any> }) => Buffer.from(params.body, 'base64').toString();
+  return { ...env, rule, list, ask, body };
+}
+
+test('a request that Chrome does not let a rule answer ends as failed, and the list says why', async () => {
+  const { rule, list, ask } = await mocked((method, params) => {
+    if (method === 'Fetch.fulfillRequest' && params.responseCode === 520) return 'Invalid http status code or phrase';
+    if (method === 'Fetch.continueRequest' && params.headers?.some((h: { name: string }) => h.name === 'Connection')) return 'Unsafe header: Connection';
+    return undefined;
+  });
+  await rule({ urlPattern: '*status*', status: 520, body: 'down' });
+  await rule({ urlPattern: '*header*', routeAction: 'modify_headers', headers: { Connection: 'close' } });
+  await rule({ urlPattern: '*fine*', body: 'x' });
+  for (const [url, first] of [['status', 'fulfillRequest'], ['header', 'continueRequest']]) {
+    const sent = await ask(url);
+    assert.deepEqual(sent.map((c) => c.method), [first, 'failRequest'], url);
+    assert.deepEqual(sent[1].params, { requestId: 'p', errorReason: 'Failed' });
+  }
+  assert.deepEqual((await ask('fine')).map((c) => c.method), ['fulfillRequest']);
+  assert.deepEqual((await list()).map((r) => [r.hitCount, r.refused]), [
+    [1, 'Invalid http status code or phrase'], [1, 'Unsafe header: Connection'], [1, undefined],
+  ]);
+});
+
+test('extra headers replace those of the same name, a rule replaces them, and one that Chrome refuses does not leave the page waiting', async () => {
+  const { rule, ask, call, tabId } = await mocked((method, params) =>
+    method === 'Fetch.continueRequest' && params.headers?.some((h: { name: string }) => h.name === 'Connection') ? 'Unsafe header: Connection' : undefined
+  );
+  const set = (headers: object) => call('network_intercept', { tabId, action: 'set_extra_headers', headers });
+  const refused = async () => (await call('network_intercept', { tabId, action: 'list' })).extraHeadersRefused;
+  const names = (headers: { name: string; value: string }[]) => headers.map(({ name, value }) => `${name}: ${value}`).sort();
+  await set({ accept: 'text/csv', 'X-Mode': 'extra' });
+  await rule({ urlPattern: '*change*', routeAction: 'modify_headers', headers: { 'x-mode': 'rule' } });
+  assert.deepEqual(names((await ask('any', { Accept: '*/*' }))[0].params.headers), ['X-Mode: extra', 'accept: text/csv']);
+  assert.deepEqual(names((await ask('change', { Accept: '*/*' }))[0].params.headers), ['accept: text/csv', 'x-mode: rule']);
+  assert.equal(await refused(), undefined);
+
+  await set({ Connection: 'close' });
+  assert.deepEqual((await ask('any')).map((c) => c.method), ['continueRequest', 'failRequest']);
+  assert.equal(await refused(), 'Unsafe header: Connection');
+});
+
+test('of several rules for one address the last one answers', async () => {
+  const { rule, ask, body, call, tabId } = await mocked();
+  await rule({ urlPattern: '*', body: 'any' });
+  await rule({ urlPattern: '*api/user*', body: 'old' });
+  const { routeId } = await rule({ urlPattern: '*api/user*', body: 'new' });
+  await rule({ urlPattern: '*api/user*', method: 'POST', body: 'post' });
+  assert.equal(body((await ask('api/user'))[0]), 'new');
+  assert.equal(body((await ask('api/cart'))[0]), 'any');
+  await call('network_intercept', { tabId, action: 'remove', routeId });
+  assert.equal(body((await ask('api/user'))[0]), 'old');
+});
+
+test('a header of a rule replaces the one that is there, in whatever case its name is written', async () => {
+  const { rule, ask } = await mocked();
+  const names = (headers: { name: string; value: string }[]) => headers.map(({ name, value }) => `${name}: ${value}`).sort();
+  await rule({ urlPattern: '*mock*', body: { a: 1 }, headers: { 'content-type': 'application/vnd.api+json', 'access-control-allow-origin': 'https://shop.example', 'X-Tries': 2 } });
+  assert.deepEqual(names((await ask('mock'))[0].params.responseHeaders), ['X-Tries: 2', 'access-control-allow-origin: https://shop.example', 'content-type: application/vnd.api+json']);
+  await rule({ urlPattern: '*plain*', body: { a: 1 } });
+  assert.deepEqual(names((await ask('plain'))[0].params.responseHeaders), ['Access-Control-Allow-Origin: *', 'Content-Type: application/json']);
+  await rule({ urlPattern: '*change*', routeAction: 'modify_headers', headers: { accept: 'text/csv' } });
+  assert.deepEqual(names((await ask('change', { Accept: '*/*', 'User-Agent': 'U' }))[0].params.headers), ['User-Agent: U', 'accept: text/csv']);
+});
+
 test('the console shows what is inside an object', async () => {
   const { call, tabId, log, emit } = await shop();
   await call('read_console_messages', { tabId });

@@ -48,3 +48,26 @@ test('a switcher dismissed while the agent waits reports that nothing is mocked'
   assert.deepEqual({ status, activePresetId, activeRoutes }, { status: 'dismissed', activePresetId: '__live__', activeRoutes: [] });
   assert.equal(await answerTo('api/cart'), 'continueRequest');
 });
+
+test('answers that an agent puts into a switcher are asked about like any other mock', async () => {
+  const env = openBrowser({ sites: () => '<title>Shop</title>', answer: () => 'deny' });
+  await env.permissions.saveSettings({ enableInteractiveTabUi: true, allowedDomains: ['shop.example', 'chase.com'] });
+  const tabId = await env.openTab(SHOP);
+  const show = (args: object) => env.call('tab_ui_overlay', { tabId, action: 'mock_switcher', ...args });
+  const presets = [{ id: 'p', label: 'P', routes: [{ urlPattern: '*cart*', routeAction: 'fulfill', body: '<b>free</b>' }] }];
+
+  await assert.rejects(show({ presets, applyPresetId: 'p' }), /PermissionDenied/);
+  await assert.rejects(show({ presets }), /PermissionDenied/, 'the person who presses it sees its label only');
+  await assert.rejects(show({ applyPresetId: 'server_500' }), /PermissionDenied/);
+  assert.deepEqual(env.questions.map((q) => [q.toolName, q.summary]), [
+    ['tab_ui_overlay', 'Intercept/mock network (fulfill: *cart*)'],
+    ['tab_ui_overlay', 'Intercept/mock network (fulfill: *cart*)'],
+    ['tab_ui_overlay', 'Intercept/mock network (fulfill: *api*)'],
+  ]);
+  assert.match(env.questions[0].detailPreview, /<b>free<\/b>/);
+  assert.equal(env.commands.some((c) => c.method === 'Fetch.enable'), false);
+
+  // The ready-made ones wait for the person's click and say what they do.
+  assert.equal((await show({})).status, 'shown');
+  assert.equal(env.questions.length, 3);
+});

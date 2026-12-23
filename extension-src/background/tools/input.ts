@@ -25,7 +25,9 @@ import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { assertNoQuestion } from '../page-questions.ts';
 import { holderOf, inTab, type RunningCall } from '../running-call.ts';
+import { hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
+import type { Userscript } from '../userscript-manager.ts';
 import { onlyForFile, screenshotForAgent, type ToolContext } from './context.ts';
 import { pickElement, TARGETS } from './find.ts';
 import { type Instruction, parseInstruction } from './instruction.ts';
@@ -50,7 +52,11 @@ export interface Aim {
   /** What the page calls them. */
   targetLabel?: string;
   isSensitiveField?: boolean;
+  /** The page or frame of a field the extension cannot see. */
+  unseenIn?: string;
   smartAct?: SmartAct;
+  /** The userscript to run. */
+  script?: Userscript;
   /** Why they were not found. It names what is on the page, so the permission check comes first. */
   error?: unknown;
 }
@@ -167,8 +173,8 @@ export class InputTools {
         if (POINTS_AT.has(action)) return { args, ...(await this.labelOf(tabId, [{ ref, point: coordinate }, { ref: start_ref, point: start_coordinate }])) };
         if (action === 'type') {
           // The words on a field say nothing about typing in it, a password does.
-          const { targetLabel, isSensitiveField } = await this.labelOf(tabId, [{ focused: true }]);
-          return isSensitiveField ? { args, targetLabel, isSensitiveField } : { args };
+          const label = await this.labelOf(tabId, [{ focused: true }]);
+          return label.isSensitiveField ? { args, ...label } : { args };
         }
         if (action === 'key') return { args, ...(await this.labelOf(tabId, [], pressKey(text))) };
       }
@@ -180,12 +186,13 @@ export class InputTools {
   }
 
   /** A page that cannot be asked has no labels, and that alone does not stop the call. */
-  private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField'>> {
+  private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField' | 'unseenIn'>> {
     const named = targets.filter(({ ref, selector, point, focused }) => ref || selector || point || focused);
     if (named.length === 0 && !key) return {};
     await ensureAccessibilityScript(tabId);
     const label = await runInPage(tabId, labelTargets, named, key).catch(notNamed);
-    return label?.isUnseen ? { targetLabel: t('ask_unseen_field'), isSensitiveField: true } : label || {};
+    if (!label?.unseenIn) return label || {};
+    return { targetLabel: t('ask_unseen_field', { site: hostOf(label.unseenIn) || label.unseenIn }), isSensitiveField: true, unseenIn: label.unseenIn };
   }
 
   /** A field that is not there yet may appear when the ones before it are filled: it stays a query. */
@@ -232,8 +239,8 @@ export class InputTools {
       return { instruction, action: 'key', result: await this.read.maybeAttachActionSnapshot(tabId, includeSnapshot, result) };
     }
 
-    const { act, value, match, alsoMatched } = smartAct;
-    const out = { instruction, matched: match, ...(alsoMatched.length ? { alsoMatched } : {}) };
+    const { act, value, match } = smartAct;
+    const out = { instruction, matched: match };
     if (rolesFor(act)) {
       return { ...out, action: 'form_input', result: await this.handleFormInput(session, tabId, { ref: match.ref, value, includeSnapshot }) };
     }

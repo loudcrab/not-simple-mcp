@@ -36,7 +36,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 
 ## 🧑 What you see and decide
 
-- **Questions of agents** open in a small window of the extension, outside of every page. The panel in the page only points to it: there you can refuse or bring the window to the front. Answer once, for the session or for one hour. Closing the window refuses.
+- **Questions of agents** open in a small window of the extension, outside of every page. The panel in the page only points to it: there you can refuse or bring the window to the front. Allow once, for one hour, for this session, or always on this site. An answer holds for what the question says: another file or another button named Pay asks again. "Always allow on this site" also adds the site to your allowed sites, for every agent, until you delete the line in the settings. Closing the window refuses.
 - **Risky words**: before an agent presses a button or fills a field with a word such as Pay, Send, Delete, Publish or Sign, you are asked. The list covers the twelve languages of the extension. It is a help and not complete, and a page can name its buttons as it likes. Strict Ask asks about every action.
 - **Blocked sites** can be whole sites or paths, such as `example.com/admin`.
 - **Passwords and codes** go from a window of the extension straight into the field of the page (`protected_input`). The agent only learns that the field is filled. What stays readable for an agent is listed in the [Privacy Policy](./PRIVACY.md).

@@ -61,7 +61,8 @@ export const set_logpoints = defineTool({
   description:
     'Inject non-pausing live CDP Logpoints by source file/URL pattern and 1-based lineNumber without modifying files on disk or triggering HMR. Outputs directly into read_console_messages and survives page reloads, on the site of the page only.',
   scope: 'tab',
-  risk: 'safe_read',
+  risk: 'interact',
+  harmless: ['list', 'remove', 'clear'],
   params: {
     tabId: z.number(),
     action: z.enum(['add', 'list', 'remove', 'clear']).optional(),

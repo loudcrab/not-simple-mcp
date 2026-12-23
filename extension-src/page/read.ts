@@ -26,16 +26,11 @@ export function listFrames() {
 }
 
 export function readVisibleText(limit: number) {
-  // Several articles are a list of them: the first one is not the page.
-  const articles = document.querySelectorAll<HTMLElement>('article');
   const body = document.body || document.documentElement;
-  const root =
-    (articles.length === 1 && articles[0]) ||
-    document.querySelector<HTMLElement>('main') ||
-    document.querySelector<HTMLElement>('[role="main"]') ||
-    body;
-  const raw = root.innerText || root.textContent || '';
-  const text = (window.__nsmRedactText?.(root, raw) ?? raw).replace(/\n{3,}/g, '\n\n').trim();
+  const root = window.__nsmMainPart();
+  const texts = window.__nsmTexts(root);
+  const lengthOf = (parts: [Element, string][]) => parts.reduce((sum, [, part]) => sum + part.length, 0);
+  const text = (window.__nsmTextOf(root, texts) || window.__nsmRedactText?.(root, root.textContent || '') || '').replace(/\n{3,}/g, '\n\n').trim();
   return {
     title: document.title,
     url: location.href,
@@ -43,7 +38,7 @@ export function readVisibleText(limit: number) {
     length: text.length,
     /** The element that was read, and how many characters of the page are outside it. */
     from: root.tagName.toLowerCase(),
-    outsideChars: root === body ? 0 : Math.max(0, (body.innerText || '').length - raw.length),
+    outsideChars: root === body ? 0 : Math.max(0, lengthOf(window.__nsmTexts(body)) - lengthOf(texts)),
     frames: window.__nsmFrames?.() ?? [],
   };
 }
@@ -56,12 +51,8 @@ export function meetsCondition(sel: string | null, st: string, txt: string | nul
       return { error: `'${sel}' is not a valid CSS selector.` };
     }
   }
-  if (txt) {
-    const raw = document.body?.innerText || '';
-    if (!raw.includes(txt)) return false;
-    // Masked text counts as not there, or an agent could guess it.
-    if (!(window.__nsmRedactText?.(document.body, raw) ?? raw).includes(txt)) return false;
-  }
+  // Masked text counts as not there, or an agent could guess it.
+  if (txt && !window.__nsmTexts(document.body).some(([el, text]) => text.includes(txt) && window.__nsmRedactText?.(el, text).includes(txt))) return false;
   if (sel) {
     const el = document.querySelector<HTMLElement>(sel);
     if (st === 'attached') return Boolean(el);

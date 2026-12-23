@@ -16,6 +16,14 @@ const MAX_CACHED_CHARS = 64 * 1024 * 1024;
 /** Whether a picture goes to a file only: that one keeps its full size. */
 export const onlyForFile = ({ savePath, includeBase64 }: { savePath?: string; includeBase64?: boolean }) => Boolean(savePath) && !includeBase64;
 
+const MAX_ANSWER_BYTES = 200 * 1024;
+
+/** Base64 of a PDF or a video says nothing to a model: more than a little of it is given only when it is asked for. */
+export function checkFileSize(what: string, { byteLength }: { byteLength: number }, { savePath, includeBase64 }: { savePath?: string; includeBase64?: boolean }) {
+  if (byteLength <= MAX_ANSWER_BYTES || savePath || includeBase64) return;
+  throw new Error(`The ${what} has ${Math.round(byteLength / 1024)} KB, too much for an answer. Call again with savePath to write it to a file, or with includeBase64=true to get it here.`);
+}
+
 /** The visible page as an agent gets it, and how to point at something in it. */
 export async function screenshotForAgent({ base64 }: Pick<Screenshot, 'base64'>, fullSize = false) {
   const picture = await forAgent(base64, { fullSize });

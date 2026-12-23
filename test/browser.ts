@@ -83,6 +83,7 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
       whileWaiting: (_session: string, _tab: number, answer: Promise<unknown>) => answer,
     } as unknown as TabGroupManager,
     permissionManager: {
+      loadSettings: async () => {},
       checkToolPermission: async () => ({ allowed: true }),
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
       extractDomain: () => 'a.example',

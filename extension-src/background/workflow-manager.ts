@@ -11,7 +11,7 @@ import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import { RunningCall, stoppedByUser } from './running-call.ts';
-import { localStore, sessionStore } from './storage.ts';
+import { localStore, once, sessionStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
 
@@ -344,8 +344,6 @@ export class WorkflowManager {
   readonly activeRecordings = new Map<number, Recording>();
   workflows = new Map<string, Workflow>();
   schedules = new Map<string, Schedule>();
-  private loaded = false;
-  private initPromise: Promise<void> | null = null;
 
   constructor({
     tabGroupManager,
@@ -355,37 +353,29 @@ export class WorkflowManager {
     this.getToolExecutor = getToolExecutor || (() => null);
   }
 
-  async init() {
-    if (this.loaded) return;
-    if (this.initPromise) return this.initPromise;
-    this.initPromise = (async () => {
-      const { nsmRecordings = [] } = await sessionStore.get('nsmRecordings');
-      for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
-      try {
-        const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
-        if (Array.isArray(data.nsmWorkflows)) {
-          for (const wf of data.nsmWorkflows) {
-            if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: withoutSecrets(wf.steps || []) });
-          }
-        }
-        if (Array.isArray(data.nsmWorkflowSchedules)) {
-          for (const sc of data.nsmWorkflowSchedules) {
-            if (sc && sc.id) this.schedules.set(sc.id, sc);
-          }
-        }
-        // Chrome may drop alarms when it restarts.
-        for (const sc of this.schedules.values()) {
-          if (!sc.paused && !(await chrome.alarms.get(sc.alarmName))) await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
-        }
-      } catch {}
-      this.loaded = true;
-    })();
-    try {
-      await this.initPromise;
-    } finally {
-      this.initPromise = null;
+  readonly init = once(async () => {
+    const { nsmRecordings = [] } = await sessionStore.get('nsmRecordings');
+    const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
+    for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
+    if (Array.isArray(data.nsmWorkflows)) {
+      for (const wf of data.nsmWorkflows) {
+        if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: withoutSecrets(wf.steps || []) });
+      }
     }
-  }
+    if (Array.isArray(data.nsmWorkflowSchedules)) {
+      for (const sc of data.nsmWorkflowSchedules) {
+        if (sc && sc.id) this.schedules.set(sc.id, sc);
+      }
+    }
+    try {
+      // Chrome may drop alarms when it restarts.
+      for (const sc of this.schedules.values()) {
+        if (!sc.paused && !(await chrome.alarms.get(sc.alarmName))) await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  });
 
   /** Without room on the disk there is no change either: what the agent sees is what a restart will find. */
   private async change(act: () => void) {

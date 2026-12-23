@@ -63,23 +63,38 @@ export function blockedBy(settings: SecuritySettings, url: string): string | nul
   return rule && `Domain '${hostOf(url)}' is blocked (${rule}).`;
 }
 
-/** The same sites as match patterns, for userscripts that Chrome injects by itself. */
-export function blockedMatchPatterns(settings: SecuritySettings): string[] {
+/** The hosts and pages of the rules, as Chrome compares them. */
+function blockedPages(settings: SecuritySettings): { host: string; path: string }[] {
   const rules = [...settings.blockedDomains];
   if (settings.protectSensitiveSites && settings.preset !== 'autopilot') {
     rules.push(...SENSITIVE_SITES.filter((pattern) => !isAllowedSite(settings, pattern.replace(/^\*\./, ''))));
   }
-  const patterns = new Set<string>();
-  for (const rule of rules) {
+  return rules.flatMap((rule) => {
     const { host, path } = splitSitePattern(rule);
-    if (!host) continue;
+    const hosts = !host ? [] : host === '*' ? [host] : host.startsWith('*.') ? [host.slice(2), host] : [withoutWww(host), `www.${withoutWww(host)}`];
     // Chrome compares with the encoded address and minds the case.
-    const base = encodeURI(path);
-    for (const h of host.startsWith('*.') ? [host.slice(2), host] : [withoutWww(host), `www.${withoutWww(host)}`]) {
-      // A match pattern ends where it ends, so the page itself and what is below it are two patterns.
-      if (path) for (const end of ['', '/*', '?*', ';*']) patterns.add(`*://${h}${base}${end}`);
-      else patterns.add(`*://${h}/*`);
-    }
-  }
-  return [...patterns];
+    return hosts.map((h) => ({ host: h, path: encodeURI(path) }));
+  });
+}
+
+const starInside = (host: string) => host !== '*' && host.replace(/^\*\./, '').includes('*');
+
+/** The same sites as match patterns, for userscripts that Chrome injects by itself. One that Chrome cannot take would stop them all. */
+export function blockedMatchPatterns(settings: SecuritySettings): string[] {
+  const patterns = blockedPages(settings)
+    .filter(({ host }) => host === '*' || (!starInside(host) && URL.canParse(`http://${host.replace(/^\*\./, '')}`)))
+    // A match pattern ends where it ends, so the page itself and what is below it are two patterns.
+    .flatMap(({ host, path }) => (path ? ['', '/*', '?*', ';*'] : ['/*']).map((end) => `*://${host}${path}${end}`));
+  return [...new Set(patterns)];
+}
+
+/**
+ * A star inside a name fits into no match pattern, only into a glob over the whole address.
+ * shortcut: a star covers slashes too, so `*bank*` also keeps userscripts off example.com/bank/. Check the host in the script itself if that is ever in the way.
+ */
+export function blockedGlobs(settings: SecuritySettings): string[] {
+  const globs = blockedPages(settings)
+    .filter(({ host }) => starInside(host))
+    .flatMap(({ host, path }) => [host, `${host}:*`].flatMap((h) => (path ? ['', '/*', '\\?*', ';*'] : ['/*']).map((end) => `http*://${h}${path}${end}`)));
+  return [...new Set(globs)];
 }

@@ -1,4 +1,5 @@
 // The one rule for what is a secret: names in code, fields and texts of a page. Bundled into the content scripts and the worker.
+import { labelsIn, textWithout } from './labels.ts';
 
 export const REDACTED = '[REDACTED]';
 
@@ -12,6 +13,8 @@ const SENSITIVE_AUTOCOMPLETE = new Set([
   'current-password',
   'one-time-code',
 ]);
+/** The page says that the field is for a mail, a name or an address: "PIN code" is a postal code in India. */
+const ORDINARY_AUTOCOMPLETE_RE = /^(?:email|tel|username|nickname|name|(?:given|additional|family|cc|country)-name|organization|street-address|address-(?:line|level)|postal-code|country|bday|url)/;
 
 /**
  * Every name and label is compared as words in small letters without accents, digits and signs, with a space around each:
@@ -21,20 +24,21 @@ const SENSITIVE_AUTOCOMPLETE = new Set([
 function wordsOf(text: string): string {
   const plain = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC');
   const parted = plain.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2');
-  return ` ${parted.toLowerCase().replace(/[^\p{L}\p{M}]+/gu, ' ').trim()} `;
+  const named = parted.toLowerCase().replace(/(?<!\d)2 ?fa(?![a-z\d])/g, ' two factor ');
+  return ` ${named.replace(/[^\p{L}\p{M}]+/gu, ' ').trim()} `;
 }
 const oneOf = (...patterns: string[]) => new RegExp(patterns.join('|'));
 
 /** A secret in a name in code and in a text for people. The languages are those of the interface. */
 const SECRET_RE = oneOf(
-  '(?:password|passwd|pwd|passcode|passphrase|token|secret|jwt)s? ',
-  ' (?:bearer|cvv|cvc|csc|ssn|t?otp|hmac) | pin (?!(?:id|color|colour|location|icon|board|map|position) )',
-  ' social sec(?:urity)? |^ pass $| pass (?:word|phrase|code)s? | (?:seed|recovery) phrase | security answer ',
+  '(?:password|passwd|pwd|passcode|passphrase|passkey|token|secret|jwt)s? | (?:pswd|passw|creds) ',
+  ' (?:bearer|cvv|cvc|cvn|csc|ssn|t?otp|hmac) | card verification (?:value|number) | pin (?!(?:id|color|colour|location|icon|board|map|position|mode|title|an?|this|the) )',
+  ' social sec(?:urity)? |^ pass $| pass (?:word|phrase|code)s? | (?:seed|recovery) ?(?:phrase|words?) | mnemonic | security answer | connection ?string | code verifier | two factor $',
   '(?:api|access|private|secret|auth|client|encryption|decryption|signing|session|master|shared|subscription|consumer|app|application|account|license|recovery|functions|webhook|security) ?keys? ',
-  '(?:security|verification|verify|confirmation|auth|authentication|authorization|access|login|sms|otp|mfa| fa|two factor|one ?time|backup|recovery|unlock|activation|pairing|secret|pin|card) ?codes? | code (?:from|by|in|via) (?:the |an? |your )?(?:sms|text|e ?mail|message|app) ',
+  '(?:security|verification|verify|confirmation|auth|authentication|authorization|access|login|sms|otp|mfa|two factor|one ?time|backup|recovery|unlock|activation|pairing|secret|card) ?codes? | code (?:from|by|in|via) (?:the |an? |your )?(?:sms|text|e ?mail|message|app|authenticator) ',
   ' (?:credit|debit) ?cards? |(?: |credit|debit|bank|gift)card ?(?:num|number|no|nr) | cc ?(?:num|number|no) ',
   // ru
-  ' парол| токен| секрет[аы]? | пин ?(?:кода?)? | кодов[а-я]* слов| код[а-я]* (?:подтверждения|безопасности|доступа|проверки|авторизации|активации|восстановления|(?:для )?входа|из (?:sms|смс|письма|приложения)) ',
+  ' парол| parol | токен| секрет[аы]? | пин ?(?:кода?)? | кодов[а-я]* слов| код[а-я]* (?:подтверждения|безопасности|доступа|проверки|авторизации|активации|восстановления|(?:для )?входа|из (?:sms|смс|письма|почты|e ?mail|приложения)) ',
   ' (?:смс|sms) ?код| (?:одноразов|проверочн|секретн)[а-я]* код| номер[а-я]* (?:банковскои |кредитнои |вашеи )?карты | кредитн[а-я]* карт',
   ' (?:api|апи) ?ключ| (?:секретн|закрыт|приватн)[а-я]* ключ| ключ[а-я]* (?:api|апи|доступа|шифрования|активации|восстановления) ',
   // de
@@ -49,30 +53,90 @@ const SECRET_RE = oneOf(
   // id
   ' sandi | kode (?:verifikasi|keamanan|konfirmasi|akses|otp|autentikasi|otentikasi|aktivasi|pemulihan|rahasia|sms) | (?:nomor|no) kartu | kartu kredit | kunci (?:api|akses|rahasia|privat|pribadi|keamanan) ',
   // hi
-  'पासवर्ड|पासकोड|ओटीपी|टोकन| पिन |(?:सत्यापन|सुरक्षा|पुष्टि|एक्सेस|प्रमाणीकरण) कोड|कार्ड (?:नंबर|नम्बर|संख्या)|(?:api|एपीआई|एक्सेस|गुप्त|निजी|सुरक्षा) कुंजी',
+  'पासवर्ड|पासकोड|ओटीपी|टोकन| पिन (?!कोड )|(?:सत्यापन|सुरक्षा|पुष्टि|एक्सेस|प्रमाणीकरण) कोड|कार्ड (?:नंबर|नम्बर|संख्या)|(?:api|एपीआई|एक्सेस|गुप्त|निजी|सुरक्षा) कुंजी',
   // ja
   'パスワード|パスコード|パスフレーズ|暗証番号|認証番号|トークン|シークレット|クレジットカード|カード ?番号|(?:認証|確認|検証|セキュリティ|アクセス|ワンタイム|バックアップ) ?コード|(?:api|アクセス|秘密|プライベート) ?(?:キー(?!ワード)|鍵)',
   // ko
   '비밀 ?번호|패스워드|암호(?!화)|토큰|시크릿|신용 ?카드|카드 ?번호|인증 ?(?:번호|코드)|(?:확인|보안) ?코드|(?:api|액세스|비밀|보안|개인) ?키(?!워드)'
 );
+/** What people are asked for in words that are no names in code. */
+const SECRET_LABEL_RE = oneOf(
+  ' (?:memorable|secret) word | digit (?:code|pin) | e ?mail code | code to (?:log in|sign in|verify|confirm) | code (?:(?:that )?(?:we|you) (?:have |ve |just )?|was )?(?:sent|received|got|texted|emailed) | answer to (?:your |the )?(?:security|secret) question ',
+  // ru
+  ' секретн[а-я]* (?:слов|фраз)| (?:сид|seed|кодов[а-я]*|мнемонич[а-я]*) фраз| фраз[а-я]* (?:для )?восстановления | ответ[а-я]* на (?:секретн|контрольн)[а-я]* вопрос',
+  ' код[а-я]* (?:из (?:\\S+ )?цифр|с (?:обратнои|оборотнои) сторон|отправленн|которыи (?:мы |вам ))| \\S*значн[а-я]* код(?! (?:страны|региона|города) )',
+  // de; a "tan" is an adverb in Spanish and a colour in English
+  'geheim(?:zahl|wort|code) |^ (?:(?:ihre|deine|die|bitte|sms|push|photo|chip|i|m) ?)*tan (?:eingeben |nummer )?$|prufziffer | stelliger? code | code den wir | code (?:aus|per) (?:der |dem |ihrer |ihrem )?(?:sms|e ?mail|app|nachricht) |antwort auf (?:die |ihre |deine )?(?:sicherheits|geheim)frage |wiederherstellungs ?phrase ',
+  // es, pt, it, fr: "clave" is also any other key, so it has to stand alone
+  '^ clave $| palavras? passe | code confidentiel | codice di controllo | (?:palabra|palavra|parola|mot) (?:secret|segret)| fras[ea] (?:(?:de |di )?recuper|semilla|semente|segret|secret)| phrase (?:de recuperation|secrete|mnemo)',
+  ' (?:codigo|codice|code) (?:de |a |di )?(?:\\S+ )?(?:digitos|cifre|chiffres) | (?:codigo|codice|code) (?:(?:que|che) (?:\\S+ ){0,3}(?:envi|invi|envoy)|enviado |inviato |envoye |recibido |recebido |ricevuto |recu )',
+  ' (?:respuesta|resposta|risposta|reponse) (?:(?:a|a la|alla|a sua|a tu|a votre) (?:pregunta|pergunta|domanda|question) (?:de |di )?(?:secret|segret|segur|sicur|securite)|secret|segret)',
+  // id
+  ' kode (?:\\S+ )?digit | kode yang (?:kami |di ?)?kirim| frasa (?:pemulihan|rahasia|benih) | kata rahasia | jawaban (?:rahasia|pertanyaan (?:keamanan|rahasia)) ',
+  // hi
+  'सीवीवी|सीवीसी|गुप्त (?:कोड|शब्द|उत्तर)|अंकों (?:का|वाला) कोड|भेजा गया कोड|कार्ड सत्यापन|(?:रिकवरी|सीड) (?:वाक्यांश|फ\u093c?्रेज\u093c?)|(?:सुरक्षा|गुप्त) प्रश्न का (?:उत्तर|जवाब)',
+  // ja
+  '合言葉|セキュリティ ?番号|秘密の質問の(?:答|回答)|桁の ?コード|(?:送信された|届いた) ?コード|(?:リカバリー?|シード|復元) ?フレーズ',
+  // ko
+  '자리 ?코드|(?:전송된|받은) ?코드|(?:복구|시드) ?(?:구문|문구)|니모닉|(?:보안|비밀) ?질문의? ?(?:답변|정답|답)'
+);
 /** Names in code only: for people a session is a meeting and a pass opens a door. */
 const SECRET_IN_CODE_RE = oneOf(
+  ' pw $',
   ' (?:pass(?: (?:confirm|confirmation|again|repeat|new|old))?|o?auth|authorization|cookies?|session|csrf|xsrf|sid|sig) $',
   ' s?sess | session data | auth (?:data|tkt|ticket) | (?:x (?:\\S+ ){0,3}|oauth |stripe |webhook |svix )signature $',
   // Known sessions of web servers and big sites: PHPSESSID, ASPSESSIONIDABCD, .ASPXAUTH, the family of SID at Google.
   'sess(?:ion)? ?ids? | (?:asp|j)sessionid| shibsession |aspxauth | oauth proxy | firebase auth | user session same site | sid (?:guard|tt|ucp) ',
   '^ (?:secure |host )?p?(?:s?api|[hlos])?sid(?:cc|ts)? $'
 );
-/** What is said about a secret is not one: token_type, passwordRequired, "Password hint", "Secret question". */
-const ABOUT_SECRET_RE =
-  / (?:type|count|limit|usage|length|size|url|uri|endpoint|expir\S*|at|in|ttl|age|required|enabled|disabled|policy|strength|status|errors?|name|label|placeholder|hint|questions?|holder|days|hours|minutes|seconds|address|amount|balance|price|symbol|decimals) $/;
+/** Named like a secret, and something else: the limit of a language model, the card of a library, the code of a booking. */
+const ORDINARY_RE = oneOf(
+  ' (?:max|maximum|min|minimum|total|prompt|completion|input|output|cached|reasoning|context|design|theme|colou?r) (?:\\S+ ){0,2}tokens | tokens (?:per|used) | tokens? ids? $',
+  ' (?:loyalty|member|membership|library|bonus|club|rewards?|discount|id|identity|student) card (?:num|number|no|nr) | (?:booking|reservation|order|flight) confirmation (?:code|number) '
+);
+/** What is said about a secret is not one: token_type, passwordRequired. */
+const ABOUT_IN_CODE_RE =
+  / (?:type|count|limit|usage|length|size|url|uri|endpoint|expir\S*|at|in|on|ttl|age|required|enabled|disabled|policy|rules?|strength|status|errors?|name|label|placeholder|hint|questions?|holder|days|hours|minutes|seconds|address|amount|balance|price|symbol|decimals|contract|standard|ref|details) $/;
 /** The names in code of what stands next to a secret in a form: forgot-password-email. */
 const BESIDE_SECRET_RE = / (?:e ?mail|phone|user ?name) $/;
+/** The same for people: "Password hint", "Length of the password". The words are fewer, because a label is a sentence: "Enter the password to sign in". */
+const ABOUT_LABEL_RE = oneOf(
+  '^(?!.* (?:answer|for|to) ).* (?:type|count|limit|usage|length|size|url|uri|endpoint|policy|rules?|strength|status|errors?|name|label|hint|holder|amount|balance|price|budget|symbol|decimals|contract|standard|manager|questions?) $',
+  ' (?:token|contract) address $| (?:expiration|expiry|expires after|lifetime|ttl|age|duration|validity)(?: (?:period|time|date))?(?: (?:days|hours|minutes|seconds))? $| (?:number|amount|length|type) of (?:\\S+ )?(?:tokens?|passwords?|codes|keys) |^ pin code $| (?:postal|area|city|delivery) pin code ',
+  // ru
+  ' (?:длин[ауы]|срок[а-я]*|подсказк[а-я]*|количеств[а-я]*|лимит[а-я]*|максим[а-я]*|макс|типа?|сложность|надежность|требования|политика) (?:\\S+ ){0,2}(?:парол|токен|ключ|код|пин)| (?:число|адрес|баланс|цена|стандарт) токен',
+  ' подтверждения (?:брон|заказ)| номер[а-я]* карты (?:лояльности|постоянного)',
+  // de
+  ' (?:maximal\\S*|max|anzahl|lange|dauer|gultigkeit\\S*) (?:\\S+ ){0,2}(?:token|passw|kennw|schlussel)|(?: |passwort|kennwort|token)(?:lange|hinweis|dauer|typ|anzahl|richtlinien?|gultigkeit|ablauf|adresse|starke) $',
+  '(?:buchungs|reservierungs|bestell)\\S*code |(?:kunden|bonus|treue|mitglieds|bibliotheks) ?kartennummer ',
+  // es, pt, it, fr
+  '^ (?:\\S+ )?(?:longitud|duracion|validez|caducidad|pista|politica|cantidad|maximo|fortaleza|direccion|saldo|precio|comprimento|tamanho|duracao|validade|dica|quantidade|forca|endereco|preco|lunghezza|durata|validita|scadenza|suggerimento|quantita|robustezza|indirizzo|prezzo|longueur|taille|duree|validite|indice|regles?|force|adresse|solde|prix|tipo|type) (?:\\S+ )?(?:de|del|du|des|d|da|do|dos|das|di|della|dei|per|para|pour) ',
+  ' (?:numero|nombre) (?:\\S+ )?(?:de|di) tokens? | (?:confirmacion|confirmacao|confirmation|conferma) (?:(?:de|da|do|della|di|du|la|dell) )*(?:reserva|pedido|commande|prenotazione|ordine)',
+  ' (?:numero|num) (?:(?:de|da|do|della|di|la) )*(?:tarjeta|cartao|carta|carte) (?:(?:de|di|da|d) )?(?:f[ie]d|lealtad|socio|membr|identi|puntos|pontos|punti|biblio)',
+  // id
+  ' (?:panjang|masa berlaku|petunjuk|kebijakan|jumlah|jenis|tipe|kekuatan|batas|maksimum|maksimal|maks) (?:\\S+ )?(?:kata sandi|sandi|token|kode|kunci|kartu) | (?:alamat|saldo|harga) token | konfirmasi (?:pemesanan|pesanan|reservasi|booking) | nomor kartu (?:anggota|member|identitas) ',
+  // hi
+  '(?:लंबाई|लम्बाई|संकेत|सीमा|अवधि|प्रकार|नाम|मजबूती) $|टोकन (?:की )?संख्या|अधिकतम टोकन|टोकन पता|(?:बुकिंग|ऑर्डर|आरक्षण) (?:की )?पुष्टि|(?:सदस्यता|लॉयल्टी|पहचान) कार्ड (?:नंबर|संख्या)',
+  // ja
+  '(?:長さ|文字数|ヒント|期限|上限|トークン数|種類|タイプ|名|トークンアドレス|強度|ポリシー) $|(?:予約|注文)の?確認|(?:会員|ポイント|メンバーズ) ?カード ?番号',
+  // ko
+  '(?:길이|힌트|기간|만료일?|개수|토큰 ?수|유형|종류|이름|토큰 ?주소|한도|강도|정책) $|(?:예약|주문) ?확인|(?:멤버십|회원|포인트) ?카드 ?번호'
+);
+/** The field asks for a mail address, a phone or a login, and says what it is good for: "Email to reset your password". */
+const CONTACT_LABEL_RE = oneOf(
+  '^ (?:please )?(?:(?:enter|type|provide) )?(?:your |the )?(?:user ?name|(?:(?:mobile |tele)?phone|mobile)(?: number)?|e ?mail)(?: address)?(?: or \\S+)? (?:for|to|where|we|so|used|linked) | (?:reset|recovery) (?:e ?mail|phone)(?: address| number)? $',
+  '^ (?:(?:введите|укажите) )?(?:ваш[а-я]* |свои )?(?:(?:адрес|номер)[а-я]* )?(?:электронн[а-я]* )?(?:e ?mail|почт[ауы]|телефона?|логин) (?:для|чтобы|на котор|к котор|куда)',
+  '^ (?:(?:bitte )?(?:geben sie )?(?:ihre|deine|die) )?(?:e ?mail(?: ?adresse)?|telefonnummer|handynummer|benutzername) (?:zum|zur|um|fur|an die) ',
+  '^ (?:\\S+ )?(?:tu |su |el |seu |o |la tua |la |il tuo |votre |l )?(?:direccion de |numero de |numero di |endereco de |indirizzo |adresse )?(?:e ?mail|correo(?: electronico)?|courriel|telefono|telefone|telephone|celular) (?:para|per|pour|al que|em que|a cui) ',
+  '^ (?:masukkan )?(?:alamat |nomor )?(?:e ?mail|telepon|ponsel|hp) (?:anda )?(?:untuk|guna|yang) ',
+  '(?:ईमेल|मोबाइल नंबर|फ\u093c?ोन नंबर)(?: पता)?(?: दर्ज करें| डालें)? $|(?:メールアドレス|電話番号)(?:を ?(?:入力|記入)\\S*)? $|(?:이메일|전화 ?번호)(?: ?주소)?을?를?(?: 입력\\S*)?(?: \\S*세요)? $'
+);
 /** A search, a warning, or the name of a secret: the field itself holds something else. */
 const OTHER_LABEL_RE = oneOf(
   '^ (?:search|find|filter|look ?up|поиск|искать|наити|фильтр|suche|suchen|finden|filtern?|buscar?|busqueda|filtrar|recherche|rechercher|chercher|filtrer|cerca|cercare|ricerca|trova|filtra|pesquisar?|procurar|cari|pencarian|saring) ',
   ' (?:suchen|finden|filtern) $|खोज|検索|絞り込|검색',
   ' (?:not|never|don t|не|никогда|nicht|nie|nunca|jamais|jangan) ',
+  '^ (?:how|which|why|when|do|does|did|как|сколько|почему|когда|wie (?:viele?|oft|lang)|warum|wann|como|cuant[oa]s?|cuando|comment|combien|pourquoi|quand|quant[aio]s?|perche|quando|bagaimana|mengapa|kapan) ',
   ' link $|^ (?:name (?:of|for)|имя|название|nom d|nombre de|nome d|nama) '
 );
 const MAX_LABEL = 60;
@@ -83,7 +147,7 @@ const MASKING_FONT_RE = /text-security|password|dotsfont/i;
 /** The name of a field, a member, a cookie, a header or a parameter says that its value is a password, a code, a token or a key. */
 export function isSecretName(name: string): boolean {
   const words = wordsOf(name);
-  return (SECRET_RE.test(words) || SECRET_IN_CODE_RE.test(words)) && !ABOUT_SECRET_RE.test(words) && !BESIDE_SECRET_RE.test(words);
+  return (SECRET_RE.test(words) || SECRET_IN_CODE_RE.test(words)) && ![ORDINARY_RE, ABOUT_IN_CODE_RE, BESIDE_SECRET_RE].some((other) => other.test(words));
 }
 
 /** The same for a member of an object: yes, no, nothing and "tokens": 42 tell no secret. */
@@ -111,19 +175,16 @@ const WITHOUT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 
 function labelsOf(el: Element): string[] {
   const root = el.getRootNode?.() as Document | ShadowRoot | undefined;
   const labelledBy = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && root?.getElementById?.(id));
-  const texts = [...((el as HTMLInputElement).labels ?? []), ...labelledBy].map((label) => {
-    if (!label) return '';
-    const own = label.cloneNode(true) as Element;
-    // "Forgot password?" stands next to the login as well.
-    own.querySelectorAll('input, select, textarea, button, a').forEach((control) => control.remove());
-    return own.textContent || '';
-  });
+  const labels = (root && labelsIn(root).get(el)) ?? [];
+  // "Forgot password?" stands next to the login as well.
+  const texts = [...labels, ...labelledBy].map((label) => (label ? textWithout(label, 'input, select, textarea, button, a') : ''));
   return [...texts, ...['aria-label', 'placeholder', 'title'].map((name) => el.getAttribute(name) || '')];
 }
 
 function isSecretLabel(label: string): boolean {
-  const words = wordsOf(label);
-  return words.length <= MAX_LABEL && SECRET_RE.test(words) && !ABOUT_SECRET_RE.test(words) && !OTHER_LABEL_RE.test(words);
+  const words = wordsOf(label).replace(/ (?:required|optional|obligatori[oa]|obbligatori[oa]|opcional) $/, ' ');
+  if (words.length > MAX_LABEL || !(SECRET_RE.test(words) || SECRET_LABEL_RE.test(words))) return false;
+  return ![ORDINARY_RE, ABOUT_LABEL_RE, CONTACT_LABEL_RE, OTHER_LABEL_RE].some((other) => other.test(words));
 }
 
 /** The page says that a field is for a secret: by its look, its type, its autocomplete, its names in code or its label. */
@@ -131,10 +192,14 @@ export function isSecretField(el: Element): boolean {
   const tag = el.tagName ? el.tagName.toLowerCase() : '';
   const type = (tag === 'input' && el.getAttribute('type')?.toLowerCase()) || '';
   if ((tag !== 'input' && tag !== 'textarea') || WITHOUT_TEXT.has(type)) return isMaskedByStyle(el);
-  if (type === 'password' || type === 'hidden') return true;
-  if ((el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).some((word) => SENSITIVE_AUTOCOMPLETE.has(word))) return true;
+  // A "show" button makes a text field of it, and it is still the same password.
+  if (type === 'password') (window.__nsmPasswordFields ??= new WeakSet()).add(el);
+  if (type === 'hidden' || window.__nsmPasswordFields?.has(el)) return true;
+  const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+  if (autocomplete.some((word) => SENSITIVE_AUTOCOMPLETE.has(word))) return true;
   if (['name', 'id'].some((name) => isSecretName(el.getAttribute(name) || ''))) return true;
-  return (type !== 'search' && labelsOf(el).some(isSecretLabel)) || isMaskedByStyle(el);
+  const isOrdinary = type === 'search' || type === 'email' || autocomplete.some((word) => ORDINARY_AUTOCOMPLETE_RE.test(word));
+  return (!isOrdinary && labelsOf(el).some(isSecretLabel)) || isMaskedByStyle(el);
 }
 
 /** The value of this element must not reach an agent: also one that looks like the number of a card, or that a person typed. */

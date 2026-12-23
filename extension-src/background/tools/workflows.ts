@@ -11,9 +11,10 @@ import type { ToolContext } from './context.ts';
 export class WorkflowTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId, call, skipLock }: SessionCall) {
+  async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId, call, note, skipLock }: SessionCall) {
     const tabId = await this.ownTab(sessionId, args);
-    const perm = await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'workflow_recorder', null, args, { call, ...(await this.asked(args)) });
+    const perm = await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'workflow_recorder', null, args, { call, note, ...(await this.asked(args)) });
+
     assertAllowed(perm);
     const out = await this.handleWorkflowRecorder(sessionId, { ...args, tabId }, call, skipLock);
     if (!('activeRecordings' in out && out.activeRecordings)) return out;
