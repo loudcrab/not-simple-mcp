@@ -11,6 +11,8 @@ async function refresh() {
   });
 }
 
+// "Show the question" brings this window under the pointer: the second half of a double click must not answer.
+window.addEventListener('focus', () => globalThis.NsmUiParts.guard.changed());
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === 'APPROVAL_QUEUE_UPDATED') refresh();
 });

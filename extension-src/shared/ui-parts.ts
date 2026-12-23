@@ -193,7 +193,8 @@ function createUiParts() {
     return changed;
   }
 
-  const guards = new WeakMap<HTMLElement, ClickGuard>();
+  /** One for the page: what stands below the questions moves up under the pointer when the last of them goes. */
+  const guard = new ClickGuard();
 
   function renderApprovals(
     container: HTMLElement,
@@ -201,8 +202,6 @@ function createUiParts() {
     t: Translate,
     onResolve: (requestId: string, decision: ApprovalDecision) => void
   ) {
-    const guard = guards.get(container) ?? new ClickGuard();
-    guards.set(container, guard);
     const changed = renderRows(container, approvals.map((app) => {
       const box = el('div', `nsm-approval-card ${app.riskTier === 'sensitive' ? 'sensitive' : ''}`.trim());
       const title = t('approval_title', { agent: app.agentName, tool: app.toolName });
@@ -253,14 +252,14 @@ function createUiParts() {
       acts.append(
         iconButton('pin', keep ? t('unpin_title') : t('pin_title'), () => handlers.onPin(s.sessionId), keep ? 'active' : ''),
         iconButton('focus', t('focus_tab_title'), () => handlers.onFocus(s.sessionId)),
-        iconButton('close', t('close_group_title'), () => handlers.onClose(s.sessionId), 'danger')
+        iconButton('close', t('close_group_title'), () => guard.counts() && handlers.onClose(s.sessionId), 'danger')
       );
       row.append(avatar, main, acts);
       return [s.sessionId, row];
     }));
   }
 
-  return { COLOR_MAP, icon, el, iconButton, textButton, toggle, listRow, tabCountLabel, renderRows, renderApprovals, renderSessions };
+  return { COLOR_MAP, guard, icon, el, iconButton, textButton, toggle, listRow, tabCountLabel, renderRows, renderApprovals, renderSessions };
 }
 
 globalThis.NsmUiParts = createUiParts();
