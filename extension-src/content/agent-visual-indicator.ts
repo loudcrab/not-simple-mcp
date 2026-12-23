@@ -1121,7 +1121,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       animRafId = null;
     }
 
-    if (!motion) {
+    // A hidden tab gets no animation frames.
+    if (!motion || document.hidden) {
       cursorPos = { x: targetX, y: targetY };
       updateCursorTransform(targetX, targetY, 0);
       return Promise.resolve();
@@ -1352,8 +1353,11 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     return parts.join(' > ');
   }
 
+  let stopPicker = () => {};
+
   function startInteractivePicker(msg: MessageOf<'NSM_START_PICKER'>) {
     ensureShadowHost();
+    stopPicker();
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     const mode = msg.mode === 'region' ? 'region' : 'element';
     pickerOverlay.replaceChildren();
@@ -1379,6 +1383,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     let hoveredEl: HTMLElement | null = null;
     let dragStart: { x: number; y: number } | null = null;
+    stopPicker = cleanup;
 
     function cleanup() {
       pickerOverlay.classList.remove('visible');
@@ -1791,6 +1796,10 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       for (const node of [glowBorder, stopContainer, cursorEl, permissionBanner, askCard, handoffBar, mockDock, progressCard, tabAskBar, tracePill, pickerOverlay, stickerLayer]) {
         if (node) node.style.visibility = 'hidden';
       }
+      if (document.hidden) {
+        sendResponse({ success: true });
+        return false;
+      }
       requestAnimationFrame(() => requestAnimationFrame(() => sendResponse({ success: true })));
       return true;
     }
@@ -1862,6 +1871,12 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       return false;
     }
 
+    if (msg.type === 'NSM_STOP_PICKER') {
+      stopPicker();
+      sendResponse({ success: true });
+      return false;
+    }
+
     if (msg.type === 'UPDATE_TRACE_PILL') {
       ensureShadowHost();
       if (tracePill) {
@@ -1898,6 +1913,15 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     if (msg.type === 'SHOW_PERMISSION_PROMPT') {
       renderPermissionBanner(msg);
+      sendResponse({ success: true });
+      return false;
+    }
+
+    if (msg.type === 'HIDE_PERMISSION_PROMPT') {
+      if (lastPermPayload?.requestId === msg.requestId) {
+        permissionBanner.classList.remove('visible');
+        lastPermPayload = null;
+      }
       sendResponse({ success: true });
       return false;
     }

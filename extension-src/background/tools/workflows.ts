@@ -1,17 +1,18 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
+import type { RunningCall } from '../running-call.ts';
 import type { ToolContext } from './context.ts';
 
 export class WorkflowTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId }: SessionCall) {
-    const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'workflow_recorder', null, args);
+  async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId, call }: SessionCall) {
+    const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'workflow_recorder', null, args, { call });
     assertAllowed(perm);
-    return this.handleWorkflowRecorder(sessionId, args);
+    return this.handleWorkflowRecorder(sessionId, args, call);
   }
 
-  async handleWorkflowRecorder(sessionId: string, args: ToolArgs<'workflow_recorder'>) {
+  async handleWorkflowRecorder(sessionId: string, args: ToolArgs<'workflow_recorder'>, call?: RunningCall) {
     await this.ctx.workflows.init();
     const action = args.action || 'list';
 
@@ -105,6 +106,7 @@ export class WorkflowTools {
         tabId: args.tabId,
         startUrl: args.startUrl,
         variables: args.variables || {},
+        call,
       });
     }
 

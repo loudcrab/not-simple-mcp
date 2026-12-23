@@ -1,6 +1,7 @@
 // Not Simple MCP — Turbo Web Search, Parallel Extraction, DOM-to-Markdown & Semantic Tab Search Engine
 
 import type { ToolArgs } from '../../protocol/tools/index.ts';
+import type { RunningCall } from './running-call.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { runInPage } from './in-page.ts';
@@ -249,9 +250,10 @@ async function extractSerpResults(tabId: number, engine: string, maxResults = 10
 export async function handleParallelExtract(
   tabGroupManager: TabGroupManager,
   securityManager: SecurityManager,
-  sessionId: string,
+  call: RunningCall,
   args: ToolArgs<'parallel_extract'>
 ) {
+  const { sessionId } = call;
   const urls = Array.isArray(args.urls) ? args.urls.filter(Boolean).slice(0, 8) : [];
   if (urls.length === 0) {
     throw new Error('urls array (1-8 URLs) is required for parallel_extract');
@@ -275,6 +277,7 @@ export async function handleParallelExtract(
 
   async function worker() {
     while (nextIdx < urls.length) {
+      call.throwIfStopped();
       const idx = nextIdx++;
       const targetUrl = String(urls[idx]).trim();
       const normalizedUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(targetUrl)
@@ -289,7 +292,8 @@ export async function handleParallelExtract(
           ctx.tabs[0]?.tabId,
           'parallel_extract',
           normalizedUrl,
-          args
+          args,
+          { call }
         );
         if (!perm.allowed) {
           pages[idx] = { url: normalizedUrl, status: 'blocked', error: perm.error };
@@ -319,7 +323,7 @@ export async function handleParallelExtract(
         await tabGroupManager.markAgentOpenedTab(createdTabId);
         await chrome.tabs.group({ tabIds: [createdTabId], groupId: ctx.groupId });
 
-        const loadedTab = await waitForTabReady(createdTabId, timeoutMs);
+        const loadedTab = await call.race(waitForTabReady(createdTabId, timeoutMs));
         const extracted = await extractPageStructured(createdTabId, {
           mode,
           maxChars,
@@ -364,9 +368,10 @@ export async function handleParallelExtract(
 export async function handleWebSearch(
   tabGroupManager: TabGroupManager,
   securityManager: SecurityManager,
-  sessionId: string,
+  call: RunningCall,
   args: ToolArgs<'web_search'>
 ) {
+  const { sessionId } = call;
   const query = String(args.query || '').trim();
   if (!query) throw new Error('query is required for web_search');
 
@@ -412,7 +417,7 @@ export async function handleWebSearch(
 
   let serp;
   try {
-    await waitForTabReady(targetTabId, 12000);
+    await call.race(waitForTabReady(targetTabId, 12000));
     serp = await extractSerpResults(targetTabId, engine, maxResults);
   } finally {
     if (closeAfter && createdTempTab && targetTabId) {
@@ -423,7 +428,7 @@ export async function handleWebSearch(
   let extractedPages: PageResult[] | undefined;
   if (openTopN > 0 && serp.results.length > 0) {
     const topUrls = serp.results.slice(0, openTopN).map((r) => r.url);
-    const par = await handleParallelExtract(tabGroupManager, securityManager, sessionId, {
+    const par = await handleParallelExtract(tabGroupManager, securityManager, call, {
       urls: topUrls,
       mode: args.extractMode || 'markdown',
       maxCharsPerPage: args.maxCharsPerPage || 12000,
@@ -444,9 +449,10 @@ export async function handleWebSearch(
 
 export async function handleSemanticTabSearch(
   tabGroupManager: TabGroupManager,
-  sessionId: string,
+  call: RunningCall,
   args: ToolArgs<'semantic_tab_search'>
 ) {
+  const { sessionId } = call;
   const query = String(args.query || '').trim().toLowerCase();
   if (!query) throw new Error('query is required for semantic_tab_search');
 
@@ -465,6 +471,7 @@ export async function handleSemanticTabSearch(
 
   const matches = [];
   for (const t of tabsToScan) {
+    call.throwIfStopped();
     const tabId = t.id || t.tabId;
     const url = t.url || '';
     if (!tabId || url.startsWith('chrome://') || url.startsWith('chrome-extension://')) continue;

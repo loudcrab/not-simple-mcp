@@ -1,6 +1,7 @@
 import type { SoundKind } from '../../shared/messages.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { Screenshot } from '../cdp/screenshots.ts';
+import type { RunningCall } from '../running-call.ts';
 import type { SecurityManager } from '../security-manager.ts';
 import type { TabGroupManager } from '../tab-group-manager.ts';
 import type { TabUiOverlayManager } from '../tab-ui-manager.ts';
@@ -44,5 +45,5 @@ export interface ToolContext {
   ensureOffscreen(): Promise<unknown>;
   images: ImageCache;
   gif: GifRecorder;
-  execute(sessionId: string, tool: string, args: Record<string, unknown>, options?: { skipLock?: boolean }): Promise<unknown>;
+  execute(sessionId: string, tool: string, args: Record<string, unknown>, options?: { skipLock?: boolean; call?: RunningCall }): Promise<unknown>;
 }

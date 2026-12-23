@@ -7,7 +7,7 @@ import type { ToolContext } from './context.ts';
 export class ResearchTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async runWebSearch(args: ToolArgs<'web_search'>, { sessionId, startTs }: SessionCall) {
+  async runWebSearch(args: ToolArgs<'web_search'>, { sessionId, startTs, call }: SessionCall) {
     await this.ctx.tabGroups.markRunning(sessionId);
     try {
       const perm = await this.ctx.permissions.checkToolPermission(
@@ -15,10 +15,11 @@ export class ResearchTools {
         args.tabId || null,
         'web_search',
         args.customUrlTemplate || `https://${args.engine || 'duckduckgo'}.com`,
-        args
+        args,
+        { call }
       );
       assertAllowed(perm);
-      const res = await handleWebSearch(this.ctx.tabGroups, this.ctx.permissions, sessionId, args);
+      const res = await handleWebSearch(this.ctx.tabGroups, this.ctx.permissions, call, args);
       this.ctx.permissions.recordAudit({
         sessionId,
         tabId: args.tabId,
@@ -36,10 +37,10 @@ export class ResearchTools {
     }
   }
 
-  async runParallelExtract(args: ToolArgs<'parallel_extract'>, { sessionId, startTs }: SessionCall) {
+  async runParallelExtract(args: ToolArgs<'parallel_extract'>, { sessionId, startTs, call }: SessionCall) {
     await this.ctx.tabGroups.markRunning(sessionId);
     try {
-      const res = await handleParallelExtract(this.ctx.tabGroups, this.ctx.permissions, sessionId, args);
+      const res = await handleParallelExtract(this.ctx.tabGroups, this.ctx.permissions, call, args);
       this.ctx.permissions.recordAudit({
         sessionId,
         tool: 'parallel_extract',
@@ -55,19 +56,19 @@ export class ResearchTools {
     }
   }
 
-  async runSemanticTabSearch(args: ToolArgs<'semantic_tab_search'>, { sessionId }: SessionCall) {
+  async runSemanticTabSearch(args: ToolArgs<'semantic_tab_search'>, { sessionId, call }: SessionCall) {
     if (args.scope === 'all_tabs') {
       const perm = await this.ctx.permissions.checkToolPermission(sessionId, null, 'chrome_context', null, {
         action: 'list_all_tabs',
         query: args.query,
-      });
+      }, { call });
       assertAllowed(perm);
     }
-    return handleSemanticTabSearch(this.ctx.tabGroups, sessionId, args);
+    return handleSemanticTabSearch(this.ctx.tabGroups, call, args);
   }
 
-  async runChromeContext(args: ToolArgs<'chrome_context'>, { sessionId, startTs }: SessionCall) {
-    const perm = await this.ctx.permissions.checkToolPermission(sessionId, null, 'chrome_context', null, args);
+  async runChromeContext(args: ToolArgs<'chrome_context'>, { sessionId, startTs, call }: SessionCall) {
+    const perm = await this.ctx.permissions.checkToolPermission(sessionId, null, 'chrome_context', null, args, { call });
     assertAllowed(perm);
     const res = await handleChromeContext(args);
     this.ctx.permissions.recordAudit({

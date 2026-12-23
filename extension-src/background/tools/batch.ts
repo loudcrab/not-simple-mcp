@@ -1,5 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { Screenshot } from '../cdp/screenshots.ts';
+import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { messageOf, waitForTabLoad } from './page-scripts.ts';
@@ -7,7 +8,7 @@ import { messageOf, waitForTabLoad } from './page-scripts.ts';
 export class BatchTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async handleBrowserBatch(sessionId: string, tabId: number, args: Omit<ToolArgs<'browser_batch'>, 'tabId'>) {
+  async handleBrowserBatch(sessionId: string, tabId: number, args: Omit<ToolArgs<'browser_batch'>, 'tabId'>, call?: RunningCall) {
     const steps = args.steps;
     if (!Array.isArray(steps) || steps.length === 0) {
       throw new Error('steps array is required for browser_batch');
@@ -18,6 +19,7 @@ export class BatchTools {
     let failureShot: { imageId: string; failedStep: number; shot: Screenshot } | null = null;
     try {
       for (let i = 0; i < steps.length; i++) {
+        call?.throwIfStopped();
         const step = steps[i];
         const stepTool = step.tool || step.name || '';
         const stepArgs = { ...(step.arguments || step.args || {}), tabId };
@@ -36,10 +38,12 @@ export class BatchTools {
 
         try {
           // Recursive call skips re-acquiring tab lock since browser_batch already holds it
-          const res = await this.ctx.execute(sessionId, stepTool, stepArgs, { skipLock: true });
+          const res = await this.ctx.execute(sessionId, stepTool, stepArgs, { skipLock: true, call });
           results.push({ step: i + 1, tool: stepTool, status: 'ok', result: res });
+          if (call?.dialog) break;
           await waitForTabLoad(tabId, 3000);
         } catch (err) {
+          call?.throwIfStopped();
           const afterTab =
             typeof chrome !== 'undefined' ? await chrome.tabs?.get?.(tabId).catch(() => null) : null;
           const urlAfter = afterTab?.url || '';

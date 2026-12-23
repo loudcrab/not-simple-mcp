@@ -172,6 +172,7 @@ export type PageMessage =
       position: 'top' | 'bottom';
     }
   | { type: 'HIDE_TAB_ASK' }
+  | { type: 'NSM_STOP_PICKER' }
   | {
       type: 'NSM_START_PICKER';
       requestId: string;
@@ -199,6 +200,7 @@ export type PageMessage =
       agentName?: string;
     }
   | PermissionPromptPayload
+  | { type: 'HIDE_PERMISSION_PROMPT'; requestId: string }
   | AskPayload
   | HandoffPayload
   | MockSwitcherPayload

@@ -5,6 +5,7 @@
 // 3. 'mock_switcher' (floating QA network_intercept preset dock)
 // 4. 'progress' (step tracker + Pause / Skip / Cancel controls)
 
+import { holderOf } from './running-call.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import type {
   AskPayload,
@@ -171,20 +172,20 @@ export class TabUiOverlayManager {
     payload: PageMessage
   ): Promise<OverlayResponse> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.pendingPrompts.delete(requestId);
-        resolve({ status: 'timeout' });
-      }, timeoutMs);
+      const end = (status: string) => this.pendingPrompts.get(requestId)?.resolve({ status });
+      const timer = setTimeout(end, timeoutMs, 'timeout');
 
       this.pendingPrompts.set(requestId, {
         tabId,
         kind,
         resolve: (response) => {
           clearTimeout(timer);
+          unsubscribe?.();
           this.pendingPrompts.delete(requestId);
           resolve(response);
         },
       });
+      const unsubscribe = holderOf(tabId)?.onStop(() => end('cancelled'));
 
       this.sendToTab(tabId, payload);
     });
@@ -554,6 +555,7 @@ export class TabUiOverlayManager {
     if (args.waitWhilePaused !== false && ctrl.paused && !ctrl.cancelled) {
       await new Promise<void>((resolve) => {
         ctrl.pauseWaiters.push(resolve);
+        holderOf(tabId)?.onStop(resolve);
       });
     }
 
