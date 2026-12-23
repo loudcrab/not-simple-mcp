@@ -15,12 +15,13 @@ let hub: NotSimpleMcpCoordinator;
 let ext: FakeExtension;
 
 /** Not spawnSync: the hub runs in this process and has to answer meanwhile. An empty PATH hides the agents of this computer. */
-function run(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string; err: string }> {
+function run(file: string, args: string[], env: NodeJS.ProcessEnv, input = ''): Promise<{ code: number | null; out: string; err: string }> {
   const child = spawn(process.execPath, [file, ...args], { cwd: home, env: { ...process.env, PATH: '', NODE_OPTIONS: LOADER, ...env } });
   let out = '';
   let err = '';
   child.stdout.on('data', (d) => (out += d));
   child.stderr.on('data', (d) => (err += d));
+  child.stdin.end(input);
   return new Promise((resolve) => child.on('close', (code) => resolve({ code, out, err })));
 }
 const cli = (...args: string[]) => run(SKILL_CLI, args, { NSM_MCP_ENTRY: ENTRY, NSM_HUB_URL: `http://127.0.0.1:${port}` });
@@ -62,6 +63,46 @@ test('doctor says that an extension connected the old way is not paired', async 
   assert.equal(code, 1);
   assert.match(out, /Pairing +: NOT DONE, connected the old way: Work/);
   assert.match(out, /ONLINE \(47 tools/);
+});
+
+/** Loaded before the program: the system accepts every change of rights and keeps none, as with FAT32. */
+const NO_RIGHTS = `
+import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const real = childProcess.spawnSync;
+childProcess.spawnSync = (file, args, options) => {
+  if (!file.endsWith('icacls.exe')) return real(file, args, options);
+  if (args[1] === '/save') fs.writeFileSync(args[2], '\\r\\nD:NO_ACCESS_CONTROL\\r\\n', 'utf16le');
+  return { status: 0 };
+};
+fs.chmodSync = () => {};
+syncBuiltinESMExports();`;
+
+test('a folder that cannot be closed: setup, doctor and an agent say the same, and what to do', async () => {
+  const own = tempHome({ oldToken: false });
+  fs.mkdirSync(path.join(own, '.not-simple-mcp'), { mode: 0o755 });
+  const env = {
+    HOME: own, USERPROFILE: own, NSM_PORT: String(await freePort()),
+    NODE_OPTIONS: `${LOADER} --import=data:text/javascript,${encodeURIComponent(NO_RIGHTS)}`,
+  };
+  const ask = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tabs_context_mcp', arguments: {} } };
+  const [setup, doctor, only, agent] = await Promise.all([
+    run(ENTRY, ['setup', '--pair', 'a'.repeat(32)], env),
+    run(ENTRY, ['doctor'], env),
+    run(ENTRY, ['--hub-only'], env),
+    run(ENTRY, [], env, JSON.stringify(ask) + '\n'),
+  ]);
+  const text = `Not Simple MCP does not start, because other accounts could read the keys of your browser in ${path.join(own, '.not-simple-mcp')}. Its disk keeps no access rights`;
+  assert.ok(setup.out.includes(`✖ Hub: ${text}`), setup.out + setup.err);
+  assert.ok(doctor.out.includes(`OFFLINE (${text}`), doctor.out + doctor.err);
+  assert.ok(only.err.includes(text), only.err);
+  assert.deepEqual([setup.code, doctor.code, only.code], [1, 1, 1]);
+  const { result } = JSON.parse(agent.out) as { result: { isError: boolean; content: { text: string }[] } };
+  assert.equal(result.isError, true);
+  assert.ok(result.content[0].text.includes(text), result.content[0].text);
+  assert.match(result.content[0].text, /restart the agent/);
+  assert.deepEqual(fs.readdirSync(path.join(own, '.not-simple-mcp')), []);
 });
 
 test('an unknown command or argument ends with the usage, and no server starts', async () => {

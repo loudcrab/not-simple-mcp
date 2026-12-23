@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import childProcess, { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
-import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
+import { auth, browser, call, hub, open, pair, port, post, restartHub, soon, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
 
 const STATE = pathToFileURL(path.resolve(import.meta.dirname, '../src/state.ts')).href;
 /** What the module says in a process that has not seen this home yet. */
@@ -210,23 +211,76 @@ describe('the state folder of a hub', () => {
     }
   });
 
-  test('that cannot be closed stops the start of a hub', async (t) => {
-    const { SystemRoot } = process.env;
-    t.after(() => void (SystemRoot && (process.env.SystemRoot = SystemRoot)));
-    await assert.rejects(
-      restartHub(() => {
-        fs.chmodSync(stateFile('.'), 0o755);
-        t.mock.method(fs, 'chmodSync', () => assert.fail('not permitted'));
-        if (SystemRoot) process.env.SystemRoot = stateFile('no Windows here');
-      }),
-      /not permitted|did not name the current user/
-    );
+  /** From now on the folder is open, and the system answers so to every try to close it. */
+  function cannotClose(t: TestContext, answer: object | (() => void) = {}) {
+    if (process.platform !== 'win32') {
+      fs.chmodSync(stateFile('.'), 0o755);
+      return void t.mock.method(fs, 'chmodSync', typeof answer === 'function' ? answer : () => {});
+    }
+    const real = childProcess.spawnSync;
+    const fake = t.mock.method(childProcess, 'spawnSync', ((file: string, args: string[], options: object) => {
+      if (!('all' in answer) && !file.endsWith('icacls.exe')) return real(file, args, options);
+      // What icacls writes about a FAT32 disk, where every change ends with success.
+      if (args[1] === '/save') fs.writeFileSync(args[2], '\r\nD:NO_ACCESS_CONTROL\r\n', 'utf16le');
+      return { status: 0, ...answer };
+    }) as never);
+    syncBuiltinESMExports();
+    t.after(() => (fake.mock.restore(), syncBuiltinESMExports()));
+  }
+
+  const refusals: [string, object | (() => void), RegExp][] = process.platform === 'win32'
+    ? [
+        ['a disk without access rights', {}, /disk keeps no access rights.*NTFS/],
+        ['icacls blocked', { error: Object.assign(new Error('spawnSync'), { code: 'EACCES' }), status: null }, /did not run icacls\.exe \(EACCES\).*company/],
+        ['a folder of another account', { status: 5 }, /icacls\.exe ended with code 5.*another account, delete it/],
+        ['no answer from Windows at all', { all: true, status: null, stdout: null }, /whoami\.exe did not name.*company/],
+      ]
+    : [
+        ['a disk without access rights', {}, /disk keeps no access rights/],
+        ['a folder of another account', () => assert.fail('EPERM, chmod'), /EPERM, chmod.*another account, delete it/],
+      ];
+  for (const [what, answer, why] of refusals) {
+    test(`that cannot be closed stops the start of a hub, which says what to do: ${what}`, async (t) => {
+      await assert.rejects(restartHub(() => cannotClose(t, answer)), (err: Error) => {
+        assert.ok(err.message.startsWith('Not Simple MCP does not start, because other accounts could read'), err.message);
+        assert.ok(err.message.includes(`${stateFile('.')}. `), err.message);
+        assert.match(err.message, why);
+        return true;
+      });
+      await assert.rejects(fetch(`http://127.0.0.1:${port}/api/status`), 'the port is free again');
+    });
+  }
+
+  test('is the matter of the hub that has the port: it goes on, agents join it, and none takes over in an open folder', async (t) => {
+    const ext = await browser();
+    cannotClose(t);
+    const second = new NotSimpleMcpCoordinator(port);
+    open.push(second);
+    assert.equal((await second.start()).mode, 'secondary-client');
+    assert.equal(((await soon(second.callExtensionTool('s', 'tabs_context_mcp'))) as Json).from, 'brw_a');
+    assert.equal(ext.closed, null);
+    await hub.close();
+    await until('the agent sees that the hub is gone', () => !(second as unknown as { link: { connected: boolean } }).link.connected);
+    await assert.rejects(soon(second.callExtensionTool('s', 'tabs_context_mcp'), 15_000), /other accounts could read the keys/);
+    assert.equal(second.isPrimaryHub, false);
   });
 
   test('takes a new pairing even when Windows refuses to move a file for a moment', async (t) => {
     const refused = refuseThreeTimes(t, 'renameSync');
     await pair();
-    assert.deepEqual([...refused.keys()].map((to) => path.basename(String(to))).sort(), ['bridge-token.retired', 'hub-key', 'pairings.json']);
+    assert.deepEqual([...refused.keys()].map((to) => path.basename(String(to))).sort(), ['bridge-token.retired', 'pairings.json']);
+  });
+
+  test('takes the first pairing while another program keeps the key file open', async () => {
+    const held = fs.openSync(stateFile('hub-key'), 'r');
+    try {
+      const key = auth();
+      await browser({ secret: (await pair()).key });
+      assert.deepEqual(auth(), key);
+      assert.equal(fs.readFileSync(stateFile('hub-key'), 'utf8').split('\n')[1], '');
+    } finally {
+      fs.closeSync(held);
+    }
   });
 
   test('may break under a running hub: it keeps its key and its browsers', async () => {

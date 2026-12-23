@@ -65,7 +65,6 @@ export class NotSimpleMcpCoordinator {
 
   async start(): Promise<{ mode: 'primary-hub' | 'secondary-client'; port: number }> {
     loadHubKey();
-    if (!secureDir()) this.log(`Other accounts had access to ${stateDir()} until now. If you do not trust them, close the agents, delete the folder and pair again.`);
     await this.elect(true);
     return { mode: this.isPrimaryHub ? 'primary-hub' : 'secondary-client', port: this.port };
   }
@@ -113,6 +112,13 @@ export class NotSimpleMcpCoordinator {
         server.off('error', reject);
         server.on('error', (err) => this.log(err.message));
         if (this.closed) return void server.close(() => resolve());
+        try {
+          // Only the hub that has the port: one that runs is left alone, and an agent that joins it needs no check.
+          if (!secureDir()) this.log(`Other accounts had access to ${stateDir()} until now. If you do not trust them, close the agents, delete the folder and pair again.`);
+        } catch (err) {
+          server.close(() => reject(err));
+          return server.closeAllConnections?.();
+        }
         this.httpServer = server;
         this.browsers = new BrowserLinks(this.port, this.log);
         this.acceptSockets(server, this.browsers);

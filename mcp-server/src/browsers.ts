@@ -181,7 +181,7 @@ export class BrowserLinks {
         try {
           savePairing(hello.browserId, { key, label: hello.browserLabel, pairedAt: new Date().toISOString(), extensionId }, codeId);
         } catch (err) {
-          code.failed(err);
+          code.failed(new Error(`The pairing was not saved, try the same command again. Browsers paired before stay paired. (${messageOf(err)})`));
           throw err;
         }
         for (const peer of this.peers.values()) if (peer.legacy) peer.ws.close(1008, 'Pairing required');

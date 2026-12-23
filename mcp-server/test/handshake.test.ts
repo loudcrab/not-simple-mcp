@@ -7,7 +7,7 @@ import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, type Tran
 import { HANDSHAKE_TIMEOUT_MS, PAIRING_CODE_TTL_MS } from '../../protocol/messages.ts';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 import {
-  EXTENSION_ID, browser, call, freePort, giveCode, hub, open, pair, port, post, restartHub, shorten, sleep, soon, stateFile, until, useHub, type Json,
+  EXTENSION_ID, browser, call, freePort, giveCode, hub, open, offerCode, pair, port, post, restartHub, shorten, sleep, soon, stateFile, until, useHub, type Json,
 } from './hub-helpers.ts';
 
 useHub();
@@ -206,7 +206,9 @@ describe('a pairing code', () => {
     await browser({ secret: (await pair()).key });
   });
 
-  test('a key that cannot be saved is an error for setup and no pairing', async () => {
+  test('a key that cannot be saved is an error for setup and no pairing, and the same code works later', async () => {
+    const { key: before } = await pair();
+    const files = fs.readdirSync(stateFile('.'));
     const code = newPairingCode();
     const asked = post('/api/pair', { code });
     await sleep(50);
@@ -215,12 +217,19 @@ describe('a pairing code', () => {
     try {
       ws.send({ type: 'HELLO_PROOF', proof: await extensionProof(code, transcript), calls: [] });
       const answer = (await (await soon(asked)).json()) as Json;
-      assert.deepEqual([answer.ok, answer.error], [false, 'disk full']);
+      assert.equal(answer.ok, false);
+      assert.match(String(answer.error), /not saved, try the same command again.*\(disk full\)/);
       await until('the end', () => ws.closed() !== null);
       assert.ok(!ws.got.some((m) => m.type === 'HELLO_OK'));
     } finally {
       disk.mock.restore();
     }
+    assert.deepEqual(fs.readdirSync(stateFile('.')), files);
+    await browser({ secret: before });
+    const { answer } = await offerCode(code);
+    const { key } = await browser({ secret: code, mode: 'pairing' });
+    assert.equal((await answer).paired, true);
+    await browser({ secret: key });
   });
 });
 
