@@ -10,6 +10,11 @@ import * as z from 'zod';
  *   ext checks the proof (close on a mismatch, never answer it)
  *   ext → HELLO_PROOF      the extension's proof and the calls it still holds
  *   hub → HELLO_OK                                               | HELLO_REJECTED + close
+ * The first connection over a WebSocket ends after the challenge, and the extension opens a second one, where the same
+ * listener (HELLO_CHALLENGE.listenId) has to prove itself again. Only that one goes on to HELLO_PROOF. A program that
+ * had the port before the hub may still hold a connection from then and pass everything on, with proofs that are
+ * right. A connection opened between two proofs of one listener goes to that listener. The native host does the same
+ * with GET /api/status before it says NATIVE_OPEN, so one connection is enough there.
  * Before HELLO_OK neither side acts on any other message. A hub that sends something else first, or
  * nothing for HANDSHAKE_TIMEOUT_MS, is a 'version-mismatch'. Proofs and keys: handshake.ts.
  *
@@ -104,6 +109,8 @@ export const HelloChallenge = z.object({
   protocolVersion: z.number(),
   hubVersion: z.string(),
   hubId: z.string(),
+  /** New each time a hub takes the port. A hub that gives the port up closes its connections and proves nothing more. */
+  listenId: nonce,
   nonce,
   proof,
 });

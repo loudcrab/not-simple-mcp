@@ -50,7 +50,7 @@ export async function openHub(port: number): Promise<net.Socket | null> {
     const nonce = newNonce();
     const status: unknown = await ask(socket, port, '/api/status', { headers: { 'x-nsm-nonce': nonce }, signal }).then((answer) => answer.json()).catch(() => null);
     const { proof, ...known } = isObject(status) ? status : {};
-    if (proof === statusProof(loadHubKey(), port, nonce)) return socket;
+    if (proof === statusProof(loadHubKey(), port, String(known.listenId), nonce)) return socket;
     socket.destroy();
     throw new NsmError('NOT_CONNECTED', signal.aborted ? `Something on port ${port} takes connections and does not answer. Try again, and if that does not help, end it or set NSM_PORT.` : strangerMessage(port, known));
   } finally {

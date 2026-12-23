@@ -103,7 +103,7 @@ export class FakeExtension {
     ext.send(hello);
     const first = await ext.next('HELLO_CHALLENGE', 'HELLO_REJECTED');
     if (first.type === 'HELLO_REJECTED') throw new Error(`rejected: ${String(first.reason)}`);
-    const transcript = { port, hello, challenge: { hubId: String(first.hubId), nonce: String(first.nonce) } };
+    const transcript = { port, hello, challenge: { hubId: String(first.hubId), listenId: String(first.listenId), nonce: String(first.nonce) } };
     if (first.proof !== (await hubProof(secret, transcript))) throw new Error('the hub did not prove the secret');
     ext.send({ type: 'HELLO_PROOF', proof: await extensionProof(secret, transcript), calls });
     const second = await ext.next('HELLO_OK', 'HELLO_REJECTED');

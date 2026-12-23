@@ -295,7 +295,7 @@ describe('another program on the port', () => {
       if (message.type === early) [order, { type: 'SESSION_DISCONNECTED', sessionId: 's' }, { type: 'RENAME_BROWSER', requestId: 'n', label: 'Mine' }].forEach(send);
       if (message.type === 'HELLO') {
         hello = message as unknown as Hello;
-        const challenge = { hubId: 'x', nonce: newNonce() };
+        const challenge = { hubId: 'x', listenId: 'c'.repeat(64), nonce: newNonce() };
         send({ type: 'HELLO_CHALLENGE', protocolVersion: 2, hubVersion: '9', ...challenge, proof: await hubProof(key, { port, hello, challenge }) });
       } else send({ type: 'HELLO_OK' });
     });

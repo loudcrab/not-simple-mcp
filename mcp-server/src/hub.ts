@@ -237,6 +237,7 @@ export class NotSimpleMcpCoordinator {
 
   private status(nonce?: unknown) {
     const browsers = this.browsers?.list() ?? [];
+    const listenId = this.browsers?.listenId;
     return {
       ok: true,
       name: 'not-simple-mcp',
@@ -248,7 +249,7 @@ export class NotSimpleMcpCoordinator {
       toolCount: MCP_TOOLS.length,
       extensionConnected: browsers.length > 0,
       connectedBrowsersCount: browsers.length,
-      ...(typeof nonce === 'string' ? { proof: statusProof(loadHubKey(), this.port, nonce) } : {}),
+      ...(typeof nonce === 'string' && listenId ? { listenId, proof: statusProof(loadHubKey(), this.port, listenId, nonce) } : {}),
     };
   }
 

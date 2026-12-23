@@ -242,9 +242,9 @@ export function legacyToken(): string | null {
   }
 }
 
-/** The port is the one the hub listens on and the one the asker dialled, so nobody can pass a proof on. */
-export const statusProof = (key: string, port: number, nonce: string) =>
-  createHmac('sha256', key).update(JSON.stringify(['nsm-status-proof', port, nonce])).digest('hex');
+/** The port is the one the hub listens on and the one the asker dialled. The listener: HelloChallenge in messages.ts. */
+export const statusProof = (key: string, port: number, listenId: string, nonce: string) =>
+  createHmac('sha256', key).update(JSON.stringify(['nsm-status-proof', port, listenId, nonce])).digest('hex');
 export const hubIdOf = (key: string) => createHmac('sha256', key).update('nsm-hub-id').digest('hex').slice(0, 16);
 
 export function isBearer(header: string | undefined, key: string): boolean {

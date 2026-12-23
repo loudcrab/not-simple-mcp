@@ -115,6 +115,8 @@ function nextFrame(ws: WebSocket): Promise<RawData> {
 }
 
 export class BrowserLinks {
+  /** See HelloChallenge: there is one of these objects for each time a hub takes the port. */
+  readonly listenId = newNonce();
   private readonly peers = new Map<string, Peer>();
   private readonly pending = new Map<string, PendingCall>();
   private readonly codes = new Map<string, PairingCode>();
@@ -161,6 +163,7 @@ export class BrowserLinks {
         protocolVersion: PROTOCOL_VERSION,
         hubVersion: VERSION,
         hubId: hubIdOf(loadHubKey()),
+        listenId: this.listenId,
         nonce: newNonce(),
         proof: '',
       };
