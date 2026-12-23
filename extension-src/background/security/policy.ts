@@ -21,7 +21,7 @@ export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   blockedDomains: [],
 };
 
-const SENSITIVE_SITES = [
+export const SENSITIVE_SITES = [
   '*.chase.com',
   '*.bankofamerica.com',
   '*.sberbank.ru',

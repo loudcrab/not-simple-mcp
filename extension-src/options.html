@@ -355,8 +355,8 @@
           <section class="studio-card">
             <h2 data-i18n="opt_granular_title">Granular Action Confirmations (Smart Guard)</h2>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-protectSensitiveSites" data-i18n="opt_protect_sensitive">Protect sensitive sites</label></div>
-              <label class="nsm-switch"><input type="checkbox" id="chk-protectSensitiveSites" /><span class="nsm-switch-track"></span></label>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-protectSensitiveSites" data-i18n="opt_protect_sensitive">Protect sensitive sites</label><span id="sec-sensitive-note" class="nsm-switch-desc"></span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-protectSensitiveSites" aria-describedby="sec-sensitive-note" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
               <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmDangerousClicks" data-i18n="opt_confirm_dangerous">Confirm dangerous clicks</label></div>
@@ -407,7 +407,8 @@
           <div class="grid2">
             <section class="studio-card">
               <h2 id="sec-allowlist-title" data-i18n="opt_allowlist_title">Allowed Domains</h2>
-              <textarea id="sec-allowlist" aria-labelledby="sec-allowlist-title" class="nsm-textarea" rows="6"></textarea>
+              <textarea id="sec-allowlist" aria-labelledby="sec-allowlist-title" aria-describedby="sec-allowlist-note" class="nsm-textarea" rows="6"></textarea>
+              <p id="sec-allowlist-note" class="nsm-switch-desc"></p>
             </section>
             <section class="studio-card">
               <h2 id="sec-blocklist-title" data-i18n="opt_blocklist_title">Blocked Domains</h2>

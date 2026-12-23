@@ -1,6 +1,7 @@
 // The settings page over the real service worker: while something else changes the settings, or a person has not saved yet.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { SENSITIVE_SITES } from '../extension-src/background/security/policy.ts';
 import { openExtensionPage } from './extension-page.ts';
 import { startWorker } from './worker.ts';
 
@@ -171,4 +172,17 @@ test('a userscript and the history are deleted only after a question', async () 
   await settle();
   assert.ok(!(await scripts()).includes('Dark shop'));
   assert.equal(await history(), 0);
+});
+
+test('the settings name the protected sites, what an answer counts for and what Autopilot opens, in the chosen language', async () => {
+  const { field, document, settle } = await openSettings();
+  const note = () => field('sec-sensitive-note').textContent!;
+  for (const site of SENSITIVE_SITES) assert.ok(note().includes(site), site);
+  assert.match(note(), /unless you allow one yourself or choose "Autopilot"/);
+  assert.match(field('sec-allowlist-note').textContent!, /"Always allow on this site".*every agent.*"Allow for this session".*Chrome closes.*"Stop all"/);
+  assert.match(document.querySelector('[data-preset=autopilot]')!.textContent!, /banks are open/);
+  field('lang').value = 'de';
+  field('lang').dispatchEvent(new (document.defaultView as unknown as { Event: typeof Event }).Event('change'));
+  await settle();
+  assert.match(note(), /Agenten und Skripte.*\*\.chase\.com/);
 });

@@ -490,6 +490,15 @@ textarea {
 .nsm-approval-title {
   font-weight: 700;
 }
+/* The whole address has to be read before it is allowed. */
+.nsm-approval-card .nsm-row-sub {
+  white-space: normal;
+}
+.nsm-approval-note {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
 .nsm-approval-card.sensitive .nsm-approval-title {
   color: var(--danger);
 }

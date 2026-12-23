@@ -200,10 +200,10 @@ test('the page says who wants what where, ignores a click that was meant for som
   assert.deepEqual(answers(), []);
 
   now.mock.mockImplementation(() => 10_600);
-  buttons()[1].focus();
+  buttons().at(-1)!.focus();
   await page.tick();
   assert.equal(page.document.activeElement?.textContent, 'Deny', 'an unchanged queue keeps the focus');
-  buttons()[1].click();
+  buttons().at(-1)!.click();
   await page.settle();
   assert.deepEqual(answers(), [['r2', 'deny']]);
 

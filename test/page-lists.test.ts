@@ -75,7 +75,7 @@ test('side panel: the workflows, the userscripts and the log keep their elements
   page.state.auditLog = [entry('2', 'navigate'), entry('1', 'read_page')];
   await page.tick();
   assert.equal(document.activeElement, run);
-  assert.match(document.getElementById('sp-workflows')!.textContent!, /3 steps/);
+  assert.match(document.getElementById('sp-workflows')!.textContent!, /Steps: 3/);
   assert.ok(box.isConnected);
   assert.equal(box.checked, true);
   assert.equal(document.querySelectorAll('#sp-audit .nsm-row')[1], line);

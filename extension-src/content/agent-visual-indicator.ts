@@ -12,6 +12,7 @@ import type {
   Sticker,
   StickerSessionResult,
 } from '../shared/messages.ts';
+import { ANSWERS } from '../shared/answers.ts';
 import { ClickGuard } from '../shared/click-guard.ts';
 import { redactText } from '../shared/sensitive.ts';
 
@@ -764,15 +765,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     }
 
     const actions = el('div', 'nsm-perm-actions');
-    const btns = [
-      ['allow_once', 'accent', tr('allow_once')],
-      ['allow_hour', '', tr('allow_hour')],
-      ['allow_session', '', tr('allow_session')],
-      ['allow_domain', '', tr('allow_domain')],
-      ['deny', 'danger', tr('deny_btn')],
-    ] as const;
-    for (const [dec, cls, text] of btns) {
-      const b = el('button', `nsm-btn-ui ${cls}`, text);
+    for (const [dec, cls, key] of ANSWERS) {
+      const b = el('button', `nsm-btn-ui ${cls}`, tr(key));
       onAnswer(b, (e) => {
         if (!e.isTrusted) return;
         hidePanel(permissionBanner);
@@ -781,7 +775,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       });
       actions.append(b);
     }
-    permissionBanner.append(actions);
+    permissionBanner.append(actions, el('div', 'nsm-desc', tr('approval_timeout')));
     permissionBanner.classList.add('visible');
   }
 

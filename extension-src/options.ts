@@ -1,5 +1,6 @@
 
 import type { AuditItem } from './background/security-manager.ts';
+import { SENSITIVE_SITES } from './background/security/policy.ts';
 import type { UserscriptTools } from './background/tools/userscripts.ts';
 import type { Userscript } from './background/userscript-manager.ts';
 import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind, UiMessage } from './shared/messages.ts';
@@ -242,6 +243,8 @@ async function refreshLists() {
 async function showLists(state: UiState) {
   showUpdate(state);
   showBridge(state);
+  byId('sec-sensitive-note').textContent = t('opt_protect_sensitive_note', { autopilot: t('preset_autopilot'), sites: SENSITIVE_SITES.join(', ') });
+  byId('sec-allowlist-note').textContent = t('opt_allowlist_note', { always: t('allow_domain'), session: t('allow_session'), stop: t('emergency_stop_btn') });
 
   const mgmtBtn = inputById('opt-grant-mgmt-btn');
   if (mgmtBtn) {
