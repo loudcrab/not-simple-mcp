@@ -8,7 +8,7 @@ import { WebSocket } from 'ws';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 import { newPairingCode } from '../../protocol/handshake.ts';
 import {
-  FakeExtension, auth, browser, call, freePort, home, hub, open, pair, port, post, restartHub, sleep, soon, stateFile, until, useHub, type Json,
+  FakeExtension, auth, browser, call, freePort, home, hub, open, pair, port, post, restartHub, shorten, sleep, soon, stateFile, until, useHub, type Json,
 } from './hub-helpers.ts';
 
 useHub();
@@ -104,6 +104,25 @@ describe('access', () => {
     assert.equal(ext.seen.filter((m) => m.type === 'TOOL_CALL').at(-1)?.sessionId, sid);
     const made = await post('/mcp', { jsonrpc: '2.0', id: 3, method: 'ping' }, { ...auth(), 'Mcp-Session-Id': 'victim' });
     assert.equal(made.status, 404);
+  });
+});
+
+describe('an HTTP session', () => {
+  test('that was ended is not brought back by its open event stream', async () => {
+    const short = shorten('setInterval', 20_000, 50);
+    try {
+      const init = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' });
+      const headers = { ...auth(), 'Mcp-Session-Id': init.headers.get('mcp-session-id') ?? '' };
+      const events = await fetch(`http://127.0.0.1:${port}/mcp`, { headers: { ...headers, Accept: 'text/event-stream' } });
+      await sleep(200);
+      assert.equal((await post('/mcp', { jsonrpc: '2.0', id: 2, method: 'ping' }, headers)).status, 200);
+      await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'DELETE', headers });
+      await sleep(200);
+      assert.equal((await post('/mcp', { jsonrpc: '2.0', id: 3, method: 'ping' }, headers)).status, 404);
+      assert.match(await soon(events.text()), /ready[^]*keepalive/);
+    } finally {
+      short.mock.restore();
+    }
   });
 });
 

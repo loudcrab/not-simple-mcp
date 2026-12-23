@@ -334,6 +334,7 @@ export class NotSimpleMcpCoordinator {
       });
       res.write(`: not-simple-mcp v${HUB_VERSION} streamable-http ready\n\n`);
       const keepalive = setInterval(() => {
+        if (!this.httpSessions.has(sessionId)) return void res.end();
         this.httpSessions.set(sessionId, Date.now());
         res.write(': keepalive\n\n');
       }, 20_000).unref();
