@@ -539,22 +539,24 @@ export async function handleSemanticTabSearch(
   }
 
   const matches = [];
+  const unread: number[] = [];
+  let scannedTabs = 0;
   for (const t of tabsToScan) {
     call.throwIfStopped();
     const tabId = t.id || t.tabId;
     const url = t.url || '';
     if (!tabId || securityManager.blockedBy(url)) continue;
 
-    let snippetData: { url?: string; title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
-    try {
-      // One tab that does not answer must not cost the search the others.
-      const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
-      snippetData = (await withTimeout('Reading the tab', 3000, read)) || snippetData;
-    } catch {}
+    // One tab that does not answer must not cost the search the others.
+    const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
+    const page = await withTimeout('Reading the tab', 3000, read).catch(() => undefined);
+    const snippetData = page || { title: t.title || '', headings: '', excerpt: '' };
     // The tab may have moved on since the list was made.
-    if (securityManager.blockedBy(snippetData.url || url)) continue;
+    if (securityManager.blockedBy(page?.url || url)) continue;
+    if (page) scannedTabs++;
+    else unread.push(tabId);
 
-    const hay = `${snippetData.title} ${url} ${snippetData.headings} ${snippetData.bodyPreview || ''}`.toLowerCase();
+    const hay = `${snippetData.title} ${url} ${snippetData.headings} ${page?.bodyPreview || ''}`.toLowerCase();
     let score = 0;
     if (hay.includes(query)) score += 50;
     for (const tok of tokens) {
@@ -578,7 +580,8 @@ export async function handleSemanticTabSearch(
   matches.sort((a, b) => b.score - a.score);
   return {
     query: args.query,
-    scannedTabs: tabsToScan.length,
+    scannedTabs,
+    ...(unread.length ? { notRead: { tabIds: unread, note: 'These tabs did not answer or cannot be read: only their title and address were searched.' } } : {}),
     matchCount: matches.length,
     matches: matches.slice(0, Number(args.limit || 15)),
   };

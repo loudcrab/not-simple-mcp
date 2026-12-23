@@ -445,7 +445,11 @@ export function describeElement(targetRef: string | null, sel: string | null, ma
   if (targetRef && window.__nsmElementMap?.[targetRef]) {
     el = window.__nsmElementMap[targetRef].deref() as HTMLElement | undefined;
   } else if (sel) {
-    el = document.querySelector<HTMLElement>(sel);
+    try {
+      el = document.querySelector<HTMLElement>(sel);
+    } catch {
+      return { error: `'${sel}' is not a valid CSS selector.` };
+    }
   }
   if (!el || !el.isConnected) {
     return { error: `Element ${targetRef || sel} not found or detached` };

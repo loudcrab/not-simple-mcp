@@ -67,11 +67,12 @@ export class DiagnosticsTools {
       this.ctx.traces.showTracePill = Boolean(args.enabled);
       if (typeof args.tabId === 'number' && typeof chrome !== 'undefined') {
         await ensureVisualIndicator(args.tabId);
-        await tellPage(args.tabId, {
+        const shownOnPage = await tellPage(args.tabId, {
           type: 'UPDATE_TRACE_PILL',
           visible: this.ctx.traces.showTracePill,
           spanCount: this.ctx.traces.getSpans({ sessionId }).length,
         });
+        if (!shownOnPage) return { showTracePill: this.ctx.traces.showTracePill, shownOnPage };
       }
       return { showTracePill: this.ctx.traces.showTracePill };
     }

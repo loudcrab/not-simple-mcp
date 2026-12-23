@@ -78,7 +78,7 @@ export const network_intercept = defineTool({
     ).optional(),
     body: z.union([z.string(), freeObject()]).optional(),
     errorReason: z.enum(['Failed', 'Aborted', 'TimedOut', 'AccessDenied', 'BlockedByClient']).optional(),
-    delayMs: z.number().optional(),
+    delayMs: z.number().describe('Wait this long before the answer, at most 10 seconds (10000).').optional(),
     routeId: z.string().optional(),
   },
   hidden: {

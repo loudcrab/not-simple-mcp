@@ -1,13 +1,12 @@
 import type { CdpSession } from './session.ts';
 
-const MAX_TRACE_EVENTS = 15000;
-
 interface Trace {
   startedAt: number;
   categories: string[];
   eventCount: number;
   categoryCounts: Record<string, number>;
-  sampleEvents: { name: string; cat: string; durMs: number }[];
+  slowEventCount: number;
+  slowEvents: { name: string; cat: string; durMs: number }[];
   completeWaiter?: (() => void) | null;
 }
 
@@ -33,11 +32,12 @@ export class Tracing {
       for (const ev of items) {
         const cat = ev.cat || 'other';
         tr.categoryCounts[cat] = (tr.categoryCounts[cat] || 0) + 1;
-        if (tr.sampleEvents.length < 200 && ev.dur && ev.dur > 5000) {
-          tr.sampleEvents.push({ name: ev.name, cat: ev.cat, durMs: Number((ev.dur / 1000).toFixed(2)) });
+        if (ev.dur && ev.dur > 5000) {
+          tr.slowEventCount++;
+          tr.slowEvents.push({ name: ev.name, cat: ev.cat, durMs: Number((ev.dur / 1000).toFixed(2)) });
         }
-        if (tr.eventCount >= MAX_TRACE_EVENTS) break;
       }
+      tr.slowEvents = tr.slowEvents.sort((a, b) => b.durMs - a.durMs).slice(0, 25);
     }
   }
 
@@ -61,7 +61,8 @@ export class Tracing {
       categories: cats,
       eventCount: 0,
       categoryCounts: {},
-      sampleEvents: [],
+      slowEventCount: 0,
+      slowEvents: [],
     });
     await this.session.sendCommand(tabId, 'Tracing.start', {
       categories: cats.join(','),
@@ -91,7 +92,8 @@ export class Tracing {
       durationMs: Date.now() - tr.startedAt,
       eventCount: tr.eventCount,
       categoryCounts: tr.categoryCounts,
-      slowEvents: tr.sampleEvents.sort((a, b) => b.durMs - a.durMs).slice(0, 25),
+      slowEventCount: tr.slowEventCount,
+      slowEvents: tr.slowEvents,
     };
   }
 

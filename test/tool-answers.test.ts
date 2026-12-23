@@ -97,3 +97,123 @@ test('export_playwright makes a Playwright test and nothing else', async () => {
   assert.equal(made.framework, 'playwright');
   assert.match(made.specCode, /^import \{ test, expect \} from '@playwright\/test';/);
 });
+
+/** Whatever is sent to the page does not arrive. */
+const deaf = ({ fake }: Any) => void (fake.tabs.sendMessage = async () => { throw new Error('Could not establish connection. Receiving end does not exist.'); });
+
+test('freezing animations is an error when the page did not hear it', async () => {
+  const { b, call } = await tab();
+  assert.equal((await call('page_annotate', { action: 'freeze_animations' })).status, 'animations_frozen');
+  deaf(b);
+  for (const action of ['freeze_animations', 'unfreeze_animations']) await assert.rejects(call('page_annotate', { action }), /did not answer.*animations/);
+});
+
+test('toggle_pill says when the page does not show the change', async () => {
+  const { b, call } = await tab();
+  assert.deepEqual(await call('session_trace', { action: 'toggle_pill', enabled: true }), { showTracePill: true });
+  deaf(b);
+  assert.deepEqual(await call('session_trace', { action: 'toggle_pill', enabled: false }), { showTracePill: false, shownOnPage: false });
+});
+
+test('memory that Chrome did not tell is null, not 0 MB', async () => {
+  const { call } = await tab(undefined, (m) => { if (m === 'Performance.getMetrics') throw new Error('refused'); return undefined; });
+  assert.equal((await call('performance_audit')).cdpMetrics.JSHeapUsedMB, null);
+  const { call: told } = await tab(undefined, (m) => (m === 'Performance.getMetrics' ? { metrics: [{ name: 'JSHeapUsedSize', value: 3 * 1024 * 1024 }] } : undefined));
+  assert.equal((await told('performance_audit')).cdpMetrics.JSHeapUsedMB, 3);
+});
+
+test('a wrong selector or file is named as the reason', async () => {
+  const { call } = await tab('<title>x</title><input type="file">');
+  await assert.rejects(call('inspect_element', { selector: ':::' }), /':::' is not a valid CSS selector/);
+  await assert.rejects(call('capture_page', { mode: 'element', selector: ':::' }), /':::' is not a valid CSS selector/);
+  const [, ref] = /\[(ref_\d+)\]/.exec((await call('read_page')).pageContent)!;
+  await assert.rejects(call('upload_image', { base64Data: 'not base64!', filename: 'a.png', ref }), /Nothing was uploaded: .*a\.png.*base64/);
+});
+
+test('set_storage needs a value, and an empty one is a value', async () => {
+  const { call, window } = await tab();
+  await assert.rejects(call('storage_manager', { action: 'set_storage', key: 'k' }), /value is required/);
+  assert.equal(window.localStorage.getItem('k'), null);
+  for (const value of ['', 0, false]) {
+    await call('storage_manager', { action: 'set_storage', key: 'k', value });
+    assert.equal(window.localStorage.getItem('k'), String(value));
+  }
+});
+
+test('form_input with one field and a list of fields fills nothing and says why', async () => {
+  const { call, document } = await tab('<title>x</title><input name="a"><input name="b">');
+  const fields = [{ selector: '[name=b]', value: '2' }];
+  for (const single of [{ selector: '[name=a]', value: '1' }, { value: '1' }]) {
+    await assert.rejects(call('form_input', { ...single, fields }), /fields.*not both/);
+  }
+  assert.deepEqual([...document.querySelectorAll('input')].map((el: Any) => el.value), ['', '']);
+  await call('form_input', { fields });
+  assert.equal(document.querySelector('[name=b]').value, '2');
+});
+
+test('inspect_element says why there are no styles and no framework', async () => {
+  let refused = false;
+  const { b, call } = await tab('<title>x</title><button>Go</button>', (m) => { if (refused && /^(DOM|CSS)\./.test(m)) throw new Error('No node'); return undefined; });
+  refused = true;
+  const { scripting }: Any = b.fake;
+  const run = scripting.executeScript;
+  scripting.executeScript = async (what: Any) => { if (what.world === 'MAIN') throw new Error('Cannot access contents of the page.'); return run(what); };
+  const out = await call('inspect_element', { selector: 'button' });
+  assert.equal(out.tagName, 'button');
+  assert.match(out.cssCascade.error, /No node/);
+  assert.match(out.componentNote, /not read: Cannot access/);
+  const { cssCascade, componentNote } = await call('inspect_element', { selector: 'button', includeCascade: false, includeFramework: false });
+  assert.deepEqual([cssCascade, componentNote], [undefined, undefined]);
+});
+
+test('an action whose snapshot failed is reported as done, with the reason', async () => {
+  const { b, call, document } = await tab();
+  const { scripting }: Any = b.fake;
+  const run = scripting.executeScript;
+  scripting.executeScript = async (what: Any) => { if (what.func?.name === 'generateTree') throw new Error('The tab was closed.'); return run(what); };
+  const out = await call('form_input', { selector: '[name=q]', value: 'x', includeSnapshot: 'all' });
+  assert.equal(document.querySelector('[name=q]').value, 'x');
+  assert.match(out.snapshot.error, /The tab was closed/);
+});
+
+test('semantic_tab_search names the tabs it could not read', async () => {
+  const { b, tabId } = await tab('<title>Invoice</title><p>invoice 42</p>');
+  const second = await b.openTab('https://b.example/invoice');
+  const { scripting }: Any = b.fake;
+  const run = scripting.executeScript;
+  scripting.executeScript = async (what: Any) => { if (what.target.tabId === second) throw new Error('Cannot access contents of the page.'); return run(what); };
+  const out = await b.call<Any>('semantic_tab_search', { query: 'invoice' });
+  assert.equal(out.scannedTabs, 1);
+  assert.deepEqual(out.notRead.tabIds, [second]);
+  assert.deepEqual(out.matches.map((m: Any) => m.tabId).sort(), [tabId, second].sort(), 'its title and address are searched all the same');
+});
+
+test('the styles of an element say how many rules and properties were left out', async () => {
+  const properties = Array.from({ length: 50 }, (_, i) => ({ name: `--p${i}`, value: '1', text: `--p${i}: 1` }));
+  const rules = Array.from({ length: 40 }, (_, i) => ({ rule: { origin: 'regular', selectorList: { text: `.r${i}` }, style: { cssProperties: i ? [{ name: 'color', value: 'red', text: 'color: red' }] : properties } } }));
+  const cascade = async (matchedCSSRules: object[]) => {
+    const { call } = await tab('<title>x</title><button>Go</button>', (m) => (m === 'DOM.performSearch' ? { searchId: 's', resultCount: 1 } : m === 'DOM.getSearchResults' ? { nodeIds: [1] } : m === 'CSS.getMatchedStylesForNode' ? { matchedCSSRules } : undefined));
+    return (await call('inspect_element', { selector: 'button' })).cssCascade;
+  };
+  const long = await cascade(rules);
+  assert.deepEqual([long.matchedRules.length, long.truncated], [30, 'matchedRules: the first 30 of 40']);
+  const [wide] = (await cascade(rules.slice(0, 1))).matchedRules;
+  assert.deepEqual([wide.properties.length, wide.truncated], [35, 'properties: the first 35 of 50']);
+  const [short, ...rest] = [await cascade(rules.slice(1, 3))].flatMap((c) => [c, ...c.matchedRules]);
+  assert.ok([short, ...rest].every((part) => !('truncated' in part)));
+});
+
+test('the categories of a trace add up to its events, and the slowest events are the slowest', async () => {
+  const { b, tabId, call } = await tab();
+  await call('performance_audit', { action: 'start_trace' });
+  const part = (cat: string, n: number, dur: number) => b.emit(tabId, 'Tracing.dataCollected', { value: Array.from({ length: n }, () => ({ name: 'e', cat, dur })) });
+  await part('early', 14_990, 6000);
+  await part('middle', 500, 10);
+  await part('late', 500, 900_000);
+  const stopped = call('performance_audit', { action: 'stop_trace' });
+  await new Promise((r) => setTimeout(r, 20));
+  await b.emit(tabId, 'Tracing.tracingComplete', {});
+  const { eventCount, categoryCounts, slowEvents, slowEventCount } = await stopped;
+  assert.deepEqual([eventCount, categoryCounts], [15_990, { early: 14_990, middle: 500, late: 500 }]);
+  assert.deepEqual([slowEvents.length, slowEvents[0].cat, slowEventCount], [25, 'late', 15_490]);
+});

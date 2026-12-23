@@ -22,7 +22,7 @@ export const extract_markdown = defineTool({
 export const semantic_tab_search = defineTool({
   name: 'semantic_tab_search',
   description:
-    'Search across tabs (by title, URL, headings and page content) to quickly locate an already opened tab.',
+    'Search across tabs (by title, URL, headings and the first 6000 characters of the page text) to quickly locate an already opened tab.',
   scope: 'session',
   risk: 'safe_read',
   params: {

@@ -30,6 +30,7 @@ export interface Sticker {
   resolutionNote?: string;
   ref?: string;
   framework?: NsmFrameworkInfo;
+  componentNote?: string;
 }
 
 export interface PickedElement {
@@ -48,6 +49,7 @@ export interface PickedElement {
   styles: { color: string; backgroundColor: string; fontSize: string; display: string; position: string };
   ref?: string | null;
   framework?: NsmFrameworkInfo | null;
+  componentNote?: string;
 }
 
 export interface PickerResult {

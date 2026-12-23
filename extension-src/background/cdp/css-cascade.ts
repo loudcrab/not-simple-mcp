@@ -40,7 +40,7 @@ export async function getCssCascadeForElement(session: CdpSession, tabId: number
 
   const { searchId, resultCount } = await session.sendCommand<{ searchId?: string; resultCount?: number }>(tabId, 'DOM.performSearch', { query: `[${mark}]` });
   try {
-    if (!searchId || !resultCount) return null;
+    if (!searchId || !resultCount) throw new Error('the debugger did not find the element.');
     // The shadow hosts around the element have the mark as well and come before it.
     const { nodeIds } = await session.sendCommand<{ nodeIds: number[] }>(tabId, 'DOM.getSearchResults', { searchId, fromIndex: resultCount - 1, toIndex: resultCount });
     const [nodeId] = nodeIds;
@@ -122,6 +122,7 @@ export async function getCssCascadeForElement(session: CdpSession, tabId: number
           media: media.length ? media : undefined,
           layers: layers.length ? layers : undefined,
           properties: props.slice(0, 35),
+          ...(props.length > 35 ? { truncated: `properties: the first 35 of ${props.length}` } : {}),
         });
       }
     }
@@ -129,6 +130,7 @@ export async function getCssCascadeForElement(session: CdpSession, tabId: number
     return {
       inlineStyle: inlineProps.length > 0 ? inlineProps : undefined,
       matchedRules: cascadeRules.slice(0, 30),
+      ...(cascadeRules.length > 30 ? { truncated: `matchedRules: the first 30 of ${cascadeRules.length}` } : {}),
       resolvedCssVariables: Object.keys(resolvedVars).length > 0 ? resolvedVars : undefined,
     };
   } finally {

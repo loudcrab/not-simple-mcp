@@ -411,7 +411,12 @@ export function putFiles(items: PageFile[], targetRef: string | null, coord: num
 
   const dt = new DataTransfer();
   for (const f of items) {
-    const bin = atob(f.base64);
+    let bin: string;
+    try {
+      bin = atob(f.base64);
+    } catch {
+      return { error: `Nothing was uploaded: the contents of ${f.name} are not valid base64.` };
+    }
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const fileObj = new File([bytes], f.name, {
