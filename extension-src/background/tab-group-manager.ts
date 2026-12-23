@@ -2,6 +2,7 @@
 // Handles multi-agent session confinement, color-coded Tab Groups, live status badges (⌛/🔔/✅/📌),
 // lifecycle policies (auto | ephemeral | keep), isolated windows, child-tab auto-adoption & idle sweep.
 
+import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { installClickGuard } from '../page/click-guard.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
@@ -57,21 +58,11 @@ interface ClosedSession {
   ungroupedTabs: number;
 }
 
-export class TabConfinementError extends Error {
-  readonly tabId: number;
-  readonly sessionId: string;
-  readonly groupId: number | null;
-
-  constructor(tabId: number, sessionId: string, groupId: number | null) {
-    super(
-      `TabConfinementError: Tab ${tabId} does not belong to session '${sessionId}' (expected groupId=${groupId}). Call tabs_context_mcp or tabs_create_mcp first.`
-    );
-    this.name = 'TabConfinementError';
-    this.tabId = tabId;
-    this.sessionId = sessionId;
-    this.groupId = groupId;
-  }
-}
+const confinementError = (tabId: number, sessionId: string, groupId: number | null) =>
+  new NsmError(
+    'TAB_CONFINEMENT',
+    `TabConfinementError: Tab ${tabId} does not belong to session '${sessionId}' (expected groupId=${groupId}). Call tabs_context_mcp or tabs_create_mcp first.`
+  );
 
 export const GROUP_COLORS: GroupColor[] = ['blue', 'cyan', 'purple', 'green', 'orange', 'red', 'pink', 'grey'];
 
@@ -606,7 +597,7 @@ export class TabGroupManager {
 
   /**
    * Verifies that `tabId` belongs to `sessionId`'s group.
-   * Throws `TabConfinementError` if not.
+   * Throws TAB_CONFINEMENT if not.
    */
   async assertTabConfinement(sessionId = 'default', tabId: number) {
     await this.init();
@@ -630,12 +621,12 @@ export class TabGroupManager {
     }
 
     if (!session) {
-      throw new TabConfinementError(tabId, sessionId, null);
+      throw confinementError(tabId, sessionId, null);
     }
 
     const isShared = Array.isArray(session.sharedTabIds) && session.sharedTabIds.includes(tabId);
     if (tab.groupId !== session.groupId && !isShared) {
-      throw new TabConfinementError(tabId, session.sessionId, session.groupId);
+      throw confinementError(tabId, session.sessionId, session.groupId);
     }
 
     session.lastActivityAt = Date.now();

@@ -1,14 +1,22 @@
 import type { ToolDef } from '../../protocol/define.ts';
-import { NsmError } from '../../protocol/errors.ts';
+import { type ErrorCode, NsmError } from '../../protocol/errors.ts';
 import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
 import { findArgProblems } from '../../protocol/validate.ts';
 import { KeyedLock } from './keyed-lock.ts';
 
-export interface PermissionResult {
-  allowed: boolean;
-  error?: string;
-  tier?: string;
-  decision?: string;
+interface Refusal {
+  code: ErrorCode;
+  error: string;
+}
+
+export type PermissionResult =
+  | { allowed: true; tier?: string; decision?: string }
+  | ({ allowed: false; tier?: string } & Refusal);
+
+export type TransitionResult = { ok: true; fromDomain?: string; toDomain?: string } | ({ ok: false } & Refusal);
+
+export function assertAllowed(perm: PermissionResult): asserts perm is Extract<PermissionResult, { allowed: true }> {
+  if (!perm.allowed) throw new NsmError(perm.code, perm.error);
 }
 
 export interface AuditEntry {
@@ -92,7 +100,7 @@ export interface DispatcherDeps {
       fromUrl: string,
       toUrl: string,
       agentName?: string
-    ): Promise<{ ok: boolean; error?: string; fromDomain?: string; toDomain?: string }>;
+    ): Promise<TransitionResult>;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
   };
@@ -182,7 +190,7 @@ export class ToolDispatcher {
       args,
       context
     );
-    if (!perm.allowed) throw new Error(perm.error);
+    assertAllowed(perm);
 
     await tabGroupManager.markRunning(sessionId);
     const urlBefore = tab.url || '';
@@ -250,7 +258,7 @@ export class ToolDispatcher {
       after.url,
       agentName
     );
-    if (!trans.ok) throw new Error(trans.error);
+    if (!trans.ok) throw new NsmError(trans.code, trans.error);
     if (trans.toDomain && isObject(out)) out.domainTransition = { from: trans.fromDomain, to: trans.toDomain };
   }
 }

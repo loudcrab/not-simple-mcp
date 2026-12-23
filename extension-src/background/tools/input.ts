@@ -1,3 +1,4 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import {
   describeFocus,
@@ -314,7 +315,7 @@ export class InputTools {
           const ob = hitCheck.occludedBy;
           occlusionInfo = ob;
           if (args.failOnOccluded) {
-            throw new Error(
+            throw new NsmError('ELEMENT_OCCLUDED',
               `ElementOccludedError: Target [${args.ref}] at (${x},${y}) is covered by <${ob.tagName}${ob.id ? '#' + ob.id : ''}> [${ob.ref || '?'}] (z-index=${ob.zIndex}). Dismiss the overlay/modal first or pass skipHitTest=true.`
             );
           }

@@ -2,6 +2,7 @@
 // Combines official MV3 chrome.userScripts execution (with GM_* API bridge), persistent Custom CSS
 // injection (chrome.scripting.insertCSS), and pre-bundled Declarative DOM Rules (hide/remove/click/fill/attr/storage).
 
+import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { applyDomRules, type DomRule } from '../page/dom-rules.ts';
@@ -759,14 +760,14 @@ export class UserscriptManager {
     for (const pat of matches) {
       const low = String(pat || '').toLowerCase();
       if (low.startsWith('chrome://') || low.startsWith('chrome-extension://') || low.startsWith('devtools://')) {
-        throw new Error(`SecurityBlockedError: Userscript match pattern '${pat}' targets a protected browser scheme.`);
+        throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Userscript match pattern '${pat}' targets a protected browser scheme.`);
       }
       const hostMatch = low.match(/^(?:\*|https?):\/\/([^/]+)/);
       const host = hostMatch ? hostMatch[1].replace(/^\*\./, '') : '';
       if (host && host !== '*') {
         const blocked = this.securityManager.isDomainBlocked(host);
         if (blocked) {
-          throw new Error(`SecurityBlockedError: Userscript cannot target protected/blocked domain '${host}' (${blocked}).`);
+          throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Userscript cannot target protected/blocked domain '${host}' (${blocked}).`);
         }
       }
     }
@@ -959,10 +960,10 @@ export class UserscriptManager {
       const tabUrl = tab?.url || '';
       if (this.securityManager && tabUrl) {
         const bs = this.securityManager.isBlockedScheme(tabUrl);
-        if (bs) throw new Error(`SecurityBlockedError: Cannot execute userscript on protected scheme '${bs}'`);
+        if (bs) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Cannot execute userscript on protected scheme '${bs}'`);
         const td = this.securityManager.extractDomain(tabUrl);
         const bd = this.securityManager.isDomainBlocked(td);
-        if (bd) throw new Error(`SecurityBlockedError: Cannot execute userscript on protected domain '${td}' (${bd})`);
+        if (bd) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Cannot execute userscript on protected domain '${td}' (${bd})`);
       }
     }
 

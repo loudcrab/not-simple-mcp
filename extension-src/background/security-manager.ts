@@ -1,7 +1,8 @@
 // Not Simple MCP — Enterprise Security, Action Risk Confirmation Queue & Audit Log Engine
 
+import type { ErrorCode } from '../../protocol/errors.ts';
 import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
-import type { AuditEntry, PermissionResult } from './dispatch.ts';
+import type { AuditEntry, PermissionResult, TransitionResult } from './dispatch.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
 /** The arguments of any tool that the risk rules look at. */
@@ -51,6 +52,8 @@ interface ActionContext {
 }
 
 interface Classification {
+  /** Set when the refusal is not a security rule. */
+  code?: ErrorCode;
   tier: RiskTierName;
   reason: string;
   summary: string;
@@ -381,6 +384,7 @@ export class SecurityManager {
       if (!this.settings.enableInteractiveTabUi) {
         return {
           tier: 'blocked',
+          code: 'FEATURE_DISABLED',
           reason:
             'FeatureDisabledError: Interactive in-tab UI overlays are disabled. Enable "Interactive In-Tab UI" in the Not Simple MCP Popup, Side Panel, or Options studio.',
           summary: ru ? 'Интерактивный UI во вкладках отключён' : 'Interactive in-tab UI is disabled',
@@ -814,6 +818,7 @@ export class SecurityManager {
       return {
         allowed: false,
         tier: 'blocked',
+        code: classification.code || 'SECURITY_BLOCKED',
         error: `SecurityBlockedError: ${classification.reason}`,
       };
     }
@@ -948,6 +953,7 @@ export class SecurityManager {
     return {
       allowed: false,
       tier: classification.tier,
+      code: 'PERMISSION_DENIED',
       error: `PermissionDeniedError: User denied '${toolName}' on '${domain || 'browser'}' (${decision}).`,
     };
   }
@@ -1064,7 +1070,7 @@ export class SecurityManager {
     fromUrl: string,
     toUrl: string,
     agentName = ''
-  ): Promise<{ ok: boolean; error?: string; fromDomain?: string; toDomain?: string; approved?: boolean }> {
+  ): Promise<TransitionResult> {
     await this.loadSettings();
     const fromDomain = this.extractDomain(fromUrl);
     const toDomain = this.extractDomain(toUrl);
@@ -1085,6 +1091,7 @@ export class SecurityManager {
       });
       return {
         ok: false,
+        code: 'DOMAIN_TRANSITION_BLOCKED',
         error: `DomainTransitionBlockedError: Navigation from '${fromDomain}' redirected to blocked destination '${toDomain}' (${blocked}).`,
       };
     }
@@ -1115,10 +1122,11 @@ export class SecurityManager {
     if (!perm.allowed) {
       return {
         ok: false,
+        code: 'DOMAIN_TRANSITION_PAUSED',
         error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain}' to unapproved domain '${toDomain}'.`,
       };
     }
     this.allowDomainForSession(sessionId, toDomain);
-    return { ok: true, fromDomain, toDomain, approved: true };
+    return { ok: true, fromDomain, toDomain };
   }
 }
