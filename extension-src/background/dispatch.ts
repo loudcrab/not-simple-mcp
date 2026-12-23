@@ -3,6 +3,7 @@ import { NsmError } from '../../protocol/errors.ts';
 import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
 import { findArgProblems } from '../../protocol/validate.ts';
 import { KeyedLock } from './keyed-lock.ts';
+import { tabsOfBatch } from './tools/batch.ts';
 
 export interface PermissionResult {
   allowed: boolean;
@@ -158,7 +159,10 @@ export class ToolDispatcher {
     const tabId = args.tabId == null ? await this.deps.tabGroupManager.ownTabId(sessionId) : Number(args.tabId);
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId }, skipLock);
-    return skipLock ? run() : this.tabLock.run(tabId, run);
+    if (skipLock) return run();
+    // In ascending order, so two batches over the same tabs cannot wait for each other.
+    const tabIds = name === 'browser_batch' ? tabsOfBatch(args, tabId) : [tabId];
+    return tabIds.reduceRight<() => Promise<unknown>>((next, id) => () => this.tabLock.run(id, next), run)();
   }
 
   private async runInTab(

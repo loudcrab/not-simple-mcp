@@ -59,7 +59,7 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 19. `execute_page_tool`: `{ tabId, action?: "list"|"call", toolName?, arguments? }`
 20. `get_page_text`: `{ tabId, max_chars? }`
 21. `handle_dialog`: `{ tabId, action: "set_policy"|"respond"|"get_last", accept?, promptText? }`
-22. `browser_batch`: `{ tabId, steps: [{ tool, arguments }], stopOnError?, screenshotOnFailure? }`
+22. `browser_batch`: `{ tabId, steps: [{ tool, tabId?, arguments }], stopOnError?, screenshotOnFailure? }`
 23. `tab_ui_overlay`: `{ tabId, action: "ask"|"handoff"|"mock_switcher"|"progress"|"get_state"|"dismiss", title?, description?, instructions?, fields?, presets?, steps?, timeoutSec?, blocking? }`
 24. `pick_from_page`: `{ mode?: "element"|"region"|"get_last", tabId?, prompt?, includeCrop?, timeoutSec?, savePath? }`
 25. `workflow_recorder`: `{ action: "start"|"pause"|"resume"|"stop"|"list"|"get"|"save"|"delete"|"run"|"to_batch"|"export_playwright"|"schedule"|"unschedule"|"list_schedules", tabId?, workflowId?, name?, testName?, framework?, variables?, intervalMinutes?, dailyAt?, savePath? }`

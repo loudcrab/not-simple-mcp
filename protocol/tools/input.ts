@@ -166,13 +166,14 @@ export const file_upload = defineTool({
 export const browser_batch = defineTool({
   name: 'browser_batch',
   description:
-    'Execute multiple tool steps sequentially in a single round-trip on tabId, waiting for loads between steps.',
+    'Execute multiple tool steps sequentially in a single round-trip on tabId, waiting for loads between steps. A step may name another tab of the session.',
   scope: 'tab',
   risk: 'safe_read',
   params: {
     tabId: z.number(),
     steps: z.array(z.looseObject({
       tool: z.string(),
+      tabId: z.number().describe('Another tab of the session for this step (default: the batch tabId).').optional(),
       arguments: freeObject().optional(),
     })),
     stopOnError: z.boolean().optional(),
@@ -184,6 +185,7 @@ export const browser_batch = defineTool({
     steps: z.array(z.looseObject({
     tool: z.string().optional(),
     name: z.string().optional(),
+    tabId: z.number().optional(),
     arguments: freeObject().optional(),
     args: freeObject().optional(),
     })),
