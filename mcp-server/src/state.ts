@@ -23,7 +23,8 @@ export interface Pairings {
 export const stateDir = () => path.join(os.homedir(), '.not-simple-mcp');
 const file = (name: string) => path.join(stateDir(), name);
 const KEY = /^[0-9a-f]{64}$/;
-const PAIRED_MARK = 'paired';
+/** Second line of hub-key until the first pairing, see loadHubKey. */
+const OLD_EXTENSIONS = 'old extensions allowed';
 
 function readText(name: string): string | null {
   try {
@@ -34,54 +35,96 @@ function readText(name: string): string | null {
   }
 }
 
-/** Only the current user may read the folder. New files inherit that. */
-function secureDir() {
+const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
+const icacls = (...args: string[]) => spawnSync(system32('icacls.exe'), args, { windowsHide: true }).status === 0;
+
+/** Whether every entry of the folder and its files is for one of `accounts`, and none comes from the parent. */
+function isPrivate(dir: string, accounts: string[]): boolean {
+  const saved = path.join(os.tmpdir(), `nsm-acl-${randomBytes(8).toString('hex')}`);
+  try {
+    if (!icacls(dir, '/save', saved, '/T')) return false;
+    const lists = fs.readFileSync(saved, 'utf16le').split(/\r?\n/).filter((line) => line.startsWith('D:'));
+    const holders = lists.flatMap((list) => [...list.matchAll(/;([^;)]*)\)/g)].map((entry) => entry[1]));
+    return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder));
+  } finally {
+    fs.rmSync(saved, { force: true });
+  }
+}
+
+/**
+ * Leaves the folder to the current user, and on Windows to SYSTEM and Administrators, as in the rest of the
+ * profile. New files inherit that. Returns false when others had access until now.
+ */
+export function secureDir(): boolean {
   const dir = stateDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32') {
-    fs.chmodSync(dir, 0o700);
-    return;
+    const wasPrivate = (fs.statSync(dir).mode & 0o077) === 0;
+    if (!wasPrivate) fs.chmodSync(dir, 0o700);
+    return wasPrivate;
   }
-  const system = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
-  const sid = spawnSync(path.join(system, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
+  const sid = spawnSync(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
     .stdout?.match(/S-1-[\d-]+/)?.[0];
+  // Windows writes the built-in administrator as LA.
+  if (sid && isPrivate(dir, [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])])) return true;
+  const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
   // /inheritance:r leaves the entries set on the folder itself, so those are reset first.
-  const steps = [['/reset', '/T'], ['/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`]];
-  const icacls = path.join(system, 'icacls.exe');
-  if (!sid || steps.some((args) => spawnSync(icacls, [dir, ...args], { windowsHide: true }).status !== 0)) throw new Error(`Could not limit access to ${dir} to the current user`);
-}
-
-function writeAtomic(name: string, text: string) {
-  const temp = file(`${name}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
-  fs.writeFileSync(temp, text, { mode: 0o600 });
-  fs.renameSync(temp, file(name));
-}
-
-/** The key that agents, the CLI and second hub processes present. Created once. */
-export function loadHubKey(): string {
-  const current = readText('hub-key');
-  const key = current?.split('\n')[0].trim() ?? '';
-  if (KEY.test(key)) return key;
-  secureDir();
-  const created = randomBytes(32).toString('hex');
-  if (current !== null) {
-    // A damaged key says nothing about pairing any more, so the old way in stays shut.
-    writeAtomic('hub-key', `${created}\n${PAIRED_MARK}\n`);
-    return created;
+  if (!sid || !icacls(dir, '/reset', '/T') || !icacls(dir, '/inheritance:r', '/grant:r', ...grants)) {
+    throw new Error(`Could not limit access to ${dir} to the current user`);
   }
+  return false;
+}
+
+function writeTemp(name: string, text: string): string {
+  const temp = file(`${name}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+  fs.writeFileSync(temp, text, { mode: 0o600, flush: true });
+  return temp;
+}
+const writeAtomic = (name: string, text: string) => fs.renameSync(writeTemp(name, text), file(name));
+
+const keyIn = (text: string | null) => {
+  const key = text?.split('\n')[0].trim() ?? '';
+  return KEY.test(key) ? key : null;
+};
+
+/** Key file → the key this process saw in it last. */
+const seen = new Map<string, string>();
+
+/**
+ * The key that agents, the CLI and second hub processes present. Created when there is none, and only then
+ * can extensions of 2.4 be let in: their token is there and nothing says that a key was ever here before.
+ */
+export function loadHubKey(): string {
+  const known = seen.get(file('hub-key'));
   try {
-    fs.writeFileSync(file('hub-key'), `${created}\n`, { mode: 0o600, flag: 'wx' });
-    return created;
+    const text = readText('hub-key');
+    const key = keyIn(text) ?? createKey(text === null && !known);
+    seen.set(file('hub-key'), key);
+    return key;
+  } catch (err) {
+    // A disk problem must not stop a hub that is already running.
+    if (!known) throw err;
+    return known;
+  }
+}
+
+function createKey(isNew: boolean): string {
+  secureDir();
+  const pairedBefore = ['pairings.json', 'bridge-token.retired'].some((name) => fs.existsSync(file(name)));
+  const old = isNew && !pairedBefore && fs.existsSync(file('bridge-token'));
+  const temp = writeTemp('hub-key', `${randomBytes(32).toString('hex')}\n${old ? OLD_EXTENSIONS : ''}\n`);
+  try {
+    if (!isNew) fs.rmSync(file('hub-key'), { force: true });
+    // Unlike a rename, a link never replaces the key another process has just made.
+    fs.linkSync(temp, file('hub-key'));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    // Another process is creating it right now.
-    for (let i = 0; i < 50; i++) {
-      const theirs = readText('hub-key')?.split('\n')[0].trim() ?? '';
-      if (KEY.test(theirs)) return theirs;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    }
-    throw new Error(`${file('hub-key')} is not readable`);
+  } finally {
+    fs.rmSync(temp, { force: true });
   }
+  const key = keyIn(readText('hub-key'));
+  if (!key) throw new Error(`${file('hub-key')} is not readable`);
+  return key;
 }
 
 /** null when the file is there but cannot be read as pairings. */
@@ -98,8 +141,7 @@ export function loadPairings(): Pairings | null {
 }
 
 export function savePairing(browserId: string, pairing: Pairing, codeId: string) {
-  const key = loadHubKey();
-  writeAtomic('hub-key', `${key}\n${PAIRED_MARK}\n`);
+  writeAtomic('hub-key', `${loadHubKey()}\n`);
   const known = loadPairings();
   if (known === null) fs.renameSync(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
   const next: Pairings = {
@@ -110,14 +152,14 @@ export function savePairing(browserId: string, pairing: Pairing, codeId: string)
   if (fs.existsSync(file('bridge-token'))) fs.renameSync(file('bridge-token'), file('bridge-token.retired'));
 }
 
-/**
- * The token of hubs up to 2.4, or null when old extensions may not connect any more. It takes this file
- * and no trace of a pairing, so losing or damaging the state shuts the old way in and never opens it.
- */
+/** The token of hubs up to 2.4, or null when extensions of 2.4 may not connect. */
 export function legacyToken(): string | null {
-  if (readText('pairings.json') !== null) return null;
-  if (readText('hub-key')?.split('\n')[1]?.trim() === PAIRED_MARK) return null;
-  return readText('bridge-token')?.trim() || null;
+  try {
+    if (readText('hub-key')?.split('\n')[1]?.trim() !== OLD_EXTENSIONS || readText('pairings.json') !== null) return null;
+    return readText('bridge-token')?.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /** The port is the one the hub listens on and the one the asker dialled, so nobody can pass a proof on. */

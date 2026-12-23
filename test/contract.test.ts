@@ -32,7 +32,7 @@ test('every tool is handled by the extension or lives in the hub', () => {
 test('the built server lists the same tools over stdio', async () => {
   const entry = fileURLToPath(new URL('../mcp-server/dist/index.js', import.meta.url));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-contract-'));
-  const server = spawn(process.execPath, [entry], { env: { ...process.env, NSM_PORT: '18996', HOME: home, USERPROFILE: home } });
+  const server = spawn(process.execPath, [entry], { env: { ...process.env, NSM_PORT: '0', HOME: home, USERPROFILE: home } });
   try {
     const lines = createInterface({ input: server.stdout });
     server.stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');

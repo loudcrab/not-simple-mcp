@@ -1,25 +1,31 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import {
+  checkPoint,
   describeFocus,
-  dispatchDragDrop,
   dispatchMouse,
   fillControl,
   hitTest,
   labelTargets,
+  middleOfPage,
   type PageFile,
   putFiles,
+  readDrag,
   recenterRef,
+  replayDrag,
   resolveRef,
   scrollAtPoint,
+  watchDrag,
 } from '../../page/input.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { holderOf, inTab } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
-import { type KeyPress, parseKeys, parseModifiers } from './keys.ts';
-import { ensureAccessibilityScript } from './page-scripts.ts';
+import { pickElement, TARGETS } from './find.ts';
+import { type Instruction, parseInstruction } from './instruction.ts';
+import { isKeyName, type KeyPress, parseKeys, parseModifiers } from './keys.ts';
+import { ensureAccessibilityScript, messageOf } from './page-scripts.ts';
 import type { ReadTools } from './read.ts';
 
 type ComputerArgs = Omit<ToolArgs<'computer'>, 'tabId'>;
@@ -106,41 +112,59 @@ export class InputTools {
     }
   }
 
+  /** The one element that carries every word of `target`; an error otherwise. */
+  private async pick(tool: string, tabId: number, target: string, roles?: string[]) {
+    const { items, notShown } = await this.read.listElements(tabId);
+    try {
+      return pickElement(items, target, roles);
+    } catch (err) {
+      throw new Error(`${tool} ${messageOf(err)} ${notShown ?? ''}`.trim());
+    }
+  }
+
   async handleSmartAct(session: SessionInfo, tabId: number, args: ToolArgs<'smart_act'>) {
     const instruction = String(args.instruction || '').trim();
     if (!instruction) throw new Error('instruction is required for smart_act');
+    const { act, target, value } = parseInstruction(instruction, args.value);
+    const { includeSnapshot } = args;
 
-    // Parse simple action intent: fill / type / select / check / hover / click
-    const fillMatch = instruction.match(/^(?:fill|type|enter|input|введи|заполни)\s+(.+?)\s+(?:with|as|=|:)\s+(.+)$/i);
-    const query = fillMatch ? fillMatch[1] : instruction.replace(/^(?:click|press|tap|hover|open|select|нажми|кликни)\s+/i, '');
-
-    const found = await this.read.handleFind(tabId, { query });
-
-    if (!found.matches || found.matches.length === 0) {
-      throw new Error(`smart_act could not find any element matching "${query}"`);
+    if (act === 'press') {
+      const keys = await this.keysMeant(tabId, target);
+      if (keys) {
+        const result = await this.handleComputer(session, tabId, { action: 'key', text: keys });
+        return { instruction, action: 'key', result: await this.read.maybeAttachActionSnapshot(tabId, includeSnapshot, result) };
+      }
     }
 
-    const best = found.matches[0];
-    if (fillMatch || args.value !== undefined) {
-      const val = args.value !== undefined ? args.value : (fillMatch?.[2] || '').replace(/^["']|["']$/g, '');
-      const res = await this.handleFormInput(session, tabId, {
-        ref: best.ref,
-        value: val,
-        includeSnapshot: args.includeSnapshot,
-      });
-      return { instruction, matched: best, action: 'form_input', result: res };
+    const roles = act === 'fill' || act === 'check' || act === 'select' ? TARGETS[act] : undefined;
+    const { item, match, alsoMatched } = await this.pick('smart_act', tabId, target, roles);
+    const out = { instruction, matched: match, ...(alsoMatched.length ? { alsoMatched } : {}) };
+    if (roles) {
+      if (act === 'select' && item.tag !== 'select') {
+        throw new Error(`smart_act: ${match.role} "${match.name}" [${match.ref}] is the page's own list. Click it, then click the option in it.`);
+      }
+      return { ...out, action: 'form_input', result: await this.handleFormInput(session, tabId, { ref: match.ref, value, includeSnapshot }) };
     }
+    const action = act === 'press' || act === 'click' ? 'left_click' : (act as Exclude<Instruction['act'], 'press' | 'click' | 'fill' | 'check' | 'select'>);
+    return { ...out, action, result: await this.handleComputer(session, tabId, { action, ref: match.ref, includeSnapshot }) };
+  }
 
-    const actionType = /^hover/i.test(instruction) ? 'hover' : 'left_click';
-    const res = await this.handleComputer(session, tabId, {
-      action: actionType,
-      ref: best.ref,
-      includeSnapshot: args.includeSnapshot,
-    });
-    return { instruction, matched: best, action: actionType, result: res };
+  /** "press Escape" means the key, "press Save" the button; "press Delete" can be both when there is such a button. */
+  private async keysMeant(tabId: number, target: string): Promise<string | null> {
+    const name = target.replace(/^the\s+/i, '').replace(/\s+key$/i, '');
+    if (!isKeyName(name) && !/^(?:ctrl|control|alt|option|shift|meta|cmd|command|win)\+\S+$/i.test(name)) return null;
+    if (!/\s+key$/i.test(target)) {
+      const { items } = await this.read.listElements(tabId);
+      const same = items.find((item) => item.name.trim().toLowerCase() === name.toLowerCase());
+      if (same) {
+        throw new Error(`smart_act: "press ${target}" can mean the ${name} key or ${same.role} "${same.name}" [${same.ref}]. Say "press ${name} key" or "click ${name}".`);
+      }
+    }
+    return name;
   }
 
   private async fillSingleFormControl(session: SessionInfo, tabId: number, { ref, selector, value }: { ref?: string | null; selector?: string | null; value: unknown }) {
+    if (value === undefined || value === null) throw new Error('value is required for form_input');
     const res = await runInPage(tabId, fillControl, ref || null, selector || null, value);
     if (!res || res.error !== undefined) throw new Error(res?.error || 'form_input failed');
 
@@ -165,41 +189,39 @@ export class InputTools {
   async handleFormInput(session: SessionInfo, tabId: number, args: Omit<ToolArgs<'form_input'>, 'tabId'>) {
     const submitKeys = args.submitKey ? parseKeys(args.submitKey) : [];
     await ensureAccessibilityScript(tabId);
+    /** Says what is done already, so that the agent does not fill the form again. */
+    const submit = async () => {
+      try {
+        if (args.submitRef) await this.handleComputer(session, tabId, { action: 'left_click', ref: args.submitRef });
+        else if (args.submitKey) await this.pressKeys(tabId, submitKeys);
+      } catch (err) {
+        if (err instanceof NsmError) throw err;
+        throw new Error(`The value is filled in, but the form was not submitted: ${messageOf(err)}`);
+      }
+    };
+    const submitted = Boolean(args.submitRef || args.submitKey);
 
     // Batch multi-field fill mode (fields: [{ ref?, selector?, query?, value }])
     if (Array.isArray(args.fields) && args.fields.length > 0) {
+      const { fields } = args;
       const filled: object[] = [];
-      for (const item of args.fields) {
-        let targetRef = item.ref || null;
-        const targetSel = item.selector || null;
-        if (!targetRef && !targetSel && (item.query || item.label)) {
-          const found = await this.read.handleFind(tabId, { query: item.query || item.label || '' });
-          if (!found.matches?.length) {
-            throw new Error(`Batch form_input could not find field matching "${item.query || item.label}"`);
-          }
-          targetRef = found.matches[0].ref;
+      for (const item of fields) {
+        const query = item.query || item.label || '';
+        try {
+          const ref = item.ref || (!item.selector && query ? (await this.pick('form_input', tabId, query, TARGETS.fill)).match.ref : null);
+          filled.push(await this.fillSingleFormControl(session, tabId, { ref, selector: item.selector, value: item.value }));
+        } catch (err) {
+          if (err instanceof NsmError) throw err;
+          throw new Error(`Field ${filled.length + 1} of ${fields.length} (${item.ref || item.selector || query || 'no target'}): ${messageOf(err)} Fields filled before it: ${filled.length}. Nothing was submitted.`);
         }
-        const single = await this.fillSingleFormControl(session, tabId, {
-          ref: targetRef,
-          selector: targetSel,
-          value: item.value,
-        });
-        filled.push(single);
       }
-
-      if (args.submitRef) {
-        await this.handleComputer(session, tabId, { action: 'left_click', ref: args.submitRef });
-      } else if (args.submitKey) {
-        await this.pressKeys(tabId, submitKeys);
-      }
-
-      const batchOut = {
+      await submit();
+      return this.read.maybeAttachActionSnapshot(tabId, args.includeSnapshot, {
         success: true,
         filledCount: filled.length,
         fields: filled,
-        submitted: Boolean(args.submitRef || args.submitKey),
-      };
-      return this.read.maybeAttachActionSnapshot(tabId, args.includeSnapshot, batchOut);
+        submitted,
+      });
     }
 
     const { ref, selector, value } = args;
@@ -207,20 +229,15 @@ export class InputTools {
       throw new Error('Provide ref (e.g. "ref_5"), selector, or fields[] array for form_input');
     }
     const singleOut = await this.fillSingleFormControl(session, tabId, { ref, selector, value });
-    if (args.submitRef) {
-      await this.handleComputer(session, tabId, { action: 'left_click', ref: args.submitRef });
-      singleOut.submitted = true;
-    } else if (args.submitKey) {
-      await this.pressKeys(tabId, submitKeys);
-      singleOut.submitted = true;
-    }
+    await submit();
+    if (submitted) singleOut.submitted = true;
     return this.read.maybeAttachActionSnapshot(tabId, args.includeSnapshot, singleOut);
   }
 
   private async resolveActionCoordinates(tabId: number, args: Pick<ComputerArgs, 'ref' | 'coordinate'>): Promise<[number, number, string]> {
     if (args.ref) {
       await ensureAccessibilityScript(tabId);
-      const data = await runInPage(tabId, resolveRef, args.ref);
+      const data = await runInPage(tabId, resolveRef, args.ref, true);
       if (!data || data.error !== undefined) {
         throw new Error(data?.error || `Failed to resolve ref '${args.ref}'`);
       }
@@ -231,6 +248,13 @@ export class InputTools {
       return [x, y, `${x},${y}`];
     }
     throw new Error('Either coordinate: [x, y] or ref: "ref_N" is required for this action');
+  }
+
+  /** Throws when the point is not on the screen or a click there cannot do anything. A page that cannot be asked is not a reason to stop. */
+  private async assertUsable(tabId: number, x: number, y: number, ref?: string, isClick = false): Promise<string | undefined> {
+    const found = await runInPage(tabId, checkPoint, x, y, ref || null, isClick).catch(() => null);
+    if (found?.error) throw new Error(found.error);
+    return found?.warning;
   }
 
   private async verifyHitTestForRef(tabId: number, ref: string, x: number, y: number) {
@@ -337,6 +361,7 @@ export class InputTools {
         }
       }
 
+      const warning = await this.assertUsable(tabId, x, y, args.ref, action !== 'hover');
       const modifiers = parseModifiers(args.modifiers);
       const holdSec = action === 'long_press' ? Math.min(10, Math.max(0.1, Number(args.duration || 1))) : 0;
 
@@ -380,7 +405,7 @@ export class InputTools {
         // Once the button went down the page may have acted on it: a second click would repeat the action.
         // The page-side fallback presses and releases at once, which is not a long press.
         if (pressed || holdSec) throw err;
-        await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action);
+        if (!(await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action))) throw err;
       }
 
       await this.ctx.gif.record(tabId, {
@@ -395,8 +420,9 @@ export class InputTools {
         ref: string | undefined;
         occlusionWarning?: string;
         occludedBy?: object;
+        warning?: string;
         duration?: number;
-      } = { action, x, y, ref: args.ref, ...(holdSec ? { duration: holdSec } : {}) };
+      } = { action, x, y, ref: args.ref, ...(warning ? { warning } : {}), ...(holdSec ? { duration: holdSec } : {}) };
       if (occlusionInfo) {
         clickOut.occlusionWarning = `Target [${args.ref}] at (${x},${y}) appeared covered by <${occlusionInfo.tagName}${occlusionInfo.id ? '#' + occlusionInfo.id : ''}> [${occlusionInfo.ref || ''}] (z-index=${occlusionInfo.zIndex}).`;
         clickOut.occludedBy = occlusionInfo;
@@ -405,25 +431,17 @@ export class InputTools {
     }
 
     if (action === 'left_click_drag') {
-      let sx: number;
-      let sy: number;
-      let ex: number;
-      let ey: number;
-      if (args.start_ref) {
-        [sx, sy] = await this.resolveActionCoordinates(tabId, { ref: args.start_ref });
-      } else if (Array.isArray(args.start_coordinate)) {
-        [sx, sy] = pointOf(args.start_coordinate);
-      } else {
-        throw new Error('Provide start_ref or start_coordinate for left_click_drag');
+      if (!args.start_ref && !args.start_coordinate) throw new Error('Provide start_ref or start_coordinate for left_click_drag');
+      if (!args.ref && !args.coordinate) throw new Error('Provide ref or coordinate for left_click_drag destination');
+      let [ex, ey] = await this.resolveActionCoordinates(tabId, args);
+      const [sx, sy] = await this.resolveActionCoordinates(tabId, { ref: args.start_ref, coordinate: args.start_coordinate });
+      if (args.ref && args.start_ref) {
+        // Bringing the source into view may have moved the target.
+        const again = await runInPage(tabId, resolveRef, args.ref, false);
+        if (again && again.error === undefined) [ex, ey] = [again.x, again.y];
       }
-
-      if (args.ref) {
-        [ex, ey] = await this.resolveActionCoordinates(tabId, { ref: args.ref });
-      } else if (Array.isArray(args.coordinate)) {
-        [ex, ey] = pointOf(args.coordinate);
-      } else {
-        throw new Error('Provide ref or coordinate for left_click_drag destination');
-      }
+      await this.assertUsable(tabId, sx, sy, args.start_ref);
+      await this.assertUsable(tabId, ex, ey, args.ref);
 
       await tellPage(tabId, {
         type: 'CURSOR_ACTION',
@@ -436,6 +454,7 @@ export class InputTools {
         agentName: session.agentName || session.baseTitle,
       });
 
+      await runInPage(tabId, watchDrag).catch(() => {});
       await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy });
       await this.holdButton(tabId, { x: sx, y: sy, button: 'left', clickCount: 1 }, async () => {
         const steps = 10;
@@ -452,9 +471,7 @@ export class InputTools {
         return { x: ex, y: ey };
       });
 
-      if (args.start_ref && typeof chrome !== 'undefined' && chrome.scripting) {
-        await runInPage(tabId, dispatchDragDrop, args.start_ref, args.ref || null, sx, sy, ex, ey).catch(() => {});
-      }
+      const dropped = await this.finishDrag(tabId, args, [sx, sy, ex, ey]);
 
       await this.ctx.gif.record(tabId, {
         startCoordinate: [sx, sy],
@@ -468,15 +485,16 @@ export class InputTools {
         end: [ex, ey],
         start_ref: args.start_ref,
         ref: args.ref,
+        ...(dropped === null ? {} : { dropped }),
+        ...(dropped === false ? { warning: 'The element was dragged, but nothing at the destination took the drop.' } : {}),
       });
     }
 
     if (action === 'scroll') {
-      const [x, y] = args.coordinate
-        ? pointOf(args.coordinate)
-        : [640, 400];
+      const [x, y] = args.coordinate ? pointOf(args.coordinate) : ((await runInPage(tabId, middleOfPage).catch(() => null)) ?? [100, 100]);
+      await this.assertUsable(tabId, x, y);
       const dir = args.scroll_direction || 'down';
-      const ticks = Number(args.scroll_amount || 3);
+      const ticks = Number(args.scroll_amount ?? 3);
       const px = ticks * 120;
       const deltaX = dir === 'left' ? -px : dir === 'right' ? px : 0;
       const deltaY = dir === 'up' ? -px : dir === 'down' ? px : 0;
@@ -537,6 +555,18 @@ export class InputTools {
     }
 
     throw new Error(`Unsupported computer action: ${action}`);
+  }
+
+  /** Whether the target took the dragged element; null when nothing HTML5-draggable was moved. */
+  private async finishDrag(tabId: number, { start_ref, ref }: ComputerArgs, points: [number, number, number, number]): Promise<boolean | null> {
+    let drag = await runInPage(tabId, readDrag).catch(() => null);
+    // The browser delivers the drop a moment after the button is up.
+    for (let i = 0; i < 20 && drag?.started && !drag.ended; i++) {
+      await pause(tabId, 0.05);
+      drag = await runInPage(tabId, readDrag).catch(() => null);
+    }
+    if (drag?.started) return drag.dropped;
+    return (await runInPage(tabId, replayDrag, start_ref || null, ref || null, ...points).catch(() => null)) ?? null;
   }
 
   private async pressKeys(tabId: number, keys: KeyPress[]) {

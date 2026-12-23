@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { NotSimpleMcpCoordinator } from '../src/hub.ts';
+import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFile, tempHome, useHub, type Json } from './hub-helpers.ts';
+
+const STATE = pathToFileURL(path.resolve(import.meta.dirname, '../src/state.ts')).href;
+/** What the module says in a process that has not seen this home yet. */
+const fresh = (n = Math.random()) => import(`${STATE}?${n}`) as Promise<typeof import('../src/state.ts')>;
+const homes: string[] = [];
+after(() => {
+  for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
+});
+function newHome(files: Record<string, string> = {}) {
+  const home = tempHome({ oldToken: false });
+  homes.push(home);
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.join(home, '.not-simple-mcp'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.not-simple-mcp', name), text);
+  }
+  return (name: string) => path.join(home, '.not-simple-mcp', name);
+}
+const TOKEN = 'a'.repeat(32);
+
+/** Who may open each file of the folder, as SDDL names: SY is SYSTEM, BA the administrators, LA the built-in one. */
+function holders(dir: string): string[][] {
+  const sid = /S-1-5-21-[\d-]+/.exec(spawnSync(path.join(process.env.SystemRoot ?? '', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout)?.[0] ?? '';
+  const names = [sid, ...(sid.endsWith('-500') ? ['LA'] : [])];
+  const saved = path.join(os.tmpdir(), `nsm-acl-test-${process.pid}`);
+  spawnSync('icacls', [dir, '/save', saved, '/T']);
+  const text = fs.readFileSync(saved, 'utf16le');
+  fs.rmSync(saved);
+  const lists = text.split(/\r?\n/).filter((line) => line.startsWith('D:'));
+  return lists.map((list) => [...list.matchAll(/;([^;)]*)\)/g)].map(([, who]) => (names.includes(who) ? 'user' : who)).sort());
+}
+
+describe('the hub key', () => {
+  test('is the same for all processes that start at the same moment', async () => {
+    const home = tempHome();
+    homes.push(home);
+    const rounds = 6;
+    // Each round is a new home and a new copy of the module, and all processes wait for the same moment.
+    const code = `
+      const at = Number(process.argv[1]); const keys = [];
+      for (let r = 0; r < ${rounds}; r++) {
+        process.env.HOME = process.env.USERPROFILE = ${JSON.stringify(home)} + '/' + r;
+        const { loadHubKey } = await import(${JSON.stringify(STATE)} + '?' + r);
+        while (Date.now() < at + r * 600) {}
+        keys.push(loadHubKey());
+      }
+      console.log(JSON.stringify(keys));`;
+    for (let r = 0; r < rounds; r++) {
+      fs.mkdirSync(path.join(home, String(r), '.not-simple-mcp'), { recursive: true });
+      fs.writeFileSync(path.join(home, String(r), '.not-simple-mcp', 'bridge-token'), TOKEN);
+    }
+    const at = Date.now() + 1500;
+    const results = await Promise.all(
+      Array.from({ length: 6 }, async () => {
+        const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code, String(at)], { stdio: ['ignore', 'pipe', 'inherit'] });
+        let out = '';
+        child.stdout.on('data', (d) => (out += d));
+        await new Promise((resolve) => child.on('close', resolve));
+        return out;
+      })
+    );
+    const [first] = results;
+    assert.equal((JSON.parse(first) as string[]).length, rounds);
+    assert.deepEqual(results, results.map(() => first));
+    for (let r = 0; r < rounds; r++) {
+      assert.match(fs.readFileSync(path.join(home, String(r), '.not-simple-mcp', 'hub-key'), 'utf8'), /^[0-9a-f]{64}\nold extensions allowed\n$/);
+      assert.deepEqual(fs.readdirSync(path.join(home, String(r), '.not-simple-mcp')).sort(), ['bridge-token', 'hub-key']);
+    }
+  });
+
+  test('a damaged one is replaced, a lost one is made again, and a running hub follows', async () => {
+    const at = newHome({ 'hub-key': 'damaged' });
+    const state = await fresh();
+    const first = state.loadHubKey();
+    assert.match(first, /^[0-9a-f]{64}$/);
+    fs.rmSync(at('.'), { recursive: true });
+    const second = state.loadHubKey();
+    assert.notEqual(second, first);
+    assert.equal((await fresh()).loadHubKey(), second);
+  });
+});
+
+describe('extensions of 2.4', () => {
+  test('get in only where an old hub was before the first key, and no pairing', async () => {
+    const key = 'b'.repeat(64);
+    const cases: [string, Record<string, string>, boolean][] = [
+      ['an update', { 'bridge-token': TOKEN }, true],
+      ['a new computer', {}, false],
+      ['paired once, by the pairings', { 'bridge-token': TOKEN, 'pairings.json': '{' }, false],
+      ['paired once, by the old token', { 'bridge-token': TOKEN, 'bridge-token.retired': TOKEN }, false],
+      ['a damaged key', { 'bridge-token': TOKEN, 'hub-key': 'x' }, false],
+      ['a key made without them', { 'bridge-token': TOKEN, 'hub-key': `${key}\n` }, false],
+    ];
+    for (const [what, files, expected] of cases) {
+      newHome(files);
+      const state = await fresh();
+      state.loadHubKey();
+      assert.equal(state.legacyToken(), expected ? TOKEN : null, what);
+    }
+  });
+
+  test('do not get in when an old hub starts later or the folder is lost meanwhile', async () => {
+    const at = newHome();
+    const later = await fresh();
+    later.loadHubKey();
+    fs.writeFileSync(at('bridge-token'), TOKEN);
+    assert.equal(later.legacyToken(), null);
+    assert.equal((await fresh()).legacyToken(), null);
+
+    const lostAt = newHome({ 'bridge-token': TOKEN });
+    const running = await fresh();
+    running.loadHubKey();
+    assert.equal(running.legacyToken(), TOKEN);
+    fs.rmSync(lostAt('.'), { recursive: true });
+    fs.mkdirSync(lostAt('.'));
+    fs.writeFileSync(lostAt('bridge-token'), TOKEN);
+    assert.equal(running.legacyToken(), null);
+    running.loadHubKey();
+    for (const state of [running, await fresh()]) {
+      state.loadHubKey();
+      assert.equal(state.legacyToken(), null);
+    }
+  });
+});
+
+describe('the state folder of a hub', () => {
+  useHub();
+
+  const mode = (name: string) => fs.statSync(stateFile(name)).mode & 0o077;
+
+  test('belongs to the user, SYSTEM and the administrators', async () => {
+    await pair();
+    if (process.platform !== 'win32') return assert.deepEqual(['.', 'hub-key', 'pairings.json'].map(mode), [0, 0, 0]);
+    const lists = holders(stateFile('.'));
+    assert.equal(lists.length, 1 + fs.readdirSync(stateFile('.')).length);
+    for (const list of lists) assert.deepEqual(list, ['BA', 'SY', 'user']);
+  });
+
+  test('is closed again at the next start, and the hub says so', async (t) => {
+    const said: string[] = [];
+    t.mock.method(console, 'error', (line: string) => said.push(line));
+    await restartHub();
+    assert.ok(!said.some((line) => /Other accounts/.test(line)), said.join('\n'));
+    const opened: ((dir: string) => unknown)[] = process.platform !== 'win32'
+      ? [(dir) => fs.chmodSync(dir, 0o755)]
+      : [
+          (dir) => spawnSync('icacls', [dir, '/grant', '*S-1-1-0:(OI)(CI)R']),
+          (dir) => spawnSync('icacls', [path.join(dir, 'hub-key'), '/grant', '*S-1-5-32-545:R']),
+          (dir) => spawnSync('icacls', [dir, '/inheritance:e']),
+        ];
+    for (const act of opened) {
+      said.length = 0;
+      await restartHub(() => act(stateFile('.')));
+      assert.equal(said.filter((line) => /Other accounts had access/.test(line)).length, 1, said.join('\n'));
+      if (process.platform !== 'win32') assert.equal(mode('.'), 0);
+      else for (const list of holders(stateFile('.'))) assert.deepEqual(list, ['BA', 'SY', 'user']);
+    }
+  });
+
+  test('may break under a running hub: it keeps its key and its browsers', async () => {
+    await browser();
+    const headers = auth();
+    fs.rmSync(stateFile('hub-key'));
+    fs.mkdirSync(stateFile('hub-key'));
+    assert.equal((await post('/api/tool', { tool: 'tabs_context_mcp' }, headers)).status, 200);
+    await assert.rejects(browser({ id: 'brw_b' }), /401/);
+    assert.equal((await soon(call('tabs_context_mcp'))).from, 'brw_a');
+  });
+
+  test('may be deleted: the hub makes a new key, and other processes still find it', async () => {
+    await browser();
+    const old = auth();
+    fs.rmSync(stateFile('.'), { recursive: true });
+    assert.equal((await post('/api/tool', { tool: 'tabs_context_mcp' }, old)).status, 401);
+    const second = new NotSimpleMcpCoordinator(port);
+    open.push(second);
+    await second.start();
+    assert.equal(((await soon(second.callExtensionTool('s', 'tabs_context_mcp'))) as Json).from, 'brw_a');
+  });
+});

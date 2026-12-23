@@ -7,7 +7,7 @@ import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, type Tran
 import { HANDSHAKE_TIMEOUT_MS, PAIRING_CODE_TTL_MS } from '../../protocol/messages.ts';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 import {
-  EXTENSION_ID, browser, call, freePort, giveCode, hub, open, pair, port, post, restartHub, sleep, soon, stateFile, until, useHub, type Json,
+  EXTENSION_ID, browser, call, freePort, giveCode, hub, open, pair, port, post, restartHub, shorten, sleep, soon, stateFile, until, useHub, type Json,
 } from './hub-helpers.ts';
 
 useHub();
@@ -39,12 +39,6 @@ async function challenged(hello: Json) {
   const { nonce, hubId, proof } = ws.got[0] as Record<string, string>;
   return { ws, proof, transcript: { port, hello, challenge: { nonce, hubId } } as unknown as Transcript };
 }
-/** The same wait for two timers of the hub that are too long for a test. */
-function shorten(longMs: number, ms: number) {
-  const real = globalThis.setTimeout;
-  return mock.method(globalThis, 'setTimeout', ((act: () => void, delay: number) => real(act, delay === longMs ? ms : delay)) as typeof setTimeout);
-}
-
 describe('a proof counts only for its own connection', () => {
   // Everything else is right in each case, so what is refused is that one thing.
   const wrong: [string, (key: string, t: Transcript, hubProofSent: string) => Promise<string> | string][] = [
@@ -131,7 +125,7 @@ describe('the first message', () => {
 
   test('silence ends the connection, before HELLO and after the challenge', async () => {
     const { key } = await pair();
-    const short = shorten(HANDSHAKE_TIMEOUT_MS, 150);
+    const short = shorten('setTimeout', HANDSHAKE_TIMEOUT_MS, 150);
     try {
       const silent = await raw();
       const { ws, transcript } = await challenged(helloOf());
