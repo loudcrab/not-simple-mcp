@@ -24,7 +24,7 @@ export const bridge = {
 /** Rows of a list, with only the fields a test needs. */
 type Rows<K extends 'pendingApprovals' | 'sessions' | 'workflows' | 'userscripts' | 'auditLog'> = Partial<UiState[K][number]>[];
 
-const stateOf = (change: Partial<typeof bridge>) => ({
+export const stateOf = (change: Partial<typeof bridge>) => ({
   version: '9.8.7', bridge: { ...bridge, ...change }, securitySettings: DEFAULT_SECURITY_SETTINGS, ownBlockedDomains: [], lockedSettings: lockedBy({}),
   soundSettings: { enabled: true, volume: 0.65, tone: 'chime' },
   permissionMode: 'smart_guard', lifecycleSettings: DEFAULT_LIFECYCLE_SETTINGS, pendingApprovals: [] as Rows<'pendingApprovals'>, sessions: [] as Rows<'sessions'>, workflows: [] as Rows<'workflows'>, activeRecordings: [],
@@ -112,6 +112,8 @@ export async function openExtensionPage(name: string, { reply, lang = 'en', sear
       storage: { local: { get: async () => ({ nsmUiLang: lang, nsmUiPack: languagePack(lang) }), set: async (values: object) => void Object.assign(saved, values) }, onChanged: event },
     },
   });
+  // jsdom has no address for a file made in the page.
+  Object.assign(window.URL, { createObjectURL: () => 'blob:https://self.example/1' });
   const settle = () => new Promise((r) => setTimeout(r, 20));
   for (const { src } of [...window.document.scripts]) window.eval(built(new URL(src).pathname.slice(1).replace(/js$/, 'ts')));
   await settle();
