@@ -3,9 +3,9 @@ import { dropIsolationStyle, measureElement, pixelRatio } from '../../page/measu
 import { runInPage } from '../in-page.ts';
 import { KeyedLock } from '../keyed-lock.ts';
 import { holderOf, inTab, LONG_TIMEOUT_MS, putBack } from '../running-call.ts';
-import { tellPage } from '../to-page.ts';
 import { type Area, decodeImage, redraw } from './image.ts';
 import type { CdpSession } from './session.ts';
+import { takePicture } from './take-picture.ts';
 
 interface ShotOptions {
   format?: 'png' | 'jpeg';
@@ -28,6 +28,8 @@ export interface Screenshot {
   dataUrl: string;
   viewportWidth: number;
   viewportHeight: number;
+  /** What the agent has to know about the picture. */
+  note?: string;
   /** With a clip: the part of it that is on the page. */
   region?: Area;
   /** Full page only: what the picture shows of the page. */
@@ -131,8 +133,7 @@ export class Screenshots {
       if (fullPage || (err instanceof NsmError && err.code === 'TIMEOUT')) throw err;
       return null;
     };
-    await tellPage(tabId, { type: 'HIDE_FOR_TOOL_USE' });
-    try {
+    return takePicture(tabId, async () => {
       const view = await this.view(tabId).catch(giveUp);
       if (!view) return await this.captureWindow(tabId, options);
       const done = (base64: string, width = view.width, height = view.height): Screenshot => ({
@@ -170,9 +171,7 @@ export class Screenshots {
       if (width === image.width && height === image.height) return done(shot.data, width, height);
       const whole = { x: 0, y: 0, width: image.width, height: image.height };
       return done(await redraw(image, whole, width, height, format, quality), width, height);
-    } finally {
-      await tellPage(tabId, { type: 'SHOW_AFTER_TOOL_USE' });
-    }
+    });
   }
 
   /** Without the debugger: the window as the user sees it, at the same scale. */
@@ -220,64 +219,65 @@ export class Screenshots {
     if (!ref && !selector) {
       throw new Error('Provide ref or selector for element screenshot');
     }
-    await tellPage(tabId, { type: 'HIDE_FOR_TOOL_USE' });
-    await this.session.ensureAttached(tabId);
+    return takePicture(tabId, async () => {
+      await this.session.ensureAttached(tabId);
+      const isolate = Boolean(omitBackground && isolateElement);
+      try {
+        const rect = await runInPage(tabId, measureElement, ref || null, selector || null, isolate);
+        if (!rect || rect.error !== undefined) throw new Error(rect?.error || 'Failed to measure element');
 
-    const isolate = Boolean(omitBackground && isolateElement);
-    try {
-      const rect = await runInPage(tabId, measureElement, ref || null, selector || null, isolate);
-      if (!rect || rect.error !== undefined) throw new Error(rect?.error || 'Failed to measure element');
+        if (omitBackground) {
+          await this.session.sendCommand(tabId, 'Emulation.setDefaultBackgroundColorOverride', {
+            color: { r: 0, g: 0, b: 0, a: 0 },
+          });
+        }
 
-      if (omitBackground) {
-        await this.session.sendCommand(tabId, 'Emulation.setDefaultBackgroundColorOverride', {
-          color: { r: 0, g: 0, b: 0, a: 0 },
-        });
+        // Measuring scrolled the element into view: only now is it known what is visible.
+        const view = await this.view(tabId);
+        const pad = Math.max(0, Math.min(200, Number(padding || 0)));
+        const perPixel = Math.min(4, Math.max(1, Number(scale || 2)));
+        const x = Math.max(0, rect.x - pad);
+        const y = Math.max(0, rect.y - pad);
+        const full = { width: rect.x + rect.width + pad - x, height: rect.y + rect.height + pad - y };
+        const area = { x, y, width: Math.min(MAX_SIDE / perPixel, full.width), height: Math.min(MAX_SIDE / perPixel, full.height) };
+        const base64 = await this.shoot(tabId, view, area, perPixel, { format: 'png' });
+
+        return {
+          base64,
+          dataUrl: `data:image/png;base64,${base64}`,
+          width: rect.width,
+          height: rect.height,
+          scale: perPixel,
+          ...(area.width < full.width || area.height < full.height ? { truncated: true, shownWidth: area.width, shownHeight: area.height } : {}),
+          omitBackground: Boolean(omitBackground),
+          mimeType: 'image/png',
+        };
+      } finally {
+        if (omitBackground) {
+          await this.session.undo(tabId, 'Emulation.setDefaultBackgroundColorOverride');
+        }
+        if (isolate) {
+          await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, func: dropIsolationStyle }));
+        }
       }
-
-      // Measuring scrolled the element into view: only now is it known what is visible.
-      const view = await this.view(tabId);
-      const pad = Math.max(0, Math.min(200, Number(padding || 0)));
-      const perPixel = Math.min(4, Math.max(1, Number(scale || 2)));
-      const x = Math.max(0, rect.x - pad);
-      const y = Math.max(0, rect.y - pad);
-      const full = { width: rect.x + rect.width + pad - x, height: rect.y + rect.height + pad - y };
-      const area = { x, y, width: Math.min(MAX_SIDE / perPixel, full.width), height: Math.min(MAX_SIDE / perPixel, full.height) };
-      const base64 = await this.shoot(tabId, view, area, perPixel, { format: 'png' });
-
-      return {
-        base64,
-        dataUrl: `data:image/png;base64,${base64}`,
-        width: rect.width,
-        height: rect.height,
-        scale: perPixel,
-        ...(area.width < full.width || area.height < full.height ? { truncated: true, shownWidth: area.width, shownHeight: area.height } : {}),
-        omitBackground: Boolean(omitBackground),
-        mimeType: 'image/png',
-      };
-    } finally {
-      if (omitBackground) {
-        await this.session.undo(tabId, 'Emulation.setDefaultBackgroundColorOverride');
-      }
-      if (isolate) {
-        await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, func: dropIsolationStyle }));
-      }
-      await tellPage(tabId, { type: 'SHOW_AFTER_TOOL_USE' });
-    }
+    });
   }
 
   async printToPdf(tabId: number, options: PdfOptions = {}) {
-    await this.session.ensureAttached(tabId);
-    const pdf = await this.session.sendCommand<{ data: string }>(tabId, 'Page.printToPDF', {
-      landscape: Boolean(options.landscape),
-      displayHeaderFooter: Boolean(options.displayHeaderFooter),
-      printBackground: options.printBackground !== false,
-      scale: typeof options.scale === 'number' ? options.scale : 1,
-      preferCSSPageSize: true,
-    }, LONG_TIMEOUT_MS);
-    return {
-      base64: pdf.data,
-      mimeType: 'application/pdf',
-      byteLength: Math.floor((pdf.data.length * 3) / 4),
-    };
+    return takePicture(tabId, async () => {
+      await this.session.ensureAttached(tabId);
+      const pdf = await this.session.sendCommand<{ data: string }>(tabId, 'Page.printToPDF', {
+        landscape: Boolean(options.landscape),
+        displayHeaderFooter: Boolean(options.displayHeaderFooter),
+        printBackground: options.printBackground !== false,
+        scale: typeof options.scale === 'number' ? options.scale : 1,
+        preferCSSPageSize: true,
+      }, LONG_TIMEOUT_MS);
+      return {
+        base64: pdf.data,
+        mimeType: 'application/pdf',
+        byteLength: Math.floor((pdf.data.length * 3) / 4),
+      };
+    }, LONG_TIMEOUT_MS + 10_000);
   }
 }

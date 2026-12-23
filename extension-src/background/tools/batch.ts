@@ -86,12 +86,21 @@ export class BatchTools {
             ...(beforeTab ? { urlAtFailure: urlAfter || urlBefore } : {}),
           };
           if (screenshotOnFailure && afterTab && !(err instanceof NsmError && err.code === 'DIALOG_OPEN')) {
-            const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png' }).catch(() => null);
+            const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png' }).catch((reason) => {
+              stepErr.screenshotError = messageOf(reason);
+            });
             if (shot?.base64) {
               const imageId = this.ctx.images.add(shot);
               const { base64, mimeType, ...scale } = await screenshotForAgent(shot);
               failureShot = {
-                about: { imageId, failedStep: i + 1, viewportWidth: shot.viewportWidth, viewportHeight: shot.viewportHeight, ...scale },
+                about: {
+                  imageId,
+                  failedStep: i + 1,
+                  viewportWidth: shot.viewportWidth,
+                  viewportHeight: shot.viewportHeight,
+                  ...(shot.note ? { note: shot.note } : {}),
+                  ...scale,
+                },
                 base64,
                 mimeType,
               };

@@ -1,0 +1,77 @@
+// Not Simple MCP: while a picture is taken for an agent, the sensitive fields of this frame that show their text show dots.
+// cdp/take-picture.ts puts it into every frame before the first picture of a page.
+import { isMaskedByStyle, isSensitiveField } from '../shared/sensitive.ts';
+import { shadowRootOf } from '../shared/shadow-root.ts';
+
+(function () {
+  if (window.__nsmCoverSecrets) return;
+
+  type TextField = HTMLInputElement | HTMLTextAreaElement;
+  const WITHOUT_TEXT = ['password', 'hidden', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'image'];
+  let restore: (() => void)[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** A half-typed number or date has no value, and the person sees it all the same. */
+  const showsText = (el: Element): el is TextField =>
+    (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !WITHOUT_TEXT.includes(el.type))) &&
+    (el.value !== '' || el.validity.badInput) &&
+    el.offsetWidth > 0;
+
+  function openFields(root: ParentNode = document): TextField[] {
+    return [...root.querySelectorAll('*')].flatMap((el) => {
+      const inner = shadowRootOf(el);
+      return [...(showsText(el) && isSensitiveField(el) && !isMaskedByStyle(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
+    });
+  }
+
+  function drawDots(el: TextField) {
+    const { style, scrollLeft: left, scrollTop: top } = el;
+    const { fieldSizing, width, height } = getComputedStyle(el) as CSSStyleDeclaration & { fieldSizing?: string };
+    const before = el.getAttribute('style');
+    // A field as wide as its text would get another size.
+    const dots = Object.entries({ '-webkit-text-security': 'disc', ...(fieldSizing === 'content' ? { width, height } : {}) });
+    const old = dots.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
+    for (const [name, value] of dots) style.setProperty(name, value, 'important');
+    const covered = el.getAttribute('style');
+    restore.push(() => {
+      const untouched = el.getAttribute('style') === covered;
+      for (const [name, value, priority] of old) {
+        if (value) style.setProperty(name, value, priority);
+        else style.removeProperty(name);
+      }
+      if (untouched && before === null) el.removeAttribute('style');
+      else if (untouched && before !== el.getAttribute('style')) el.setAttribute('style', before!);
+      // Dots are narrower than letters, so the text may have moved.
+      if (el.scrollLeft !== left || el.scrollTop !== top) el.scrollTo({ left, top, behavior: 'instant' });
+    });
+  }
+
+  function putBack() {
+    clearTimeout(timer);
+    for (const undo of restore) undo();
+    restore = [];
+  }
+
+  /** A picture may show what the frame has painted last. A frame out of sight paints nothing. */
+  const painted = () =>
+    new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      setTimeout(done, 200);
+    });
+
+  window.__nsmCoverSecrets = async (ms) => {
+    putBack();
+    const open = openFields();
+    if (open.length === 0) return 0;
+    open.forEach(drawDots);
+    timer = setTimeout(putBack, ms);
+    await painted();
+    return open.length;
+  };
+
+  window.__nsmUncoverSecrets = () => {
+    const open = openFields().length;
+    putBack();
+    return open;
+  };
+})();

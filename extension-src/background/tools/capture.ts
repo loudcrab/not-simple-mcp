@@ -31,6 +31,7 @@ export class CaptureTools {
       const imageId = this.ctx.images.add(elShot);
       const picture = await forAgent(elShot.base64, { scale: elShot.scale, fullSize });
       const notes = [
+        elShot.note,
         elShot.truncated && `Only ${elShot.shownWidth}x${elShot.shownHeight} of the element fits in one picture. Lower scale, or use zoom.`,
         picture.cssPerPixel > 1 && `The element is shown ${picture.cssPerPixel} times smaller than it is. Zoom into a region of the page to read small details.`,
       ].filter(Boolean);
@@ -65,6 +66,7 @@ export class CaptureTools {
             coordinates: `Pixel (x, y) of this picture is (x * ${times}, y * ${times}) in CSS pixels from the top of the page. To act on something in it, scroll it into view, subtract the scroll position and send cssPerPixel: 1, or use find or read_page for a ref.${times > 1 ? ' To read small details, scroll there and take a screenshot, or save this picture in full size with savePath.' : ''}`,
           }
         : {}),
+      ...(shot.note ? { note: shot.note } : {}),
       ...picture,
     };
   }
