@@ -36,8 +36,9 @@ function readText(name: string): string | null {
   }
 }
 
-/** existsSync says no after every error. */
-const exists = (name: string) => fs.statSync(file(name), { throwIfNoEntry: false }) !== undefined;
+/** existsSync says no after every error, and then somebody writes over what is there. */
+export const isThere = (at: string) => fs.statSync(at, { throwIfNoEntry: false }) !== undefined;
+const exists = (name: string) => isThere(file(name));
 
 const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 const ASK_COMPANY = 'If a rule of your company blocks this program, ask for it to be allowed.';

@@ -11,13 +11,32 @@ import { BROWSER_WAIT_MS } from '../src/hub-client.ts';
 import { isNativeHostRegistered, launcherText, removeNativeHost } from '../src/native-host.ts';
 import { doctor } from '../src/setup/doctor.ts';
 import { setup } from '../src/setup/setup.ts';
+import { hasOnlyProgram, withProgram } from '../src/setup/toml.ts';
 import { EXTENSION_ID, browser, FakeExtension, home, hub, pair, port, shorten, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
 
 const ENTRY = path.resolve(import.meta.dirname, '../src/index.ts');
 const ENTRY_IN_CONFIG = ENTRY.replaceAll('\\', '/');
 const windows = process.platform === 'win32';
 const at = (...parts: string[]) => path.join(home, ...parts);
-const read = (rel: string) => JSON.parse(fs.readFileSync(at(rel), 'utf8')) as { mcpServers: Record<string, Json> } & Json;
+/** Reads the servers of a config.toml, as far as these tests write one. The stand-in for codex runs it too. */
+const TOML = String.raw`
+const servers = {};
+for (const table of text.split(/^(?=\[)/m)) {
+  const [, name, sub] = /^\[mcp_servers\."?([\w-]+)"?(?:\.(.+))?\]/.exec(table) ?? [];
+  if (!name) continue;
+  let into = (servers[name] ??= {});
+  if (sub) into = into[sub] ??= {};
+  for (const [, key, value] of table.matchAll(/^([\w-]+) = ("[^"]*"|\[[^\]]*\]|\{.*\}|\S+)/gm)) {
+    const text = value.replaceAll(/#.*/g, '').replace(/,\s*\]$/, ']');
+    into[key] = JSON.parse(text.startsWith('{') ? text.replaceAll(/"?([\w-]+)"? = /g, '"$1": ') : text);
+  }
+}
+return servers;`;
+const readToml = new Function('text', TOML) as (text: string) => Record<string, Json>;
+const read = (rel: string) => {
+  const text = fs.readFileSync(at(rel), 'utf8');
+  return (rel.endsWith('.toml') ? { mcpServers: readToml(text) } : JSON.parse(text)) as { mcpServers: Record<string, Json> } & Json;
+};
 
 const HOSTS_KEY = `HKCU\\Software\\not-simple-mcp-test-${process.pid}`;
 const reg = (...args: string[]) => spawnSync(path.join(process.env.SystemRoot ?? '', 'System32', 'reg.exe'), args, { encoding: 'utf8' });
@@ -29,32 +48,43 @@ const AGENT = `
 import fs from 'node:fs';
 import path from 'node:path';
 const [name, , action, ...rest] = process.argv.slice(2);
-const file = name === 'claude' ? path.join(process.env.USERPROFILE, '.claude.json') : path.join(process.env.CODEX_HOME, 'config.toml');
+const claude = name === 'claude';
+const file = claude ? path.join(process.env.USERPROFILE, '.claude.json') : path.join(process.env.CODEX_HOME, 'config.toml');
 fs.appendFileSync(path.join(process.env.USERPROFILE, 'commands.log'), [name, action, ...rest].join(' ') + '\\n');
-const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').split('\\n[')[0]) : {};
+const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/^\\uFEFF/, '') : '';
+const all = claude ? JSON.parse(text || '{}') : { mcpServers: new Function('text', ${JSON.stringify(TOML)})(text) };
 const servers = (all.mcpServers ??= {});
+const fail = (why) => (console.error(why), process.exit(1));
 if (action === 'list') {
-  console.log(JSON.stringify(Object.entries(servers).map(([name, transport]) => ({ name, transport: { ...transport, cwd: null } }))));
+  if (Object.values(servers).some((server) => server.command && server.http_headers)) fail('http_headers is not supported for stdio');
+  console.log(JSON.stringify(Object.entries(servers).map(([name, { command, args = [], env = null, url }]) => ({ name, transport: url ? { url } : { command, args, env, cwd: null } }))));
   process.exit();
 }
 const words = rest.filter((word, i) => word !== '--scope' && rest[i - 1] !== '--scope');
 const server = words.shift();
+/** The file says for which server, or nothing. */
+const breaks = (what) => {
+  const at = path.join(process.env.USERPROFILE, what);
+  const when = fs.existsSync(at) && fs.readFileSync(at, 'utf8');
+  if (when === 'and breaks the file') fs.writeFileSync(file, '{');
+  if (when !== false && [server, '', 'and breaks the file'].includes(when)) fail('EBUSY: the file is held');
+};
 if (action === 'remove') delete servers[server];
 else {
-  if (name === 'claude' && servers[server]) { console.error('MCP server ' + server + ' already exists'); process.exit(1); }
-  const fails = path.join(process.env.USERPROFILE, 'add-fails');
-  if (fs.existsSync(fails)) {
-    if (fs.readFileSync(fails, 'utf8') === 'and breaks the file') fs.writeFileSync(file, '{');
-    console.error('EBUSY: the file is held');
-    process.exit(1);
-  }
+  if (claude && servers[server]) fail('MCP server ' + server + ' already exists');
+  breaks('add-fails');
   const end = words.indexOf('--');
   const env = Object.fromEntries(words.slice(0, end).filter((word) => !word.startsWith('-')).map((pair) => pair.split(/=(.*)/s).slice(0, 2)));
   const [command, ...args] = words.slice(end + 1);
-  servers[server] = { ...(name === 'claude' ? { type: 'stdio' } : {}), command, args, env };
+  servers[server] = { ...(claude ? { type: 'stdio' } : {}), command, args, env };
 }
 fs.mkdirSync(path.dirname(file), { recursive: true });
-fs.writeFileSync(file, JSON.stringify(all));
+// Codex writes the entry anew and leaves the rest of the file as it is.
+const others = text.split(/^(?=\\[)/m).filter((table) => !new RegExp('^\\\\[mcp_servers\\\\."?' + server + '"?[.\\\\]]').test(table)).join('');
+const { command, args, env } = servers[server] ?? {};
+const table = '\\n[mcp_servers.' + server + ']\\ncommand = ' + JSON.stringify(command) + '\\nargs = ' + JSON.stringify(args) + '\\n\\n[mcp_servers.' + server + '.env]\\n' + Object.entries(env ?? {}).map(([key, value]) => key + ' = ' + JSON.stringify(value) + '\\n').join('');
+fs.writeFileSync(file, claude ? JSON.stringify(all) : others + table);
+breaks(action + '-fails-late');
 `;
 
 /** Puts stand-ins on PATH, and nothing else: the real commands would change the real configs. */
@@ -156,12 +186,12 @@ describe('setup', () => {
     fs.writeFileSync(at('.cursor/mcp.json'), JSON.stringify(old));
     fs.writeFileSync(at('.claude.json'), JSON.stringify(old));
     fs.mkdirSync(at('.codex'));
-    fs.writeFileSync(at('.codex/config.toml'), JSON.stringify({ mcpServers: { npx: { command: 'npx', args: ['-y', 'not-simple-mcp@2.4.0'], env: null } } }));
+    fs.writeFileSync(at('.codex/config.toml'), '[mcp_servers.npx]\ncommand = "npx"\nargs = ["-y", "not-simple-mcp@2.4.0"]\n');
     const { ok, out } = await run(t);
     assert.ok(ok, out);
     const next = { command: 'node', args: [ENTRY_IN_CONFIG], env: { NSM_AGENT_NAME: 'Ann', NSM_PORT: String(port) } };
     assert.deepEqual(read('.cursor/mcp.json').mcpServers, { chrome: { ...next, disabled: true } });
-    assert.deepEqual(read('.claude.json').mcpServers, { chrome: { type: 'stdio', ...next } });
+    assert.deepEqual(read('.claude.json').mcpServers, { chrome: { type: 'stdio', ...next, disabled: true } });
     assert.deepEqual(read('.codex/config.toml').mcpServers, { npx: ours() });
     for (const [dir, name] of [['.cursor', 'mcp.json'], ['.', '.claude.json']]) {
       const [copy, ...more] = copies(dir);
@@ -215,20 +245,115 @@ describe('setup', () => {
     assert.match(out, /✖ Claude Code: .*\.claude\.json is changed and has no entry that works: .* The file as it was: .*\.bak/);
   });
 
-  test('settings of an entry that the command of an agent cannot take are named, and are in the copy', async (t) => {
-    const old = { command: 'node', args: ['C:/old/dist/index.js'], env: {} };
-    fs.writeFileSync(at('.claude.json'), JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, timeout: 600_000 } } }));
+  test('the other settings of an entry stay, also when it was an address', async (t) => {
+    const [program, address] = [{ command: 'node', args: ['C:/old/dist/index.js'], env: {} }, { type: 'http', url: 'http://127.0.0.1:18991/mcp', headers: { A: 'b' } }];
+    const settings = { timeout: 600_000, disabled: true };
     fs.mkdirSync(at('.cursor'));
-    fs.writeFileSync(at('.cursor/mcp.json'), JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, timeout: 600_000 } } }));
-    // The stand-in for codex reads the first line, the program reads the rest.
-    fs.mkdirSync(at('.codex'));
-    const toml = ['[mcp_servers.other]', 'cwd = "x"', '', '[mcp_servers."not-simple-mcp"]', 'command = "node"', 'tool_timeout_sec = 600 # it waits for me', 'enabled_tools = [', '  "read_page",', ']', '', '[mcp_servers.not-simple-mcp.env]', 'A = "b"'];
-    fs.writeFileSync(at('.codex/config.toml'), `${JSON.stringify({ mcpServers: { 'not-simple-mcp': old } })}\n${toml.join('\n')}\n`);
-    const { out } = await run(t);
-    assert.match(out, /✔ Claude Code: .*\.bak\. Only there the entry has: timeout$/m);
-    assert.match(out, /✔ Codex: .*\.bak\. Only there the entry has: tool_timeout_sec, enabled_tools$/m);
-    assert.match(out, /✔ Cursor: .*\.bak$/m);
-    assert.equal(read('.cursor/mcp.json').mcpServers['not-simple-mcp'].timeout, 600_000);
+    for (const old of [program, address]) {
+      const text = JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, ...settings } } });
+      for (const file of ['.claude.json', '.cursor/mcp.json']) fs.writeFileSync(at(file), text);
+      assert.ok((await run(t)).ok);
+      const wanted = { ...ours(), ...settings, ...(old === address ? { headers: address.headers } : {}) };
+      assert.deepEqual(read('.claude.json').mcpServers['not-simple-mcp'], { type: 'stdio', ...wanted });
+      assert.deepEqual(read('.cursor/mcp.json').mcpServers['not-simple-mcp'], wanted);
+      const before = snapshot();
+      assert.doesNotMatch((await run(t)).out, /added/);
+      assert.deepEqual(snapshot(), before);
+    }
+  });
+
+  const toml = (...lines: string[]) => {
+    fs.mkdirSync(at('.codex'), { recursive: true });
+    fs.writeFileSync(at('.codex/config.toml'), lines.join('\r\n') + '\r\n');
+  };
+  const tomlLines = () => fs.readFileSync(at('.codex/config.toml'), 'utf8').split('\r\n').slice(0, -1);
+
+  test('in the config of Codex only the program of an entry changes: every limit a person has set for a tool stays', async (t) => {
+    const args = `args = ${JSON.stringify([ENTRY_IN_CONFIG])}`;
+    const cases: [string[], string[]][] = [
+      [
+        ['# mine', 'model = "x"', '', '[mcp_servers.other]', 'command = "other" # stays', '', '[mcp_servers."not-simple-mcp"]', 'command = "npx" # the program', 'enabled_tools = [', '  "read_page", # to read', ']', 'args = [', '  "-y",', '  "not-simple-mcp@2.4.0",', ']', 'tool_timeout_sec = 600', '', '[mcp_servers.not-simple-mcp.tools.javascript_tool]', 'approval_mode = "prompt"', '', '[mcp_servers.not-simple-mcp.env]', 'A = "100%"', '', '[projects."C:\\\\x"]', "trust_level = 'trusted'"],
+        ['# mine', 'model = "x"', '', '[mcp_servers.other]', 'command = "other" # stays', '', '[mcp_servers."not-simple-mcp"]', 'command = "node" # the program', 'enabled_tools = [', '  "read_page", # to read', ']', args, 'tool_timeout_sec = 600', '', '[mcp_servers.not-simple-mcp.tools.javascript_tool]', 'approval_mode = "prompt"', '', '[mcp_servers.not-simple-mcp.env]', `NSM_PORT = "${port}"`, 'A = "100%"', '', '[projects."C:\\\\x"]', "trust_level = 'trusted'"],
+      ],
+      [
+        ['[mcp_servers.not-simple-mcp]', 'tool_timeout_sec = 9', 'url = "http://127.0.0.1:18991/mcp" # the hub'],
+        ['[mcp_servers.not-simple-mcp]', 'tool_timeout_sec = 9', 'command = "node" # the hub', `env = { "NSM_PORT" = "${port}" }`, args],
+      ],
+    ];
+    for (const [old, wanted] of cases) {
+      toml(...old);
+      const { out } = await run(t);
+      assert.match(out, /✔ Codex: added to .*\.bak$/m);
+      assert.deepEqual(tomlLines(), wanted);
+      assert.match((await run(t)).out, /✔ Codex: unchanged/);
+      assert.deepEqual(tomlLines(), wanted);
+    }
+  });
+
+  test('in the config of Codex a text that only looks like the entry is not taken for it', () => {
+    const program = { command: 'node', args: ['a b'], env: { NSM_PORT: '7' } };
+    const around = ['notes = """', '[mcp_servers.x]', 'command = "no" """', 'lists = [', '["]"], # ]', '[1]', ']', "path = 'C:\\'", '# [mcp_servers.x]'];
+    const text = [...around, "[ mcp_servers . 'x' ] # mine", '"command" = \'npx\'', 'args = [', '  "[", # [', ']', '[mcp_servers.x-2]', 'command = "two"'].join('\n');
+    const wanted = [...around, "[ mcp_servers . 'x' ] # mine", '"command" = "node"', 'env = { "NSM_PORT" = "7" }', 'args = ["a b"]', '[mcp_servers.x-2]', 'command = "two"'].join('\n');
+    assert.equal(withProgram(text, 'x', program), wanted);
+    assert.equal(withProgram(text, 'y', program), null);
+    assert.deepEqual([hasOnlyProgram(text, 'x'), hasOnlyProgram(`${text}\n[mcp_servers.x.tools.a]`, 'x'), hasOnlyProgram(text, 'y')], [true, false, false]);
+  });
+
+  test('an entry of Codex in a form that cannot be changed safely stays as it is, and a person reads what to change', async (t) => {
+    const forms = {
+      'in one line': ['[mcp_servers]', 'not-simple-mcp = { command = "npx", args = ["not-simple-mcp"], tool_timeout_sec = 600 }'],
+      'with dots': ['[mcp_servers]', 'not-simple-mcp.command = "npx"', 'not-simple-mcp.tool_timeout_sec = 600'],
+      'an address with headers': ['[mcp_servers.not-simple-mcp]', 'url = "http://127.0.0.1:18991/mcp"', '', '[mcp_servers.not-simple-mcp.http_headers]', 'A = "b"'],
+    };
+    // This stand-in reads only tables, so it says what codex says of all of these.
+    const known = '[{"name":"not-simple-mcp","transport":{"command":"npx","args":["not-simple-mcp"],"env":null}}]';
+    fs.writeFileSync(at('bin/agent.mjs'), AGENT.replace("if (action === 'list') {", `if (action === 'list') {\n  if (!claude && !text.includes('command = "node"')) process.exit(console.log(${JSON.stringify(known)}));`));
+    for (const [what, lines] of Object.entries(forms)) {
+      toml(...lines);
+      const { ok, out } = await run(t);
+      assert.equal(ok, false, what);
+      const [, said, copy] = /✖ Codex: .*config\.toml is not changed: \[mcp_servers\.not-simple-mcp\] has settings of yours.* (Change it yourself: .*)\. The file as it was: (.*\.bak)$/m.exec(out) ?? [];
+      assert.ok(said?.startsWith(`Change it yourself: command = "node", args = ${JSON.stringify([ENTRY_IN_CONFIG])}, and in env NSM_PORT = "${port}"`), out);
+      assert.deepEqual(tomlLines(), lines, what);
+      assert.equal(fs.readFileSync(copy, 'utf8'), fs.readFileSync(at('.codex/config.toml'), 'utf8'));
+      assert.match(out, /✔ Claude Code: /);
+    }
+  });
+
+  test('when an agent takes the old entry out and then fails, or only the second of two entries fails, all are there as before', async (t) => {
+    const old = { type: 'stdio', command: 'npx', args: ['-y', 'not-simple-mcp@2.4.0'], env: { A: 'b' } };
+    const cases: [string, string, Record<string, Json>][] = [
+      ['remove-fails-late', '', { 'not-simple-mcp': old }],
+      ['add-fails', 'two', { one: old, two: old }],
+      ['add-fails-late', 'two', { one: old, two: old }],
+    ];
+    for (const [when, server, servers] of cases) {
+      const text = JSON.stringify({ mcpServers: servers });
+      fs.writeFileSync(at('.claude.json'), text);
+      toml(...Object.keys(servers).flatMap((name) => [`[mcp_servers.${name}]`, 'command = "npx"', `args = ${JSON.stringify(old.args)}`]));
+      const before = tomlLines();
+      fs.writeFileSync(at(when), server);
+      const { out } = await run(t);
+      fs.rmSync(at(when));
+      assert.match(out, /✖ Claude Code: .*\.claude\.json is not changed: .*EBUSY: the file is held. The file as it was/, when);
+      assert.deepEqual(read('.claude.json').mcpServers, servers, when);
+      // Codex needs its command only for a new entry.
+      assert.match(out, /✔ Codex: added/);
+      assert.notDeepEqual(tomlLines(), before);
+    }
+    fs.rmSync(at('.codex/config.toml'));
+    fs.writeFileSync(at('add-fails-late'), '');
+    assert.match((await run(t)).out, /✖ Codex: .*config\.toml is not changed: .*EBUSY/);
+    assert.deepEqual(read('.codex/config.toml').mcpServers, {});
+  });
+
+  test('a config that starts with a BOM is written once without it', async (t) => {
+    assert.ok((await run(t)).ok);
+    fs.writeFileSync(at('.claude.json'), `\uFEFF${fs.readFileSync(at('.claude.json'), 'utf8')}`);
+    assert.match((await run(t)).out, /✔ Claude Code: added/);
+    assert.equal(read('.claude.json').mcpServers['not-simple-mcp'].command, 'node');
+    assert.match((await run(t)).out, /✔ Claude Code: unchanged/);
   });
 
   test('keeps a copy of a skill that somebody has changed', async (t) => {
