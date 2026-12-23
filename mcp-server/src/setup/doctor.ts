@@ -37,9 +37,9 @@ function agentState(agent: Agent) {
     const servers = ourServers(agent.read());
     const broken = servers.filter(([, server]) => programMissing(server)).map(([name]) => name);
     const state = !servers.length ? 'NOT SET UP' : broken.length ? `BROKEN, the program of ${broken.join(', ')} is gone` : 'OK';
-    return { name: agent.name, config: agent.config, state, skill };
+    return { name: agent.name, config: agent.config, ok: !broken.length, state, skill };
   } catch (err) {
-    return { name: agent.name, config: agent.config, state: `UNREADABLE, ${messageOf(err)}`, skill };
+    return { name: agent.name, config: agent.config, ok: false, state: `UNREADABLE, ${messageOf(err)}`, skill };
   }
 }
 
@@ -52,12 +52,13 @@ interface Hub {
 
 export const checkHub = async (own: boolean): Promise<Hub> => ({ status: await browserStatus(), http: await checkHttp(), own });
 
-/** Prints what works and what does not. Returns whether an agent can use the browser now. */
+/** Prints what works and what does not. Returns whether the browser can be used now, by every agent that has the server. */
 export function report(entry: string, hub: Hub | Error, json = false): boolean {
   const { status, http, own } = hub instanceof Error ? { status: null, http: null, own: false } : hub;
   const pairing = status ? pairingOf(status) : { ok: false, text: 'UNKNOWN (no hub)' };
+  const agents = findAgents().map(agentState);
   const found = {
-    ok: Boolean(status?.extensionConnected && http?.available && pairing.ok),
+    ok: Boolean(status?.extensionConnected && http?.available && pairing.ok) && agents.every((agent) => agent.ok),
     version: VERSION,
     nodeVersion: process.version,
     mcpServerEntry: slashes(entry),
@@ -71,7 +72,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
     extensionConnected: Boolean(status?.extensionConnected),
     browsers: status?.browsers ?? [],
     nativeHost: isNativeHostRegistered(),
-    agents: findAgents().map(agentState),
+    agents,
   };
   if (json) {
     console.log(JSON.stringify(found, null, 2));

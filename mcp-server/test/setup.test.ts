@@ -11,7 +11,7 @@ import { BROWSER_WAIT_MS } from '../src/hub-client.ts';
 import { isNativeHostRegistered, launcherText, removeNativeHost } from '../src/native-host.ts';
 import { doctor } from '../src/setup/doctor.ts';
 import { setup } from '../src/setup/setup.ts';
-import { EXTENSION_ID, browser, FakeExtension, home, hub, port, shorten, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
+import { EXTENSION_ID, browser, FakeExtension, home, hub, pair, port, shorten, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
 
 const ENTRY = path.resolve(import.meta.dirname, '../src/index.ts');
 const ENTRY_IN_CONFIG = ENTRY.replaceAll('\\', '/');
@@ -311,6 +311,22 @@ describe('setup', () => {
     assert.match(out, /Cursor +: BROKEN, the program of not-simple-mcp is gone/);
     assert.match(out, /Gemini +: UNREADABLE/);
     assert.match(out, /Chrome Extension +: DISCONNECTED/);
+  });
+
+  test('doctor does not say that all is well when the browser works and an agent has a broken entry', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    await pair({ label: 'Work' });
+    fs.mkdirSync(at('.cursor'));
+    const states: [string, boolean][] = [
+      ['{}', true],
+      [JSON.stringify({ mcpServers: { 'not-simple-mcp': { command: 'node', args: [ENTRY] } } }), true],
+      [JSON.stringify({ mcpServers: { 'not-simple-mcp': { command: 'node', args: [at('gone/index.js')] } } }), false],
+      ['{', false],
+    ];
+    for (const [config, ok] of states) {
+      fs.writeFileSync(at('.cursor/mcp.json'), config);
+      assert.equal(await doctor(ENTRY), ok, config);
+    }
   });
 });
 
