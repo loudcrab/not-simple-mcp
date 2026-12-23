@@ -17,6 +17,8 @@
   "setup_copied": "복사됨",
   "setup_copy_failed": "Ctrl+C를 누르세요",
   "setup_new_code": "새 코드",
+  "welcome_update_title": "Not Simple MCP가 업데이트되었습니다: 이 브라우저를 페어링하세요",
+  "welcome_update_text": "버전 3부터 에이전트는 한 번 페어링한 브라우저만 쓸 수 있습니다. 설정과 목록은 그대로 남아 있습니다. 아래 글을 복사해 AI 에이전트에게 보내세요. 나머지는 에이전트가 합니다.",
   "welcome_done_title": "브라우저가 연결되었습니다",
   "welcome_done_text": "에이전트에게 Chrome에서 페이지를 열어 달라고 하세요. 에이전트는 자기 탭 그룹에서 작업하고, 위험한 동작 전에는 묻습니다.",
   "bridge_connecting": "연결 중",

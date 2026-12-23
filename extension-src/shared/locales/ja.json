@@ -17,6 +17,8 @@
   "setup_copied": "コピーしました",
   "setup_copy_failed": "Ctrl+C を押してください",
   "setup_new_code": "新しいコード",
+  "welcome_update_title": "Not Simple MCP が更新されました: このブラウザをペア設定してください",
+  "welcome_update_text": "バージョン 3 から、エージェントが使えるのは一度ペア設定したブラウザだけです。設定やリストは元のままです。下の文をコピーして AI エージェントに送ってください。残りはエージェントが行います。",
   "welcome_done_title": "ブラウザが接続されました",
   "welcome_done_text": "エージェントに Chrome でページを開くよう頼んでください。自分のタブグループで作業し、危険な操作の前にはあなたに確認します。",
   "bridge_connecting": "接続中",

@@ -1,4 +1,4 @@
-// Opened once, after the first installation.
+// Opened once, after the first installation or, with `?updated`, after an update from a version that knew no pairing.
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
 import { byId, getState, wireLanguageSwitch } from './shared/ui-client.ts';
 
@@ -9,7 +9,9 @@ async function refresh() {
   if (!state) return;
   showHealth('w-status', 'w-status-text', state.bridge);
   updateSetupCard(state);
-  byId('w-done').hidden = state.bridge.health !== 'connected';
+  const isConnected = state.bridge.health === 'connected';
+  byId('w-updated').hidden = isConnected || location.search !== '?updated';
+  byId('w-done').hidden = !isConnected;
 }
 
 wireLanguageSwitch(refresh);

@@ -210,13 +210,15 @@ async function dropOldGifs() {
   await chrome.storage.local.remove(keys.filter((key) => key.startsWith('nsmGif_')));
 }
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(({ reason, previousVersion = '' }) => {
   bootstrap()
     // A new version may have new texts in the chosen language.
     .then(async () => (await chrome.storage.local.get('nsmUiPack')).nsmUiPack && i18n.setLang(i18n.getLang()))
     .catch(console.error);
   dropOldGifs().catch(console.error);
-  if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(console.error);
+  // Before version 3 nothing had to be paired, and without pairing no agent works.
+  const needsPairing = reason === 'update' && Number.parseInt(previousVersion) < 3;
+  if (reason === 'install' || needsPairing) chrome.tabs.create({ url: chrome.runtime.getURL(`welcome.html${needsPairing ? '?updated' : ''}`) }).catch(console.error);
 });
 
 chrome.runtime.onStartup.addListener(() => {

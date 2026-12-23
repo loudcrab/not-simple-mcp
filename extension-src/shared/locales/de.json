@@ -17,6 +17,8 @@
   "setup_copied": "Kopiert",
   "setup_copy_failed": "Drücken Sie Ctrl+C",
   "setup_new_code": "Neuer Code",
+  "welcome_update_title": "Not Simple MCP wurde aktualisiert: diesen Browser koppeln",
+  "welcome_update_text": "Ab Version 3 kann ein Agent nur einen Browser benutzen, der einmal mit ihm gekoppelt wurde. Ihre Einstellungen und Listen bleiben, wie sie waren. Kopieren Sie den Text unten und senden Sie ihn an Ihren KI-Agenten. Er erledigt den Rest.",
   "welcome_done_title": "Ihr Browser ist verbunden",
   "welcome_done_text": "Bitten Sie Ihren Agenten, eine Seite in Chrome zu öffnen. Er arbeitet in seiner eigenen Tab-Gruppe und fragt Sie vor riskanten Aktionen.",
   "bridge_connecting": "Verbindung wird hergestellt",

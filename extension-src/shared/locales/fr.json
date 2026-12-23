@@ -17,6 +17,8 @@
   "setup_copied": "Copié",
   "setup_copy_failed": "Appuyez sur Ctrl+C",
   "setup_new_code": "Nouveau code",
+  "welcome_update_title": "Not Simple MCP a été mis à jour : associez ce navigateur",
+  "welcome_update_text": "À partir de la version 3, un agent ne peut utiliser qu’un navigateur qui lui a été associé une fois. Vos paramètres et vos listes n’ont pas changé. Copiez le texte ci-dessous et envoyez-le à votre agent IA. Il fait le reste.",
   "welcome_done_title": "Votre navigateur est connecté",
   "welcome_done_text": "Demandez à votre agent d’ouvrir une page dans Chrome. Il travaille dans son propre groupe d’onglets et vous demande avant toute action risquée.",
   "bridge_connecting": "Connexion",
