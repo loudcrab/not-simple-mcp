@@ -281,6 +281,7 @@
   "ask_adopt": "आपका टैब #{id} लें",
   "ask_risky": "{place} पर जोखिम वाली कार्रवाई: \"{what}\"",
   "ask_input": "{place} पर इनपुट ({act})",
+  "ask_unseen_field": "ऐसा फ़ील्ड जिसे एक्सटेंशन नहीं देख सकता",
   "ask_every_site": "सभी साइटें",
   "ask_script_create": "स्क्रिप्ट \"{name}\" जोड़ें: {scope}",
   "ask_script_update": "स्क्रिप्ट \"{name}\" बदलें: {scope}",
