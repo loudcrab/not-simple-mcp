@@ -281,3 +281,15 @@ test('a stop just before a question to the person ends the call as cancelled and
     assert.notEqual(last, shown, `${tool} is still on the page`);
   }
 });
+
+test('a stop between key down and key up lets go of the key', async () => {
+  const tabId = await newTab('key');
+  const types = () => told('Input.dispatchKeyEvent').map(({ params }) => params.type);
+  page = (method, params) => {
+    if (method === 'Input.dispatchKeyEvent' && params.type === 'rawKeyDown') void stopFromPage(tabId);
+    return undefined;
+  };
+  await assert.rejects(call('key', 'computer', { tabId, action: 'key', text: 'ArrowDown', repeat: 3 }), /CancelledError/);
+  await settle();
+  assert.deepEqual(types(), ['rawKeyDown', 'keyUp']);
+});
