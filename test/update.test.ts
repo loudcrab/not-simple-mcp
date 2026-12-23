@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openExtensionPage } from './extension-page.ts';
+import { openExtensionPage, stateOf } from './extension-page.ts';
 import { startWorker } from './worker.ts';
 
 let reloads = 0;
-const { ask, fire, areas } = await startWorker(({ fake }) => void (fake.runtime.reload = () => void reloads++));
+const { ask, fire, areas, tabs } = await startWorker(({ fake }) => void (fake.runtime.reload = () => void reloads++));
 
 const open = async (name: string, lang?: string) => {
   const page = await openExtensionPage(name, { lang, reply: (message) => ask(message) });
@@ -35,4 +35,33 @@ test('a new version is only shown, and a click installs it', async () => {
 test('the version is remembered for as long as the browser runs, not longer', () => {
   assert.equal(areas.session.nsmUpdateVersion, '9.8.7');
   assert.equal(areas.local.nsmUpdateVersion, undefined);
+});
+
+test('an update from a version that knew no pairing opens the welcome page once, any other update opens nothing', async () => {
+  const opened = async (details: object) => {
+    const before = new Set(tabs.keys());
+    await fire('runtime.onInstalled', details);
+    return [...tabs.values()].filter((tab) => !before.has(tab.id as number)).map((tab) => tab.url);
+  };
+  assert.deepEqual(await opened({ reason: 'update', previousVersion: '2.4.0' }), ['chrome-extension://self/welcome.html?updated']);
+  assert.deepEqual(await opened({ reason: 'update', previousVersion: '3.0.0' }), []);
+  assert.deepEqual(await opened({ reason: 'update', previousVersion: '10.2.0' }), []);
+  assert.deepEqual(await opened({ reason: 'chrome_update' }), []);
+  assert.deepEqual(await opened({ reason: 'install' }), ['chrome-extension://self/welcome.html']);
+});
+
+test('after such an update the welcome page says that the browser has to be paired and how, until it is', async () => {
+  let state = stateOf({ health: 'no-hub' });
+  const note = async (search: string) => {
+    const page = await openExtensionPage('welcome', { search, reply: () => state });
+    return { page, el: page.document.getElementById('w-updated')! };
+  };
+  assert.equal((await note('')).el.hidden, true, 'a first installation is no update');
+  const { page, el } = await note('?updated');
+  assert.equal(el.hidden, false);
+  assert.match(el.textContent!, /version 3.*paired.*settings.*stay.*Copy the text below/is);
+  assert.ok(page.document.querySelector('#setup-card textarea'), 'the text to copy');
+  state = stateOf({ health: 'connected', paired: true });
+  await page.tick();
+  assert.equal(el.hidden, true);
 });

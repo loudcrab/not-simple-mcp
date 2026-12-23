@@ -98,7 +98,7 @@ export class PickerTools {
       if (picked.element.selector && !picked.element.inShadowDom) {
         const enriched = await describePicked(targetTabId, picked.element.selector);
         if (enriched?.ref) out.element.ref = enriched.ref;
-        if (enriched?.framework) out.element.framework = enriched.framework;
+        Object.assign(out.element, enriched?.component);
       }
     }
 

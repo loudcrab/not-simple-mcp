@@ -149,3 +149,50 @@ test('a form whose fields are named like its properties is audited, marked and d
   const form = await call<{ tagName: string; textPreview: string }>('inspect_element', { tabId, selector: 'form' });
   assert.deepEqual([form.tagName, typeof form.textPreview], ['form', 'string']);
 });
+
+/** An audit of a page whose elements all have a size. `css` replaces computed styles, `canvas` is what Chrome paints with a colour. */
+async function audited(html: string, { css = () => undefined, canvas = {}, args = {} }: { css?: (el: Element) => Record<string, string> | undefined; canvas?: Record<string, number[]>; args?: object } = {}) {
+  const { call, tabId, window } = await shop(`<html lang="en"><title>t</title><h1>T</h1>${html}</html>`);
+  window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(0, 0, 80, 40);
+  const own = window.getComputedStyle.bind(window);
+  window.getComputedStyle = ((el: Element) => new Proxy(own(el), { get: (st, key) => css(el)?.[String(key)] ?? Reflect.get(st, key, st) })) as typeof window.getComputedStyle;
+  // jsdom has no canvas. This one keeps its colour when it is given one it does not know, as in Chrome.
+  let color = '';
+  let painted: number[] = [];
+  const pen = { clearRect: () => void (painted = [0, 0, 0, 0]), fillRect: () => void (painted = canvas[color] ?? [1, 2, 3, 255]), getImageData: () => ({ data: painted }) };
+  Object.defineProperty(pen, 'fillStyle', { get: () => color, set: (value: string) => void ((value in canvas || value.startsWith('#')) && (color = value)) });
+  Object.assign(window, { OffscreenCanvas: class { getContext = () => pen; } });
+  const out = await call<{ issues: { severity: string; message: string; ref: string | null }[]; summary: Record<string, number>; contrastNotChecked?: { elements: number; colors: string[] } }>('a11y_seo_audit', { tabId, ...args });
+  return { ...out, told: out.issues.map((i) => i.message).filter((m) => /accessible|contrast/i.test(m)) };
+}
+
+test('a button with a name of its own is not reported as nameless, one without a name is', async () => {
+  const named = '<input type="submit"><input type="reset"><input type="SUBMIT" value="Save"><input type="button" value="Go"><input type="image" src="x" alt="Find"><input name="q" title="Search the site">';
+  assert.deepEqual((await audited(named)).told, []);
+  assert.equal((await audited('<input type="image" src="x"><input type="button"><input name="q">')).told.length, 3);
+});
+
+test('large text starts at 24 px, or at 18.66 px when it is bold', async () => {
+  const grey = async (fontSize: string, fontWeight = '400') => (await audited('<p id="g">grey</p>', { css: (el) => (el.id === 'g' ? { color: 'rgb(140, 140, 140)', fontSize, fontWeight } : undefined) })).told.length;
+  assert.deepEqual([await grey('20px'), await grey('18px', '700'), await grey('23.9px')], [1, 1, 1]);
+  assert.deepEqual([await grey('24px'), await grey('18.7px', '700')], [0, 0]);
+});
+
+test('maxIssues keeps the most severe issues, in the order of the page', async () => {
+  const { issues, summary } = await audited(`${'<a id="d" href="#">x</a>'.repeat(5)}<input name="q"><img src="a.png"><img src="b.png">`, { args: { maxIssues: 3 } });
+  assert.deepEqual(issues.map((i) => i.severity), ['critical', 'serious', 'serious']);
+  assert.match(issues[1].message, /a\.png/);
+  assert.ok(issues.every((i) => i.ref));
+  assert.ok(summary.totalIssues > 3);
+});
+
+test('colours of the new kind are read, and one that cannot be read is named instead of guessed', async () => {
+  const dark = 'oklch(0.21 0.034 264.665)';
+  const pale = 'lab(90 0 0)';
+  const canvas = { [dark]: [16, 24, 40, 255], [pale]: [226, 226, 226, 255] };
+  const css = (el: Element) => (({ dark: { backgroundColor: dark }, pale: { color: pale }, odd: { color: 'color(--mine 1 2 3)' }, odder: { backgroundColor: 'color(--mine 1 2 3)' } }) as Record<string, Record<string, string>>)[el.id];
+  const { told, contrastNotChecked } = await audited('<div id="dark"><p style="color: rgb(255,255,255)">White on dark</p><p style="color: rgb(20,20,20)">Black on dark</p></div><p id="pale">Pale</p><p id="odd">Odd</p><div id="odder"><p>Odder</p></div>', { css, canvas });
+  assert.deepEqual(told.map((m) => /"(.*)"/.exec(m)?.[1]), ['Black on dark', 'Pale']);
+  assert.deepEqual(contrastNotChecked, { elements: 2, colors: ['color(--mine 1 2 3)'] });
+  assert.equal((await audited('<p>x</p>')).contrastNotChecked, undefined);
+});

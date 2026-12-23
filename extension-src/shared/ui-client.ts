@@ -30,6 +30,12 @@ export async function perform<M extends UiMessage>(message: M): Promise<Reply<M[
   return reply;
 }
 
+/** Asks before a recorded flow is deleted: its schedules go with it. */
+export async function mayDeleteFlow({ id, name }: { id: string; name: string }) {
+  const isScheduled = (await getState())?.schedules.some((sc) => sc.workflowId === id);
+  return confirm(t(isScheduled ? 'confirm_delete_flow' : 'confirm_delete', { name }));
+}
+
 /** Tells about a version that waits; only a click installs it. */
 export function showUpdate({ updateVersion }: UiState) {
   const text = byId('update-text');

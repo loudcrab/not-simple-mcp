@@ -22,13 +22,13 @@ export const bridge = {
   nativeHost: { used: false, problem: '' },
 };
 /** Rows of a list, with only the fields a test needs. */
-type Rows<K extends 'pendingApprovals' | 'sessions' | 'workflows' | 'userscripts' | 'auditLog'> = Partial<UiState[K][number]>[];
+type Rows<K extends 'schedules' | 'pendingApprovals' | 'sessions' | 'workflows' | 'userscripts' | 'auditLog'> = Partial<UiState[K][number]>[];
 
 export const stateOf = (change: Partial<typeof bridge>) => ({
   version: '9.8.7', bridge: { ...bridge, ...change }, securitySettings: DEFAULT_SECURITY_SETTINGS, ownBlockedDomains: [], lockedSettings: lockedBy({}),
   soundSettings: { enabled: true, volume: 0.65, tone: 'chime' },
   permissionMode: 'smart_guard', lifecycleSettings: DEFAULT_LIFECYCLE_SETTINGS, pendingApprovals: [] as Rows<'pendingApprovals'>, sessions: [] as Rows<'sessions'>, workflows: [] as Rows<'workflows'>, activeRecordings: [],
-  schedules: [], userscripts: [] as Rows<'userscripts'>, userScriptsApiAvailable: true, managementPermissionGranted: false, tracePillEnabled: false, auditLog: [] as Rows<'auditLog'>,
+  schedules: [] as Rows<'schedules'>, userscripts: [] as Rows<'userscripts'>, userScriptsApiAvailable: true, managementPermissionGranted: false, tracePillEnabled: false, auditLog: [] as Rows<'auditLog'>,
 });
 
 export async function openPage(name: (typeof PAGES)[number], first: Partial<typeof bridge> = {}, lang = 'en') {

@@ -31,6 +31,17 @@ interface SessionHandlers {
   onClose(sessionId: string): void;
 }
 
+interface ListRow {
+  title: string;
+  sub?: string;
+  subClass?: string;
+  /** Shown over `sub`. */
+  hint?: string;
+  leading?: HTMLElement;
+  trailing?: HTMLElement;
+  actions?: HTMLElement[];
+}
+
 type UiParts = ReturnType<typeof createUiParts>;
 
 declare global {
@@ -96,6 +107,38 @@ function createUiParts() {
     btn.type = 'button';
     btn.addEventListener('click', onClick);
     return btn;
+  }
+
+  /** A switch that acts at once; `name` is what a screen reader calls it. */
+  function toggle(name: string, isOn: boolean, onChange: (isOn: boolean) => void) {
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = isOn;
+    box.setAttribute('aria-label', name);
+    box.addEventListener('change', () => onChange(box.checked));
+    const label = el('label', 'nsm-switch');
+    label.append(box, el('span', 'nsm-switch-track'));
+    return label;
+  }
+
+  function listRow({ title, sub, subClass = '', hint, leading, trailing, actions = [] }: ListRow) {
+    const row = el('div', 'nsm-row');
+    if (leading) row.append(leading);
+    const main = el('div', 'nsm-row-main');
+    main.append(el('span', 'nsm-row-title', title));
+    if (sub) {
+      const line = el('span', `nsm-row-sub ${subClass}`.trim(), sub);
+      if (hint) line.title = hint;
+      main.append(line);
+    }
+    row.append(main);
+    if (trailing) row.append(trailing);
+    if (actions.length) {
+      const acts = el('div', 'nsm-row-actions');
+      acts.append(...actions);
+      row.append(acts);
+    }
+    return row;
   }
 
   function tabCountLabel(t: Translate, lang: string | undefined, count: number) {
@@ -222,7 +265,7 @@ function createUiParts() {
     }));
   }
 
-  return { COLOR_MAP, icon, el, iconButton, textButton, tabCountLabel, renderRows, renderApprovals, renderSessions };
+  return { COLOR_MAP, icon, el, iconButton, textButton, toggle, listRow, tabCountLabel, renderRows, renderApprovals, renderSessions };
 }
 
 globalThis.NsmUiParts = createUiParts();

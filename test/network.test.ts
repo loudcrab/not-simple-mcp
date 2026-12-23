@@ -268,3 +268,125 @@ test('a text answer that Chrome gives in base64 is read in its own charset', asy
   }
   assert.deepEqual(bodies, ['{"город":"Осло 🙂"}', 'Привет', 'Grüße']);
 });
+
+test('a pattern is found anywhere in an address, and a star stands for anything', async () => {
+  const { call, tabId, send, fake, tabs } = await shop();
+  await call('read_network_requests', { tabId });
+  for (const url of [`${SHOP}api/users/1`, `${SHOP}app.js?v=2`, `${SHOP}data.json`]) send(url, { url });
+  const found = async (urlPattern: string, format = 'list') => {
+    const out = await call<Requests & { har?: { log: { entries: object[] } } }>('read_network_requests', { tabId, urlPattern, format });
+    return (out.requests ?? out.har?.log.entries).length;
+  };
+  const expected = { [`${SHOP}api`]: 1, '/API/': 1, '*api/users*': 1, '/api/users*': 1, 'api/*/1': 1, '1*api': 0, '*.js': 2, '.js?': 1, '*': 3, 'a+b': 0 };
+  for (const [pattern, count] of Object.entries(expected)) {
+    assert.equal(await found(pattern), count, pattern);
+    assert.equal(await found(pattern, 'har'), count, `${pattern} in a HAR`);
+  }
+  assert.equal(fake.tabs.get !== undefined && tabs.get(tabId)?.url, SHOP);
+  for (const urlPattern of ['*shop.example*', 'https://shop.ex', 'SHOP*/']) await call('wait_for', { tabId, urlPattern, timeoutMs: 500 });
+  await assert.rejects(call('wait_for', { tabId, urlPattern: '*basket*', timeoutMs: 500 }), /timed out/);
+});
+
+test('a list, a HAR and the console say how many there are when they do not show all', async () => {
+  type Answer = { count: number; total?: number; truncated?: string };
+  const { call, tabId, send, log } = await shop();
+  await call('read_network_requests', { tabId });
+  for (let i = 0; i < 150; i++) {
+    send(`r${i}`, { url: `${SHOP}${i % 3 ? 'b' : 'a'}/${i}` });
+    log({ type: 'string', value: `line ${i}` });
+  }
+  const about = async (tool: string, args: object = {}) => {
+    const { count, total, truncated } = await call<Answer>(tool, { tabId, ...args });
+    if (total) assert.match(truncated ?? '', new RegExp(`last ${count} of ${total}\\b`));
+    else assert.equal(truncated, undefined);
+    return [count, total];
+  };
+  for (const tool of ['read_network_requests', 'read_console_messages']) {
+    assert.deepEqual(await about(tool), [100, 150], tool);
+    assert.deepEqual(await about(tool, { limit: 200 }), [150, undefined], tool);
+  }
+  assert.deepEqual(await about('read_network_requests', { urlPattern: '/a/', limit: 10 }), [10, 50]);
+  assert.deepEqual(await about('read_console_messages', { pattern: 'line 1\\d$', limit: 4 }), [4, 10]);
+  assert.deepEqual(await about('read_network_requests', { format: 'har' }), [150, undefined]);
+  assert.deepEqual(await about('read_network_requests', { format: 'har', limit: 10 }), [10, 150]);
+  for (let i = 0; i < 900; i++) send(`s${i}`, { url: `${SHOP}${i}` });
+  assert.match((await call<Answer>('read_network_requests', { tabId, limit: 1000 })).truncated ?? '', /keeps.* 1000.*older/);
+});
+
+test('a list stays short, and read_network_body has the whole of it', async () => {
+  const long = { url: `${SHOP}save?q=${'u'.repeat(20_000)}`, method: 'POST', headers: { note: 'h'.repeat(9000) }, postData: 'p'.repeat(9000) };
+  const { call, tabId, send, respond } = await shop((method) => (method === 'Network.getRequestPostData' ? { postData: long.postData } : { body: 'ok' }));
+  await call('read_network_requests', { tabId });
+  for (let i = 0; i < 100; i++) send(`r${i}`, long);
+  respond('r0');
+  const list = JSON.stringify(await call('read_network_requests', { tabId }));
+  assert.ok(list.length < 250_000, `${list.length} characters`);
+  assert.match(list, /read_network_body/);
+  const whole = await call<Request>('read_network_body', { tabId, requestId: 'r0' });
+  assert.deepEqual([whole.url, whole.requestHeaders.note, whole.postData], [long.url, long.headers.note, long.postData]);
+});
+
+test('everything that was sent is read, without its secrets, however long it is and however Chrome gives it', async () => {
+  const sent = `password=made-up-first&name=Ann&text=${'p'.repeat(9000)}&note=Riga&token=made-up-last-1`;
+  type Sent = { postData?: string; postDataTruncated?: string };
+  for (const [name, answer, inEvent] of [
+    ['text', { postData: sent }, { postData: sent }],
+    ['base64', { postData: btoa(sent), base64Encoded: true }, { postData: sent }],
+    ['left out of the event', { postData: sent }, { hasPostData: true }],
+  ] as const) {
+    const { call, tabId, send, respond } = await shop((method) => (method === 'Network.getRequestPostData' ? answer : { body: 'ok' }));
+    await call('read_network_requests', { tabId });
+    send('r', { url: SHOP, method: 'POST', ...inEvent });
+    respond('r');
+    const read = (args: object = {}) => call<Sent>('read_network_body', { tabId, requestId: 'r', ...args });
+    const { postData = '', postDataTruncated } = await read();
+    assert.match(postData, /^password=\[REDACTED\]&name=Ann&text=p{9000}&note=Riga&token=\[REDACTED\]$/, name);
+    assert.equal(postDataTruncated, undefined);
+    const short = await read({ maxChars: 60 });
+    assert.match(short.postData ?? '', new RegExp(`^password=\\[REDACTED\\]&name=Ann&text=p+\\n.*truncated.*${postData.length}`), name);
+    for (const shown of [postData, short, await call('read_network_requests', { tabId }), await call('read_network_requests', { tabId, format: 'har' })]) {
+      assert.doesNotMatch(JSON.stringify(shown), /made-up|bWFkZS11c/, name);
+    }
+  }
+  // Chrome has forgotten the request: the beginning is there, and the answer says so.
+  const { call, tabId, send } = await shop((method) => {
+    if (method === 'Network.getRequestPostData') throw new Error('No resource with given id was found');
+    return { body: 'ok' };
+  });
+  await call('read_network_requests', { tabId });
+  send('r', { url: SHOP, method: 'POST', postData: sent });
+  const { postData, postDataTruncated } = await call<Sent>('read_network_body', { tabId, requestId: 'r' });
+  assert.match(postData ?? '', /^password=\[REDACTED\]&name=Ann/);
+  assert.match(postDataTruncated ?? '', /4096/);
+});
+
+test('a request without a body in its answer still shows its status and what was sent', async () => {
+  const { call, tabId, send, respond } = await shop((method) => {
+    if (method === 'Network.getResponseBody') throw new Error('No data found for resource with given identifier');
+    return {};
+  });
+  await call('read_network_requests', { tabId });
+  send('r', { url: SHOP, method: 'POST', postData: '{"name":"Ann"}' });
+  respond('r', { status: 204, headers: { etag: 'x1' } });
+  const read = await call<{ status: number; postData: string; responseHeaders: object; body: string; bodyNote: string }>('read_network_body', { tabId, requestId: 'r' });
+  assert.deepEqual([read.status, read.postData, read.responseHeaders, read.body], [204, '{"name":"Ann"}', { etag: 'x1' }, '']);
+  assert.match(read.bodyNote, /No data found/);
+  await assert.rejects(call('read_network_body', { tabId, requestId: 'nope' }), /No data found/);
+});
+
+test('a HAR has what was sent, and clear and preserveLog work with it', async () => {
+  interface Har { har: { log: { entries: { request: { bodySize: number; postData?: { mimeType: string; text: string; comment?: string } } }[] } } }
+  const { call, tabId, send } = await shop();
+  await call('read_network_requests', { tabId });
+  send('get', { url: SHOP });
+  send('short', { url: SHOP, method: 'POST', headers: { 'Content-Type': 'application/json' }, postData: '{"name":"Ann","password":"made-up"}' });
+  send('long', { url: SHOP, method: 'POST', postData: 'p'.repeat(9000) });
+  const { har } = await call<Har>('read_network_requests', { tabId, format: 'har', clear: true, preserveLog: true });
+  const [get, short, long] = har.log.entries.map((e) => e.request);
+  assert.equal(get.postData, undefined);
+  assert.deepEqual(short.postData, { mimeType: 'application/json', text: '{"name":"Ann","password":"[REDACTED]"}' });
+  assert.equal(long.postData?.text.length, 4096);
+  assert.match(long.postData?.comment ?? '', /4096.*read_network_body/);
+  assert.equal(long.bodySize, -1);
+  assert.equal((await call<Requests>('read_network_requests', { tabId })).requests.length, 0);
+});

@@ -49,6 +49,8 @@ export class Logpoints {
     await beforeAgentCode(tabId);
     await this.session.ensureAttached(tabId);
     await this.session.sendCommand(tabId, 'Debugger.enable', {});
+    // Without it a `debugger;` of the page stops the page, and nothing here lets it go on. Logpoints still log.
+    await this.session.sendCommand(tabId, 'Debugger.setSkipAllPauses', { skip: true });
 
     const escapedPat = String(urlPattern)
       .replace(/[.+?^${}()|[\]\\]/g, '\\$&')

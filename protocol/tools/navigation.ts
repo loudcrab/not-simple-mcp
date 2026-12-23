@@ -36,7 +36,7 @@ export const wait_for = defineTool({
     selector: z.string().optional(),
     state: z.enum(['visible', 'attached', 'hidden']).optional(),
     text: z.string().optional(),
-    urlPattern: z.string().optional(),
+    urlPattern: z.string().describe('Part of the address, found anywhere in it and in any case; * stands for any characters.').optional(),
     networkIdle: z.boolean().optional(),
     idleMs: z.number().optional(),
     timeoutMs: z.number().optional(),

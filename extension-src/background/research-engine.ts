@@ -23,10 +23,11 @@ interface ExtractArgs {
 /** What a page gives when it is read with fetch instead of a script in the tab. */
 type FetchedPage = StructuredPage & { viaFetchFallback: true; contentType?: string };
 
-type ExtractedPage = Partial<StructuredPage> & { viaFetchFallback?: true; contentType?: string; error?: string };
+type ExtractedPage = StructuredPage & { viaFetchFallback?: true; contentType?: string; stillLoading?: true };
 
-type PageResult = ExtractedPage & {
+type PageResult = Partial<ExtractedPage> & {
   url: string;
+  error?: string;
   finalUrl?: string;
   status: 'ok' | 'blocked' | 'error';
   tabId?: number;
@@ -96,6 +97,12 @@ export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractAr
   const mode = args.mode || 'all';
   const maxChars = Number(args.max_chars || args.maxChars || 25000);
   const linkPattern = args.linkPattern ? String(args.linkPattern).toLowerCase() : '';
+  const truncated: string[] = [];
+
+  function first<T>(name: string, list: T[], max: number) {
+    if (list.length > max) truncated.push(`${name}: the first ${max} of ${list.length}`);
+    return list.slice(0, max);
+  }
 
   const toAbs = (href: string) => {
     try {
@@ -126,20 +133,18 @@ export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractAr
     for (const hm of html.matchAll(/<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
       const txt = decodeHtmlEntities(hm[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
       if (txt) headings.push({ level: hm[1].toLowerCase(), text: txt.slice(0, 140) });
-      if (headings.length >= 40) break;
     }
-    metadata.headings = headings;
+    metadata.headings = first('headings', headings, 40);
     const jsonLd: unknown[] = [];
     for (const jm of html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
       try {
         jsonLd.push(JSON.parse(jm[1].trim()));
       } catch {}
-      if (jsonLd.length >= 5) break;
     }
-    if (jsonLd.length > 0) metadata.jsonLd = jsonLd;
+    if (jsonLd.length > 0) metadata.jsonLd = first('jsonLd', jsonLd, 5);
   }
 
-  const links: { text: string; url: string }[] = [];
+  let links: { text: string; url: string }[] = [];
   if (mode === 'links' || mode === 'all') {
     const seen = new Set();
     for (const am of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
@@ -151,8 +156,8 @@ export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractAr
       }
       seen.add(href);
       links.push({ text: text.slice(0, 140), url: href });
-      if (links.length >= 120) break;
     }
+    links = first('links', links, 120);
   }
 
   let markdown = '';
@@ -180,7 +185,7 @@ export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractAr
       markdown = `# ${title}\n\n${metadata.description}`.trim();
     }
     if (markdown.length > maxChars) {
-      markdown = markdown.slice(0, maxChars) + '\n\n...[truncated]';
+      markdown = `${markdown.slice(0, maxChars)}\n\n...[truncated, ${markdown.length} characters in all]`;
     }
   }
 
@@ -189,6 +194,7 @@ export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractAr
   if (mode === 'metadata' || mode === 'all') out.metadata = metadata;
   if (mode === 'links' || mode === 'all') out.links = links;
   if (mode === 'tables' || mode === 'all') out.tables = [];
+  if (truncated.length) out.truncated = truncated;
   return out;
 }
 
@@ -206,7 +212,7 @@ export async function fetchNonScriptableStructured(url: string, args: ExtractArg
       title: resp.url || url,
       viaFetchFallback: true,
       contentType,
-      markdown: bodyText.length > limit ? bodyText.slice(0, limit) + '\n...[truncated]' : bodyText,
+      markdown: bodyText.length > limit ? `${bodyText.slice(0, limit)}\n...[truncated, ${bodyText.length} characters in all]` : bodyText,
       ...(resp.ok ? {} : { httpStatus: resp.status }),
     };
   }
@@ -252,8 +258,8 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
   const linkPattern = args.linkPattern ? String(args.linkPattern).toLowerCase() : '';
   const cssSelectors = args.cssSelectors && typeof args.cssSelectors === 'object' ? args.cssSelectors : null;
 
+  const tabInfo = await chrome.tabs.get(tabId).catch(() => null);
   try {
-    const tabInfo = await chrome.tabs.get(tabId).catch(() => null);
     if (tabInfo?.url && isNonScriptableUrl(tabInfo.url)) {
       return await fetchNonScriptableStructured(tabInfo.url, { mode, maxChars, linkPattern });
     }
@@ -262,7 +268,9 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
   try {
     await ensureAccessibilityScript(tabId);
     const extracted = await runInPage(tabId, extractStructured, { mode, maxChars, linkPattern, cssSelectors });
-    return extracted || { error: 'Failed to extract page content' };
+    if (!extracted) throw new Error('Failed to extract page content');
+    if ('error' in extracted) throw new NsmError('INVALID_ARGS', extracted.error);
+    return tabInfo?.status === 'loading' ? { ...extracted, stillLoading: true } : extracted;
   } catch (err) {
     const msg = String((err as Error)?.message || err || '');
     if (/cannot be scripted|extensions gallery|Cannot access contents/i.test(msg)) {
@@ -377,9 +385,7 @@ export async function handleParallelExtract(
         securityManager.assertNotBlocked(extracted.url || '');
 
         pages[idx] = {
-          url,
           finalUrl: loadedTab.url,
-          title: loadedTab.title || extracted.title || '',
           ...outcomeOf(extracted),
           tabId: closeAfter ? undefined : createdTabId,
           ...extracted,
@@ -533,22 +539,24 @@ export async function handleSemanticTabSearch(
   }
 
   const matches = [];
+  const unread: number[] = [];
+  let scannedTabs = 0;
   for (const t of tabsToScan) {
     call.throwIfStopped();
     const tabId = t.id || t.tabId;
     const url = t.url || '';
     if (!tabId || securityManager.blockedBy(url)) continue;
 
-    let snippetData: { url?: string; title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
-    try {
-      // One tab that does not answer must not cost the search the others.
-      const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
-      snippetData = (await withTimeout('Reading the tab', 3000, read)) || snippetData;
-    } catch {}
+    // One tab that does not answer must not cost the search the others.
+    const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
+    const page = await withTimeout('Reading the tab', 3000, read).catch(() => undefined);
+    const snippetData = page || { title: t.title || '', headings: '', excerpt: '' };
     // The tab may have moved on since the list was made.
-    if (securityManager.blockedBy(snippetData.url || url)) continue;
+    if (securityManager.blockedBy(page?.url || url)) continue;
+    if (page) scannedTabs++;
+    else unread.push(tabId);
 
-    const hay = `${snippetData.title} ${url} ${snippetData.headings} ${snippetData.bodyPreview || ''}`.toLowerCase();
+    const hay = `${snippetData.title} ${url} ${snippetData.headings} ${page?.bodyPreview || ''}`.toLowerCase();
     let score = 0;
     if (hay.includes(query)) score += 50;
     for (const tok of tokens) {
@@ -572,7 +580,8 @@ export async function handleSemanticTabSearch(
   matches.sort((a, b) => b.score - a.score);
   return {
     query: args.query,
-    scannedTabs: tabsToScan.length,
+    scannedTabs,
+    ...(unread.length ? { notRead: { tabIds: unread, note: 'These tabs did not answer or cannot be read: only their title and address were searched.' } } : {}),
     matchCount: matches.length,
     matches: matches.slice(0, Number(args.limit || 15)),
   };

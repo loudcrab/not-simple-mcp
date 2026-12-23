@@ -246,7 +246,7 @@ test('what stands in a hidden field is no secret of a person, and without the ru
   const recorded = (bare: boolean) => {
     const page = openPage('<input type="hidden" name="cityId" value="Riga"><input id="city" value="Riga">', SITE, undefined, { bare });
     const person = byPerson({ page } as Awaited<ReturnType<typeof site>>);
-    page.run(startWorkflowRecorder, true, 'Recording', '');
+    page.run(startWorkflowRecorder, 'Recording', '');
     person('change', page.document.getElementById('city'));
     return (page.sent.at(-1) as { step: { value?: string } }).step.value;
   };

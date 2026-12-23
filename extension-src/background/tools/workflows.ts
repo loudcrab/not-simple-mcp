@@ -5,7 +5,7 @@ import { activeTab } from '../own-windows.ts';
 import type { RunningCall } from '../running-call.ts';
 import '../../shared/i18n.ts';
 import type { ActionContext } from '../security/classify.ts';
-import { leftOutNote, type Schedule } from '../workflow-manager.ts';
+import { leftOutNote, variablesNote, type Schedule } from '../workflow-manager.ts';
 import type { ToolContext } from './context.ts';
 
 export class WorkflowTools {
@@ -56,16 +56,21 @@ export class WorkflowTools {
   private async ownTab(sessionId: string, args: ToolArgs<'workflow_recorder'>): Promise<number | undefined> {
     const tabId = args.tabId == null ? undefined : Number(args.tabId);
     const action = args.action || 'list';
-    if (['pause', 'resume', 'stop'].includes(action)) {
-      const own = this.ctx.workflows.getActiveRecordings().find((r) => r.sessionId === sessionId && (tabId === undefined || r.tabId === tabId));
+    const controls = ['pause', 'resume', 'stop'].includes(action);
+    const recordings = this.ctx.workflows.getActiveRecordings();
+    if (controls) {
+      const own = recordings.find((r) => r.sessionId === sessionId && (tabId === undefined || r.tabId === tabId));
       if (own) return own.tabId;
       if (tabId === undefined) throw new Error('No active workflow recording in this session');
     }
     if (action === 'start' && tabId === undefined) {
       throw new NsmError('INVALID_ARGS', 'tabId is required to start a recording: a tab of this session, see tabs_context_mcp');
     }
-    if (tabId !== undefined && ['start', 'pause', 'resume', 'stop', 'run'].includes(action)) {
+    if (tabId !== undefined && (controls || action === 'start' || action === 'run')) {
       await this.ctx.tabGroups.assertTabConfinement(sessionId, tabId);
+    }
+    if (controls && recordings.some((r) => r.tabId === tabId)) {
+      throw new Error(`Somebody else has started the recording on tab ${tabId}: it goes on`);
     }
     return tabId;
   }
@@ -97,7 +102,8 @@ export class WorkflowTools {
     if (action === 'to_batch') {
       const wf = this.ctx.workflows.findWorkflow(args.workflowId || args.name);
       if (!wf) throw new Error(`Workflow '${args.workflowId || args.name}' not found`);
-      return { workflowId: wf.id, name: wf.name, steps: this.ctx.workflows.toBrowserBatchSteps(wf), ...leftOutNote(wf) };
+      const note = [leftOutNote(wf).note, variablesNote(wf)].filter(Boolean).join(' ');
+      return { workflowId: wf.id, name: wf.name, steps: this.ctx.workflows.toBrowserBatchSteps(wf), ...(note ? { note } : {}) };
     }
 
     if (action === 'export_playwright') {
@@ -105,12 +111,13 @@ export class WorkflowTools {
       if (!wf) throw new Error(`Workflow '${args.workflowId || args.name}' not found`);
       const specCode = this.ctx.workflows.toPlaywrightSpec(wf, {
         testName: args.testName || wf.name,
-        framework: args.framework || 'playwright',
       });
+      const note = variablesNote(wf);
       return {
         workflowId: wf.id,
         name: wf.name,
-        framework: args.framework || 'playwright',
+        framework: 'playwright',
+        ...(note ? { note } : {}),
         textContent: specCode,
         specCode,
       };
@@ -133,7 +140,6 @@ export class WorkflowTools {
       if (!targetTabId) throw new Error('tabId or active browser tab is required to start recording');
       return this.ctx.workflows.startRecording(targetTabId, {
         name: args.name,
-        skipSensitiveInputs: args.skipSensitiveInputs !== false,
         sessionId,
       });
     }
