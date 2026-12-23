@@ -59,7 +59,7 @@ export class TabTools {
       });
       return created;
     } finally {
-      this.ctx.tabGroups.scheduleMarkCompleted(sessionId);
+      this.ctx.tabGroups.scheduleIdle(sessionId);
     }
   }
 
@@ -141,7 +141,6 @@ export class TabTools {
 
     await ensureVisualIndicator(targetTabId);
     this.ctx.playSound('action_required');
-    this.ctx.tabGroups.reportWaiting(sessionId, targetTabId);
 
     const answer = this.tabAsks.wait(requestId, timeoutMs, 'timeout', call);
     chrome.tabs
@@ -165,7 +164,7 @@ export class TabTools {
         );
         this.tabAsks.answer(requestId, perm.allowed ? 'allow' : 'deny');
       });
-    const decision = await answer;
+    const decision = await this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer);
 
     await tellPage(targetTabId, { type: 'HIDE_TAB_ASK' });
 

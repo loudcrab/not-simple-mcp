@@ -29,7 +29,8 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 - Set **`lifecycle`** in `tabs_context_mcp` / `tabs_create_mcp`:
   - **`ephemeral`**: Auto-closes temporary tabs/group immediately when finished.
   - **`keep`**: Pins group with `📌` and preserves tabs for the user (`present_result`).
-  - **`auto`**: Marks `✅`, collapses after 18s if inactive, auto-cleans after idle timeout.
+  - **`auto`**: Collapses after 18 s without a call (the group is idle, not finished), auto-cleans after idle timeout.
+- Call `tabs_manage_mcp` with `action: "complete"` when the work is done: the group gets `✅` and the person is told that you finished. Silence never counts as finished.
 
 ---
 

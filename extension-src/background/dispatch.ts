@@ -96,7 +96,7 @@ export interface DispatcherDeps {
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
     ownTabId(sessionId: string): Promise<number>;
     markRunning(sessionId: string): Promise<unknown>;
-    scheduleMarkCompleted(sessionId: string): void;
+    scheduleIdle(sessionId: string): void;
   };
   permissions: {
     checkToolPermission(
@@ -305,7 +305,7 @@ export class ToolDispatcher {
       finish('error', messageOf(err), messageOf(err));
       throw err;
     } finally {
-      if (!keepRunning) tabGroupManager.scheduleMarkCompleted(sessionId);
+      if (!keepRunning) tabGroupManager.scheduleIdle(sessionId);
     }
   }
 

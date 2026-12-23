@@ -28,7 +28,7 @@
 | **`alarms`** | Maintain WebSocket bridge health (`nsm-ws-watchdog`), sweep idle auto-lifecycle tab groups (`tab-group-idle-sweep`), and trigger user-scheduled workflow macros (`nsm-wf-sched:*`). |
 | **`offscreen`** | Host Web Audio notification chimes, HTML5 `<canvas>` animated GIF encoding (`gif.js`), and `<canvas>` + `MediaRecorder` WebM screencast encoding (`offscreen.html`). |
 | **`webNavigation`** | Automatically adopt child popups and `target="_blank"` tabs opened from an agent tab back into the same isolated session Tab Group. |
-| **`notifications`** | Display OS notifications when an agent requests human confirmation (`smart_guard` / `strict_ask`), waits for the user or finishes, or when a `GM_notification` userscript helper runs. |
+| **`notifications`** | Display OS notifications when an agent requests human confirmation (`smart_guard` / `strict_ask`), waits for the user or ends its session (these two can be turned off), or when a `GM_notification` userscript helper runs. |
 | **`downloads`** | Track files downloaded during automated QA test runs and power explicit, user-approved download verification (`chrome_context.search_downloads`). |
 | **`bookmarks` / `history`** | Power explicit, user-approved workspace lookup actions in `chrome_context` (`search_bookmarks`, `add_bookmark`, `delete_bookmark`, `search_history`), gated behind `confirmWorkspaceRead` by default. |
 | **`cookies`** | Power `storage_manager` cookie inspection/state export for authenticated QA testing, gated behind `confirmStorageAccess` with secret-value redaction by default. |

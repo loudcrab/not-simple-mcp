@@ -1,12 +1,26 @@
 type Tab = chrome.tabs.Tab;
+type Listener = (...args: never[]) => unknown;
 
-/** Tabs, groups, windows and storage kept in memory; enough for the managers to run in a test. */
+/** Tabs, groups, windows, notifications and storage kept in memory; enough for the managers, or for the whole service worker. */
 export function installFakeChrome() {
   const tabs = new Map<number, Tab>();
   const groups = new Map<number, { id: number; windowId: number; title?: string }>();
   const areas = { local: {} as Record<string, unknown>, session: {} as Record<string, unknown>, managed: {} as Record<string, unknown> };
+  const listeners = new Map<string, Listener[]>();
+  const notifications = new Map<string, chrome.notifications.NotificationCreateOptions>();
+  /** What was sent to the pages of tabs. */
+  const toPages: { tabId: number; message: { type: string; requestId?: string; [field: string]: unknown } }[] = [];
+  /** What was sent to the other parts of the extension: popup, side panel, offscreen page. */
+  const toExtension: { type: string; [field: string]: unknown }[] = [];
+  let focusedWindow = 1;
   let nextId = 100;
-  const event = () => ({ addListener() {}, removeListener() {} });
+  const event = (name: string) => ({
+    addListener: (fn: Listener) => void listeners.set(name, [...(listeners.get(name) || []), fn]),
+    removeListener: (fn: Listener) => void listeners.set(name, (listeners.get(name) || []).filter((l) => l !== fn)),
+  });
+  /** Chrome tells every listener of `name`, as 'tabs.onRemoved'. */
+  const fire = (name: string, ...args: unknown[]) =>
+    Promise.all((listeners.get(name) || []).map((fn) => (fn as (...a: unknown[]) => unknown)(...args)));
   const mustGet = (id: number) => {
     const tab = tabs.get(id);
     if (!tab) throw new Error(`No tab with id: ${id}`);
@@ -25,11 +39,14 @@ export function installFakeChrome() {
     tabs.set(tab.id as number, tab);
     return tab;
   };
+  const windowOf = (id: number) => ({ id, focused: id === focusedWindow, state: 'normal' });
   const fake = {
     tabs: {
       get: async (id: number) => ({ ...mustGet(id) }),
-      query: async (q: Partial<Tab>) =>
-        [...tabs.values()].filter((t) => Object.entries(q).every(([k, v]) => t[k as keyof Tab] === v)),
+      query: async ({ lastFocusedWindow, ...q }: Partial<Tab> & { lastFocusedWindow?: boolean }) =>
+        [...tabs.values()].filter(
+          (t) => (!lastFocusedWindow || t.windowId === focusedWindow) && Object.entries(q).every(([k, v]) => t[k as keyof Tab] === v)
+        ),
       create: async (props: Partial<Tab>) => ({ ...addTab(props) }),
       update: async (id: number, props: Partial<Tab>) => ({ ...Object.assign(mustGet(id), props) }),
       remove: async (ids: number | number[]) => [ids].flat().forEach((id) => tabs.delete(id)),
@@ -41,21 +58,67 @@ export function installFakeChrome() {
         for (const tabId of tabIds) mustGet(tabId).groupId = id;
         return id;
       },
-      sendMessage: async () => {},
-      onCreated: event(),
+      sendMessage: async (tabId: number, message: (typeof toPages)[number]['message']): Promise<unknown> => void toPages.push({ tabId, message }),
+      onCreated: event('tabs.onCreated'),
+      onUpdated: event('tabs.onUpdated'),
+      onRemoved: event('tabs.onRemoved'),
+      onActivated: event('tabs.onActivated'),
     },
     tabGroups: {
       get: async (id: number) => groups.get(id),
       query: async () => [],
       update: async (id: number, props: object) => Object.assign(groups.get(id) ?? {}, props),
-      onRemoved: event(),
+      onRemoved: event('tabGroups.onRemoved'),
     },
-    windows: { get: async (id: number) => ({ id, focused: true, state: 'normal' }), getLastFocused: async () => ({ id: 1 }) },
-    storage: { local: area('local'), session: area('session'), managed: area('managed'), onChanged: event() },
-    alarms: { create: async () => {}, clear: async () => true, onAlarm: event() },
-    scripting: { executeScript: async () => [] },
-    runtime: { sendMessage: async () => {}, getURL: (path: string) => `chrome-extension://self/${path}`, id: 'self' },
+    windows: {
+      WINDOW_ID_NONE: -1,
+      get: async (id: number) => windowOf(id),
+      getLastFocused: async () => windowOf(1),
+      update: async (id: number, props: { focused?: boolean }) => {
+        if (props.focused) focusedWindow = id;
+        return windowOf(id);
+      },
+      onFocusChanged: event('windows.onFocusChanged'),
+      onRemoved: event('windows.onRemoved'),
+    },
+    storage: { local: area('local'), session: area('session'), managed: area('managed'), onChanged: event('storage.onChanged') },
+    alarms: { create: async () => {}, clear: async () => true, onAlarm: event('alarms.onAlarm') },
+    scripting: { executeScript: async (): Promise<{ result?: unknown }[]> => [] },
+    notifications: {
+      create: (id: string, options: chrome.notifications.NotificationCreateOptions, done?: () => void) => {
+        notifications.set(id, options);
+        done?.();
+      },
+      clear: (id: string, done?: () => void) => {
+        notifications.delete(id);
+        done?.();
+      },
+      onClicked: event('notifications.onClicked'),
+      onButtonClicked: event('notifications.onButtonClicked'),
+    },
+    action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+    permissions: { contains: async () => false },
+    commands: { onCommand: event('commands.onCommand') },
+    contextMenus: { create() {}, removeAll: (done: () => void) => done(), onClicked: event('contextMenus.onClicked') },
+    debugger: {
+      attach: async () => {},
+      detach: async () => {},
+      sendCommand: async (): Promise<unknown> => ({}),
+      onEvent: event('debugger.onEvent'),
+      onDetach: event('debugger.onDetach'),
+    },
+    downloads: { onCreated: event('downloads.onCreated'), onChanged: event('downloads.onChanged') },
+    webNavigation: { onCreatedNavigationTarget: event('webNavigation.onCreatedNavigationTarget') },
+    runtime: {
+      sendMessage: async (message: (typeof toExtension)[number]): Promise<unknown> => void toExtension.push(message),
+      getURL: (path: string) => `chrome-extension://self/${path}`,
+      getManifest: () => ({ version: '0.0.0' }),
+      id: 'self',
+      onMessage: event('runtime.onMessage'),
+      onInstalled: event('runtime.onInstalled'),
+      onStartup: event('runtime.onStartup'),
+    },
   };
   Object.assign(globalThis, { chrome: fake });
-  return { fake, tabs, areas, addTab };
+  return { fake, tabs, areas, addTab, fire, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
 }
