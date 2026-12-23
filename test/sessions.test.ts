@@ -256,5 +256,7 @@ test('after a restart of the worker the tab works on, and the agent is told what
   assert.match(String((await read('restarted', used)).notice), /emulation/);
   assert.equal((await read('restarted', used)).notice, undefined);
   attached.add(forgotten);
+  const detach = mock.method(fake.debugger, 'detach').mock;
   assert.match(String((await read('restarted', forgotten)).notice), /emulation/, 'a call may come before the old attachments are ended');
+  assert.deepEqual(detach.calls.map((each) => each.arguments[0]), [{ tabId: forgotten }], 'what is called gone has to be gone');
 });
