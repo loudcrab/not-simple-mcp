@@ -8,7 +8,7 @@ import { holderOf } from '../running-call.ts';
 import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
-import { waitForTabLoad } from './page-scripts.ts';
+import { ensureAccessibilityScript, waitForTabLoad } from './page-scripts.ts';
 
 export class NavigationTools {
   constructor(private readonly ctx: ToolContext) {}
@@ -151,6 +151,7 @@ export class NavigationTools {
 
     const startedAt = Date.now();
     let idleSince: number | null = null;
+    if (text) await ensureAccessibilityScript(tabId);
 
     while (Date.now() - startedAt < timeoutMs) {
       holderOf(tabId)?.throwIfStopped();

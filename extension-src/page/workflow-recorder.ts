@@ -10,14 +10,17 @@ export function startWorkflowRecorder(skipSens: boolean) {
   const SENS_RE =
     /(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|cvv|cvc|cc[_-]?num|card[_-]?num|otp|one[_-]?time|pin)/i;
 
+  /** Drawn as dots by a style or a font, see shared/sensitive.ts. */
+  function isMasked(el: Element) {
+    const style = window.getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string };
+    if (style.webkitTextSecurity && style.webkitTextSecurity !== 'none') return true;
+    return /text-security|password|dotsfont/i.test(style.fontFamily || '');
+  }
+
   function isSensitive(el: Element) {
     if (!el || !el.tagName) return false;
     const type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'password') return true;
-    // Drawn as dots by a style or a font, see shared/sensitive.ts.
-    const style = window.getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string };
-    if (style.webkitTextSecurity && style.webkitTextSecurity !== 'none') return true;
-    if (/text-security|password|dotsfont/i.test(style.fontFamily || '')) return true;
+    if (type === 'password' || isMasked(el)) return true;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     if (ac.includes('password') || ac.startsWith('cc-') || ac === 'one-time-code') return true;
     const attrs = `${el.getAttribute('name') || ''} ${el.id || ''} ${el.getAttribute('aria-label') || ''}`;
@@ -63,7 +66,7 @@ export function startWorkflowRecorder(skipSens: boolean) {
     return (
       el.getAttribute?.('aria-label') ||
       el.getAttribute?.('placeholder') ||
-      (!isSensitive(el) && (el.innerText || (el as HTMLInputElement).value)) ||
+      (!isSensitive(el) && ![...el.querySelectorAll('*')].some(isMasked) && (el.innerText || (el as HTMLInputElement).value)) ||
       el.getAttribute?.('name') ||
       el.id ||
       el.tagName?.toLowerCase() ||

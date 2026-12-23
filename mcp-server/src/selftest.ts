@@ -1494,6 +1494,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
       body: { children: [btnEl] },
       documentElement: {},
       elementFromPoint: () => modalOverlayEl,
+      querySelectorAll: () => [],
     },
     location: { href: 'https://shop.example.com/checkout' },
     Element: class {},

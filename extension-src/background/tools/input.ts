@@ -94,6 +94,7 @@ export class InputTools {
     if (refs.length === 0 && selectors.length === 0 && !coord) return { targetLabel: '' };
 
     try {
+      await ensureAccessibilityScript(tabId);
       return (await runInPage(tabId, labelTargets, refs, selectors, coord)) || { targetLabel: '' };
     } catch {
       return { targetLabel: '' };

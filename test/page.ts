@@ -5,8 +5,8 @@ import { JSDOM } from 'jsdom';
 const TREE = path.join(import.meta.dirname, '../extension-src/content/accessibility-tree.ts');
 const treeSource = buildSync({ entryPoints: [TREE], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
 
-/** A page with the accessibility script loaded. jsdom has no layout: every element gets the same visible box. */
-export function openPage(html: string, url = 'https://a.example/') {
+/** A page with the accessibility script loaded, unless `bare`. jsdom has no layout: every element gets the same visible box. */
+export function openPage(html: string, url = 'https://a.example/', { bare = false } = {}) {
   const { window } = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const proto = window.HTMLElement.prototype;
   Object.defineProperty(proto, 'offsetWidth', { get: () => 100 });
@@ -15,9 +15,11 @@ export function openPage(html: string, url = 'https://a.example/') {
   window.Element.prototype.scrollIntoView = () => {};
   // tsx keeps function names through a helper that does not exist inside a page.
   window.eval('globalThis.__name = (f) => f');
-  window.eval(treeSource);
+  const loadTree = () => window.eval(treeSource);
+  if (!bare) loadTree();
   return {
     window,
+    loadTree,
     document: window.document,
     refOf: (selector: string) => window.eval(`__nsmGetOrAssignRef(document.querySelector(${JSON.stringify(selector)}))`) as string,
     run: <Args extends unknown[], Result>(func: (...args: Args) => Result, ...args: Args): Result =>

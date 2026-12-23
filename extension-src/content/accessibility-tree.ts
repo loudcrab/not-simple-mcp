@@ -1,5 +1,5 @@
 // Not Simple MCP v2.3 — Accessibility Tree, Stable Element Ref Engine, Framework Fiber Inspector & Hit-Test Guard (MAIN world)
-import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shared/sensitive.ts';
+import { isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
 
 (function () {
   if (!window.__nsmElementMap) {
@@ -120,7 +120,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     if (tag === 'select') {
       const { options, selectedIndex } = el as HTMLSelectElement;
       const selected = el.querySelector('option[selected]') || options?.[selectedIndex];
-      if (selected && selected.textContent) return isMaskedByStyle(el) ? REDACTED : selected.textContent.trim();
+      if (selected && selected.textContent) return isSensitiveField(el) ? REDACTED : selected.textContent.trim();
     }
     const ariaLabel = el.getAttribute('aria-label');
     if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
@@ -149,7 +149,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
         directText += node.textContent;
       }
     }
-    if (directText.trim()) return isMaskedByStyle(el) ? REDACTED : directText.trim().slice(0, 120);
+    if (directText.trim()) return isSensitiveField(el) ? REDACTED : directText.trim().slice(0, 120);
     if (
       ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'label', 'option'].includes(
         tag
@@ -306,8 +306,18 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     }
   }
 
+  /** What the page masks right now. Components keep it in their props, at any depth and under any name. */
+  let secrets: string[] = [];
+  function findSecrets(el: Element) {
+    const fields = [el, ...document.querySelectorAll('input:not([type="hidden"]), textarea')] as HTMLInputElement[];
+    const typed = fields.filter(isSensitiveField).map((field) => field.value);
+    return [...typed, ...secretTexts(document.documentElement)].filter(Boolean);
+  }
+  const holdsSecret = (val: unknown) => secrets.some((s) => String(val) === s || (s.length > 3 && String(val).includes(s)));
+
   function summarizePropValue(val: unknown, depth = 0): unknown {
     if (val === null || val === undefined) return val;
+    if (typeof val !== 'object' && holdsSecret(val)) return REDACTED;
     if (typeof val === 'boolean' || typeof val === 'number') return val;
     if (typeof val === 'string') {
       if (JWT_RE.test(val.trim())) return '[REDACTED_JWT]';
@@ -338,7 +348,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
       const entries = Object.entries(val).slice(0, 15);
       for (const [k, v] of entries) {
         if (k === 'children') {
-          out.children = typeof v === 'string' ? v.slice(0, 80) : '[ReactChildren]';
+          out.children = typeof v !== 'string' ? '[ReactChildren]' : holdsSecret(v) ? REDACTED : v.slice(0, 80);
         } else if (PROP_SECRET_RE.test(k)) {
           out[k] = '[REDACTED]';
         } else {
@@ -350,7 +360,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     return String(val);
   }
 
-  /** A controlled input keeps what was typed in its props as well. */
+  /** `value` of a sensitive field is hidden even when it is not what the field shows. */
   function propsFor(el: Element, props: object): unknown {
     const out = summarizePropValue(props) as Record<string, unknown>;
     if (isSensitiveField(el)) {
@@ -411,6 +421,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
 
   window.__nsmInspectFramework = function (el) {
     if (!el || typeof el !== 'object') return null;
+    secrets = findSecrets(el);
 
     // 1. React 16-19 Fiber
     let curEl: Element | null = el;

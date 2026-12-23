@@ -288,6 +288,11 @@ export function extractSerp(eng: string, limit: number) {
   const results: SerpItem[] = [];
   const seenUrls = new Set();
 
+  function textOf(el: HTMLElement | null) {
+    const raw = el?.innerText || '';
+    return (el && window.__nsmRedactText?.(el, raw)) ?? raw;
+  }
+
   function pushItem(title: string, url: string, snippet: string) {
     const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim();
     let cleanUrl = String(url || '').trim();
@@ -321,43 +326,43 @@ export function extractSerp(eng: string, limit: number) {
       const h3 = card.querySelector<HTMLElement>('h3');
       if (!a || !h3) return;
       const snip =
-        card.querySelector<HTMLElement>('div[data-sncf], .VwiC3b, span.aCOpRe')?.innerText || '';
-      pushItem(h3.innerText, a.href, snip);
+        textOf(card.querySelector<HTMLElement>('div[data-sncf], .VwiC3b, span.aCOpRe'));
+      pushItem(textOf(h3), a.href, snip);
     });
   } else if (eng === 'duckduckgo') {
     document.querySelectorAll<HTMLElement>('.result, article[data-testid="result"]').forEach((card) => {
       const a = card.querySelector<HTMLAnchorElement>('a.result__a, a[data-testid="result-title-a"], h2 a');
       if (!a) return;
-      const snip = card.querySelector<HTMLElement>('.result__snippet, [data-result="snippet"]')?.innerText || '';
-      pushItem(a.innerText, a.href, snip);
+      const snip = textOf(card.querySelector<HTMLElement>('.result__snippet, [data-result="snippet"]'));
+      pushItem(textOf(a), a.href, snip);
     });
   } else if (eng === 'bing') {
     document.querySelectorAll<HTMLElement>('li.b_algo').forEach((card) => {
       const a = card.querySelector<HTMLAnchorElement>('h2 a');
       if (!a) return;
-      const snip = card.querySelector<HTMLElement>('.b_caption p, p')?.innerText || '';
-      pushItem(a.innerText, a.href, snip);
+      const snip = textOf(card.querySelector<HTMLElement>('.b_caption p, p'));
+      pushItem(textOf(a), a.href, snip);
     });
   } else if (eng === 'yandex') {
     document.querySelectorAll<HTMLElement>('li.serp-item, .Organic').forEach((card) => {
       const a = card.querySelector<HTMLAnchorElement>('h2 a, a.OrganicTitle-Link');
       if (!a) return;
-      const snip = card.querySelector<HTMLElement>('.OrganicTextContentSpan, .text-container')?.innerText || '';
-      pushItem(a.innerText, a.href, snip);
+      const snip = textOf(card.querySelector<HTMLElement>('.OrganicTextContentSpan, .text-container'));
+      pushItem(textOf(a), a.href, snip);
     });
   } else if (eng === 'github') {
     document.querySelectorAll<HTMLElement>('[data-testid="results-list"] > div, .repo-list-item').forEach((card) => {
       const a = card.querySelector<HTMLAnchorElement>('a[href^="/"]');
       if (!a) return;
-      const snip = card.querySelector<HTMLElement>('p, span')?.innerText || '';
-      pushItem(a.innerText, a.href, snip);
+      const snip = textOf(card.querySelector<HTMLElement>('p, span'));
+      pushItem(textOf(a), a.href, snip);
     });
   } else if (eng === 'npm') {
     document.querySelectorAll<HTMLElement>('section').forEach((card) => {
       const a = card.querySelector<HTMLAnchorElement>('a[href^="/package/"]');
       if (!a) return;
-      const snip = card.querySelector<HTMLElement>('p')?.innerText || '';
-      pushItem(a.innerText, a.href, snip);
+      const snip = textOf(card.querySelector<HTMLElement>('p'));
+      pushItem(textOf(a), a.href, snip);
     });
   }
 
@@ -372,8 +377,8 @@ export function extractSerp(eng: string, limit: number) {
           if (u.hostname === host && !u.searchParams.has('uddg')) return;
         }
       } catch {}
-      const parentText = (a.closest<HTMLElement>('div, li, article, section')?.innerText || '').trim();
-      pushItem(a.innerText, a.href, parentText);
+      const parentText = textOf(a.closest<HTMLElement>('div, li, article, section')).trim();
+      pushItem(textOf(a), a.href, parentText);
     });
   }
 

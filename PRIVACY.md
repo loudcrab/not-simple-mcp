@@ -16,7 +16,11 @@ All settings and user artifacts remain strictly on your device and can be edited
 - **`chrome.storage.session`**: Ephemeral tab-group session mapping (`nsmSessions`, `sessionOpenedTab.*`) cleared automatically when Chrome closes.
 
 ## 3. Built-In Secret Redaction & Exfiltration Guards
-- Sensitive form fields (`type="password"`, credit-card autocomplete fields, API key/token inputs) are redacted as `[REDACTED]` before accessibility snapshots or React/Vue prop inspections leave the page, and are skipped by the Workflow Recorder.
+- Sensitive form fields (`type="password"`, credit-card autocomplete fields, API key/token inputs) and any text the page draws as dots with a style or a font are replaced with `[REDACTED]` in every tool that reads the page: accessibility snapshots, page text and Markdown, search, element and React/Vue prop inspection, audits, and permission questions. The Workflow Recorder skips such fields.
+- **What an agent can still read:** the replacement covers the tools that return page text, not everything an agent can do.
+  - `javascript_tool`, userscripts, logpoints and init scripts are the agent's own code in the page and can read any field. They ask for your permission by default.
+  - Screenshots, PDFs, GIFs and screen recordings show the page as you see it. Dots stay dots, but a card number, a code or a password you made visible is in the picture.
+  - A value that the page sends or stores is in network requests and bodies, the console, cookies and web storage. Network bodies, cookies and storage ask for your permission by default.
 - `form-send-guard.js` tracks sensitive values strictly in ephemeral page memory (never persisted or transmitted) to block prompt-injection attempts that try to exfiltrate secrets via cross-origin URL query parameters or fragments (including URL-encoded and Base64-encoded variants).
 - Cookies and `localStorage` keys matching secret/token patterns are redacted by default unless explicitly requested and approved by you.
 - Banking, webmail, password-manager, Chrome Web Store account, and `chrome://` URLs are blocked by default.

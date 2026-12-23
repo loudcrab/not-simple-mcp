@@ -250,6 +250,7 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
  * Extracts structured SERP items from popular search engines or falls back generically.
  */
 async function extractSerpResults(tabId: number, engine: string, maxResults = 10) {
+  await ensureAccessibilityScript(tabId);
   return (await runInPage(tabId, extractSerp, engine, maxResults)) || { pageTitle: '', searchUrl: '', results: [] };
 }
 

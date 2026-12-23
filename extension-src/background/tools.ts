@@ -185,7 +185,10 @@ export class BrowserToolExecutor {
           await ensureAccessibilityScript(tabId);
           return handleA11ySeoAudit(tabId, args);
         },
-        performance_audit: (args, { tabId }) => handlePerformanceAudit(this.ctx.cdp, tabId, args),
+        performance_audit: async (args, { tabId }) => {
+          await ensureAccessibilityScript(tabId);
+          return handlePerformanceAudit(this.ctx.cdp, tabId, args);
+        },
         memory_diagnostics: (args, { tabId }) => this.ctx.cdp.getMemoryDiagnostics(tabId, args),
         inspect_element: async (args, { tabId }) => {
           await ensureAccessibilityScript(tabId);

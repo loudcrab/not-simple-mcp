@@ -40,10 +40,8 @@ export function isSensitiveField(el: Element): boolean {
   return isMaskedByStyle(el);
 }
 
-/** `text` was read from `root`; everything in it that comes from a sensitive element is replaced. */
-export function redactText(root: Element, text: string): string {
-  if (!text) return text;
-  if (isSensitiveField(root)) return REDACTED;
+/** Every line of text that a sensitive element inside `root` holds, the longest first. */
+export function secretTexts(root: Element): string[] {
   const secrets = new Set<string>();
   for (const el of root.querySelectorAll?.<HTMLElement>('*') ?? []) {
     if (!isSensitiveField(el)) continue;
@@ -52,7 +50,12 @@ export function redactText(root: Element, text: string): string {
       if (line.trim()) secrets.add(line.trim());
     }
   }
-  return [...secrets]
-    .sort((a, b) => b.length - a.length)
-    .reduce((out, secret) => out.split(secret).join(REDACTED), text);
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+
+/** `text` was read from `root`; everything in it that comes from a sensitive element is replaced. */
+export function redactText(root: Element, text: string): string {
+  if (!text) return text;
+  if (isSensitiveField(root)) return REDACTED;
+  return secretTexts(root).reduce((out, secret) => out.split(secret).join(REDACTED), text);
 }

@@ -32,8 +32,11 @@ export function readVisibleText(limit: number) {
 }
 
 export function meetsCondition(sel: string | null, st: string, txt: string | null) {
-  if (txt && !(document.body?.innerText || '').includes(txt)) {
-    return false;
+  if (txt) {
+    const raw = document.body?.innerText || '';
+    if (!raw.includes(txt)) return false;
+    // Masked text counts as not there, or an agent could guess it.
+    if (!(window.__nsmRedactText?.(document.body, raw) ?? raw).includes(txt)) return false;
   }
   if (sel) {
     const el = document.querySelector<HTMLElement>(sel);

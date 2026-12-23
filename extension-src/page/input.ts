@@ -132,8 +132,9 @@ export function labelTargets(refList: string[], selList: string[], pt: number[] 
   let isSensitiveField = false;
   for (const el of candidates) {
     const secret = Boolean(window.__nsmIsSensitive?.(el));
+    const shown = el.innerText || '';
     const text = (
-      (!secret && (el.innerText || el.value)) ||
+      (!secret && ((window.__nsmRedactText?.(el, shown) ?? shown) || el.value)) ||
       el.getAttribute('aria-label') ||
       el.getAttribute('name') ||
       el.getAttribute('placeholder') ||

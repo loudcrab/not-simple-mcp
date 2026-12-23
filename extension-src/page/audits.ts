@@ -153,7 +153,7 @@ export function auditA11ySeo(limit: number) {
           addIssue(
             'serious',
             'contrast',
-            `Low contrast ratio ${ratio.toFixed(2)}:1 (expected >= ${minRatio}:1) on "${onlyText.slice(0, 35)}"`,
+            `Low contrast ratio ${ratio.toFixed(2)}:1 (expected >= ${minRatio}:1) on "${(window.__nsmRedactText?.(el, onlyText) ?? onlyText).slice(0, 35)}"`,
             el
           );
         }
