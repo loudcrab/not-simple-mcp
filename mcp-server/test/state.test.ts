@@ -28,7 +28,7 @@ const TOKEN = 'a'.repeat(32);
 
 /** Who may open each file of the folder, as SDDL names: SY is SYSTEM, BA the administrators, LA the built-in one. */
 function holders(dir: string): string[][] {
-  const sid = /S-1-5-21-[\d-]+/.exec(spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout)?.[0] ?? '';
+  const sid = /S-1-5-21-[\d-]+/.exec(spawnSync(path.join(process.env.SystemRoot ?? '', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout)?.[0] ?? '';
   const names = [sid, ...(sid.endsWith('-500') ? ['LA'] : [])];
   const saved = path.join(os.tmpdir(), `nsm-acl-test-${process.pid}`);
   spawnSync('icacls', [dir, '/save', saved, '/T']);
