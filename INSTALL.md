@@ -1,6 +1,6 @@
 # 📦 Installation & Setup Guide — Not Simple MCP v3.0
 
-This bundle includes everything needed to control your real Google Chrome browser via **MCP Stdio**, **Streamable HTTP (`/mcp`)**, **the command line**, or **local HTTP API** (**48 tools**) from any MCP-compatible AI coding assistant (Claude Code, Cursor, Windsurf, Codex, Cline, Antigravity, etc.).
+This bundle includes everything needed to control your real Google Chrome browser via **MCP Stdio**, **Streamable HTTP (`/mcp`)**, **the command line**, or **local HTTP API** (**48 tools**) from any MCP-compatible AI coding assistant (Claude Code, Cursor, Windsurf, Codex, Cline, Gemini CLI, etc.).
 
 ---
 
@@ -11,7 +11,7 @@ This bundle includes everything needed to control your real Google Chrome browse
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), writes the rule to use your real Chrome where Antigravity is installed, runs `setup` (see below) and copies the `extension/` folder path to your clipboard.
+   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), writes the rule to use your real Chrome where a folder `~/.gemini` exists, runs `setup` (see below) and copies the `extension/` folder path to your clipboard.
 3. Open `chrome://extensions/` in Google Chrome, enable **Developer mode**, click **Load unpacked**, and paste the extension path (`Ctrl+V`).
 4. Open **Details** on the **Not Simple MCP** card in `chrome://extensions/` and enable **"Allow User Scripts"** (required by Chrome Manifest V3 for persistent `.user.js` automation scripts).
 5. Pair the browser: click the **Not Simple MCP** toolbar icon, copy the setup prompt and send it to your agent. Tell the agent to run `node C:\projects\not-simple-mcp\mcp-server\dist\index.js setup --pair <code>` with your folder instead of the `npx` command: agents use the program that ran `setup` last.
@@ -38,7 +38,7 @@ This bundle includes everything needed to control your real Google Chrome browse
 
 ## What `setup` does
 
-- Finds Claude Code, Codex, Cursor (`~/.cursor/mcp.json`) and Antigravity (`~/.gemini/config/mcp_config.json`, called Gemini in the output) and adds one server entry to each. Other servers stay. A changed file gets a `.bak` copy next to it, and a file that cannot be parsed is left as it is. An entry you made earlier under another name is updated, not doubled.
+- Finds Claude Code, Codex, Cursor (`~/.cursor/mcp.json`) and Gemini (`~/.gemini/config/mcp_config.json`) and adds one server entry to each. Other servers stay. A changed file gets a `.bak` copy next to it, and a file that cannot be parsed is left as it is. An entry you made earlier under another name is updated, not doubled.
 - Installs the `not-simple-mcp` skill for these agents.
 - With `--pair <code>`, pairs the browser. The code comes from the extension, works once and lives 15 minutes.
 - Checks every part, as `doctor` does.
@@ -47,7 +47,7 @@ Running it again changes nothing that is already right. It leaves no hub running
 
 The entry points to the program that ran `setup`. After `npx` that is npm's own npx folder. If you clear it, `doctor` says so and `setup` repairs it. For a place that stays, use `npm install -g not-simple-mcp` and `not-simple-mcp setup`.
 
-Another stdio client takes this entry:
+Another stdio client takes this entry. Gemini CLI is one of them: it reads `~/.gemini/settings.json`, which `setup` does not write.
 ```json
 {
   "mcpServers": {
@@ -126,7 +126,7 @@ If an agent says that the port is held by an older version, some process of it s
 ## Remove
 
 1. `not-simple-mcp native-host --remove`, if you registered it.
-2. Take the `not-simple-mcp` entry out of each agent: `claude mcp remove --scope user not-simple-mcp`, `codex mcp remove not-simple-mcp`, and by hand in the files of Cursor and Antigravity.
+2. Take the `not-simple-mcp` entry out of each agent: `claude mcp remove --scope user not-simple-mcp`, `codex mcp remove not-simple-mcp`, and by hand in the files of Cursor and Gemini.
 3. Delete the skill folders `not-simple-mcp` in `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills`, the rule `~/.gemini/config/rules/real-chrome-browser.md` that `install.cmd` wrote, and the folder `~/.not-simple-mcp` with the keys.
 4. Remove the extension in `chrome://extensions/`.
 

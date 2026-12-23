@@ -66,7 +66,7 @@ You need Node.js 18 or newer.
    ```
    npx -y not-simple-mcp@latest setup --pair <code from the extension>
    ```
-   It adds the server and the skill to Claude Code, Codex, Cursor and Antigravity if they are here, and pairs the browser with this computer. The code works once and for 15 minutes.
+   It adds the server and the skill to Claude Code, Codex, Cursor and Gemini if they are here, and pairs the browser with this computer. The code works once and for 15 minutes.
 3. Restart the agent and ask it to call `tabs_context_mcp`.
 
 If something does not work, `npx -y not-simple-mcp@latest doctor` checks every part and says what to fix.
