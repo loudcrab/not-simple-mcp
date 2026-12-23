@@ -481,8 +481,10 @@ export class BrowserLinks {
         what: 'Browser rename',
         timeoutMs: 5000,
       })) as { label?: string } | null;
-      peer.label = answer?.label || label;
-      return { status: 'renamed', browserId: peer.browserId, label: peer.label };
+      const renamed = answer?.label || label;
+      // It may have connected again before it answered.
+      (this.peers.get(peer.browserId) ?? peer).label = renamed;
+      return { status: 'renamed', browserId: peer.browserId, label: renamed };
     }
     throw new NsmError('INVALID_ARGS', `Unknown browser_targets action: ${String(action)}`);
   }
