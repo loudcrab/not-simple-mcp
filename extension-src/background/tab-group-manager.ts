@@ -9,6 +9,7 @@ import { localStore, sessionStore } from './storage.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AgentName, AgentState } from './notifications.ts';
+import { runIsolated } from './in-page.ts';
 
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
 export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
@@ -1039,10 +1040,7 @@ export class TabGroupManager {
         (this.lifecycleSettings.guardUnfocusedWindows !== false && win.focused === false);
       if (!shouldGuard) return;
 
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        func: installClickGuard,
-      });
+      await runIsolated(tabId, installClickGuard);
     } catch {}
   }
 

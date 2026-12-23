@@ -1,7 +1,8 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import { dropIsolationStyle, measureElement, pixelRatio } from '../../page/measure-element.ts';
 import { runInPage, runIsolated } from '../in-page.ts';
 import { KeyedLock } from '../keyed-lock.ts';
-import { holderOf } from '../running-call.ts';
+import { holderOf, inTab, LONG_TIMEOUT_MS, putBack } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { type Area, decodeImage, redraw } from './image.ts';
 import type { CdpSession } from './session.ts';
@@ -124,8 +125,9 @@ export class Screenshots {
     const params = { format, ...(typeof quality === 'number' ? { quality } : {}) };
     const giveUp = (err: unknown) => {
       holderOf(tabId)?.throwIfStopped();
-      // The window shows only the visible part: that is not the picture that was asked for.
-      if (fullPage) throw err;
+      // The window shows only the visible part: that is not the picture that was asked for. And a page that does not answer
+      // the debugger is not worth bringing its tab in front of the person.
+      if (fullPage || (err instanceof NsmError && err.code === 'TIMEOUT')) throw err;
       return null;
     };
     await tellPage(tabId, { type: 'HIDE_FOR_TOOL_USE' });
@@ -180,13 +182,16 @@ export class Screenshots {
     const height = Math.round((tab.height || 800) / zoom);
     const part = clip ? onPage(clip, width, height) : { x: 0, y: 0, width, height };
     return this.windowFocus.run(tab.windowId, async () => {
+      holderOf(tabId)?.throwIfStopped();
       const [prevActive] = await chrome.tabs.query({ active: true, windowId: tab.windowId }).catch(() => []);
       try {
         if (!tab.active) {
           await chrome.tabs.update(tabId, { active: true });
           await new Promise((r) => setTimeout(r, 120));
         }
-        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format, quality });
+        const dataUrl = await inTab(tabId, 'captureVisibleTab', () => chrome.tabs.captureVisibleTab(tab.windowId, { format, quality }));
+        // The person may have switched tabs in between, and what they look at is not for the agent.
+        if (!(await chrome.tabs.get(tabId)).active) throw new Error('Another tab came to the front while the picture was taken. Try again.');
         const image = await decodeImage(dataUrl.slice(dataUrl.indexOf(',') + 1));
         const x = image.width / width;
         const y = image.height / height;
@@ -249,10 +254,10 @@ export class Screenshots {
       };
     } finally {
       if (omitBackground) {
-        await this.session.sendCommand(tabId, 'Emulation.setDefaultBackgroundColorOverride', {}).catch(() => {});
+        await this.session.undo(tabId, 'Emulation.setDefaultBackgroundColorOverride');
       }
       if (isolate) {
-        await runInPage(tabId, dropIsolationStyle).catch(() => {});
+        await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: dropIsolationStyle }));
       }
       await tellPage(tabId, { type: 'SHOW_AFTER_TOOL_USE' });
     }
@@ -266,7 +271,7 @@ export class Screenshots {
       printBackground: options.printBackground !== false,
       scale: typeof options.scale === 'number' ? options.scale : 1,
       preferCSSPageSize: true,
-    }, 60_000);
+    }, LONG_TIMEOUT_MS);
     return {
       base64: pdf.data,
       mimeType: 'application/pdf',

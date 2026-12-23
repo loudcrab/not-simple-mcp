@@ -14,6 +14,7 @@ import {
 } from '../page/audits.ts';
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { runInPage } from './in-page.ts';
+import { tellPage } from './to-page.ts';
 
 interface AuditCdp {
   startTrace(tabId: number, categories?: string[]): Promise<object>;
@@ -121,7 +122,7 @@ export async function handlePageAnnotate(
   if (action === 'freeze_animations' || action === 'unfreeze_animations') {
     const frozen = action === 'freeze_animations';
     await stickerManager.ensureVisualIndicator(tabId);
-    await chrome.tabs.sendMessage(tabId, { type: 'NSM_SET_ANIMATION_FREEZE', frozen }).catch(() => {});
+    await tellPage(tabId, { type: 'NSM_SET_ANIMATION_FREEZE', frozen });
     return { status: frozen ? 'animations_frozen' : 'animations_resumed', tabId, frozen };
   }
 

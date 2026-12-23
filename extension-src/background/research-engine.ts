@@ -2,7 +2,7 @@
 
 import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
-import type { RunningCall } from './running-call.ts';
+import { holdTab, type RunningCall, withTimeout } from './running-call.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { fullAddress } from './security/address.ts';
@@ -319,19 +319,19 @@ export async function handleParallelExtract(
           url,
           active: false,
         });
-        createdTabId = created.id as number;
+        const tabId = (createdTabId = created.id as number);
         await tabGroupManager.markAgentOpenedTab(createdTabId);
         await chrome.tabs.group({ tabIds: [createdTabId], groupId: ctx.groupId });
 
         const loadedTab = await call.race(waitForTabReady(createdTabId, timeoutMs));
         // The address may have led to a blocked site.
         securityManager.assertNotBlocked(loadedTab?.url || '');
-        const extracted = await extractPageStructured(createdTabId, {
+        const extracted = await withTimeout('Reading the page', timeoutMs, holdTab(createdTabId, call, () => extractPageStructured(tabId, {
           mode,
           maxChars,
           linkPattern: args.linkPattern,
           cssSelectors: args.cssSelectors,
-        });
+        })));
 
         pages[idx] = {
           url,
@@ -414,10 +414,11 @@ export async function handleWebSearch(
   }
 
   let serp;
+  const tabId = targetTabId;
   try {
     const loadedTab = await call.race(waitForTabReady(targetTabId, 12000));
     securityManager.assertNotBlocked(loadedTab?.url || '');
-    serp = await extractSerpResults(targetTabId, engine, maxResults);
+    serp = await holdTab(targetTabId, call, () => extractSerpResults(tabId, engine, maxResults));
   } finally {
     if (closeAfter && createdTempTab && targetTabId) {
       await chrome.tabs.remove(targetTabId).catch(() => {});
@@ -478,8 +479,9 @@ export async function handleSemanticTabSearch(
 
     let snippetData: { title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
     try {
-      await ensureAccessibilityScript(tabId);
-      snippetData = (await runInPage(tabId, previewForSearch, tokens)) || snippetData;
+      // One tab that does not answer must not cost the search the others.
+      const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
+      snippetData = (await withTimeout('Reading the tab', 3000, read)) || snippetData;
     } catch {}
 
     const hay = `${snippetData.title} ${url} ${snippetData.headings} ${snippetData.bodyPreview || ''}`.toLowerCase();

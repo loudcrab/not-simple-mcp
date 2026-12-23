@@ -125,6 +125,7 @@ export interface DispatcherDeps {
   };
   resolveTargetLabel(tabId: number, args: RawArgs): Promise<Pick<PermissionContext, 'targetLabel' | 'isSensitiveField'>>;
   openDialog(tabId: number): PageDialog | null;
+  attachDebugger(tabId: number): Promise<unknown>;
   handlers: ToolHandlers;
 }
 
@@ -137,12 +138,15 @@ const MAY_START_DOWNLOAD = new Set<ToolName>([
   'javascript_tool',
   'browser_batch',
 ]);
-const MAY_LEAVE_DOMAIN = new Set<ToolName>([
+/** Runs code of the page: it may open a dialog, which only the debugger sees, or lead to another site. */
+const ACTS_ON_PAGE = new Set<ToolName>([
   'computer',
   'form_input',
   'smart_act',
   'javascript_tool',
   'execute_page_tool',
+  'upload_image',
+  'file_upload',
 ]);
 
 /** Works while the page is stuck behind a dialog. */
@@ -150,6 +154,10 @@ const WORKS_BEHIND_DIALOG = new Set<ToolName>(['handle_dialog', 'read_console_me
 
 const isObject = (value: unknown): value is RawArgs => Boolean(value) && typeof value === 'object';
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
+
+/** Ends what a call in the queue waits for, so it cannot wait behind it. */
+const skipsQueue = (name: string, args: RawArgs) =>
+  name === 'handle_dialog' || (name === 'tab_ui_overlay' && (args.action === 'dismiss' || args.action === 'get_state'));
 
 /** The permission check and the tool see the same, full address. */
 function withFullAddress(name: ToolName, args: RawArgs): RawArgs {
@@ -217,13 +225,12 @@ export class ToolDispatcher {
       call.throwIfStopped();
       return this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId, call }, skipLock);
     };
-    // The call that opened the dialog may still be in the queue's way.
-    if (name === 'handle_dialog') return run();
+    if (skipsQueue(name, args)) return run();
     const hold = () => holdTab(tabId, call, run);
     if (skipLock) return hold();
     // In ascending order, so two batches over the same tabs cannot wait for each other.
     const tabIds = name === 'browser_batch' ? tabsOfBatch(args, tabId) : [tabId];
-    return tabIds.reduceRight<() => Promise<unknown>>((next, id) => () => this.tabLock.run(id, next), hold)();
+    return tabIds.reduceRight<() => Promise<unknown>>((next, id) => () => this.tabLock.run(id, next, (turn) => call.race(turn)), hold)();
   }
 
   private async runInTab(
@@ -288,12 +295,14 @@ export class ToolDispatcher {
     };
 
     try {
+      // Refused where Chrome allows no debugger; the tool then says what it cannot do.
+      if (ACTS_ON_PAGE.has(name)) await call.race(this.deps.attachDebugger(tabId).catch(() => {}));
       const out = await handler(args, { sessionId, startTs, tabId, tab, session, call });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
-      if (MAY_LEAVE_DOMAIN.has(name)) await this.checkDomainTransition(call, tabId, urlBefore, agentName, out);
+      if (ACTS_ON_PAGE.has(name)) await this.checkDomainTransition(call, tabId, urlBefore, agentName, out);
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       finish('ok', `${name}${args.action ? '.' + args.action : ''}`);
       return out;

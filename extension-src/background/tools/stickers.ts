@@ -5,7 +5,7 @@ import type { StickerController } from '../audits-and-inspect.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
-import { holderOf } from '../running-call.ts';
+import { holderOf, inTab } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
@@ -99,7 +99,7 @@ export class Stickers {
       };
 
       if (args.waitForDone === false) {
-        await chrome.tabs.sendMessage(tabId, start);
+        await inTab(tabId, start.type, () => chrome.tabs.sendMessage(tabId, start));
         return { status: 'sticker_mode_started', tabId, requestId };
       }
       const timeoutMs = Math.min(600, Math.max(15, Number(args.timeoutSec || 300))) * 1000;
