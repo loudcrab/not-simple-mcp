@@ -1,5 +1,6 @@
 // Not Simple MCP: the page tree, the refs of elements and the check of what lies over them.
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
+import { labelsIn, textWithout, withLabels } from '../shared/labels.ts';
 import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
 import { shadowRootOf } from '../shared/shadow-root.ts';
 
@@ -28,33 +29,16 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     }
   }
 
-  function queryLabelFor(el: Element, id: string): Element | null {
-    if (!id) return null;
-    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&');
-    const root = el && typeof el.getRootNode === 'function' ? (el.getRootNode() as ParentNode) : document;
-    try {
-      if (root && typeof root.querySelector === 'function') {
-        const found = root.querySelector(`label[for="${escaped}"]`);
-        if (found) return found;
-      }
-      return document.querySelector(`label[for="${escaped}"]`);
-    } catch {
-      return null;
-    }
-  }
-
   /** The text of the label a person reads next to a control, without the text of the control itself. */
   function labelTextOf(el: Element): string {
-    const labels = (el as HTMLInputElement).labels;
-    const byId = queryLabelFor(el, idOf(el));
-    const found = labels?.length ? [...labels] : byId ? [byId] : [];
+    const labels = labelsIn(el.getRootNode());
+    const id = idOf(el);
+    const found = labels.get(el) ?? (labels.get(id) ?? labelsIn(document).get(id))?.slice(0, 1) ?? [];
     return found.map(ownText).filter(Boolean).join(' ');
   }
 
   function ownText(label: Element): string {
-    const clone = label.cloneNode?.(true) as Element | undefined;
-    clone?.querySelectorAll('input, select, textarea, button').forEach((control) => control.remove());
-    return redactText(label, (clone ?? label).textContent || '').replace(/\s+/g, ' ').trim();
+    return redactText(label, textWithout(label, 'input, select, textarea, button')).replace(/\s+/g, ' ').trim();
   }
 
   /** The text of the elements aria-labelledby names. */
@@ -293,14 +277,18 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     return el.getAttribute('role') !== null || Boolean(getLabel(el));
   }
 
-  function extractFindMetadata(el: Element) {
+  /** Many elements lie in one container: `containerTexts` keeps what was read of it. */
+  function extractFindMetadata(el: Element, containerTexts: Map<Element, string>) {
     const wrapper = el.closest('label');
     const labelText = labelTextOf(el) || (wrapper && wrapper !== el ? ownText(wrapper) : '');
     let containerText = '';
     const container = el.closest('li, tr, [role="listitem"], [role="row"], fieldset, article, section');
     if (container && container !== el) {
-      const txt = (container.textContent || '').trim().replace(/\s+/g, ' ');
-      if (txt.length < 220) containerText = redactText(container, txt);
+      if (!containerTexts.has(container)) {
+        const txt = (container.textContent || '').trim().replace(/\s+/g, ' ');
+        containerTexts.set(container, txt.length < 220 ? redactText(container, txt) : '');
+      }
+      containerText = containerTexts.get(container) ?? '';
     }
     const testId =
       el.getAttribute('data-testid') ||
@@ -428,6 +416,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
       const lines: string[] = [];
       const items: NsmFindItem[] = [];
       const refSignatures: Record<string, string> = {};
+      const containerTexts = new Map<Element, string>();
       let totalChars = 0;
       let truncated = false;
       let visitedNodes = 0;
@@ -542,7 +531,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
           line = line.slice(0, head) + box + line.slice(head);
           if (!truncated) lines.push(line);
           if (findDataMode) {
-            const meta = extractFindMetadata(el);
+            const meta = extractFindMetadata(el, containerTexts);
             items.push({
               ref,
               role,
@@ -597,7 +586,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
         rootEl = deref;
       }
 
-      if (rootEl) traverse(rootEl, 0);
+      if (rootEl) withLabels(() => traverse(rootEl, 0));
 
       let pageContent = lines.join('\n');
       if (truncated) {

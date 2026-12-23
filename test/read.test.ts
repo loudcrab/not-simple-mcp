@@ -43,6 +43,48 @@ test('a list shows what is chosen now, and controls show their state', async () 
   ]);
 });
 
+test('a label names what it belongs to, however it is tied to it', async () => {
+  const { page, call } = openBrowser(`<label for="twice">First</label><label for="twice">Second</label><input id="twice"><input id="twice">
+    <label for="box">Custom</label><div id="box" role="checkbox"></div><label for="in">From outside</label><x-in></x-in>
+    <label>Around <select><option>One</option></select></label><label for="">Nobody</label><input id="">
+    <label for="mail">Mail <a href="#">why?</a><button>Help</button></label><input id="mail">`);
+  const root = page.document.querySelector('x-in')!.attachShadow({ mode: 'open' });
+  root.innerHTML = '<input id="in"><label for="own">Own</label><input id="own">';
+  const controls = lines(await call('read_page', { filter: 'interactive' })).filter((line) => /^(?:textbox|combobox|checkbox)/.test(line));
+  assert.deepEqual(controls, [
+    'textbox "First Second"',
+    'textbox "First"',
+    'checkbox "Custom"',
+    'textbox "From outside"',
+    'textbox "Own"',
+    'combobox "Around" value="One"',
+    'textbox',
+    'textbox "Mail why?"',
+  ]);
+});
+
+test('labels are looked up once for a page, and the text of a container is read once, however many elements it has', async () => {
+  const work = async (rows: number) => {
+    const { page, call } = openBrowser(`<section>${'<div><label>Open <input value="1"></label><button id="b">Buy</button></div>'.repeat(rows)}</section>`);
+    const { Element, Document, Node, HTMLInputElement, HTMLButtonElement } = page.window;
+    const count = { labels: 0, container: 0 };
+    for (const proto of [HTMLInputElement.prototype, HTMLButtonElement.prototype]) {
+      Object.defineProperty(proto, 'labels', { get: () => void count.labels++ });
+    }
+    for (const proto of [Element.prototype, Document.prototype]) {
+      for (const name of ['querySelector', 'querySelectorAll'] as const) {
+        const own = proto[name] as (selector: string) => unknown;
+        Object.assign(proto, { [name](this: object, selector: string) { if (/^label/.test(selector)) count.labels++; return own.call(this, selector); } });
+      }
+    }
+    const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!;
+    Object.defineProperty(Node.prototype, 'textContent', { ...text, get(this: Element) { if (this.tagName === 'SECTION') count.container++; return text.get!.call(this); } });
+    assert.ok((await call('find', { query: 'Buy' })).matches.length > 0);
+    return count;
+  };
+  assert.deepEqual(await work(5), await work(20));
+});
+
 test('an element that web components show through slots is there once, however deep they lie in each other', async () => {
   const { page, call } = openBrowser('<x-0></x-0><x-named><button slot="end">Close</button></x-named><x-own></x-own>');
   let host = page.document.querySelector('x-0') as Element;

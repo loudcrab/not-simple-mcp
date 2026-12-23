@@ -1,4 +1,5 @@
 // The one rule for what is a secret: names in code, fields and texts of a page. Bundled into the content scripts and the worker.
+import { labelsIn, textWithout, withLabels } from './labels.ts';
 
 export const REDACTED = '[REDACTED]';
 
@@ -111,12 +112,9 @@ const WITHOUT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 
 function labelsOf(el: Element): string[] {
   const root = el.getRootNode?.() as Document | ShadowRoot | undefined;
   const labelledBy = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && root?.getElementById?.(id));
-  const texts = [...((el as HTMLInputElement).labels ?? []), ...labelledBy].map((label) => {
-    if (!label) return '';
-    const own = label.cloneNode(true) as Element;
+  const texts = [...((root && labelsIn(root).get(el)) ?? []), ...labelledBy].map((label) => {
     // "Forgot password?" stands next to the login as well.
-    own.querySelectorAll('input, select, textarea, button, a').forEach((control) => control.remove());
-    return own.textContent || '';
+    return label ? textWithout(label, 'input, select, textarea, button, a') : '';
   });
   return [...texts, ...['aria-label', 'placeholder', 'title'].map((name) => el.getAttribute(name) || '')];
 }
@@ -160,8 +158,8 @@ export const hideProtected = (text: string): string => protectedTexts().reduce((
 /** Every line of text that a sensitive element inside `root` or a protected field holds, the longest first. */
 export function secretTexts(root: Element): string[] {
   const secrets = new Set(protectedTexts());
-  for (const el of root.querySelectorAll?.<HTMLElement>('*') ?? []) {
-    if (!isSensitiveField(el)) continue;
+  const sensitive = withLabels(() => [...(root.querySelectorAll?.<HTMLElement>('*') ?? [])].filter(isSensitiveField));
+  for (const el of sensitive) {
     // Rendered text and markup text break lines differently, so they are compared line by line.
     for (const line of `${el.innerText || ''}\n${el.textContent || ''}`.split('\n')) {
       if (line.trim()) secrets.add(line.trim());

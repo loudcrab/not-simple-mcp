@@ -1,5 +1,6 @@
 // Not Simple MCP: while a picture is taken for an agent, the sensitive fields of this frame that show their text show dots.
 // cdp/take-picture.ts puts it into every frame before the first picture of a page.
+import { withLabels } from '../shared/labels.ts';
 import { isMaskedByStyle, isSensitiveField } from '../shared/sensitive.ts';
 import { shadowRootOf } from '../shared/shadow-root.ts';
 
@@ -18,10 +19,12 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     el.offsetWidth > 0;
 
   function openFields(root: ParentNode = document): TextField[] {
-    return [...root.querySelectorAll('*')].flatMap((el) => {
-      const inner = shadowRootOf(el);
-      return [...(showsText(el) && isSensitiveField(el) && !isMaskedByStyle(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
-    });
+    return withLabels(() =>
+      [...root.querySelectorAll('*')].flatMap((el) => {
+        const inner = shadowRootOf(el);
+        return [...(showsText(el) && isSensitiveField(el) && !isMaskedByStyle(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
+      })
+    );
   }
 
   function drawDots(el: TextField) {
