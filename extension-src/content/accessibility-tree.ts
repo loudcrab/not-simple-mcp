@@ -1,5 +1,6 @@
 // Not Simple MCP: the page tree, the refs of elements and the check of what lies over them.
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
+import { focusedElement } from '../shared/focus.ts';
 import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
 import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
@@ -83,6 +84,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       .filter((frame) => isVisible(frame) && frame.offsetWidth > 1 && frame.offsetHeight > 1)
       .map((frame) => (/^https?:/.test(frame.src) ? frame.src.replace(/[?#].*$/, '').slice(0, 100) : 'a frame without an address'));
 
+  window.__nsmFocused = focusedElement;
   window.__nsmIsSensitive = isSensitiveField;
   window.__nsmRedactText = redactText;
   window.__nsmHideProtected = hideProtected;

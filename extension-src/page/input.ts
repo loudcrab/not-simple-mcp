@@ -209,10 +209,11 @@ export type PressKey = 'Enter' | 'Space' | null;
 export function labelTargets(targets: TargetPointer[], key: PressKey) {
   const BUTTONS = 'button, a[href], summary, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
   const SUBMITS = 'button:not([type="button"], [type="reset"]), input[type="submit"], input[type="image"]';
+  let isUnseen = false as boolean;
   const focused = () => {
-    let el = document.activeElement;
-    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-    return el;
+    const { el, isHidden } = window.__nsmFocused?.() ?? { el: null, isHidden: true };
+    isUnseen ||= isHidden;
+    return isHidden ? null : el;
   };
   const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
@@ -251,7 +252,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
-  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField };
+  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(isUnseen && { isUnseen }) };
 }
 
 export function resolveRef(ref: string, scroll: boolean) {
@@ -364,24 +365,11 @@ export function scrollAtPoint(cx: number, cy: number, dx: number, dy: number) {
   window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
 }
 
-export function describeFocus(): { hasEditableFocus: boolean; tag: string; inOtherSite?: true; isSecret?: boolean } {
-  let el = document.activeElement as HTMLInputElement | null;
-  // The field itself may be in a shadow root, a closed one too, or in a frame.
-  for (let inner: Element | null | undefined = el; inner; ) {
-    el = inner as HTMLInputElement;
-    if (/^I?FRAME$/.test(el.tagName)) {
-      const { contentDocument } = el as unknown as HTMLIFrameElement;
-      if (!contentDocument) return { hasEditableFocus: false, tag: el.tagName.toLowerCase(), inOtherSite: true };
-      inner = contentDocument.activeElement;
-    } else {
-      try {
-        inner = chrome.dom.openOrClosedShadowRoot(el)?.activeElement;
-      } catch {
-        // Not an HTML element.
-        inner = null;
-      }
-    }
-  }
+export function describeFocus(): { hasEditableFocus: boolean; tag: string; isHidden?: true; isSecret?: boolean } | null {
+  const focus = window.__nsmFocused?.();
+  if (!focus) return null;
+  const el = focus.el as HTMLInputElement | null;
+  if (el && focus.isHidden) return { hasEditableFocus: false, tag: el.tagName.toLowerCase(), isHidden: true };
   const { designMode, body, documentElement } = el?.ownerDocument ?? document;
   const designOn = designMode === 'on' || Boolean(body?.isContentEditable);
   if (designOn) return { hasEditableFocus: true, tag: 'body[designMode]' };

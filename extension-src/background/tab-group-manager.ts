@@ -1012,6 +1012,7 @@ export class TabGroupManager {
       await chrome.tabs.group({ tabIds: [tabId], groupId: ctx.groupId });
     } else if (action === 'close_tabs') {
       const rawToClose = Array.isArray(tabIds) ? tabIds : typeof tabId === 'number' ? [tabId] : [];
+      if (!rawToClose.length) throw new NsmError('INVALID_ARGS', 'close_tabs needs tabId or tabIds. Nothing was closed.');
       const forceCloseShared = Boolean(actionParams.forceCloseShared);
       const toClose: number[] = [];
       for (const id of rawToClose) {

@@ -90,6 +90,16 @@ test('an exported test finds an element by the attribute the page has', async ()
   }
 });
 
+test('an exported test uses the whole selector when it says more than one attribute', async () => {
+  const click = async (selector: string) => (await exported([{ type: 'click', selector, label: 'Buy', tag: 'button' }], 't')).specCode;
+  for (const selector of [
+    '[data-testid="cart"] > button:nth-of-type(2)', '#cart [data-testid="buy"]', 'button[data-testid="buy"]:first-child', '[data-testid="a"][data-testid="b"]',
+    '[aria-label="Menu"] li:nth-child(3)', 'button[aria-label="Buy"].wide', '[data-qa="cart"] button',
+  ]) assert.ok((await click(selector)).includes(`page.locator(${JSON.stringify(selector)}).click`), selector);
+  assert.match(await click('[data-testid="buy"]'), /getByTestId\("buy"\)/);
+  assert.match(await click('button[aria-label="Buy now"]'), /getByRole\("button", \{ name: "Buy now" \}\)/);
+});
+
 test('export_playwright makes a Playwright test and nothing else', async () => {
   const { b } = await tab();
   await b.call('workflow_recorder', { action: 'save', name: 'S', startUrl: 'https://a.example/', steps: [{ type: 'click', selector: '#a' }] });
@@ -138,6 +148,16 @@ test('set_storage needs a value, and an empty one is a value', async () => {
     await call('storage_manager', { action: 'set_storage', key: 'k', value });
     assert.equal(window.localStorage.getItem('k'), String(value));
   }
+});
+
+test('close_tabs without a tab is an error and closes nothing', async () => {
+  const { b, tabId } = await tab();
+  const second = await b.openTab('https://b.example/');
+  const close = (args: object) => b.call('tabs_manage_mcp', { action: 'close_tabs', ...args });
+  for (const args of [{}, { tabIds: [] }]) await assert.rejects(close(args), /close_tabs needs tabId or tabIds/);
+  assert.deepEqual([b.tabs.has(tabId), b.tabs.has(second)], [true, true]);
+  await close({ tabId: second });
+  assert.deepEqual([b.tabs.has(tabId), b.tabs.has(second)], [true, false]);
 });
 
 test('form_input with one field and a list of fields fills nothing and says why', async () => {
@@ -235,6 +255,8 @@ const inFrame = (html: string, selector: string) => (document: Any) => {
 test('typing into a field inside a shadow root or a frame of the same site has no warning', async () => {
   for (const mode of ['open', 'closed']) {
     const out = await typed('<my-field></my-field>', (document) => {
+      const { customElements, HTMLElement } = document.defaultView;
+      for (const name of ['my-field', 'my-input']) customElements.define(name, class extends HTMLElement {});
       const outer = document.querySelector('my-field').attachShadow({ mode });
       outer.innerHTML = '<my-input></my-input>';
       const inner = outer.querySelector('my-input').attachShadow({ mode });
@@ -250,7 +272,7 @@ test('typing into a field inside a shadow root or a frame of the same site has n
   }), { action: 'type', length: 5 }, 'an editor that is a whole frame');
 });
 
-test('typing where no field has the focus has a warning, and a frame of another site is named as such', async () => {
+test('typing where no field has the focus has a warning, and where the field cannot be seen the answer says so', async () => {
   assert.match((await typed('<p>x</p>', () => {})).noFocusWarning, /No editable field/);
   assert.match((await typed('<iframe></iframe>', inFrame('<p>x</p>', '#none'))).noFocusWarning, /No editable field/);
   const other = await typed('<iframe></iframe>', (document) => {
@@ -258,9 +280,16 @@ test('typing where no field has the focus has a warning, and a frame of another 
     Object.defineProperty(frame, 'contentDocument', { value: null });
     frame.focus();
   });
-  assert.equal(other.noFocusWarning, undefined);
-  assert.match(other.note, /frame of another site.*cannot be seen/);
-  assert.equal(other.focusedElement, 'iframe');
+  const panel = await typed('<div></div>', (document) => {
+    const root = document.querySelector('div').attachShadow({ mode: 'closed' });
+    root.innerHTML = '<input>';
+    root.querySelector('input').focus();
+  });
+  for (const [out, tag] of [[other, 'iframe'], [panel, 'div']]) {
+    assert.equal(out.noFocusWarning, undefined);
+    assert.match(out.note, /frame of another site.*cannot be seen/);
+    assert.equal(out.focusedElement, tag);
+  }
 });
 
 test('an icon that is a control or a picture with a name is on the list, once', async () => {

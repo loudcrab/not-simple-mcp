@@ -295,6 +295,7 @@
   "ask_close_tab": "내 탭 ‘{title}’ ({site}) 닫기",
   "ask_risky": "위험한 동작 ({place}): ‘{what}’",
   "ask_input": "입력 ({act}): {place}",
+  "ask_unseen_field": "확장 프로그램이 볼 수 없는 입력란",
   "ask_every_site": "모든 사이트",
   "ask_script_create": "스크립트 ‘{name}’ 추가: {scope}",
   "ask_script_update": "스크립트 ‘{name}’ 변경: {scope}",

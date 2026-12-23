@@ -295,6 +295,7 @@
   "ask_close_tab": "Chiudi la tua scheda «{title}» ({site})",
   "ask_risky": "Azione rischiosa su {place}: «{what}»",
   "ask_input": "Input ({act}) su {place}",
+  "ask_unseen_field": "un campo che l’estensione non può vedere",
   "ask_every_site": "tutti i siti",
   "ask_script_create": "Aggiungi lo script «{name}»: {scope}",
   "ask_script_update": "Modifica lo script «{name}»: {scope}",
