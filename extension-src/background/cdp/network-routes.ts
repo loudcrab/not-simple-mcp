@@ -77,8 +77,9 @@ export class NetworkRoutes {
       await chrome.debugger.sendCommand({ tabId }, method, params);
       delete by.refused;
     } catch (err) {
-      by.refused = err instanceof Error ? err.message : String(err);
-      await chrome.debugger.sendCommand({ tabId }, 'Fetch.failRequest', { requestId: params.requestId, errorReason: 'Failed' }).catch(() => {});
+      const isWaiting = await chrome.debugger.sendCommand({ tabId }, 'Fetch.failRequest', { requestId: params.requestId, errorReason: 'Failed' }).then(() => true, () => false);
+      // The page may have given the request up meanwhile: then Chrome takes no answer at all, and the rule is not to blame.
+      if (isWaiting) by.refused = err instanceof Error ? err.message : String(err);
     }
   }
 

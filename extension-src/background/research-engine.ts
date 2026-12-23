@@ -8,7 +8,7 @@ import type { SecurityManager } from './security-manager.ts';
 import type { Lifecycle } from '../shared/messages.ts';
 import { fullAddress, hostOf } from './security/address.ts';
 import { runInPage, tabWithoutSecret } from './in-page.ts';
-import { ensureAccessibilityScript } from './tools/page-scripts.ts';
+import { ensureAccessibilityScript, NO_TEXT } from './tools/page-scripts.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';
 import type { ExtractMode, PageMetadata, StructuredPage } from '../page/research.ts';
 
@@ -270,6 +270,7 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
     const extracted = await runInPage(tabId, extractStructured, { mode, maxChars, linkPattern, cssSelectors });
     if (!extracted) throw new Error('Failed to extract page content');
     if ('error' in extracted) throw new NsmError('INVALID_ARGS', extracted.error);
+    if (extracted.markdown === '') extracted.notShown = NO_TEXT;
     return tabInfo?.status === 'loading' ? { ...extracted, stillLoading: true } : extracted;
   } catch (err) {
     const msg = String((err as Error)?.message || err || '');

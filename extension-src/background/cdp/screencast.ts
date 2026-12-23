@@ -24,6 +24,12 @@ export class Screencast {
       if (method === 'Page.screencastFrame' && params.data) this.forwardFrame(tabId, params);
     });
     session.held.register('screen recording', this.screencasts, (tabId) => this.abort(tabId));
+    session.onTabClosed((tabId) => this.forget(tabId));
+  }
+
+  /** A finished video needs no debugger, so it outlives a pause. The next agent on this tab must not get it. */
+  forget(tabId: number) {
+    this.finished.delete(tabId);
   }
 
   private forwardFrame(tabId: number, params: CdpParams) {
@@ -37,7 +43,6 @@ export class Screencast {
   }
 
   private abort(tabId: number) {
-    this.finished.delete(tabId);
     if (!this.screencasts.delete(tabId)) return;
     askOffscreen({ type: 'SCREENCAST_ABORT', tabId }).catch(() => {});
   }
@@ -68,7 +73,6 @@ export class Screencast {
       throw new Error(enc?.error || 'Failed to initialize offscreen WebM screencast encoder');
     }
 
-    this.finished.delete(tabId);
     this.screencasts.set(tabId, {
       active: true,
       format: 'jpeg',
@@ -84,6 +88,7 @@ export class Screencast {
       this.abort(tabId);
       throw err;
     });
+    this.forget(tabId);
 
     return { status: 'screencast_recording', tabId, maxWidth, maxHeight, fps };
   }

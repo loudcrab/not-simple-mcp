@@ -68,7 +68,8 @@ export async function fillControl(
   const control = el;
   const tag = control.tagName.toLowerCase();
   const type = tag === 'input' ? control.type : tag;
-  const text = String(inputVal);
+  // Some editors keep the "\r" of a line end of Windows as a character.
+  const text = String(inputVal).replace(/\r\n?/g, '\n');
   const refuse = (why: string) => ({ error: `${targetRef || targetSel} (${tag === 'input' ? `input type=${type}` : tag}) was not filled: ${why}` });
   // A page that writes the value itself does it right after the event: look once it had its turn.
   const pageHadItsTurn = () =>

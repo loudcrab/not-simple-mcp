@@ -109,6 +109,7 @@ export class CDPDebuggerManager extends CdpSession {
    */
   async detachMany(tabIds: number[], { ended }: { ended: boolean }) {
     for (const id of tabIds) {
+      if (ended) this.screencast.forget(id);
       if (ended || (!this.held.on(id).length && !this.getOpenDialog(id))) await this.detach(id);
       await tellPage(id, { type: 'HIDE_AGENT_INDICATORS' });
     }

@@ -145,6 +145,25 @@ test('a question about passkeys leaves the real ones to the page, and only a vir
   assert.deepEqual(sent(), ['WebAuthn.enable', 'WebAuthn.addVirtualAuthenticator', 'WebAuthn.getCredentials']);
 });
 
+test('a virtual passkey device that Chrome refuses leaves the page its real ones', async () => {
+  let isRefusing = false;
+  const env = openBrowser({
+    sites: () => '<title>Shop</title>',
+    debug: (method) => {
+      if (method !== 'WebAuthn.addVirtualAuthenticator') return {};
+      if (isRefusing) throw new Error('The transport is not supported');
+      return { authenticatorId: 'a1' };
+    },
+  });
+  const tabId = await env.openTab(SHOP);
+  const passkeys = (args: object) => env.call('configure_webauthn', { tabId, ...args });
+  await passkeys({ action: 'enable' });
+  isRefusing = true;
+  await assert.rejects(passkeys({ action: 'enable', protocol: 'u2f', transport: 'hybrid' }), /not supported/);
+  assert.equal(env.commands.filter((c) => c.method.startsWith('WebAuthn.')).at(-1)?.method, 'WebAuthn.disable');
+  await assert.rejects(passkeys({ action: 'list_credentials' }), /No active virtual authenticator/);
+});
+
 test('an exported state comes back whole, and what did not come back is named', async () => {
   const { call, tabId, fake, window } = await shop();
   const jar = cookieJar(fake);

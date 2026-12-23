@@ -4,6 +4,8 @@ import { holderOf } from '../running-call.ts';
 
 export const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
 
+export const NO_TEXT = 'The page shows no text now: it is hidden, still loading, or drawn as a picture. Use wait_for, or look at a screenshot.';
+
 export async function waitForTabLoad(tabId: number, timeoutMs = 10000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {

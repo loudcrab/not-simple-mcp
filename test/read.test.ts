@@ -173,6 +173,16 @@ test('reading says what it left out, and nothing when it read everything', async
   const nested = openBrowser('<ul><li><ul><li><button>Deep</button></li></ul></li></ul>');
   assert.match((await nested.call('read_page', { depth: 2 })).notShown, /below depth 2/);
   for (const tool of ['read_page', 'get_page_text'] as const) assert.equal('notShown' in (await nested.call(tool, {})), false, tool);
+
+  // What a component draws below the depth counts too, and what it does not draw does not.
+  const component = async (inRoot: string, inHost = '') => {
+    const { call, page } = openBrowser(`<section aria-label="s"><x-a role="group">${inHost}</x-a></section>`);
+    (page.document.querySelector('x-a') as Element).attachShadow({ mode: 'open' }).innerHTML = inRoot;
+    return call('read_page', { depth: 2 });
+  };
+  assert.match((await component('<div><button>Bottom</button></div>')).notShown, /below depth 2/);
+  assert.match((await component('<div><slot></slot></div>', '<button>Bottom</button>')).notShown, /below depth 2/);
+  assert.equal((await component('<p>Text</p>', '<button>Bottom</button>')).notShown, undefined);
 });
 
 test('a number in quotes counts as the number', async () => {
@@ -237,6 +247,52 @@ test('text in shadow roots is read, without what is masked or not shown there', 
   assert.deepEqual(metadata.headings, [{ level: 'h2', text: 'Card head' }]);
   assert.match(extractedFields.card, /Total 42 EUR[\s\S]*Deep text/);
   assert.deepEqual([extractedFields.head, extractedFields.price], ['Card head', '12 EUR']);
+});
+
+test('the text of a component in a closed <details>, or of an invisible one, is not read', async () => {
+  const { call, page } = openBrowser('<p>Seen</p><details><summary>More</summary><x-a></x-a></details><x-b style="visibility:hidden"></x-b>');
+  // jsdom does not have it. In Chrome the boxes of what is in a closed <details> stay, and only this tells.
+  page.window.Element.prototype.checkVisibility = function () { return !this.closest('details:not([open])') || this.matches('details, summary'); };
+  for (const [name, text] of [['x-a', 'closed words'], ['x-b', 'invisible words']]) (page.document.querySelector(name) as Element).attachShadow({ mode: 'open' }).textContent = text;
+  for (const text of [(await call('get_page_text', {})).text, (await call('extract_markdown', { mode: 'markdown' })).markdown]) {
+    assert.match(text, /Seen[\s\S]*More/);
+    assert.doesNotMatch(text, /closed words|invisible words/);
+  }
+  for (const text of ['closed words', 'invisible words']) await assert.rejects(call('wait_for', { text, timeoutMs: 100 }), text);
+});
+
+test('a page on which nothing can be seen gives no scripts and nothing hidden, and says so', async () => {
+  const inside = '<p>Hidden words</p><script>var inScript = 1;</script>';
+  for (const [html, isInvisible] of [[`<body style="display:none">${inside}</body>`], [`<html style="display:none"><body>${inside}</body></html>`], [`<body style="visibility:hidden">${inside}</body>`, true]] as const) {
+    const { call, page } = openBrowser(html);
+    // As in Chrome: jsdom gives a box to everything, and has no innerText.
+    if (!isInvisible) for (const name of ['offsetWidth', 'offsetHeight']) Object.defineProperty(page.document.body, name, { value: 0 });
+    if (isInvisible) Object.defineProperty(page.document.body, 'innerText', { value: '' });
+    const { text, notShown } = await call('get_page_text', {});
+    assert.equal(text, '', html);
+    assert.match(notShown, /no text/, html);
+    for (const mode of ['markdown', 'text'] as const) {
+      const out = await call('extract_markdown', { mode });
+      assert.equal(out.markdown, '', `${mode} ${html}`);
+      assert.match(out.notShown, /no text/, html);
+    }
+    await assert.rejects(call('wait_for', { text: 'Hidden words', timeoutMs: 100 }), html);
+  }
+});
+
+test('of the main parts of a page the one that is shown is read', async () => {
+  for (const html of ['<article style="display:none">Template</article><main>Words</main>', '<main style="display:none">Template</main><main>Words</main>', '<article>Words</article><article style="display:none">Template</article>', '<main style="display:none">Template</main><p>Words</p>']) {
+    const { call } = openBrowser(html);
+    const { text } = await call('get_page_text', {});
+    // The innerText of jsdom has what is not shown too.
+    assert.match(text, html.endsWith('</p>') ? /Words/ : /^Words$/, html);
+  }
+});
+
+test('a form with a field that is named like a property of it is read with the rest', async () => {
+  const { call } = openBrowser('<form><input name="childNodes"><input name="matches"><p>Form words</p><button disabled>Send</button></form>');
+  assert.match((await call('extract_markdown', { mode: 'markdown' })).markdown, /Form words/);
+  assert.match((await call('read_page', {})).pageContent, /button "Send" \[ref_\d+\] disabled/);
 });
 
 test('wait_for finds text in shadow roots, and does not confirm what is masked or not shown there', async () => {

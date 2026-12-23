@@ -20,6 +20,8 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   // A field named "id" or "children" takes the place of that property of its form.
   const idOf = (el: Element) => (typeof el.id === 'string' ? el.id : el.getAttribute('id') || '');
   const childrenOf = (el: Element): HTMLCollection => (el.tagName === 'FORM' ? Reflect.get(Element.prototype, 'children', el) : el.children);
+  const childNodesOf = (el: Element): NodeListOf<ChildNode> => (el.tagName === 'FORM' ? Reflect.get(Node.prototype, 'childNodes', el) : el.childNodes);
+  const matches = (el: Element, selector: string) => Element.prototype.matches.call(el, selector);
 
   /** The element and everything it is in. A page can turn the way up into a circle. */
   function* upFrom<T extends Element>(el: T): Generator<T> {
@@ -68,18 +70,26 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       .filter((frame) => isVisible(frame) && frame.offsetWidth > 1 && frame.offsetHeight > 1)
       .map((frame) => (/^https?:/.test(frame.src) ? frame.src.replace(/[?#].*$/, '').slice(0, 100) : 'a frame without an address'));
 
-  /** Something of it is on the page. innerText of what is not drawn is all of its text. */
-  function isDrawn(el: Element): boolean {
+  /** The box an element is drawn in, or null. innerText of what is not drawn is all of its text. */
+  function boxOf(el: Element): Element | null {
     for (const up of upFrom(el)) {
-      const { display, opacity } = window.getComputedStyle(up);
-      if (display === 'none' || opacity === '0') return false;
+      const { display } = window.getComputedStyle(up);
+      if (display === 'none') return null;
       // It has no box itself, so the one around it tells.
       if (display === 'contents') continue;
       const { offsetWidth, offsetHeight } = up as HTMLElement;
-      return offsetWidth > 0 || offsetHeight > 0 || up.getClientRects().length > 0;
+      const hasBox = offsetWidth > 0 || offsetHeight > 0 || up.getClientRects().length > 0;
+      // What is in a closed <details> keeps its box.
+      return hasBox && up.checkVisibility?.() !== false ? up : null;
     }
     const { host } = el.getRootNode() as Partial<ShadowRoot>;
-    return Boolean(host && isDrawn(host));
+    return host ? boxOf(host) : null;
+  }
+
+  /** Something of it is on the page. */
+  function isDrawn(el: Element): boolean {
+    const box = boxOf(el);
+    return Boolean(box) && window.getComputedStyle(box as Element).opacity !== '0';
   }
 
   /** The shadow roots in `root` and of itself, each before those inside it. */
@@ -94,14 +104,18 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   }
   window.__nsmShadowRoots = () => [...shadowRootsIn(document)];
 
-  const drawnIn = (root: ShadowRoot) =>
-    [...root.childNodes].filter((node) => (node.nodeType === Node.ELEMENT_NODE ? isDrawn(node as Element) : node.nodeType === Node.TEXT_NODE && isDrawn(root.host)));
+  const drawnIn = (root: ShadowRoot) => {
+    const isTextSeen = isDrawn(root.host) && window.getComputedStyle(root.host).visibility === 'visible';
+    return [...root.childNodes].filter((node) => (node.nodeType === Node.ELEMENT_NODE ? isDrawn(node as Element) : node.nodeType === Node.TEXT_NODE && isTextSeen));
+  };
 
   window.__nsmTexts = (el) => {
+    const isHiddenPage = el === document.body && !boxOf(el);
     const inShadow = [...shadowRootsIn(el)].flatMap((root) =>
       drawnIn(root).map((node): [Element, string] => (node.nodeType === Node.TEXT_NODE ? [root.host, (node as Text).data] : [node as Element, (node as HTMLElement).innerText || '']))
     );
-    return [[el, el.innerText || ''] as [Element, string], ...inShadow].filter(([, text]) => text.trim());
+    // A document that is not HTML has no innerText.
+    return [[el, isHiddenPage ? '' : (el.innerText ?? el.textContent ?? '')] as [Element, string], ...inShadow].filter(([, text]) => text.trim());
   };
   window.__nsmTextOf = (el, texts = window.__nsmTexts(el)) => texts.map(([from, text]) => redactText(from, text)).join('\n');
 
@@ -109,16 +123,17 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     const inSlot = el.tagName === 'SLOT' ? (el as HTMLSlotElement).assignedNodes() : [];
     if (inSlot.length) return inSlot;
     const shadow = pageShadowRootOf(el);
-    return shadow ? drawnIn(shadow) : [...el.childNodes];
+    return shadow ? drawnIn(shadow) : [...childNodesOf(el)];
   };
 
   window.__nsmMainPart = () => {
     // Articles inside an article are its comments. Several others are a list of them: the first one is not the page.
-    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article'));
+    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article') && boxOf(el));
+    const shown = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].find(boxOf);
     return (
       (articles.length === 1 && articles[0]) ||
-      document.querySelector<HTMLElement>('main') ||
-      document.querySelector<HTMLElement>('[role="main"]') ||
+      shown('main') ||
+      shown('[role="main"]') ||
       document.body ||
       document.documentElement
     );
@@ -200,6 +215,30 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return roleMap[tag] || 'generic';
   }
 
+  /** The parts of a page a person would name, by tag and by role. */
+  const PLACES = new Map(
+    Object.entries({
+      dialog: ['dialog', 'alertdialog'],
+      menu: ['nav', 'navigation', 'menu', 'menubar'],
+      form: ['form', 'search'],
+      header: ['header', 'banner'],
+      footer: ['footer', 'contentinfo'],
+    }).flatMap(([place, names]) => names.map((name) => [name, place] as const))
+  );
+  const placeOf = (el: Element) => PLACES.get((el.getAttribute('role') || el.tagName).toLowerCase());
+
+  /** Nobody can use it, nor what is in it: switched off, a copy for the eyes alone, or squeezed to nothing. */
+  function isShutOff(el: Element): boolean {
+    if (matches(el, '[inert], [aria-hidden="true"], [aria-disabled="true"]')) return true;
+    const { offsetWidth, offsetHeight } = el as HTMLElement;
+    if (offsetWidth > 0 && offsetHeight > 0) return false;
+    // These two have no box that could cut anything off.
+    const { display, overflow } = window.getComputedStyle(el);
+    return overflow !== 'visible' && display !== 'inline' && display !== 'contents';
+  }
+
+  const isModal = (el: Element) => el.getAttribute('aria-modal') === 'true' || (el.tagName === 'DIALOG' && matches(el, ':modal'));
+
   const NAMED_BY_CONTENT = ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'option'];
   const ROLES_NAMED_BY_CONTENT = [
     'button', 'link', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'checkbox', 'radio', 'switch', 'heading',
@@ -238,7 +277,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       if (txt) return txt.slice(0, 140);
     }
     let directText = '';
-    for (const node of el.childNodes) {
+    for (const node of childNodesOf(el)) {
       if (node.nodeType === Node.TEXT_NODE) {
         directText += node.textContent;
       }
@@ -250,7 +289,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   /** What a person sees about the state of a control: a switched-off one looks different from one that can be used. */
   function statesOf(el: Element): string[] {
     const states: string[] = [];
-    if (el.matches?.(':disabled') || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
+    if (matches(el, ':disabled') || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
     if ((el as HTMLInputElement).readOnly === true || el.getAttribute('aria-readonly') === 'true') states.push('readonly');
     if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
       states.push(`checked=${el.indeterminate ? 'mixed' : el.checked}`);
@@ -505,6 +544,12 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const containerTexts = new Map<Element, AroundText>();
       /** The listed elements around the one that is read. */
       const around: NsmFindItem[] = [];
+      let place = '';
+      let isShut = false;
+      let onScreen = 0;
+      /** The items in the last modal dialog: the page behind it cannot be used. */
+      const modal = { from: -1, to: 0 };
+      const pageWidth = Math.max(window.innerWidth, document.documentElement.scrollWidth);
       let totalChars = 0;
       let truncated = false;
       let visitedNodes = 0;
@@ -530,6 +575,11 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           }
         }
         return childrenOf(el);
+      }
+
+      /** What is drawn, through slots and shadow roots as well. */
+      function holdsControl(el: Element): boolean {
+        return Array.from(getChildElements(el)).some((child) => matches(child, 'a, button, input, select, textarea, [role], [tabindex]') || holdsControl(child));
       }
 
       function includeElement(el: Element) {
@@ -562,6 +612,8 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         if (!el || !el.tagName) return;
 
         const outer = around.length;
+        const [outerPlace, wasShut] = [place, isShut];
+        if (findDataMode) isShut ||= isShutOff(el);
         const shouldInclude = includeElement(el) || (depth === 0 && rootRefId !== null);
         if (shouldInclude) {
           const role = getRole(el);
@@ -620,6 +672,13 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           if (findDataMode) {
             const name = !isNamed ? '' : label.replace(/\s+/g, ' ').slice(0, 100);
             const within = around.filter((item) => name && item.name === name).map((item) => item.ref);
+            const { width, left, right, top, bottom } = el.getBoundingClientRect();
+            // Over the left or the upper edge, or out of a page that is not that wide: a menu that is pushed aside until it is opened.
+            const isPushedOut = width > 0 && (right + window.scrollX <= 0 || bottom + window.scrollY <= 0 || left + window.scrollX >= pageWidth);
+            const isSeen = el.checkVisibility?.({ opacityProperty: true }) !== false;
+            if (isSeen && right > 0 && bottom > 0 && left < window.innerWidth && top < window.innerHeight) onScreen++;
+            const isUsable = isSeen && !isShut && !isPushedOut && !matches(el, ':disabled');
+            const address = role === 'link' && el instanceof HTMLAnchorElement && !/^\s*(?:#|javascript:|$)/i.test(href ?? '') ? el.href : '';
             const item: NsmFindItem = {
               ref,
               role,
@@ -627,6 +686,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
               value: itemValue,
               ...(isNear(el) ? {} : { offscreen: true }),
               ...(within.length ? { within } : {}),
+              ...(address ? { href: address } : {}),
+              ...(isUsable ? {} : { outOfReach: true }),
+              ...(place ? { place } : {}),
               ...extractFindMetadata(el, containerTexts),
             };
             items.push(item);
@@ -640,8 +702,12 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           }
         }
 
+        const [firstInside, seenBefore] = [items.length, onScreen];
+        const part = findDataMode && placeOf(el);
+        if (part && !place.endsWith(part)) place += `${place && ' > '}${part}`;
+
         visitedNodes++;
-        if (depth === maxDepth && el.querySelector('a, button, input, select, textarea, [role], [tabindex]')) skipped.deeper++;
+        if (depth === maxDepth && holdsControl(el)) skipped.deeper++;
         const childEls = depth < maxDepth ? getChildElements(el) : [];
         if (childEls && childEls.length > 0 && depth < maxDepth) {
           for (let i = 0; i < childEls.length; i++) {
@@ -650,6 +716,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           }
         }
         around.length = outer;
+        // Of dialogs in each other the inner one is on top. One that shows nothing on the screen is not open.
+        if (findDataMode && !isShut && onScreen > seenBefore && firstInside > modal.from && isModal(el)) Object.assign(modal, { from: firstInside, to: items.length });
+        [place, isShut] = [outerPlace, wasShut];
       }
 
       // Clean dead WeakRefs
@@ -679,6 +748,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       }
 
       if (rootEl) traverse(rootEl, 0);
+      if (modal.from >= 0) for (const item of [...items.slice(0, modal.from), ...items.slice(modal.to)]) item.outOfReach = true;
 
       let pageContent = lines.join('\n');
       if (truncated) {

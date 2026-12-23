@@ -32,6 +32,8 @@ export interface StructuredPage {
   extractedFields?: Record<string, string | string[]>;
   /** What is longer on the page than in this answer. */
   truncated?: string[];
+  /** Set when there is no text to give. */
+  notShown?: string;
   /** Set when the server answered with an error. */
   httpStatus?: number;
 }
@@ -172,7 +174,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
     const root = window.__nsmMainPart();
 
     if (m === 'text') {
-      markdown = textOf(root, true).replace(/\n{3,}/g, '\n\n').trim();
+      markdown = textOf(root).replace(/\n{3,}/g, '\n\n').trim();
     } else {
       const SKIP_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary']);
       const SKIP_TAGS = new Set(['nav', 'footer', 'aside', 'script', 'style', 'noscript', 'svg']);
@@ -297,7 +299,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         return inner();
       }
 
-      markdown = breakLines(nodeToMd(root))
+      markdown = breakLines(isHidden(document.documentElement) ? '' : nodeToMd(root))
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();

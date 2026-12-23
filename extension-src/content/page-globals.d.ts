@@ -44,6 +44,12 @@ declare global {
     offscreen?: true;
     /** Refs of the listed elements around it that have the same name. */
     within?: string[];
+    /** Where a link leads, unless a script handles it. */
+    href?: string;
+    /** Nobody can press it as the page stands now. */
+    outOfReach?: true;
+    /** The parts of the page around it: "footer > form". */
+    place?: string;
   }
 
   /** What a read left out, so that an agent does not take a part of the page for all of it. */

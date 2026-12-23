@@ -71,6 +71,12 @@ test('a tab that is taken away during its step tells nothing after that', async 
   assert.ok(!JSON.stringify(out).includes(PICTURE));
 });
 
+test('present_result in a batch shows the person the tab of the batch', async () => {
+  const { results } = await batch(second, [{ tool: 'tabs_manage_mcp', arguments: { action: 'present_result' } }]);
+  assert.equal(results[0].status, 'ok');
+  assert.deepEqual([tabs.get(first)?.active, tabs.get(second)?.active], [false, true]);
+});
+
 test('a failed step on another own tab shows that tab', async () => {
   onCommand = (_tabId, method) => {
     if (method === 'Input.insertText') throw new Error('refused');

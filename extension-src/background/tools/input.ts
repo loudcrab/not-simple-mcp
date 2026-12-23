@@ -31,7 +31,7 @@ import { tellPage } from '../to-page.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { onlyForFile, screenshotForAgent, type ToolContext } from './context.ts';
 import { pickElement, TARGETS } from './find.ts';
-import { type Instruction, parseInstruction } from './instruction.ts';
+import { type Instruction, parseInstruction, type Verb, verbOf } from './instruction.ts';
 import { isCtrlShortcut, isKeyName, type KeyPress, keysBeforePress, macCommand, parseKeys, parseModifiers } from './keys.ts';
 import { ensureAccessibilityScript, messageOf } from './page-scripts.ts';
 import type { ReadTools } from './read.ts';
@@ -241,10 +241,10 @@ export class InputTools {
   }
 
   /** The one element that carries every word of `target`; an error otherwise. */
-  private async pick(tool: string, tabId: number, target: string, roles?: string[]) {
+  private async pick(tool: string, tabId: number, target: string, roles?: string[], verb?: Verb) {
     const { items, notShown } = await this.read.listElements(tabId);
     try {
-      return pickElement(items, target, roles);
+      return pickElement(items, target, roles, verb);
     } catch (err) {
       throw new Error(`${tool} ${messageOf(err)} ${notShown ?? ''}`.trim());
     }
@@ -256,7 +256,9 @@ export class InputTools {
     const { act, target, value } = parseInstruction(instruction, args.value);
     const keys = act === 'press' ? await this.keysMeant(tabId, target) : null;
     if (keys) return { act, value, keys };
-    const picked = await this.pick('smart_act', tabId, target, rolesFor(act));
+    // On and off is said about a checkbox as well.
+    const verb = typeof value === 'boolean' ? undefined : verbOf(instruction);
+    const picked = await this.pick('smart_act', tabId, target, rolesFor(act), verb);
     const { item, match } = picked;
     if (act === 'select' && item.tag !== 'select') {
       throw new Error(`smart_act: ${match.role} "${match.name}" [${match.ref}] is the page's own list. Click it, then click the option in it.`);

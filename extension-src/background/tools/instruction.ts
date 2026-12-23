@@ -5,10 +5,11 @@ export interface Instruction {
   value?: string | number | boolean;
 }
 
-const VERBS: [RegExp, Instruction['act'] | 'uncheck' | 'type'][] = [
+const VERBS: [RegExp, Instruction['act'] | 'uncheck' | 'type' | 'open'][] = [
   [/^(?:double[- ]click|дважды (?:кликни|нажми))(?:те)?(?: on| на| по)?\s+/i, 'double_click'],
   [/^right[- ]click(?: on)?\s+/i, 'right_click'],
-  [/^(?:click|tap|open|кликни|открой)(?:те)?(?: on| на| по)?\s+/i, 'click'],
+  [/^(?:click|tap|кликни)(?:те)?(?: on| на| по)?\s+/i, 'click'],
+  [/^(?:open|открой)(?:те)?(?: on| на| по)?\s+/i, 'open'],
   [/^(?:press|нажми)(?:те)?(?: on| на)?\s+/i, 'press'],
   [/^(?:hover|наведи)(?:те)?(?: over| on| на)?\s+/i, 'hover'],
   [/^(?:uncheck|untick|сними)(?:те)?(?: галочку| флажок)?(?: с)?\s+/i, 'uncheck'],
@@ -35,8 +36,17 @@ function valueAndTarget(text: string, intoFirst: boolean): { value: string; targ
   return as ? { value: unquoted(as[2]), target: as[1] } : null;
 }
 
+const verbIn = (text: string) => VERBS.find(([pattern]) => pattern.test(text));
+
+/** Which of two things with one name a person means: what is pressed, or what is typed into. */
+export type Verb = 'press' | 'type';
+export function verbOf(text: string): Verb | undefined {
+  const act = verbIn(text)?.[1] ?? '';
+  return /^(?:click|double_click|right_click|press)$/.test(act) ? 'press' : /^(?:type|fill)$/.test(act) ? 'type' : undefined;
+}
+
 export function parseInstruction(text: string, given?: Instruction['value']): Instruction {
-  const [verb, act] = VERBS.find(([pattern]) => pattern.test(text)) ?? [/^/, 'click' as const];
+  const [verb, act] = verbIn(text) ?? [/^/, 'click' as const];
   const rest = text.replace(verb, '').trim();
 
   if (given !== undefined) {
@@ -58,5 +68,5 @@ export function parseInstruction(text: string, given?: Instruction['value']): In
     // "select Monthly" names a tab or a radio button.
     return both ? { act, ...both } : { act: 'click', target: rest };
   }
-  return { act, target: rest };
+  return { act: act === 'open' ? 'click' : act, target: rest };
 }
