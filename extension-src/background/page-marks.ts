@@ -1,7 +1,7 @@
 // Which pages hold a value that a person typed for an agent, and in which pages code of an agent ran. Both last as long as
 // the document, also when the person comes back to it, and outlive a restart of the service worker.
 import { NsmError } from '../../protocol/errors.ts';
-import { sessionStore } from './storage.ts';
+import { once, sessionStore } from './storage.ts';
 
 export interface PageMark {
   tabId: number;
@@ -80,6 +80,7 @@ export async function assertNoSecret(tabId: number, url = '') {
 }
 
 export async function noteAgentCode(tabId: number): Promise<{ undo(): void }> {
+  await loadPageMarks();
   const page = await pageIn(tabId);
   const isNew = page !== null && add('code', page);
   return { undo: () => void (isNew && remove('code', page)) };
@@ -94,10 +95,11 @@ export async function beforeAgentCode(tabId: number) {
   });
 }
 
-export async function loadPageMarks() {
-  marks = (await sessionStore.get('nsmPageMarks').catch(() => ({ nsmPageMarks: undefined }))).nsmPageMarks ?? marks;
+/** Without them nobody knows which page holds a secret: no tool may run then. */
+export const loadPageMarks = once(async () => {
+  marks = (await sessionStore.get('nsmPageMarks')).nsmPageMarks ?? marks;
   for (const mark of marks.secret) if ((await pageIn(mark.tabId))?.documentId === mark.documentId) holding.set(mark.tabId, mark.documentId);
-}
+});
 
 export function registerPageMarkListeners() {
   chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, documentId }) => {

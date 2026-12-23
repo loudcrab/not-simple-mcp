@@ -8,9 +8,9 @@ import { VERSION } from '../../protocol/version.ts';
 import { applyDomRules, type DomRule } from '../page/dom-rules.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { runInPage } from './in-page.ts';
-import { beforeAgentCode, holdsSecret, noteAgentCode } from './page-marks.ts';
+import { beforeAgentCode, holdsSecret, loadPageMarks, noteAgentCode } from './page-marks.ts';
 import { hostOf } from './security/address.ts';
-import { localStore } from './storage.ts';
+import { localStore, once } from './storage.ts';
 import type { SecurityManager } from './security-manager.ts';
 
 type RunAt = 'document_start' | 'document_end' | 'document_idle';
@@ -456,8 +456,6 @@ export class UserscriptManager {
   private readonly securityManager: SecurityManager | null;
   private readonly scripts = new Map<string, Userscript>();
   private gmValues: GmValues = {};
-  private loaded = false;
-  private initPromise: Promise<void> | null = null;
   private syncQueue: Promise<SyncResult | void> = Promise.resolve();
   /** Scripts whose registered code still carries older GM_setValue values. */
   private readonly staleValues = new Set<string>();
@@ -478,31 +476,22 @@ export class UserscriptManager {
     }
   }
 
-  async init() {
-    if (this.loaded) return;
-    if (this.initPromise) return this.initPromise;
-    this.initPromise = (async () => {
-      // The scripts are registered again below, without the sites these rules close.
-      await this.securityManager?.loadSettings();
-      // A failed read is an error here: the next save would write an empty list over what is there.
-      const data = await localStore.get('nsmUserscripts', 'nsmUserscriptValues');
-      if (Array.isArray(data.nsmUserscripts)) {
-        for (const s of data.nsmUserscripts) {
-          if (s && s.id) this.scripts.set(s.id, s);
-        }
+  private readonly load = once(async () => {
+    const data = await localStore.get('nsmUserscripts', 'nsmUserscriptValues');
+    if (Array.isArray(data.nsmUserscripts)) {
+      for (const s of data.nsmUserscripts) {
+        if (s && s.id) this.scripts.set(s.id, s);
       }
-      if (data.nsmUserscriptValues && typeof data.nsmUserscriptValues === 'object') {
-        this.gmValues = data.nsmUserscriptValues;
-      }
-      this.loaded = true;
-      await this.syncRegisteredUserScripts();
-    })();
-    try {
-      await this.initPromise;
-    } finally {
-      this.initPromise = null;
     }
-  }
+    if (data.nsmUserscriptValues && typeof data.nsmUserscriptValues === 'object') {
+      this.gmValues = data.nsmUserscriptValues;
+    }
+  });
+
+  readonly init = once(async () => {
+    await this.load();
+    await this.syncRegisteredUserScripts();
+  });
 
   /** Call at the top level: a message or a navigation may be what woke the service worker. */
   registerListeners() {
@@ -650,8 +639,6 @@ export class UserscriptManager {
   }
 
   async syncRegisteredUserScripts() {
-    // Before the scripts are read it would only take all of them away.
-    if (!this.loaded) await this.init();
     this.syncQueue = this.syncQueue.then(() => this._doSyncRegisteredUserScripts()).catch(() => {});
     return this.syncQueue;
   }
@@ -676,6 +663,11 @@ export class UserscriptManager {
   }
 
   async _doSyncRegisteredUserScripts(): Promise<SyncResult> {
+    // The settings may change before the scripts are read, and scripts that are not known here would be taken out of Chrome.
+    await this.load();
+    // Without the rules nobody knows which sites to leave out.
+    await this.securityManager?.loadSettings();
+
     const apiAvailable = await this.isUserScriptsApiAvailable();
     if (!apiAvailable) return { synced: false, reason: 'userScripts_api_unavailable' };
 
@@ -750,6 +742,7 @@ export class UserscriptManager {
     phase: 'document_start' | 'document_idle' | 'immediate' = 'document_idle'
   ) {
     await this.init();
+    await loadPageMarks();
     if (!tabUrl || !/^https?:/i.test(tabUrl)) return;
     if (this.securityManager) {
       if (this.securityManager.isBlockedScheme(tabUrl)) return;

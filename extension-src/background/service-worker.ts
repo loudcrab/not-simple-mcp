@@ -157,7 +157,7 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
       return;
     }
     if (info.menuItemId === 'nsm-share-tab') {
-      const firstSession = tabGroupManager.latestSessionId() || 'nsm-default';
+      const firstSession = (await tabGroupManager.latestSessionId()) || 'nsm-default';
       await tabGroupManager.grantSharedTab(firstSession, tab.id);
       playSound('complete').catch(() => {});
       return;
@@ -196,13 +196,9 @@ chrome.storage.onChanged.addListener(async (_changes, area) => {
 async function bootstrap() {
   await cdpManager.detachLeftovers();
   await i18n.init(registerContextMenus);
-  await loadSoundSettings();
-  await loadPageMarks();
-  // Whoever needs what could not be read now reads it again.
-  await securityManager.loadSettings().catch(console.error);
-  await tabGroupManager.init();
-  await workflowManager.init().catch(console.error);
-  await userscriptManager.init().catch(console.error);
+  const loads = [loadSoundSettings, loadPageMarks, () => securityManager.loadSettings(), tabGroupManager.init, workflowManager.init, userscriptManager.init];
+  // What Chrome cannot read now is read again by the first call that needs it. It holds up neither the others nor the connection.
+  for (const load of loads) await load().catch(console.error);
   await bridge.start();
   await chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
@@ -227,7 +223,10 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion = '' }) => {
     .then(async () => {
       if (reason === 'install') await i18n.setLang(browserLanguage());
       // A new version may have new texts in the chosen language.
-      else if ((await chrome.storage.local.get('nsmUiPack')).nsmUiPack) await i18n.setLang(i18n.getLang());
+      else {
+        const { nsmUiLang, nsmUiPack } = await chrome.storage.local.get<{ nsmUiLang?: string; nsmUiPack?: object }>(['nsmUiLang', 'nsmUiPack']);
+        if (nsmUiLang && nsmUiPack) await i18n.setLang(nsmUiLang);
+      }
     })
     .catch(console.error);
   dropOldGifs().catch(console.error);

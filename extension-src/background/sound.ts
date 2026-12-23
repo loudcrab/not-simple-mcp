@@ -1,6 +1,6 @@
 import type { SoundKind, SoundSettings } from '../shared/messages.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
-import { localStore } from './storage.ts';
+import { localStore, once } from './storage.ts';
 import { askOffscreen } from './to-page.ts';
 
 const DEFAULT_SOUND_SETTINGS: SoundSettings = {
@@ -14,18 +14,12 @@ const DEFAULT_SOUND_SETTINGS: SoundSettings = {
 };
 
 let settings: SoundSettings = { ...DEFAULT_SOUND_SETTINGS };
-let loaded = false;
+const load = once(async () => {
+  settings = { ...DEFAULT_SOUND_SETTINGS, ...(await localStore.get('nsmSoundSettings')).nsmSoundSettings };
+});
 
-async function load() {
-  if (loaded) return;
-  const { nsmSoundSettings: saved } = await localStore.get('nsmSoundSettings');
-  if (saved && typeof saved === 'object') settings = { ...DEFAULT_SOUND_SETTINGS, ...saved };
-  loaded = true;
-}
-
-/** After a failed read the defaults do for now, and the next call reads again. */
 export async function loadSoundSettings(): Promise<SoundSettings> {
-  await load().catch(console.error);
+  await load();
   return settings;
 }
 

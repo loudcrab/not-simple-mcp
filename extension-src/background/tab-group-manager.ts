@@ -5,7 +5,7 @@
 import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { installClickGuard } from '../page/click-guard.ts';
-import { localStore, sessionStore } from './storage.ts';
+import { localStore, once, sessionStore } from './storage.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AgentName, AgentState } from './notifications.ts';
@@ -132,8 +132,6 @@ export class TabGroupManager {
   private readonly closeTab: (tabId: number) => Promise<boolean>;
   private readonly onAgentState: (state: AgentState, session: AgentName, tabId?: number) => void;
   lifecycleSettings: LifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
-  private initialized = false;
-  private initPromise: Promise<void> | null = null;
 
   constructor({
     onTabsQuiet,
@@ -159,41 +157,25 @@ export class TabGroupManager {
     this.closeTab = closeTab || ((tabId) => chrome.tabs.remove(tabId).then(() => true));
   }
 
-  async init() {
-    if (this.initialized) return;
-    if (this.initPromise) return this.initPromise;
-    this.initPromise = (async () => {
-      await this.loadLifecycleSettings();
-      await this.restoreFromStorage();
-      this.initialized = true;
+  readonly init = once(async () => {
+    await this.loadLifecycleSettings();
+    await this.restoreFromStorage();
 
-      try {
-        if (chrome.alarms?.create) {
-          await chrome.alarms.create(IDLE_SWEEP_ALARM, { periodInMinutes: 1 });
-        }
-      } catch (e) {
-        console.warn('[TabGroupManager] Failed to create idle alarm:', e);
-      }
-    })();
     try {
-      await this.initPromise;
-    } finally {
-      this.initPromise = null;
+      if (chrome.alarms?.create) {
+        await chrome.alarms.create(IDLE_SWEEP_ALARM, { periodInMinutes: 1 });
+      }
+    } catch (e) {
+      console.warn('[TabGroupManager] Failed to create idle alarm:', e);
     }
-  }
+  });
 
-  private async readLifecycleSettings() {
-    const { nsmLifecycleSettings: saved } = await localStore.get('nsmLifecycleSettings');
-    if (saved && typeof saved === 'object') this.lifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS, ...saved };
-  }
-
-  /** After a failed read the ones that are there do for now, and the next call reads again. */
-  async loadLifecycleSettings() {
-    await this.readLifecycleSettings().catch(console.error);
-  }
+  private readonly loadLifecycleSettings = once(async () => {
+    this.lifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS, ...(await localStore.get('nsmLifecycleSettings')).nsmLifecycleSettings };
+  });
 
   async saveLifecycleSettings(partial: Partial<LifecycleSettings> = {}) {
-    await this.readLifecycleSettings();
+    await this.loadLifecycleSettings();
     const before = this.lifecycleSettings;
     this.lifecycleSettings = {
       ...this.lifecycleSettings,
@@ -207,30 +189,23 @@ export class TabGroupManager {
   }
 
   async restoreFromStorage() {
-    try {
-      const data = await sessionStore.get('nsmSessions');
-      const stored = data.nsmSessions;
-      if (stored && typeof stored === 'object') {
-        for (const [sessionId, info] of Object.entries(stored)) {
-          try {
-            const grp = await chrome.tabGroups.get(info.groupId);
-            if (grp) {
-              this.sessions.set(sessionId, {
-                lifecycle: 'auto',
-                isolatedWindow: false,
-                agentName: info.baseTitle || sessionId,
-                sharedTabIds: Array.isArray(info.sharedTabIds) ? info.sharedTabIds : [],
-                ...info,
-                windowId: grp.windowId,
-              });
-            }
-          } catch {
-            // Group no longer exists
-          }
+    const { nsmSessions = {} } = await sessionStore.get('nsmSessions');
+    for (const [sessionId, info] of Object.entries(nsmSessions)) {
+      try {
+        const grp = await chrome.tabGroups.get(info.groupId);
+        if (grp) {
+          this.sessions.set(sessionId, {
+            lifecycle: 'auto',
+            isolatedWindow: false,
+            agentName: info.baseTitle || sessionId,
+            sharedTabIds: Array.isArray(info.sharedTabIds) ? info.sharedTabIds : [],
+            ...info,
+            windowId: grp.windowId,
+          });
         }
+      } catch {
+        // Group no longer exists
       }
-    } catch (e) {
-      console.warn('[TabGroupManager] restoreFromStorage error:', e);
     }
   }
 
@@ -402,7 +377,7 @@ export class TabGroupManager {
     if (!session) return [];
     const groupTabs =
       session.groupId && session.groupId !== -1
-        ? await chrome.tabs.query({ groupId: session.groupId }).catch(() => [])
+        ? await chrome.tabs.query({ groupId: session.groupId })
         : [];
     const seen = new Set(groupTabs.map((t) => t.id));
     const extras: chrome.tabs.Tab[] = [];
@@ -667,7 +642,8 @@ export class TabGroupManager {
   }
 
   /** The agent that did something last: who a person means who shares a tab without saying with whom. */
-  latestSessionId(): string | undefined {
+  async latestSessionId(): Promise<string | undefined> {
+    await this.init();
     return [...this.sessions.values()].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0]?.sessionId;
   }
 
@@ -841,7 +817,7 @@ export class TabGroupManager {
     const session = this.sessions.get(sessionId);
     if (!session) return { sessionId, closedTabs: 0, ungroupedTabs: 0 };
 
-    const groupTabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
+    const groupTabs = await chrome.tabs.query({ groupId: session.groupId });
     const sharedSet = new Set(Array.isArray(session.sharedTabIds) ? session.sharedTabIds : []);
     const tabIds = Array.from(new Set([...groupTabs.map((t) => t.id as number).filter(Boolean), ...sharedSet]));
     this.onTabsQuiet(tabIds, { ended: true });
@@ -914,11 +890,11 @@ export class TabGroupManager {
   }
 
   async handleSessionDisconnected(sessionId: string) {
+    await this.init();
     const session = this.sessions.get(sessionId);
     if (!session) return;
     this.reportFinished(sessionId);
     session.agentDone = true;
-    await this.loadLifecycleSettings();
 
     if (session.lifecycle === 'auto' && this.lifecycleSettings.closeAutoGroupsOnDisconnect) {
       this.clearDisconnectTimer(sessionId);
@@ -1085,7 +1061,6 @@ export class TabGroupManager {
 
   /** Closes what agents have left behind. Of one that is only silent nothing is closed: it may think, or its hub has lost the news of its end. */
   async sweepIdleGroups(maxIdleMs: number | null = null) {
-    await this.loadLifecycleSettings();
     const effectiveMaxIdleMs =
       typeof maxIdleMs === 'number'
         ? maxIdleMs
