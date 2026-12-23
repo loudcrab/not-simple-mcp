@@ -120,3 +120,21 @@ for (const [name, button, part] of [['popup', '[data-preset=autopilot]', 'POPUP_
     assert.equal(await press(), '');
   });
 }
+
+for (const [name, button] of [['popup', '#btn-kill-all'], ['sidepanel', '#sp-kill']] as const) {
+  test(`${name}: "Stop all" says what became of the schedules, until the next action`, async () => {
+    const page = await openPage(name, { health: 'connected', paired: true });
+    const { document, chrome } = page.window as unknown as { document: Document; chrome: { runtime: { sendMessage(m: { type: string }): Promise<unknown> } } };
+    const real = chrome.runtime.sendMessage;
+    const press = async () => {
+      document.querySelector<HTMLElement>(button)!.click();
+      await page.settle();
+      await page.tick();
+      return document.querySelector('[role="status"].nsm-window-note')?.textContent;
+    };
+    chrome.runtime.sendMessage = async (message) => (message.type === 'UI_EMERGENCY_STOP' ? { ok: true, note: 'Schedules paused: 2.', error: '' } : real(message));
+    assert.equal(await press(), 'Schedules paused: 2.');
+    chrome.runtime.sendMessage = real;
+    assert.equal(await press(), '');
+  });
+}

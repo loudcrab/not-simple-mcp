@@ -1,59 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { buildSync } from 'esbuild';
-import type { AskPayload, ContentMessage, PageMessage } from '../extension-src/shared/messages.ts';
-import { openPage } from './page.ts';
-
-const SRC = path.join(import.meta.dirname, '../extension-src');
-const scripts = ['shared/i18n.ts', 'content/cursor-motion.ts', 'content/agent-visual-indicator.ts'].map(
-  (file) => buildSync({ entryPoints: [path.join(SRC, file)], bundle: true, write: false, format: 'iife' }).outputFiles[0].text
-);
-
-/** A page with our cards script in it. */
-async function openCards({ html = '<input id="page">', lang = 'en' } = {}) {
-  const page = openPage(html);
-  const { window, document } = page;
-  const sent: ContentMessage[] = [];
-  let receive = (_message: PageMessage, _sender: unknown, _reply: (answer: unknown) => void) => {};
-  Object.assign(window, {
-    chrome: {
-      runtime: {
-        sendMessage: async (message: ContentMessage) => void sent.push(structuredClone(message)),
-        onMessage: { addListener: (listener: typeof receive) => (receive = listener) },
-      },
-      storage: { local: { get: async () => ({ nsmUiLang: lang }) }, onChanged: { addListener() {} } },
-    },
-  });
-  let shadow!: ShadowRoot;
-  const { attachShadow } = window.Element.prototype;
-  window.Element.prototype.attachShadow = function (init) {
-    return (shadow = attachShadow.call(this, init));
-  };
-  for (const script of scripts) window.eval(script);
-  await new Promise((r) => setImmediate(r));
-
-  return {
-    window,
-    document,
-    sent,
-    show: (message: PageMessage) => new Promise((resolve) => receive(message, {}, resolve)),
-    find: <T extends HTMLElement = HTMLElement>(selector: string) => shadow.querySelector(selector) as T,
-    all: (selector: string) => [...shadow.querySelectorAll<HTMLElement>(selector)],
-    focused: () => shadow.activeElement as HTMLElement | null,
-    button: (text: string) => [...shadow.querySelectorAll('button')].find((b) => b.textContent === text) as HTMLButtonElement,
-    press: (target: Element, key: string) =>
-      target.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, composed: true, cancelable: true })),
-    /** Chrome takes the focus away from what is hidden; jsdom does not. */
-    dropHiddenFocus: () => {
-      const focused = shadow.activeElement as HTMLElement | null;
-      for (let node: Node | null = focused; node; node = node.parentNode ?? (node as ShadowRoot).host) {
-        const { visibility, display } = (node as HTMLElement).style ?? {};
-        if (visibility === 'hidden' || display === 'none') focused?.blur();
-      }
-    },
-  };
-}
+import type { AskPayload, PageMessage } from '../extension-src/shared/messages.ts';
+import { openCards } from './cards.ts';
 
 const ask = (rest: Partial<AskPayload>): AskPayload => ({
   type: 'TAB_UI_SHOW_ASK',
@@ -121,6 +69,7 @@ test('a card that asks can be read and filled from the keyboard', async () => {
   cards.press(cards.find('#nsm-ui-ask textarea'), 's');
   assert.equal(seen, 0);
 
+  cards.waitForQuestion();
   cards.button('Cancel').click();
   assert.equal(cards.document.activeElement, pageInput, 'the page gets its focus back');
 });
@@ -145,6 +94,7 @@ test('a card with an empty required field is not sent', async () => {
     input.dispatchEvent(new cards.window.Event('input', { bubbles: true }));
   };
 
+  cards.waitForQuestion();
   change(city, '  ');
   for (const expected of [city, gift, terms]) {
     submit();

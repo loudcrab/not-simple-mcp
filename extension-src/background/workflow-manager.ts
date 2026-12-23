@@ -9,7 +9,7 @@ import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
-import type { RunningCall } from './running-call.ts';
+import { stoppedByUser, type RunningCall } from './running-call.ts';
 import { localStore, sessionStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
@@ -238,6 +238,8 @@ export interface Schedule {
   createdAt: number;
   lastRunAt: number | null;
   lastStatus: string | null;
+  /** Turned off by the person: it stays in the list and starts nothing. */
+  paused?: boolean;
 }
 
 export interface Recording {
@@ -333,7 +335,7 @@ export class WorkflowManager {
         }
         // Chrome may drop alarms when it restarts.
         for (const sc of this.schedules.values()) {
-          if (!(await chrome.alarms.get(sc.alarmName))) await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
+          if (!sc.paused && !(await chrome.alarms.get(sc.alarmName))) await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
         }
       } catch {}
       this.loaded = true;
@@ -775,12 +777,36 @@ export class WorkflowManager {
     return { unscheduled: scheduleId };
   }
 
+  /** Several are saved at once, so without room on the disk every one of them stays as it was. */
+  async setSchedulePaused(scheduleId: string | string[], paused: boolean) {
+    await this.init();
+    const changed = [scheduleId].flat().map((id) => {
+      const sc = this.schedules.get(id);
+      if (!sc) throw new Error(`Schedule '${id}' not found`);
+      return { ...sc, paused };
+    });
+    await this.change(() => changed.forEach((sc) => this.schedules.set(sc.id, sc)));
+    for (const sc of changed) {
+      if (paused) await chrome.alarms.clear(sc.alarmName);
+      else await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
+    }
+  }
+
+  /** Pauses every schedule that is on and says how many there were. */
+  async pauseAllSchedules() {
+    await this.init();
+    const on = [...this.schedules.values()].filter((sc) => !sc.paused).map((sc) => sc.id);
+    if (on.length) await this.setSchedulePaused(on, true);
+    return on.length;
+  }
+
   async handleAlarm(alarm: chrome.alarms.Alarm) {
     if (!alarm?.name?.startsWith(WORKFLOW_ALARM_PREFIX)) return false;
     await this.init();
     const scheduleId = alarm.name.slice(WORKFLOW_ALARM_PREFIX.length);
     const sc = this.schedules.get(scheduleId);
-    if (!sc) return false;
+    if (!sc || sc.paused) return false;
+    let lastStatus = 'ok';
     const sessionId = `sched_${scheduleId}_${Date.now().toString(36)}`;
     try {
       const executor = this.getToolExecutor();
@@ -790,17 +816,23 @@ export class WorkflowManager {
           lifecycle: 'ephemeral',
         });
       }
+      // Everything may have been stopped while the group was made.
+      const now = this.schedules.get(scheduleId);
+      if (!now || now.paused) throw stoppedByUser();
       const { status, executedSteps, results, note } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
-      sc.lastStatus = status === 'ok' ? ['ok', note].filter(Boolean).join('. ') : `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
+      lastStatus = status === 'ok' ? ['ok', note].filter(Boolean).join('. ') : `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
     } catch (err) {
-      sc.lastStatus = `error: ${(err as Error)?.message || String(err)}`;
+      lastStatus = `error: ${(err as Error)?.message || String(err)}`;
     } finally {
-      sc.lastRunAt = Date.now();
       if (sc.lifecycle === 'ephemeral' && this.tabGroupManager) {
         await this.tabGroupManager.closeSessionGroup(sessionId).catch(() => {});
       }
     }
-    await this.change(() => {});
+    await this.change(() => {
+      // Paused or deleted during the run, it stays so.
+      const now = this.schedules.get(scheduleId);
+      if (now) this.schedules.set(scheduleId, { ...now, lastRunAt: Date.now(), lastStatus });
+    });
     return true;
   }
 }

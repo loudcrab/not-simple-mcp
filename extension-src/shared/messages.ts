@@ -325,6 +325,7 @@ export type UiMessage =
   | { type: 'UI_START_PICKER'; mode?: 'element' | 'region' }
   | { type: 'UI_SHARE_ACTIVE_TAB'; sessionId?: string }
   | { type: 'UI_WORKFLOW_ACTION'; payload: Partial<ToolArgs<'workflow_recorder'>> }
+  | { type: 'UI_PAUSE_SCHEDULE'; scheduleId: string; paused: boolean }
   | { type: 'UI_UPDATE_SECURITY'; settings: Partial<SecuritySettings> }
   | { type: 'UI_UPDATE_SOUND'; settings: Partial<SoundSettings> }
   | { type: 'UI_TEST_SOUND'; kind?: SoundKind; tone?: string; volume?: number }
