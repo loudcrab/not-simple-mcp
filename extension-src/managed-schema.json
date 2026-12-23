@@ -19,7 +19,7 @@
       "type": "boolean"
     },
     "confirmDangerousClicks": { "title": "Ask before dangerous clicks", "description": "true keeps the question on.", "type": "boolean" },
-    "confirmJsExecution": { "title": "Ask before scripts run", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmJsExecution": { "title": "Ask before JavaScript of an agent, logpoints, running and changing userscripts, and tools of a page", "description": "true keeps the question on.", "type": "boolean" },
     "confirmFileUpload": { "title": "Ask before files are uploaded", "description": "true keeps the question on.", "type": "boolean" },
     "confirmNetworkBody": { "title": "Ask before network bodies are read", "description": "true keeps the question on.", "type": "boolean" },
     "confirmNetworkMock": { "title": "Ask before network requests are changed", "description": "true keeps the question on.", "type": "boolean" },

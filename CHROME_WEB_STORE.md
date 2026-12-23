@@ -30,7 +30,7 @@
 | **`webNavigation`** | Automatically adopt child popups and `target="_blank"` tabs opened from an agent tab back into the same isolated session Tab Group, and cancel a password form (`protected_input`) when the page it was opened for changes. |
 | **`notifications`** | Display OS notifications when an agent requests human confirmation (`smart_guard` / `strict_ask`), waits for the user or ends its session (these two can be turned off), or when a `GM_notification` userscript helper runs. |
 | **`downloads`** | Track files downloaded during automated QA test runs and power explicit, user-approved download verification (`chrome_context.search_downloads`). |
-| **`bookmarks` / `history`** | Power explicit, user-approved workspace lookup actions in `chrome_context` (`search_bookmarks`, `add_bookmark`, `delete_bookmark`, `search_history`), gated behind `confirmWorkspaceRead` by default. |
+| **`bookmarks` / `history`** | Power explicit, user-approved workspace lookup actions in `chrome_context` (`search_bookmarks`, `add_bookmark`, `delete_bookmark`, `search_history`), reads gated behind `confirmWorkspaceRead` by default, changes always with a question of their own except in Autopilot. |
 | **`cookies`** | Power `storage_manager` cookie inspection/state export for authenticated QA testing, gated behind `confirmStorageAccess` with secret-value redaction by default. |
 | **`sidePanel`** | Render the live Multi-Agent Mission Control dashboard, Approval Queue, Visual Feedback Sticker launcher, Userscript quick toggles, Workflow Recorder, and Audit Log alongside tabs. |
 | **`contextMenus`** | Add right-click page actions (`Pick an element for the agent`, `Capture an area for the agent`, `Pin feedback notes`) for fast human-in-the-loop targeting. |

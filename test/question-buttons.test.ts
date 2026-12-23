@@ -8,7 +8,6 @@ import { languagePack, openExtensionPage, stateOf } from './extension-page.ts';
 
 const who = { agentName: 'agent', accentColor: '#1d9bf0' };
 const permission = (requestId: string) => ({ type: 'SHOW_PERMISSION_PROMPT', requestId, agentName: 'agent', toolName: 'computer' }) as PageMessage;
-const tabAsk = (requestId: string) => ({ type: 'SHOW_TAB_ASK', requestId, ...who, hint: '', position: 'top' }) as PageMessage;
 const choice = { id: 'size', type: 'buttons', label: 'Size', placeholder: '', defaultValue: '', required: true, options: [{ value: 's', label: 'Small' }] };
 const cardAsk = (requestId: string) => ({ type: 'TAB_UI_SHOW_ASK', requestId, ...who, title: 'Size', description: '', fields: [choice], submitLabel: '', cancelLabel: '', position: 'center' }) as PageMessage;
 const handoff = (requestId: string) => ({ type: 'TAB_UI_SHOW_HANDOFF', requestId, ...who, title: 'Sign in', instructions: '', continueLabel: '', cancelLabel: '' }) as PageMessage;
@@ -25,8 +24,6 @@ async function openPageWithClock() {
 
 for (const [name, question, label] of [
   ['permission, refused', permission, 'Deny'],
-  ['request for a tab', tabAsk, 'Share tab'],
-  ['request for a tab, refused', tabAsk, 'Decline'],
   ['choice of the agent', cardAsk, 'Small'],
   ['choice of the agent, refused', cardAsk, 'Cancel'],
   ['step for the person', handoff, 'Continue'],
@@ -50,12 +47,12 @@ for (const [name, question, label] of [
 
 test('page: the second click does not answer the question that was behind the first one', async () => {
   const page = await openPageWithClock();
-  await page.show(tabAsk('behind'));
+  await page.show(handoff('behind'));
   await page.show(permission('front'));
   page.pass(600);
   page.button('Deny').click();
   page.pass(150);
-  page.button('Share tab').click();
+  page.button('Continue').click();
   assert.deepEqual(page.answers(), ['front']);
 });
 

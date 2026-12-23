@@ -12,7 +12,6 @@ function showOver() {
   byId('form').hidden = true;
   byId('over').hidden = false;
   byId('over-text').textContent = t('protected_over');
-  byId('close').focus();
 }
 
 async function start() {

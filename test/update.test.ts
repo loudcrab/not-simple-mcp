@@ -61,7 +61,36 @@ test('after such an update the welcome page says that the browser has to be pair
   assert.equal(el.hidden, false);
   assert.match(el.textContent!, /version 3.*paired.*settings.*stay.*Copy the text below/is);
   assert.ok(page.document.querySelector('#setup-card textarea'), 'the text to copy');
+  state = stateOf({ health: 'connecting', paired: true });
+  await page.tick();
+  assert.equal(el.hidden, true, 'its words point to a text that is not there now');
   state = stateOf({ health: 'connected', paired: true });
+  await page.tick();
+  assert.equal(el.hidden, true);
+});
+
+test('after such an update the welcome page says how many schedules are on and leads to their list', async () => {
+  const on = { paused: false };
+  let state = { ...stateOf({ health: 'no-hub' }), schedules: [on, { paused: true }, on] };
+  const note = async (search: string) => {
+    const page = await openExtensionPage('welcome', { search, reply: () => state });
+    return { page, el: page.document.getElementById('w-schedules')! };
+  };
+  assert.equal((await note('')).el.hidden, true, 'a first installation has nothing from before');
+  const { page, el } = await note('?updated');
+  assert.equal(el.hidden, false);
+  assert.match(el.textContent!, /Schedules that are on: 2/);
+  const link = el.querySelector('a')!;
+  assert.equal(link.getAttribute('href'), 'options.html#workflows');
+  const settings = await openExtensionPage('options', { reply: () => state, search: '#workflows' });
+  assert.deepEqual([...settings.document.querySelectorAll('.panel.active')].map((p) => p.id), ['tab-workflows']);
+  assert.ok(settings.document.querySelector('#tab-workflows #opt-schedules'));
+
+  state = { ...stateOf({ health: 'connected', paired: true }), schedules: [on] };
+  await page.tick();
+  assert.equal(el.hidden, false, 'also once the browser is connected');
+  assert.match(el.textContent!, /Schedules that are on: 1/);
+  state = { ...state, schedules: [{ paused: true }] as never };
   await page.tick();
   assert.equal(el.hidden, true);
 });

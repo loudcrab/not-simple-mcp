@@ -5,7 +5,7 @@ import { nativeAllowed } from './hub-link.ts';
 import { showSession } from './notifications.ts';
 import type { ApprovalWindow } from './own-windows.ts';
 import type { SecurityManager } from './security-manager.ts';
-import { holderOf, stopCalls, stoppedByUser } from './running-call.ts';
+import { holderOf, RunningCall, stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
 import { sessionStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -152,7 +152,6 @@ export function createUiApi(deps: UiApiDeps) {
       await approvalWindow.bringToFront();
       return { ok: true };
     },
-    TAB_ASK_RESPONSE: (msg) => ({ ok: toolExecutor.tabs.tabAsks.answer(msg.requestId, msg.decision) }),
     NSM_PICKER_RESULT: (msg) => ({ ok: toolExecutor.picker.pickers.answer(msg.requestId, msg) }),
     async NSM_STICKER_ADDED(msg, sender) {
       const sticker = await toolExecutor.stickers.recordStickerFromPage(sender.tab?.id, msg.sticker);
@@ -231,10 +230,12 @@ export function createUiApi(deps: UiApiDeps) {
       await tabGroupManager.grantSharedTab(sessionId, tab.id);
       return { ok: true, tabId: tab.id, sessionId };
     },
-    UI_WORKFLOW_ACTION: async (msg) => ({
-      ok: true,
-      result: await toolExecutor.workflows.handleWorkflowRecorder('ui-workflow', msg.payload || {}),
-    }),
+    async UI_WORKFLOW_ACTION(msg) {
+      // One call for a whole run: "Stop all" between two steps ends it too.
+      const call = new RunningCall('ui-workflow');
+      const result = await toolExecutor.workflows.handleWorkflowRecorder('ui-workflow', msg.payload || {}, call).finally(() => call.finish());
+      return { ok: true, result };
+    },
     async UI_PAUSE_SCHEDULE(msg) {
       await workflowManager.setSchedulePaused(msg.scheduleId, msg.paused);
       return { ok: true };

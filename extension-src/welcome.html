@@ -15,6 +15,9 @@
       .nsm-setup-prompt {
         min-height: 280px;
       }
+      a.nsm-btn {
+        text-decoration: none;
+      }
       .w-footer {
         display: flex;
         align-items: center;
@@ -46,6 +49,13 @@
       <section id="w-done" class="nsm-setup" role="status" hidden>
         <h2 class="nsm-setup-title" data-i18n="welcome_done_title">Your browser is connected</h2>
         <p class="nsm-setup-text" data-i18n="welcome_done_text">Ask your agent to open a page in Chrome.</p>
+      </section>
+      <section id="w-schedules" class="nsm-setup" hidden>
+        <h2 id="w-schedules-title" class="nsm-setup-title"></h2>
+        <p class="nsm-setup-text" data-i18n="welcome_schedules_text">They go on starting recorded flows by themselves.</p>
+        <div class="nsm-setup-actions">
+          <a class="nsm-btn sm" href="options.html#workflows" target="_blank" data-i18n="welcome_schedules_link">Open the list of schedules</a>
+        </div>
       </section>
       <footer class="w-footer">
         <select id="lang" class="nsm-select nsm-lang" data-lang-select data-i18n-title="lang_toggle_title" title="Interface language"></select>

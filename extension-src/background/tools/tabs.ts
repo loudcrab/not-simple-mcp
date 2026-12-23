@@ -3,9 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { activeTab } from '../own-windows.ts';
-import { PendingAnswers } from '../pending-answers.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
-import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
 
@@ -18,8 +16,6 @@ interface ListedTab {
 }
 
 export class TabTools {
-  readonly tabAsks = new PendingAnswers<'allow' | 'deny' | 'timeout'>();
-
   constructor(private readonly ctx: ToolContext) {}
 
   /** A page of a closed site stays in the list, but neither its title nor its address is for the agent. */
@@ -121,7 +117,7 @@ export class TabTools {
     return tab;
   }
 
-  /** Without a number: a tab the hint names, or the one the person has in front. Either way they are asked on that very page. */
+  /** Without a number: a tab the hint names, or the one the person has in front. Either way the question names it. */
   private async guessUserTab(hint = ''): Promise<chrome.tabs.Tab> {
     const { tabGroups, permissions } = this.ctx;
     const isUsers = (tab: chrome.tabs.Tab) => Boolean(tab.id) && !tabGroups.findSessionByTab(tab) && !permissions.blockedBy(tab.url || '');
@@ -134,48 +130,21 @@ export class TabTools {
     return inFront;
   }
 
-  async handleRequestUserTab(args: ToolArgs<'request_user_tab'>, { sessionId, call }: SessionCall) {
-    const targetTab = args.tabId != null ? await this.userTab(sessionId, args.tabId) : await this.guessUserTab(args.hint);
-    const targetTabId = targetTab.id as number;
-    this.ctx.permissions.assertNotBlocked(targetTab.url || '');
-    const domain = this.ctx.permissions.extractDomain(targetTab.url || '');
-
-    const session = this.ctx.tabGroups.sessions.get(sessionId);
-    const agentName = session?.agentName || session?.baseTitle || sessionId;
-    const accentColor = session?.accentColor || '#3B82F6';
-    const requestId = `tabask_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const timeoutMs = Math.min(300, Math.max(15, Number(args.timeoutSec || 120))) * 1000;
-
-    await ensureVisualIndicator(targetTabId);
-    this.ctx.playSound('action_required');
-
-    const answer = this.tabAsks.wait(requestId, timeoutMs, 'timeout', call);
-    void tellPage(targetTabId, {
-      type: 'SHOW_TAB_ASK',
-      requestId,
-      agentName,
-      accentColor,
-      hint: args.hint || `Allow ${agentName} to read and interact with "${targetTab.title || domain}"?`,
-      position: args.position === 'bottom' ? 'bottom' : 'top',
-    }).then(async (shown) => {
-      if (shown) return;
-      // Chrome allows no banner on this page: the popup, the side panel and a notification ask instead.
-      const ask = { action: 'adopt_tab', tabId: targetTabId };
-      const perm = await this.ctx.permissions
-        .checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call, summary: aboutTab('ask_adopt', targetTab) })
-        .catch(() => null);
-
-      this.tabAsks.answer(requestId, perm?.allowed ? 'allow' : 'deny');
+  async handleRequestUserTab(args: ToolArgs<'request_user_tab'>, { sessionId, call, note }: SessionCall) {
+    const asked = args.tabId != null ? await this.userTab(sessionId, args.tabId) : await this.guessUserTab(args.hint);
+    const tabId = asked.id as number;
+    this.ctx.permissions.assertNotBlocked(asked.url || '');
+    // Draws the panel that points to the question: a page of the person may have no script of ours yet.
+    await ensureVisualIndicator(tabId);
+    const perm = await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'tabs_manage_mcp', asked.url, { action: 'adopt_tab', tabId }, {
+      call,
+      note,
+      summary: aboutTab('ask_adopt', asked),
+      detail: args.hint && `hint: ${args.hint}`,
     });
-    const decision = await this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer);
+    if (!perm.allowed) throw new NsmError('TAB_SHARE_DECLINED', `TabShareDeclinedError: Tab ${tabId} was not shared. ${perm.error}`);
 
-    await tellPage(targetTabId, { type: 'HIDE_TAB_ASK' });
-
-    if (decision !== 'allow') {
-      throw new NsmError('TAB_SHARE_DECLINED', `TabShareDeclinedError: User declined sharing tab #${targetTab.id} (${decision}).`);
-    }
-
-    const { tab } = await this.ctx.tabGroups.grantSharedTab(sessionId, targetTabId, {
+    const { tab } = await this.ctx.tabGroups.grantSharedTab(sessionId, tabId, {
       adoptIntoGroup: Boolean(args.adoptIntoGroup),
     });
     return {
