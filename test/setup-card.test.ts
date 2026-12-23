@@ -85,3 +85,10 @@ test('the settings page says "saved" only when every part was saved', async () =
   assert.equal(await save(), 'Settings saved');
   for (const part of ['UI_UPDATE_SECURITY', 'UI_UPDATE_SOUND', 'UI_UPDATE_LIFECYCLE', 'UI_SAVE_BRIDGE']) assert.equal(await save(part), `No: ${part}`);
 });
+
+test('the popup says "connected" when it is, and something else when it is not', async () => {
+  const line = async (first: Partial<typeof bridge>) => (await openPage('popup', first)).window.document.getElementById('bridge-badge-text')!.textContent!;
+  const connected = await line({ health: 'connected', paired: true });
+  assert.match(connected, /connected/i);
+  assert.notEqual(await line({ health: 'no-hub' }), connected);
+});

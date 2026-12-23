@@ -107,6 +107,7 @@ test('every answer that allows says so in every language', () => {
   for (const [lang, verb] of Object.entries(verbs)) {
     const pack = languagePack(lang) ?? (globalThis.NsmI18n.DICT as Record<string, Record<string, string>>)[lang];
     for (const key of ['allow_once', 'allow_hour', 'allow_session', 'allow_domain']) assert.ok(pack[key].toLowerCase().includes(verb), `${lang} ${key}: ${pack[key]}`);
+    assert.equal(new Set(['allow_once', 'allow_hour', 'allow_session', 'allow_domain'].map((key) => pack[key])).size, 4, lang);
     assert.ok(!pack.deny_btn.toLowerCase().includes(verb), `${lang}: ${pack.deny_btn}`);
   }
 });

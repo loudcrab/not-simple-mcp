@@ -493,7 +493,7 @@ declare global {
       widget_handoff_title: 'Передача человеку',
       widget_handoff_desc: 'Панель паузы для ручного входа, 2FA или проверки',
       widget_mock_title: 'QA-моки сети',
-      widget_mock_desc: 'Быстрое переключение network_intercept прямо на сайте',
+      widget_mock_desc: 'Плавающие готовые ответы network_intercept (200 / 500 / задержка)',
       widget_prog_title: 'Прогресс и пауза',
       widget_prog_desc: 'Список шагов с кнопками Пауза, Пропустить и Стоп',
       opt_notify_title: 'Уведомления',

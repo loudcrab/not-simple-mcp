@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { globSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { buildSync } from 'esbuild';
 import { languagePack, openExtensionPage } from './extension-page.ts';
+import { openPage } from './page.ts';
 import { settle, startWorker } from './worker.ts';
 
 const menus: string[] = [];
@@ -20,8 +22,8 @@ test('every language is offered and has every text with its placeholders', () =>
     for (const [key, text] of Object.entries(texts)) {
       assert.ok(text.trim(), `${lang} ${key} is empty`);
       assert.deepEqual(placeholders(text), placeholders(DICT.en[key]), `${lang} ${key}`);
-      // The name of a tool, a setting of Chrome or a key is the same everywhere.
-      for (const name of DICT.en[key].match(/\w+_\w+|chrome:\/\/\w*|Ctrl\+Shift\+\w|2FA/g) ?? []) assert.ok(text.includes(name), `${lang} ${key}: ${name}`);
+      // The name of a tool, a setting of Chrome or a key is the same everywhere, and so is a number.
+      for (const name of DICT.en[key].match(/\w+_\w+|chrome:\/\/\w*|Ctrl\+Shift\+\w|2FA|\d{2,}/g) ?? []) assert.ok(text.includes(name), `${lang} ${key}: ${name}`);
     }
     const untranslated = Object.keys(texts).filter((key) => texts[key] === DICT.en[key]);
     assert.ok(untranslated.length < 15, `${lang} repeats English in ${untranslated.join(', ')}`);
@@ -84,4 +86,18 @@ test('a new version brings its own texts in the chosen language', async () => {
 
 test('a value is shown as it is, also when it looks like a placeholder or a pattern', () => {
   assert.equal(t('ask_risky', { place: '{what}', what: '$& {place}' }), 'Action risquée sur {what} : « $& {place} »');
+});
+
+test('a site keeps its own texts and language, also when it uses data-i18n itself', async () => {
+  const { window } = openPage('<p data-i18n="app_name">Bonjour</p><input data-i18n-placeholder="app_name" placeholder="Nom">');
+  const { document } = window;
+  document.documentElement.lang = 'fr';
+  Object.assign(window, {
+    chrome: { runtime: { id: 'self', getURL: (file: string) => `chrome-extension://self/${file}` }, storage: { local: { get: async () => ({ nsmUiLang: 'ru' }) }, onChanged: { addListener() {} } } },
+  });
+  window.eval(buildSync({ entryPoints: ['extension-src/shared/i18n.ts'], bundle: true, write: false, format: 'iife' }).outputFiles[0].text);
+  const { NsmI18n } = window as unknown as { NsmI18n: typeof globalThis.NsmI18n };
+  await NsmI18n.init();
+  assert.equal(NsmI18n.t('app_name'), DICT.ru.app_name);
+  assert.deepEqual([document.documentElement.lang, document.querySelector('p')!.textContent, document.querySelector('input')!.placeholder], ['fr', 'Bonjour', 'Nom']);
 });

@@ -182,6 +182,21 @@ test('what the person did is not reported: closing the group, stopping the agent
   assert.deepEqual([shown(), sounds()], [[], ['error']]);
 });
 
+test('the switch "when an agent finishes" silences that sound and nothing else', async (t) => {
+  t.after(() => ask({ type: 'UI_UPDATE_SOUND', settings: { onComplete: true } }));
+  const finish = async (sessionId: string) => {
+    await agent(sessionId);
+    await call(sessionId, 'tabs_manage_mcp', { action: 'complete' });
+    await settle();
+    return sounds();
+  };
+  assert.deepEqual(await finish('loud'), ['complete']);
+  await ask({ type: 'UI_UPDATE_SOUND', settings: { onComplete: false } });
+  assert.deepEqual(await finish('quiet'), []);
+  await ask({ type: 'UI_EMERGENCY_STOP' });
+  assert.deepEqual(sounds(), ['error']);
+});
+
 test('the id of a notification leads back to its tab and session', () => {
   assert.deepEqual(parseAgentNotification('nsm-agent:42:mcp:1:a'), { tabId: 42, sessionId: 'mcp:1:a' });
   assert.equal(parseAgentNotification('perm_1_x'), null);

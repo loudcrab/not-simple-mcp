@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS } from '../extension-src/background/security/policy.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import { installFakeChrome } from './fake-chrome.ts';
 
@@ -72,4 +73,12 @@ test('userscripts are kept off blocked pages', async () => {
     assert.ok(patterns.includes(p), p);
   }
   assert.ok(!patterns.includes('*://example.com/*'));
+});
+
+test('userscripts are kept off the protected sites, unless the person allowed one or runs on autopilot', () => {
+  const patterns = (change: object) => blockedMatchPatterns({ ...DEFAULT_SECURITY_SETTINGS, ...change });
+  for (const site of ['*://*.chase.com/*', '*://chase.com/*', '*://accounts.google.com/*', '*://web.telegram.org/*']) assert.ok(patterns({}).includes(site), site);
+  assert.ok(!patterns({ allowedDomains: ['chase.com'] }).includes('*://chase.com/*'));
+  assert.deepEqual(patterns({ preset: 'autopilot' }), []);
+  assert.deepEqual(patterns({ protectSensitiveSites: false }), []);
 });

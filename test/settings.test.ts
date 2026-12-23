@@ -53,3 +53,17 @@ test('an update clears the GIFs that older versions left, and nothing else', asy
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(areas.local, rest);
 });
+
+test('the history of actions keeps the last 500, and cleared it is gone from the disk too', async () => {
+  const saved = () => (areas.local.nsmAuditLog ?? []) as unknown[];
+  // It is written 0.6 s after the last action.
+  const written = () => new Promise((r) => setTimeout(r, 700));
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot' } });
+  const { createdTabId: tabId } = await call('busy', 'tabs_create_mcp');
+  for (let i = 0; i < 510; i++) await call('busy', 'handle_dialog', { tabId, action: 'get_last' });
+  await written();
+  assert.equal(saved().length, 500);
+  assert.equal((await ask({ type: 'UI_CLEAR_AUDIT_LOG' })).ok, true);
+  await written();
+  assert.deepEqual(saved(), []);
+});
