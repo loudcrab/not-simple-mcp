@@ -10,7 +10,14 @@ const ERROR_NAMES = {
   DOMAIN_TRANSITION_PAUSED: 'DomainTransitionPausedError',
   TAB_SHARE_DECLINED: 'TabShareDeclinedError',
   ELEMENT_OCCLUDED: 'ElementOccludedError',
+  CANCELLED: 'CancelledError',
   TIMEOUT: 'TimeoutError',
+  NOT_CONNECTED: 'NotConnectedError',
+  /** The connection broke during the call, so the action may or may not have happened. */
+  CONNECTION_LOST: 'ConnectionLostError',
+  BROWSER_NOT_FOUND: 'BrowserNotFoundError',
+  FILE_ACCESS: 'FileAccessError',
+  TOO_LARGE: 'TooLargeError',
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_NAMES;
