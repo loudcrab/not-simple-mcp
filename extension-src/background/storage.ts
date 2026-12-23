@@ -24,7 +24,6 @@ interface LocalKeys {
   nsmHubKey: string;
   nsmBrowserId: string;
   nsmBrowserLabel: string;
-  [gif: `nsmGif_${string}`]: { base64: string; filename: string; timestamp: number };
 }
 
 /** Kept until the browser closes, so a restarted service worker finds it again. */
@@ -35,6 +34,8 @@ interface SessionKeys {
   [openedByAgent: `sessionOpenedTab.${number}`]: true;
 }
 
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 function store<Keys extends object>(area: 'local' | 'session') {
   const target = () => (typeof chrome === 'undefined' ? undefined : chrome.storage?.[area]);
   return {
@@ -42,7 +43,10 @@ function store<Keys extends object>(area: 'local' | 'session') {
       return ((await target()?.get(keys)) ?? {}) as Partial<Pick<Keys, K>>;
     },
     async set(values: Partial<Keys>): Promise<void> {
-      await target()?.set(values);
+      await target()?.set(values).catch((err: unknown) => {
+        const full = /quota/i.test(messageOf(err)) ? ' The extension has 10 MB: delete workflows or userscripts nobody needs.' : '';
+        throw new Error(`Chrome did not save this: ${messageOf(err)}.${full}`);
+      });
     },
     async remove(...keys: (keyof Keys & string)[]): Promise<void> {
       await target()?.remove(keys);

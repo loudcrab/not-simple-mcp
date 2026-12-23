@@ -201,6 +201,7 @@ export function createUiApi(deps: UiApiDeps) {
       });
       return { ok: true, ...res };
     },
+    UI_TAKE_GIF: (msg) => ({ ok: true as const, gif: toolExecutor.takeGif(msg.id) }),
     UI_START_PICKER: async (msg) => ({
       ok: true,
       result: await toolExecutor.picker.pick((await requireActiveTab()).id, { mode: msg.mode || 'element' }),

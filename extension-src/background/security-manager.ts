@@ -60,9 +60,7 @@ export class SecurityManager {
 
   async setUiLang(lang: string) {
     this.uiLang = lang === 'ru' ? 'ru' : 'en';
-    try {
-      await localStore.set({ nsmUiLang: this.uiLang });
-    } catch {}
+    await localStore.set({ nsmUiLang: this.uiLang });
     return this.uiLang;
   }
 
@@ -93,15 +91,17 @@ export class SecurityManager {
 
   async saveSettings(partial: Partial<SecuritySettings> = {}) {
     await this.loadSettings();
+    const before = this.settings;
     this.settings = {
       ...this.settings,
       ...partial,
       allowedDomains: Array.isArray(partial.allowedDomains) ? cleanRules(partial.allowedDomains) : this.settings.allowedDomains,
       blockedDomains: Array.isArray(partial.blockedDomains) ? cleanRules(partial.blockedDomains) : this.settings.blockedDomains,
     };
-    try {
-      await localStore.set({ nsmSecuritySettings: this.settings });
-    } catch {}
+    await localStore.set({ nsmSecuritySettings: this.settings }).catch((err) => {
+      this.settings = before;
+      throw err;
+    });
     return this.settings;
   }
 
@@ -229,7 +229,8 @@ export class SecurityManager {
     if (decision === 'allow_hour') await this.grants.add({ ...grant, expiresAt: Date.now() + HOUR_MS }, asked);
     else if (decision === 'allow_session' || decision === 'allow_domain') {
       await this.grants.add({ ...grant, expiresAt: null }, asked);
-      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.settings.allowedDomains, ...asked] });
+      // The action is allowed all the same: only the next session has to ask again.
+      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.settings.allowedDomains, ...asked] }).catch(console.error);
     } else if (decision !== 'allow_once') {
       return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
     }
@@ -339,9 +340,7 @@ export class SecurityManager {
 
   async clearAuditLog() {
     this.auditLog = [];
-    try {
-      await localStore.remove('nsmAuditLog');
-    } catch {}
+    await localStore.remove('nsmAuditLog');
   }
 
   /** The sites of an approved plan need no answer of their own. */
