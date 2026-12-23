@@ -26,14 +26,16 @@ function newHome(files: Record<string, string> = {}) {
 }
 const TOKEN = 'a'.repeat(32);
 
-/** Who may open each file of the folder, as SDDL names: SY is SYSTEM, BA the administrators. */
+/** Who may open each file of the folder, as SDDL names: SY is SYSTEM, BA the administrators, LA the built-in one. */
 function holders(dir: string): string[][] {
+  const sid = /S-1-5-21-[\d-]+/.exec(spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout)?.[0] ?? '';
+  const names = [sid, ...(sid.endsWith('-500') ? ['LA'] : [])];
   const saved = path.join(os.tmpdir(), `nsm-acl-test-${process.pid}`);
   spawnSync('icacls', [dir, '/save', saved, '/T']);
   const text = fs.readFileSync(saved, 'utf16le');
   fs.rmSync(saved);
   const lists = text.split(/\r?\n/).filter((line) => line.startsWith('D:'));
-  return lists.map((list) => [...list.matchAll(/;([^;)]*)\)/g)].map((entry) => entry[1].replace(/^S-1-5-21-.*/, 'user')).sort());
+  return lists.map((list) => [...list.matchAll(/;([^;)]*)\)/g)].map(([, who]) => (names.includes(who) ? 'user' : who)).sort());
 }
 
 describe('the hub key', () => {
