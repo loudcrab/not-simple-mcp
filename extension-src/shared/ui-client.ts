@@ -9,13 +9,16 @@ export function ask<M extends UiMessage>(message: M): Promise<Reply<M['type']>> 
   return chrome.runtime.sendMessage(message);
 }
 
-/** Null when the extension does not answer. A page with a place for errors says so there, until it answers again. */
+let problem = '';
+/** Null when the extension does not answer or could not read what it has saved. A page with a place for errors says so there, until there is an answer. */
 export async function getState(): Promise<UiState | null> {
   const state = await ask({ type: 'UI_GET_STATE' }).catch(() => null);
   const isThere = Boolean(state && 'version' in state);
+  const before = problem;
+  problem = isThere ? '' : state ? t('settings_not_read', { error: errorOf(state) }) : t('no_answer');
   const place = document.getElementById('page-error');
-  if (place && !isThere) place.textContent = t('no_answer');
-  else if (place?.textContent === t('no_answer')) place.textContent = '';
+  // What a press has led to stays there. The same text again would be read out again.
+  if (place && problem !== place.textContent && (problem || place.textContent === before)) place.textContent = problem;
   return isThere ? (state as UiState) : null;
 }
 

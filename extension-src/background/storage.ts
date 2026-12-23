@@ -78,5 +78,9 @@ export function once(read: () => Promise<void>): () => Promise<void> {
 
 export const localStore = store<LocalKeys>('local');
 export const sessionStore = store<SessionKeys>('session');
-/** Set by an administrator, read-only. */
-export const managedRules = (): Promise<ManagedRules> => store<ManagedRules>('managed').get();
+/** Set by an administrator, read-only. A browser that has no such storage says so; any other error is no answer. */
+export const managedRules = (): Promise<ManagedRules> =>
+  store<ManagedRules>('managed').get().catch((err: unknown) => {
+    if (/not available in this instance/.test(messageOf(err))) return {};
+    throw err;
+  });

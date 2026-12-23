@@ -294,6 +294,7 @@
         </div>
       </div>
     </header>
+    <div id="page-error" class="nsm-error" role="alert"></div>
 
     <div class="studio-shell">
       <aside class="studio-rail">
@@ -327,7 +328,8 @@
         </button>
       </aside>
 
-      <main class="studio-main">
+      <!-- Hidden until the fields show what is stored. -->
+      <main id="studio-main" class="studio-main" hidden>
         <div class="nsm-notice">
           <span id="update-text" role="status"></span>
           <button id="btn-update" type="button" class="nsm-btn accent sm" data-i18n="update_btn" hidden>Update now</button>

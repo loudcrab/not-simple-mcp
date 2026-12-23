@@ -941,6 +941,7 @@ async function testV22GuardFallbackAndTracing() {
       scheduleIdle: () => {},
     },
     permissionManager: {
+      loadSettings: async () => {},
       checkToolPermission: async () => ({ allowed: true, tier: 'interact', decision: 'auto' }),
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
       extractDomain: () => 'example.com',

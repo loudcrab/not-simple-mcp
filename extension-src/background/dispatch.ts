@@ -129,6 +129,7 @@ export interface DispatcherDeps {
     scheduleIdle(sessionId: string): void;
   };
   permissions: {
+    loadSettings(): Promise<void>;
     checkToolPermission(
       sessionId: string,
       tabId: number | null,
@@ -248,7 +249,6 @@ export class ToolDispatcher {
   private async dispatch(call: RunningCall, name: string, rawArgs: RawArgs, skipLock: boolean): Promise<unknown> {
     const { sessionId } = call;
     call.throwIfStopped();
-    await loadPageMarks();
     const startTs = Date.now();
     if (!isToolName(name) || TOOLS[name].scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
 
@@ -259,6 +259,8 @@ export class ToolDispatcher {
     const args = rawArgs.tabId == null ? rawArgs : { ...rawArgs, tabId: Number(rawArgs.tabId) };
     const info: SessionCall = { sessionId, startTs, call, skipLock, note: { tool: name, tabId: args.tabId as number | undefined } };
     try {
+      // Without them nobody knows which sites are closed and which page holds a secret.
+      await Promise.all([this.deps.permissions.loadSettings(), loadPageMarks()]);
       const out = await this.route(name, args, info);
       this.record(info, args.action);
       return out;

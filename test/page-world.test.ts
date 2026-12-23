@@ -46,7 +46,7 @@ test('the permission question names the element the page really has at that plac
   const asked: (string | undefined)[] = [];
   const { page, call } = openBrowser('<button id="delete">Delete everything</button>', {
     layout: { '#delete': [10, 10, 100, 40] },
-    permissions: { checkToolPermission: (async (...args: unknown[]) => (asked.push((args[5] as { targetLabel?: string }).targetLabel), { allowed: true })) as never },
+    permissions: { loadSettings: async () => {}, checkToolPermission: (async (...args: unknown[]) => (asked.push((args[5] as { targetLabel?: string }).targetLabel), { allowed: true })) as never },
   });
   page.window.eval(`window.__nsmElementAt = () => Object.assign(document.createElement('button'), { innerText: 'Show help' });`);
   await call('computer', { action: 'left_click', coordinate: [20, 20] });

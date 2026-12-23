@@ -31,6 +31,7 @@ function setup() {
   const dispatcher: ToolDispatcher = new ToolDispatcher({
     tabGroupManager,
     permissions: {
+      loadSettings: async () => {},
       checkToolPermission: async () => ({ allowed: true }),
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
       extractDomain: () => 'a.example',

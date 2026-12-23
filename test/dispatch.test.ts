@@ -62,6 +62,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
       scheduleIdle: () => log.push('completed'),
     },
     permissions: {
+      loadSettings: async () => {},
       checkToolPermission: async (_s, _t, _n, url) => {
         log.push(`permission ${url}`);
         return allowed ? { allowed } : { allowed, code: 'PERMISSION_DENIED', error: 'PermissionDeniedError: no' };

@@ -55,6 +55,7 @@ async function refreshState() {
   inputById('chk-popup-tab-ui').checked = state.securitySettings.enableInteractiveTabUi;
   lock(inputById('chk-popup-tab-ui'), switches.includes('enableInteractiveTabUi'));
 
+  for (const id of ['chk-popup-sound', 'btn-sound-mute']) inputById(id).disabled = false;
   inputById('chk-popup-sound').checked = state.soundSettings.enabled;
   updateSoundIcons(state.soundSettings.enabled);
 

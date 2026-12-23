@@ -77,16 +77,16 @@ const toolExecutor: BrowserToolExecutor = new BrowserToolExecutor({
 
 async function emergencyStopAll() {
   stopCalls(stoppedByUser());
-  let failure = '';
+  const failures: string[] = [];
   const paused = await workflowManager.pauseAllSchedules().catch((err: Error) => {
-    failure = err.message;
+    failures.push(t('schedules_not_paused', { reason: err.message }));
     return 0;
   });
   // An alarm may have started a run before its schedule was paused.
   stopCalls(stoppedByUser());
 
   securityManager.cancelAllPending();
-  await securityManager.endGrants();
+  await securityManager.endGrants().catch((err: Error) => failures.push(t('permissions_not_ended', { reason: err.message })));
   await tabUiManager.cancelAll('emergency_stop');
   await cdpManager.detachAll();
   for (const session of Array.from(tabGroupManager.sessions.values())) {
@@ -97,7 +97,7 @@ async function emergencyStopAll() {
     stopped: true as const,
     ts: Date.now(),
     note: paused ? t('schedules_paused', { n: paused, tab: t('opt_nav_workflows') }) : '',
-    error: failure && t('schedules_not_paused', { reason: failure }),
+    error: failures.join(' '),
   };
 }
 

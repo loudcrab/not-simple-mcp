@@ -13,7 +13,7 @@ import { type ActionArgs, type ActionContext, addressesOf, type Classification, 
 import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
 import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
-import { localStore, managedRules } from './storage.ts';
+import { localStore, managedRules, once } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
@@ -49,8 +49,6 @@ export class SecurityManager {
   private readonly grants = new Grants();
   readonly approvals = new Approvals();
   auditLog: AuditItem[] = [];
-  loaded = false;
-  private loadPromise: Promise<void> | null = null;
   private auditPersistTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor({
@@ -68,15 +66,15 @@ export class SecurityManager {
     });
   }
 
+  /** A failed read fails the call that needs the rules, and the next one reads again: without them everything would be open. */
   async loadSettings() {
-    if (this.loaded) return;
-    this.loadPromise ??= this.load().finally(() => (this.loadPromise = null));
-    await this.loadPromise;
+    await this.loadOwn();
+    await this.loadManaged();
   }
 
-  /** A failed read fails the call that needs the rules, and the next one reads again: without them everything would be open. */
-  private async load() {
+  private readonly loadOwn = once(async () => {
     const { nsmSecuritySettings: saved, nsmAuditLog } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog');
+    await this.grants.load();
     if (saved && typeof saved === 'object') {
       const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
       this.own = {
@@ -86,15 +84,20 @@ export class SecurityManager {
         blockedDomains: Array.isArray(saved.blockedDomains) ? saved.blockedDomains : [...blockedDomains],
       };
     }
-    if (Array.isArray(nsmAuditLog)) this.auditLog = nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
-    await this.grants.load();
-    await this.loadManagedRules();
-    this.loaded = true;
-  }
+    // Lines of this start may be there already.
+    if (Array.isArray(nsmAuditLog)) this.auditLog = [...nsmAuditLog, ...this.auditLog].slice(-MAX_AUDIT_ENTRIES);
+  });
 
-  async loadManagedRules() {
-    this.locked = lockedBy(await managedRules().catch(() => ({})));
+  private readManaged = async () => {
+    this.locked = lockedBy(await managedRules());
     this.settings = tighten(this.own, this.locked);
+  };
+  private loadManaged = once(this.readManaged);
+
+  /** The administrator has changed them. */
+  async loadManagedRules() {
+    this.loadManaged = once(this.readManaged);
+    await this.loadSettings();
   }
 
   async saveSettings(partial: Partial<SecuritySettings> = {}) {
@@ -346,7 +349,8 @@ export class SecurityManager {
     if (this.auditPersistTimer) return;
     this.auditPersistTimer = setTimeout(() => {
       this.auditPersistTimer = null;
-      localStore.set({ nsmAuditLog: this.auditLog }).catch(() => {});
+      // Not over lines that are still to be read.
+      this.loadSettings().then(() => localStore.set({ nsmAuditLog: this.auditLog })).catch(() => {});
     }, 600);
   }
 

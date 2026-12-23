@@ -15,12 +15,12 @@ const settle = async () => {
 function openShop(html: string, options: BrowserOptions = {}) {
   const policy = new SecurityManager();
   const permissions: BrowserOptions['permissions'] = {
+    loadSettings: policy.loadSettings.bind(policy),
     checkToolPermission: policy.checkToolPermission.bind(policy),
     checkUnexpectedDomainTransition: policy.checkUnexpectedDomainTransition.bind(policy),
   };
   const browser = openBrowser(html, { permissions, ...options });
-  policy.loaded = true;
-  policy.settings.allowedDomains = ['a.example'];
+  policy.own.allowedDomains = ['a.example'];
   const asked: Approval[] = [];
   policy.approvals.addSurface({ show: (approval) => asked.push(approval), hide: () => {} });
 

@@ -230,6 +230,7 @@ async function loadState() {
   shown = readForm();
   // Not before: the empty fields would be saved over what is stored.
   inputById('btn-save-all').disabled = false;
+  byId('studio-main').hidden = false;
   await showLists(state);
 }
 

@@ -488,10 +488,17 @@ export class UserscriptManager {
     }
   });
 
-  readonly init = once(async () => {
+  private readonly start = once(async () => {
     await this.load();
+    await this.securityManager?.loadSettings();
     await this.syncRegisteredUserScripts();
   });
+
+  /** The scripts, and the rules that keep them off sites: an administrator may have changed those since. */
+  readonly init = async () => {
+    await this.start();
+    await this.securityManager?.loadSettings();
+  };
 
   /** Call at the top level: a message or a navigation may be what woke the service worker. */
   registerListeners() {

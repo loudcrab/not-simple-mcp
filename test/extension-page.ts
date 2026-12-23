@@ -31,7 +31,8 @@ export const stateOf = (change: Partial<typeof bridge>) => ({
   schedules: [] as Rows<'schedules'>, userscripts: [] as Rows<'userscripts'>, userScriptsApiAvailable: true, managementPermissionGranted: false, tracePillEnabled: false, auditLog: [] as Rows<'auditLog'>,
 });
 
-export async function openPage(name: (typeof PAGES)[number], first: Partial<typeof bridge> = {}, lang = 'en') {
+/** `unread` is what the service worker answers instead of the state, until `answers` is called. */
+export async function openPage(name: (typeof PAGES)[number], first: Partial<typeof bridge> = {}, lang = 'en', unread?: { ok: false; error: string }) {
   const html = fs.readFileSync(path.join(SRC, `${name}.html`), 'utf8');
   const { window } = new JSDOM(html, { runScripts: 'outside-only', url: `https://extension.test/${name}.html`, pretendToBeVisual: true });
   const page = { state: stateOf(first), sent: [] as { type: string }[], copied: [] as string[], ticks: [] as (() => unknown)[] };
@@ -43,7 +44,7 @@ export async function openPage(name: (typeof PAGES)[number], first: Partial<type
         getURL: (file: string) => `https://extension.test/${file}`, openOptionsPage() {}, onMessage: event,
         sendMessage: async (message: { type: string }) => {
           page.sent.push(structuredClone(message));
-          return message.type === 'UI_GET_STATE' ? structuredClone(page.state) : { ok: true, auditLog: [] };
+          return message.type === 'UI_GET_STATE' ? structuredClone(unread ?? page.state) : { ok: true, auditLog: [] };
         },
       },
       storage: { local: { get: async () => ({ nsmUiLang: lang }), set: async () => {} }, onChanged: event },
@@ -59,6 +60,8 @@ export async function openPage(name: (typeof PAGES)[number], first: Partial<type
   const button = (text: string) => [...card.querySelectorAll('button')].find((b) => b.textContent === text)!;
   return {
     ...page, window, card, button, clipboard, settle,
+    answers: () => (unread = undefined),
+
     prompt: () => card.querySelector('textarea')!,
     title: () => card.querySelector('h2')!.textContent,
     /** The next look at the state. */
