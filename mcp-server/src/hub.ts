@@ -13,7 +13,7 @@ import { absolutePaths, type Args } from './files.ts';
 import { isAllowedHttpOrigin, isValidLocalHost, readBody, sendJson } from './http.ts';
 import { PrimaryLink } from './primary-link.ts';
 import { MCP_PROTOCOL_VERSION, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
-import { isBearer, legacyToken, loadHubKey, loadPairings, stateDir, statusProof } from './state.ts';
+import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, statusProof } from './state.ts';
 
 // Node 18 has WebCrypto but not the global.
 globalThis.crypto ??= webcrypto as typeof globalThis.crypto;
@@ -22,6 +22,7 @@ export const HUB_VERSION = VERSION;
 export const DEFAULT_HUB_PORT = Number(process.env.NSM_PORT || process.env.NOT_SIMPLE_MCP_PORT || 18991);
 const HOST = '127.0.0.1';
 const HTTP_SESSION_IDLE_MS = 24 * 60 * 60_000;
+const IDLE_CHECK_MS = 60_000;
 const PAIR_WAIT_MS = 60_000;
 /** How long a call waits while a new primary hub is being chosen. */
 const TAKEOVER_WAIT_MS = 5000;
@@ -36,7 +37,6 @@ const isExtensionOrigin = (origin = '') => /^chrome-extension:\/\/[a-p]{32}$/.te
 
 export class NotSimpleMcpCoordinator {
   public isPrimaryHub = false;
-  private readonly key = loadHubKey();
   private readonly identity = { sessionId: '', agentName: '' };
   private readonly link: PrimaryLink;
   private browsers: BrowserLinks | null = null;
@@ -46,6 +46,7 @@ export class NotSimpleMcpCoordinator {
   /** Session id → when it was last used. */
   private readonly httpSessions = new Map<string, number>();
   private readonly rpc = new RpcServer((sessionId, tool, args, options) => this.dispatch(sessionId, tool, args, options));
+  private idleTimer: ReturnType<typeof setInterval> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private retries = 0;
   private lastError: Error | null = null;
@@ -60,6 +61,12 @@ export class NotSimpleMcpCoordinator {
   }
 
   async start(): Promise<{ mode: 'primary-hub' | 'secondary-client'; port: number }> {
+    loadHubKey();
+    try {
+      if (!secureDir()) this.log(`Other accounts had access to ${stateDir()} until now. If you do not trust them, close the agents, delete the folder and pair again.`);
+    } catch (err) {
+      this.log(messageOf(err));
+    }
     await this.elect(true);
     return { mode: this.isPrimaryHub ? 'primary-hub' : 'secondary-client', port: this.port };
   }
@@ -110,6 +117,7 @@ export class NotSimpleMcpCoordinator {
         this.httpServer = server;
         this.browsers = new BrowserLinks(this.port, this.log);
         this.acceptSockets(server, this.browsers);
+        this.idleTimer = setInterval(() => this.dropIdleSessions(), IDLE_CHECK_MS).unref();
         resolve();
       });
     });
@@ -133,7 +141,10 @@ export class NotSimpleMcpCoordinator {
         if (searchParams.has('v')) return done(true);
         const token = legacyToken();
         const given = searchParams.get('token');
-        if (token === null) return done(false, 401, 'Pairing required');
+        if (token === null) {
+          if (isExtensionOrigin(origin)) browsers.refuseOld();
+          return done(false, 401, 'Pairing required');
+        }
         if (given === null ? process.env.NSM_REQUIRE_TOKEN === '1' : given !== token) return done(false, 401, 'Invalid bridge token');
         done(true);
       },
@@ -141,7 +152,7 @@ export class NotSimpleMcpCoordinator {
     this.wss.on('connection', (ws, req) => {
       ws.on('error', (err) => this.log(`Connection error: ${err.message}`));
       const { pathname, searchParams } = pathOf(req);
-      if (pathname === MCP_CLIENT_PATH) return this.serveClient(ws, isBearer(req.headers.authorization, this.key));
+      if (pathname === MCP_CLIENT_PATH) return this.serveClient(ws, isBearer(req.headers.authorization, loadHubKey()));
       if (!searchParams.has('v')) return void browsers.acceptLegacy(ws);
       const { origin } = req.headers;
       void browsers.accept(ws, isExtensionOrigin(origin) ? new URL(origin ?? '').hostname : undefined);
@@ -190,7 +201,7 @@ export class NotSimpleMcpCoordinator {
     if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
     if (req.method === 'OPTIONS') return void res.writeHead(204).end();
 
-    const authorized = isBearer(req.headers.authorization, this.key);
+    const authorized = isBearer(req.headers.authorization, loadHubKey());
     const route = `${req.method} ${pathname}`;
     if (route === 'GET /api/status') return sendJson(res, 200, this.status(authorized, req.headers['x-nsm-nonce']));
     if (!['/mcp', '/api/tool', '/api/pair'].includes(pathname)) return sendJson(res, 404, { error: 'Not found' });
@@ -218,7 +229,7 @@ export class NotSimpleMcpCoordinator {
       toolCount: MCP_TOOLS.length,
       extensionConnected: browsers.length > 0,
       connectedBrowsersCount: browsers.length,
-      ...(typeof nonce === 'string' ? { proof: statusProof(this.key, this.port, nonce) } : {}),
+      ...(typeof nonce === 'string' ? { proof: statusProof(loadHubKey(), this.port, nonce) } : {}),
       ...(authorized
         ? {
             browsers,
@@ -227,6 +238,7 @@ export class NotSimpleMcpCoordinator {
             pairedBrowsers: Object.entries(pairings?.browsers ?? {}).map(([browserId, p]) => ({ browserId, label: p.label, pairedAt: p.pairedAt })),
             pairingFileDamaged: pairings === null,
             oldExtensionsAllowed: legacyToken() !== null,
+            oldExtensionRefused: this.browsers?.oldExtensionRefused ?? false,
           }
         : {}),
     };
@@ -263,7 +275,6 @@ export class NotSimpleMcpCoordinator {
   }
 
   private async onMcp(req: http.IncomingMessage, res: http.ServerResponse) {
-    this.dropIdleSessions();
     const sent = String(req.headers['mcp-session-id'] || '').trim();
     if (sent && !this.httpSessions.has(sent)) {
       // The answer the MCP specification gives a client so that it initializes again.
@@ -324,8 +335,7 @@ export class NotSimpleMcpCoordinator {
       const response = await this.rpc.handle(message, sessionId);
       if (response) responses.push(response);
     }
-    if (this.httpSessions.has(sessionId)) this.httpSessions.set(sessionId, Date.now());
-    else this.browsers?.forgetSession(sessionId);
+    if (!this.httpSessions.has(sessionId)) this.browsers?.forgetSession(sessionId);
     const headers: Record<string, string> = sent || opens ? { 'Mcp-Session-Id': sessionId } : {};
     if (responses.length === 0) return void res.writeHead(202, headers).end();
     sendJson(res, 200, Array.isArray(parsed) ? responses : responses[0], headers);
@@ -370,6 +380,7 @@ export class NotSimpleMcpCoordinator {
   async close(): Promise<void> {
     this.closed = true;
     clearTimeout(this.retryTimer);
+    clearInterval(this.idleTimer);
     this.link.close();
     this.browsers?.close();
     for (const client of this.wss?.clients ?? []) client.terminate();

@@ -34,6 +34,8 @@ const PRIVATE_DIRS =
 const PRIVATE_FILES =
   /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)[^.]*|.*\.(pem|key|pfx|p12|ppk|jks|keystore|kdbx)|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|[._]netrc|\.git-credentials|\.?credentials(\.json)?)$/i;
 
+export const HOW_TO_PAIR = 'Update the extension and pair it: not-simple-mcp setup --pair <code from the extension>';
+
 const deny = (message: string) => new NsmError('FILE_ACCESS', message);
 
 /** Follows links in the part of the path that exists. */
@@ -142,11 +144,8 @@ export const absolutePaths = (tool: string, args: Args, cwd: string) =>
     };
   });
 
-/**
- * Checks every path before the call leaves the hub and asks for the data savePath needs. An extension
- * that cannot request files after the user's permission gets their contents here.
- */
-export const prepareCall = (tool: string, args: Args, { inlineFiles = false } = {}) =>
+/** Checks every path before the call leaves the hub and asks for the data savePath needs. */
+export const prepareCall = (tool: string, args: Args, { legacy = false } = {}) =>
   mapCalls(tool, args, (name, own) => {
     let next = own;
     const savePath = savePathOf(own);
@@ -156,13 +155,15 @@ export const prepareCall = (tool: string, args: Args, { inlineFiles = false } = 
       next = {
         ...rest,
         ...(toolDef(name)?.savePathNeedsBase64 ? { includeBase64: true } : {}),
-        ...(inlineFiles ? {} : { savePath, ...(overwrite === undefined ? {} : { overwrite }) }),
+        ...(legacy ? {} : { savePath, ...(overwrite === undefined ? {} : { overwrite }) }),
       };
     }
     const paths = uploadPathsOf(name, own);
-    if (paths.length === 0) return next;
+    if (paths.length > 0 && legacy) {
+      throw deny(`This browser is connected without pairing, so it gets no files from disk. ${HOW_TO_PAIR}`);
+    }
     checkUpload(paths);
-    return inlineFiles ? { ...next, files: readUpload(paths) } : next;
+    return next;
   });
 
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
