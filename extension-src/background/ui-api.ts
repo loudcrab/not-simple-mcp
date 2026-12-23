@@ -123,10 +123,7 @@ export function createUiApi(deps: UiApiDeps) {
       const targetUrl = String(msg.url || '');
       if (!srcTab || !srcTab.groupId || srcTab.groupId === -1 || !/^https?:/i.test(targetUrl)) return { ok: false };
       await securityManager.loadSettings();
-      if (
-        securityManager.isBlockedScheme(targetUrl) ||
-        securityManager.isUrlBlocked(targetUrl)
-      ) {
+      if (securityManager.blockedBy(targetUrl)) {
         return { ok: false, error: 'Blocked destination URL' };
       }
       const newTab = await chrome.tabs.create({ windowId: srcTab.windowId, url: targetUrl, active: false });

@@ -76,7 +76,7 @@ const toolExecutor: BrowserToolExecutor = new BrowserToolExecutor({
 async function emergencyStopAll() {
   stopCalls(stoppedByUser());
   securityManager.cancelAllPending();
-  await securityManager.endTimedPermissions();
+  await securityManager.endGrants();
   await tabUiManager.cancelAll('emergency_stop');
   await cdpManager.detachAll();
   for (const session of Array.from(tabGroupManager.sessions.values())) {
