@@ -16,7 +16,8 @@ export interface Agent {
   skills: string;
   /** Throws when the config cannot be read. */
   read(): Servers;
-  write(changed: Servers, before: Servers): void;
+  /** Returns the settings of the old entries that the new ones do not have. */
+  write(changed: Servers, before: Servers): string[];
 }
 
 const windows = process.platform === 'win32';
@@ -49,7 +50,7 @@ const jsonAgent = (name: string, config: string, skills: string): Agent => ({
   config,
   skills,
   read: () => readJson(config).servers,
-  write: (changed) => writeJson(config, changed),
+  write: (changed) => (writeJson(config, changed), []),
 });
 
 // ─── agents with a command of their own ─────────────────────────────────────
@@ -75,6 +76,14 @@ function run(command: string, args: string[]): string {
 const envArgs = (flag: string, server: Server) =>
   Object.entries(isObject(server.env) ? server.env : {}).flatMap(([key, value]) => [flag, `${key}=${String(value)}`]);
 const commandOf = (server: Server) => [String(server.command), ...(server.args as string[])];
+/** `mcp add` has no option for anything else, a time limit or a list of allowed tools for example. */
+const notTaken = (settings: string[]) => settings.filter((name) => !['type', 'command', 'args', 'env', 'url'].includes(name));
+/** The settings in the table of a server. `mcp list` shows only some of them. */
+const settingsInToml = (text: string, server: string) =>
+  text
+    .split(/^\[/m)
+    .filter((table) => table.split(']')[0].replaceAll(/["']/g, '') === `mcp_servers.${server}`)
+    .flatMap((table) => [...table.matchAll(/^\s*([\w-]+)\s*=/gm)].map((line) => line[1]));
 
 function claudeCode(command: string): Agent {
   const own = process.env.CLAUDE_CONFIG_DIR;
@@ -95,22 +104,25 @@ function claudeCode(command: string): Agent {
           throw err;
         }
       }
+      return notTaken(Object.values(changed).flatMap(Object.keys));
     },
   };
 }
 
-const codex = (command: string): Agent => ({
+const codex = (command: string, config = path.join(process.env.CODEX_HOME || home('.codex'), 'config.toml')): Agent => ({
   name: 'Codex',
-  config: path.join(process.env.CODEX_HOME || home('.codex'), 'config.toml'),
+  config,
   skills: home('.agents', 'skills'),
   read() {
     const list = JSON.parse(run(command, ['mcp', 'list', '--json'])) as { name: string; transport: Server }[];
     return Object.fromEntries(list.map(({ name, transport: { command, args, env } }) => [name, { command, args, env: env ?? {} }]));
   },
   write(changed) {
+    const lost = Object.keys(changed).flatMap((name) => notTaken(settingsInToml(readText(config), name)));
     for (const [name, server] of Object.entries(changed)) {
       run(command, ['mcp', 'add', name, ...envArgs('--env', server), '--', ...commandOf(server)]);
     }
+    return lost;
   },
 });
 
@@ -173,6 +185,8 @@ function backup(file: string): string | null {
 export interface Change {
   changed: boolean;
   copy: string | null;
+  /** Settings that only the copy has now. */
+  lost: string[];
 }
 
 /** Throws, and has not written anything, when the config cannot be read. */
@@ -187,15 +201,14 @@ export function register(agent: Agent, entry: string): Change {
   const wanted = Object.fromEntries((names.length ? names : [NAME]).map((name) => [name, serverEntry(entry, before[name])]));
   const changed = Object.fromEntries(Object.entries(wanted).filter(([name, server]) => !isDeepStrictEqual(before[name], server)));
   // A BOM left by an older installer is worth a rewrite: many clients cannot parse it.
-  if (Object.keys(changed).length === 0 && !readText(agent.config).startsWith(BOM)) return { changed: false, copy: null };
+  if (Object.keys(changed).length === 0 && !readText(agent.config).startsWith(BOM)) return { changed: false, copy: null, lost: [] };
   const copy = backup(agent.config);
   try {
-    agent.write(changed, before);
+    return { changed: true, copy, lost: agent.write(changed, before) };
   } catch (err) {
     const state = isAsBefore(agent, before) ? 'is not changed' : 'is changed and has no entry that works';
     throw new Error(`${agent.config} ${state}: ${messageOf(err)}${copy ? `. The file as it was: ${copy}` : ''}`);
   }
-  return { changed: true, copy };
 }
 
 function isAsBefore(agent: Agent, before: Servers): boolean {

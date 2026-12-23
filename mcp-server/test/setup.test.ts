@@ -31,7 +31,7 @@ import path from 'node:path';
 const [name, , action, ...rest] = process.argv.slice(2);
 const file = name === 'claude' ? path.join(process.env.USERPROFILE, '.claude.json') : path.join(process.env.CODEX_HOME, 'config.toml');
 fs.appendFileSync(path.join(process.env.USERPROFILE, 'commands.log'), [name, action, ...rest].join(' ') + '\\n');
-const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').split('\\n[')[0]) : {};
 const servers = (all.mcpServers ??= {});
 if (action === 'list') {
   console.log(JSON.stringify(Object.entries(servers).map(([name, transport]) => ({ name, transport: { ...transport, cwd: null } }))));
@@ -213,6 +213,22 @@ describe('setup', () => {
     start(old.env);
     const { out } = await run(t);
     assert.match(out, /✖ Claude Code: .*\.claude\.json is changed and has no entry that works: .* The file as it was: .*\.bak/);
+  });
+
+  test('settings of an entry that the command of an agent cannot take are named, and are in the copy', async (t) => {
+    const old = { command: 'node', args: ['C:/old/dist/index.js'], env: {} };
+    fs.writeFileSync(at('.claude.json'), JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, timeout: 600_000 } } }));
+    fs.mkdirSync(at('.cursor'));
+    fs.writeFileSync(at('.cursor/mcp.json'), JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, timeout: 600_000 } } }));
+    // The stand-in for codex reads the first line, the program reads the rest.
+    fs.mkdirSync(at('.codex'));
+    const toml = ['[mcp_servers.other]', 'cwd = "x"', '', '[mcp_servers."not-simple-mcp"]', 'command = "node"', 'tool_timeout_sec = 600 # it waits for me', 'enabled_tools = [', '  "read_page",', ']', '', '[mcp_servers.not-simple-mcp.env]', 'A = "b"'];
+    fs.writeFileSync(at('.codex/config.toml'), `${JSON.stringify({ mcpServers: { 'not-simple-mcp': old } })}\n${toml.join('\n')}\n`);
+    const { out } = await run(t);
+    assert.match(out, /✔ Claude Code: .*\.bak\. Only there the entry has: timeout$/m);
+    assert.match(out, /✔ Codex: .*\.bak\. Only there the entry has: tool_timeout_sec, enabled_tools$/m);
+    assert.match(out, /✔ Cursor: .*\.bak$/m);
+    assert.equal(read('.cursor/mcp.json').mcpServers['not-simple-mcp'].timeout, 600_000);
   });
 
   test('keeps a copy of a skill that somebody has changed', async (t) => {
