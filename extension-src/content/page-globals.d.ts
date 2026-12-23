@@ -1,4 +1,4 @@
-/** What content/accessibility-tree.ts puts on `window` in the page's MAIN world. */
+/** What content/accessibility-tree.ts puts on `window` in the isolated world, where only scripts of the extension see it. */
 export {};
 
 declare global {
@@ -95,7 +95,9 @@ declare global {
     __nsmElementReverseMap: WeakMap<Element, string>;
     __nsmRefCounter: number;
     __nsmDrag?: { started: boolean; dropped: boolean; ended: boolean };
-    __nsmClosedShadows?: WeakMap<Element, ShadowRoot>;
+    /** Puts the attribute `mark` on an element and on the shadow hosts around it, see `withMark`. */
+    __nsmMark?: (el: Element, mark: string) => void;
+    __nsmMarks?: Map<string, Element[]>;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
     __nsmIsSensitive?: (el: Element) => boolean;
@@ -103,7 +105,6 @@ declare global {
     __nsmElementAt?: (x: number, y: number) => Element | null;
     /** `text` read from `root` without what its sensitive elements hold. */
     __nsmRedactText?: (root: Element, text: string) => string;
-    __nsmInspectFramework?: (el: Element) => NsmFrameworkInfo | null;
     __nsmCheckHitTest?: (ref: string | null, x: number, y: number) => NsmHitTest;
     __nsmResolveRef: (ref: string, scrollIntoViewIfNeeded?: boolean) => NsmResolvedRef | { error: string };
     __generateAccessibilityTree: (

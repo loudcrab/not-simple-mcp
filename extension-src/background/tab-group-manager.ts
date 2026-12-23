@@ -9,7 +9,7 @@ import { localStore, sessionStore } from './storage.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AgentName, AgentState } from './notifications.ts';
-import { runIsolated } from './in-page.ts';
+import { runInPage } from './in-page.ts';
 import { askedInPage } from './page-questions.ts';
 import { hasRunningCall } from './running-call.ts';
 
@@ -1079,7 +1079,7 @@ export class TabGroupManager {
         (this.lifecycleSettings.guardUnfocusedWindows !== false && win.focused === false);
       if (!shouldGuard) return;
 
-      await runIsolated(tabId, installClickGuard);
+      await runInPage(tabId, installClickGuard);
     } catch {}
   }
 

@@ -684,18 +684,11 @@ async function testV22GuardFallbackAndTracing() {
   const docCapture: Record<string, Function[]> = {};
   const docBubble: Record<string, Function[]> = {};
   const winBubble: Record<string, Function[]> = {};
-  const dispatchedEvents: string[] = [];
+  const reports: string[] = [];
   const domGuardCtx: any = {
     location: { href: 'https://app.example.com/login', origin: 'https://app.example.com' },
     URL,
-    CustomEvent: class {
-      type: string;
-      detail: any;
-      constructor(type: string, init?: any) {
-        this.type = type;
-        this.detail = init?.detail;
-      }
-    },
+    chrome: { runtime: { sendMessage: async (message: any) => { reports.push(message.type); } } },
     FormData: class {
       private entriesList: [string, string][];
       constructor(form: any) {
@@ -709,10 +702,8 @@ async function testV22GuardFallbackAndTracing() {
     addEventListener: (type: string, fn: Function, capture?: boolean) => {
       if (!capture) (winBubble[type] ||= []).push(fn);
     },
-    dispatchEvent: (ev: any) => {
-      dispatchedEvents.push(ev.type);
-    },
     document: {
+      querySelectorAll: () => [],
       addEventListener: (type: string, fn: Function, capture?: boolean) => {
         const map = capture ? docCapture : docBubble;
         (map[type] ||= []).push(fn);
@@ -723,7 +714,7 @@ async function testV22GuardFallbackAndTracing() {
   vm.createContext(domGuardCtx);
   vm.runInContext(guardCode, domGuardCtx);
 
-  // Register React 16-style document bubble submit listener AFTER form-send-guard (document_start)
+  // Register React 16-style document bubble submit listener
   let reactSubmitCount = 0;
   domGuardCtx.document.addEventListener(
     'submit',
@@ -785,7 +776,7 @@ async function testV22GuardFallbackAndTracing() {
   const rawEv = fireSubmit(makeMockForm());
   assert.equal(rawEv.defaultPrevented, true, 'Guard MUST prevent native GET form submission leaking password');
   assert.equal(domGuardCtx.__nsmSendGuard.stops, 1, 'Guard must record 1 blocked native GET exfiltration');
-  assert.deepEqual(dispatchedEvents, ['nsm-exfiltration-blocked']);
+  assert.deepEqual(reports, ['EXFILTRATION_BLOCKED_AUDIT']);
 
   // 2. Verify Non-Scriptable HTML Parser & Chrome Web Store URL detection
   const resUrl = pathToFileURL(
@@ -907,11 +898,9 @@ async function testV22GuardFallbackAndTracing() {
     querySelectorAll: () => [],
   };
   mockDoc.body.children = [customWidget];
-  (MockElement.prototype as any).attachShadow = function (_init: any) {
-    const root = { children: [shadowBtn], querySelector: () => null };
-    return root;
-  };
+  const closedRoot = { children: [shadowBtn], querySelector: () => null };
   const a11yCtx: any = {
+    chrome: { dom: { openOrClosedShadowRoot: (el: any) => (el === customWidget ? closedRoot : null) } },
     window: null,
     document: mockDoc,
     location: { href: 'https://example.com/shadow' },
@@ -933,8 +922,6 @@ async function testV22GuardFallbackAndTracing() {
   a11yCtx.window.getComputedStyle = () => ({ display: 'block', visibility: 'visible', opacity: '1' });
   vm.createContext(a11yCtx);
   vm.runInContext(a11yCode, a11yCtx);
-  // Trigger closed attachShadow AFTER hook installed at document_start
-  (customWidget as any).attachShadow({ mode: 'closed' });
   const treeOut = a11yCtx.window.__generateAccessibilityTree('interactive', 10, 50000, null, {});
   assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_\d+\]/, 'Must discover button inside closed Shadow DOM');
 
@@ -1517,7 +1504,9 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
   vm.createContext(ctx);
   vm.runInContext(a11yCode, ctx);
 
-  const fw = ctx.window.__nsmInspectFramework(btnEl);
+  const { inspectFramework } = await import(pathToFileURL(path.join(EXT_SRC, 'page', 'framework.ts')).href);
+  Object.assign(globalThis, { Element: class {} });
+  const fw = inspectFramework(btnEl, false);
   assert.equal(fw.framework, 'react');
   assert.equal(fw.componentName, 'CheckoutSubmitButton');
   assert.equal(fw.sourceDetail.fileName, 'src/checkout/CheckoutSubmitButton.tsx');

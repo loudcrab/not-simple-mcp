@@ -59,6 +59,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
     aim: async (_name, _tabId, args) => ({ args }),
     openDialog,
     attachDebugger: async () => {},
+    guardForms: async () => {},
     held: () => new HeldState(),
     handlers: { session: {}, tab: { navigate: handler, read_page: handler, ...extra } } as unknown as ToolHandlers,
   };

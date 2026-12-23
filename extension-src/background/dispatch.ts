@@ -138,6 +138,7 @@ export interface DispatcherDeps {
   aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
   attachDebugger(tabId: number): Promise<unknown>;
+  guardForms(tabId: number): Promise<unknown>;
   held(): HeldState;
   handlers: ToolHandlers;
 }
@@ -203,9 +204,20 @@ const shownDialog = ({ type, message, defaultPrompt }: PageDialog) => ({
 export class ToolDispatcher {
   private readonly deps: DispatcherDeps;
   private readonly tabLock = new KeyedLock();
+  /** What the agent has to know about a tab and no call has told yet. */
+  private readonly notices = new Map<number, Set<string>>();
 
   constructor(deps: DispatcherDeps) {
     this.deps = deps;
+  }
+
+  /** The next result of a call on this tab says it. */
+  notify(tabId: number, notice: string) {
+    this.notices.set(tabId, (this.notices.get(tabId) ?? new Set()).add(notice));
+  }
+
+  forgetTab(tabId: number) {
+    this.notices.delete(tabId);
   }
 
   async execute(
@@ -329,7 +341,7 @@ export class ToolDispatcher {
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
       if (aim.error) throw aim.error;
-      if (ACTS_ON_PAGE.has(name)) await call.race(this.deps.attachDebugger(tabId).catch(() => {}));
+      if (ACTS_ON_PAGE.has(name)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
       const out = await handler(aim.args, { sessionId, startTs, tabId, tab, session, call, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
@@ -337,8 +349,13 @@ export class ToolDispatcher {
       }
       if (ACTS_ON_PAGE.has(name)) await this.checkDomainTransition(call, tabId, urlBefore, agentName, out);
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
-      const lost = isObject(out) ? held.takeLost(tabId) : [];
-      if (isObject(out) && lost.length) out.notice = `No longer set on this tab, because the debugger has left it since: ${lost.join(', ')}. Set again what you still need.`;
+      if (isObject(out)) {
+        const lost = held.takeLost(tabId);
+        const notices = [...(this.notices.get(tabId) ?? [])];
+        this.notices.delete(tabId);
+        if (lost.length) notices.push(`No longer set on this tab, because the debugger has left it since: ${lost.join(', ')}. Set again what you still need.`);
+        if (notices.length) out.notice = notices.join(' ');
+      }
       finish('ok', `${name}${args.action ? '.' + args.action : ''}`);
       return out;
     } catch (err) {

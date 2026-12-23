@@ -19,6 +19,6 @@ All settings and user artifacts remain strictly on your device. What the extensi
 
 ## 3. Built-In Secret Redaction & Exfiltration Guards
 - Sensitive form fields (`type="password"`, credit-card autocomplete fields, API key/token inputs) are redacted as `[REDACTED]` before accessibility snapshots or React/Vue prop inspections leave the page, and are skipped by the Workflow Recorder.
-- `form-send-guard.js` tracks sensitive values strictly in ephemeral page memory (never persisted or transmitted) to block prompt-injection attempts that try to exfiltrate secrets via cross-origin URL query parameters or fragments (including URL-encoded and Base64-encoded variants).
+- `form-send-guard.js` runs only on pages where an agent clicks, types or runs a script. It keeps sensitive values strictly in ephemeral memory of that page (never persisted or transmitted), out of reach of the page's own scripts, to stop addresses that carry a password, or to another site any secret typed on the page, in their query or fragment (including URL-encoded and Base64-encoded variants).
 - Cookies and `localStorage` keys matching secret/token patterns are redacted by default unless explicitly requested and approved by you.
 - Banking, webmail, password-manager, Chrome Web Store account, and `chrome://` URLs are blocked by default.

@@ -38,6 +38,7 @@ function setup() {
     aim: async (_name: string, _tabId: number, args: object) => ({ args }),
     openDialog: () => null,
     attachDebugger: async () => {},
+    guardForms: async () => {},
     held: () => new HeldState(),
     handlers: {
       session: {},

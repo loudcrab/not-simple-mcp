@@ -3,7 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { httpStatus, listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage, runIsolated } from '../in-page.ts';
+import { runInPage } from '../in-page.ts';
 import { holderOf } from '../running-call.ts';
 import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
@@ -113,7 +113,7 @@ export class NavigationTools {
         .catch(() => null);
       const failed = tree?.frameTree?.frame.unreachableUrl;
       if (failed) throw new Error(`${failed} could not be loaded: Chrome shows its error page.`);
-      const code = await runIsolated(tabId, httpStatus).catch(() => undefined);
+      const code = await runInPage(tabId, httpStatus).catch(() => undefined);
       const isLoading = updatedTab?.status === 'loading';
       if (updatedTab) {
         await this.ctx.tabGroups.injectMinimizedClickGuardIfNeeded(tabId, updatedTab.windowId);

@@ -87,8 +87,8 @@ export class CDPDebuggerManager extends CdpSession {
     return syntaxError(this, tabId, code);
   }
 
-  getCssCascadeForElement(tabId: number, target: { ref?: string; selector?: string }) {
-    return getCssCascadeForElement(this, tabId, target);
+  getCssCascadeForElement(tabId: number, mark: string) {
+    return getCssCascadeForElement(this, tabId, mark);
   }
 
   async reloadTab(tabId: number, { ignoreCache = false } = {}) {

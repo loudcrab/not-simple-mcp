@@ -1,12 +1,10 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import { describeNode } from '../../page/read.ts';
 import type { PageMessage, PickedElement, PickerResult } from '../../shared/messages.ts';
-import { runInPage } from '../in-page.ts';
 import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import type { ToolContext } from './context.ts';
-import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
+import { describePicked, ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
 
 export interface UserPick {
   /** The agent that asked for it; none when the person picked something on their own, for any agent. */
@@ -86,7 +84,7 @@ export class PickerTools {
     if (mode === 'element' && picked.element) {
       out.element = picked.element;
       if (picked.element.selector && !picked.element.inShadowDom) {
-        const enriched = await runInPage(targetTabId, describeNode, picked.element.selector).catch(() => null);
+        const enriched = await describePicked(targetTabId, picked.element.selector);
         if (enriched?.ref) out.element.ref = enriched.ref;
         if (enriched?.framework) out.element.framework = enriched.framework;
       }

@@ -147,6 +147,7 @@ export function createUiApi(deps: UiApiDeps) {
       return { ok: tabId ? workflowManager.recordIncomingStep(tabId, msg.step) : false };
     },
     EXFILTRATION_BLOCKED_AUDIT(msg, sender) {
+      if (sender.tab?.id) toolExecutor.noteStoppedAddress(sender.tab.id, msg.destination);
       securityManager.recordAudit({
         sessionId: 'guard',
         agentName: 'FormSendGuard',
