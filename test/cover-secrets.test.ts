@@ -323,6 +323,15 @@ test('a password that is opened while the picture is taken is not given out', as
   await assert.rejects(site.screenshot(), /No picture was taken/);
 });
 
+test('a password that is shown only for the moment of the picture is not given out', async () => {
+  // The page shows it while its button is pressed: open after the cover, hidden again before the last look.
+  const site: Site = openSite('<input id="closed" type="password" name="password" value="hunter2">', {
+    reply: (method) => void (method === 'Page.captureScreenshot' && (site.field('closed').type = 'text')),
+    meanwhile: () => { site.field('closed').type = 'password'; },
+  });
+  await assert.rejects(site.screenshot(), /No picture was taken: a password, a card number or a code was open on the page/);
+});
+
 test('a picture that is missing from a longer answer is named there with the reason', async () => {
   const opens = () => {
     const field = site().field('closed');

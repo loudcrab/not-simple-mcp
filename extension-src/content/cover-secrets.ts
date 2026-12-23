@@ -10,6 +10,11 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
   const WITHOUT_TEXT = ['password', 'hidden', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'image'];
   let restore: (() => () => void)[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Password fields the page has shown since the cover, also when it has hidden them again. */
+  let shown = 0;
+  const types = new MutationObserver((changes) => {
+    shown += changes.filter(({ oldValue }) => oldValue?.toLowerCase() === 'password').length;
+  });
 
   /** A half-typed number or date has no value, and the person sees it all the same. */
   const showsText = (el: Element): el is TextField =>
@@ -17,7 +22,8 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     (el.value !== '' || el.validity.badInput) &&
     el.offsetWidth > 0;
 
-  function openFields(root: ParentNode = document): TextField[] {
+  function openFields(root: Document | ShadowRoot = document): TextField[] {
+    types.observe(root, { subtree: true, attributeFilter: ['type'], attributeOldValue: true });
     return [...root.querySelectorAll('*')].flatMap((el) => {
       const inner = shadowRootOf(el);
       return [...(showsText(el) && isSensitiveField(el) && !isMaskedByStyle(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
@@ -53,6 +59,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   function putBack() {
     clearTimeout(timer);
+    types.disconnect();
     restore.map((undo) => undo()).forEach((scrollBack) => scrollBack());
     restore = [];
   }
@@ -66,16 +73,17 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   window.__nsmCoverSecrets = async (ms) => {
     putBack();
+    shown = 0;
     const open = openFields();
+    timer = setTimeout(putBack, ms);
     if (open.length === 0) return 0;
     open.map(drawDots).forEach((draw) => draw());
-    timer = setTimeout(putBack, ms);
     await painted();
     return open.length;
   };
 
   window.__nsmUncoverSecrets = () => {
-    const open = openFields().length;
+    const open = openFields().length + shown;
     putBack();
     return open;
   };
