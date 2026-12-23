@@ -139,6 +139,14 @@ describe('calls', () => {
     const api = (await (await post('/api/tool', { tool: 'storage_manager', arguments: { tabId: 1 } })).json()) as Json;
     assert.deepEqual([api.ok, api.error], [false, 'Cookie not found']);
   });
+
+  test('a batch step that answers { error } is a failed step', async () => {
+    const step = (n: number, result: Json) => ({ step: n, tool: 'storage_manager', status: 'ok', result });
+    await browser({ answer: () => ({ results: [step(1, { value: 'x' }), step(2, { error: 'Cookie not found' })] }) });
+    const steps = [{ tool: 'storage_manager' }, { tool: 'storage_manager' }];
+    const { results } = (await call('browser_batch', { tabId: 1, steps })) as { results: Json[] };
+    assert.deepEqual(results.map((r) => [r.status, r.error]), [['ok', undefined], ['error', 'Cookie not found']]);
+  });
 });
 
 describe('sizes and other hub processes', () => {

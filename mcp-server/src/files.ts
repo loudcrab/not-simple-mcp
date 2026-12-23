@@ -166,7 +166,11 @@ export const prepareCall = (tool: string, args: Args, { legacy = false } = {}) =
     return next;
   });
 
-const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+export const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/** A handler that answers { error } has failed, whatever the envelope says. */
+export const resultError = (result: unknown): string | null =>
+  isObject(result) && typeof result.error === 'string' && result.error ? result.error : null;
 
 function save(args: Args, result: Record<string, unknown>): Record<string, unknown> {
   const { base64, textContent, jsonl } = result;
@@ -209,6 +213,8 @@ export function finishCall(tool: string, args: Args, result: unknown): unknown {
     ...result,
     results: result.results.map((entry: unknown) => {
       if (!isObject(entry) || entry.status !== 'ok') return entry;
+      const error = resultError(entry.result);
+      if (error !== null) return { ...entry, status: 'error', error };
       const step = steps[Number(entry.step) - 1];
       return step ? { ...entry, result: finishCall(stepTool(step), stepArgs(step), entry.result) } : entry;
     }),

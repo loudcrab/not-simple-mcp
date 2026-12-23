@@ -2,8 +2,8 @@
 import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { AGENT_LEFT } from './browsers.ts';
-import { formatToolContent, formatToolError, resultError } from './content.ts';
-import type { Args } from './files.ts';
+import { formatToolContent, formatToolError } from './content.ts';
+import { resultError, type Args } from './files.ts';
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 
