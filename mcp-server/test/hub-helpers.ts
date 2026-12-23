@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createSocket } from 'node:dgram';
 import { type EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import { connect, createServer, type Socket as TcpSocket } from 'node:net';
@@ -37,10 +38,17 @@ export function tempHome({ oldToken = true } = {}): string {
   return home;
 }
 
-/** A port nobody listens on, below those the system hands out itself: it gives one of these to two processes within a millisecond. */
+/**
+ * A port nobody listens on, below those the system hands out itself: it gives one of these to two processes within a millisecond.
+ * It belongs to this process until its end: a hub takes a moment to start, and other tests look for a port at the same time.
+ * UDP has its own numbers, so a UDP socket holds the port for whoever asks here and is in nobody's way.
+ */
 export async function freePort(from = 20_000): Promise<number> {
   for (;;) {
     const port = from + Math.floor(Math.random() * 6_000);
+    const holder = createSocket('udp4').unref();
+    holder.bind(port, '127.0.0.1');
+    if (!(await once(holder, 'listening').then(() => true, () => false))) continue;
     const server = createServer().listen(port, '127.0.0.1');
     if (!(await once(server, 'listening').then(() => true, () => false))) continue;
     await new Promise((resolve) => server.close(resolve));
@@ -156,6 +164,7 @@ export async function startHub() {
   const started = new NotSimpleMcpCoordinator(port);
   open.push(started);
   await started.start();
+  assert.ok(started.isPrimaryHub, `another program listens on the port ${port} of this test`);
   return started;
 }
 export async function restartHub(meanwhile = () => {}) {
