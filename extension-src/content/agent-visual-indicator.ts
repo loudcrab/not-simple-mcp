@@ -19,9 +19,6 @@ declare global {
     __nsmVisualIndicatorInitialized?: boolean;
     webkitAudioContext?: typeof AudioContext;
   }
-  interface WindowEventMap {
-    'nsm-exfiltration-blocked': CustomEvent<{ destination?: string }>;
-  }
 }
 
 type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }>;
@@ -1346,15 +1343,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
   });
   window.addEventListener('pagehide', restoreTabFavicon);
   window.addEventListener('beforeunload', restoreTabFavicon);
-
-  // Forward MAIN-world URL exfiltration block events to Service Worker audit log
-  window.addEventListener('nsm-exfiltration-blocked', (ev) => {
-    send({
-      type: 'EXFILTRATION_BLOCKED_AUDIT',
-      destination: ev?.detail?.destination || '',
-      url: location.href,
-    });
-  });
 
   // Escape key collapses non-blocking status pill when no picker is active
   window.addEventListener(

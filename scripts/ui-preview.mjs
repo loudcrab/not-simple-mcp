@@ -18,9 +18,9 @@ const approvals = [
   { requestId: 'r1', agentName: 'claude-review', toolName: 'form_input', domain: 'github.com', summary: 'Fill the comment box and submit it', detailPreview: 'fields: [{ ref: "ref_42", value: "LGTM after the rename" }]', riskTier: 'sensitive' },
 ];
 const auditLog = [
-  { ts: now - 4000, agentName: 'claude-review', tool: 'read_page', domain: 'github.com', riskTier: 'read', status: 'allowed', durationMs: 182 },
-  { ts: now - 9000, agentName: 'cursor-qa', tool: 'computer', domain: 'shop.example.com', riskTier: 'interact', status: 'allowed', durationMs: 640 },
-  { ts: now - 15000, agentName: 'agy-research', tool: 'javascript_tool', domain: 'news.example.org', riskTier: 'sensitive', status: 'denied', durationMs: 3 },
+  { id: 'a3', ts: now - 4000, agentName: 'claude-review', tool: 'read_page', domain: 'github.com', riskTier: 'read', status: 'allowed', durationMs: 182 },
+  { id: 'a2', ts: now - 9000, agentName: 'cursor-qa', tool: 'computer', domain: 'shop.example.com', riskTier: 'interact', status: 'allowed', durationMs: 640 },
+  { id: 'a1', ts: now - 15000, agentName: 'agy-research', tool: 'javascript_tool', domain: 'news.example.org', riskTier: 'sensitive', status: 'denied', durationMs: 3 },
 ];
 const base = {
   name: 'Not Simple MCP', version: '2.4.0', extensionId: 'preview', uiLang: 'en',

@@ -19,8 +19,11 @@ const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
 const cdpManager = new CDPDebuggerManager();
 
 const tabGroupManager = new TabGroupManager({
-  onSessionQuiet: (_sessionId, tabIds) => {
-    cdpManager.detachMany(tabIds).catch(() => {});
+  onTabsQuiet: (tabIds, options) => {
+    cdpManager.detachMany(tabIds, options).catch(() => {});
+  },
+  onIdleLimit: (idleMs, busyTabs) => {
+    cdpManager.detachUnused(idleMs, busyTabs).catch(() => {});
   },
   closeTab: (tabId) => closeTab(cdpManager, tabId),
   onAgentState: (state, session, tabId) => {
@@ -154,6 +157,7 @@ userscriptManager.registerListeners();
 downloadTracker.registerListeners();
 
 async function bootstrap() {
+  await cdpManager.detachLeftovers();
   await globalThis.NsmI18n.init();
   await loadSoundSettings();
   await securityManager.loadSettings();

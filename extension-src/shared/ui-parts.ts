@@ -102,14 +102,51 @@ function createUiParts() {
     return t(`tabs_${form}`, { n: count });
   }
 
+  /** Makes `now` look like `next` and keeps its elements. */
+  function morph(now: Element, next: Element) {
+    for (const { name } of [...now.attributes]) if (!next.hasAttribute(name)) now.removeAttribute(name);
+    for (const { name, value } of [...next.attributes]) if (now.getAttribute(name) !== value) now.setAttribute(name, value);
+    if (now instanceof HTMLInputElement) now.checked = (next as HTMLInputElement).checked;
+    const known = [...now.childNodes];
+    const wanted = [...next.childNodes];
+    for (const [i, child] of wanted.entries()) {
+      const old = known[i];
+      if (!old) now.append(child);
+      else if (old.nodeName !== child.nodeName) old.replaceWith(child);
+      else if (child instanceof Element) morph(old as Element, child);
+      else if (old.nodeValue !== child.nodeValue) old.nodeValue = child.nodeValue;
+    }
+    for (const extra of known.slice(wanted.length)) extra.remove();
+  }
+
+  /**
+   * Fills a list that is drawn again every second or two. A row with a known key stays the same element with its first
+   * listeners, or the redraw would take the focus and the click a person has begun.
+   */
+  function renderRows(container: HTMLElement, rows: [key: string, row: HTMLElement][]) {
+    const keys = new Set(rows.map(([key]) => key));
+    const known = new Map<string | undefined, HTMLElement>();
+    for (const row of [...container.children] as HTMLElement[]) {
+      if (keys.has(row.dataset.key ?? '')) known.set(row.dataset.key, row);
+      else row.remove();
+    }
+    let place = container.firstElementChild;
+    for (const [key, fresh] of rows) {
+      fresh.dataset.key = key;
+      const row = known.get(key) ?? fresh;
+      if (row !== fresh) morph(row, fresh);
+      if (row === place) place = place.nextElementSibling;
+      else container.insertBefore(row, place);
+    }
+  }
+
   function renderApprovals(
     container: HTMLElement,
     approvals: ApprovalView[],
     t: Translate,
     onResolve: (requestId: string, decision: ApprovalDecision) => void
   ) {
-    container.replaceChildren();
-    for (const app of approvals) {
+    renderRows(container, approvals.map((app) => {
       const box = el('div', `nsm-approval-card ${app.riskTier === 'sensitive' ? 'sensitive' : ''}`.trim());
       box.append(
         el('div', 'nsm-approval-title', t('approval_title', { agent: app.agentName, tool: app.toolName })),
@@ -128,8 +165,8 @@ function createUiParts() {
         btns.append(textButton(t(key), () => onResolve(app.requestId, decision), cls));
       }
       box.append(btns);
-      container.append(box);
-    }
+      return [app.requestId, box];
+    }));
   }
 
   function renderSessions(
@@ -139,12 +176,8 @@ function createUiParts() {
     lang: string | undefined,
     handlers: SessionHandlers
   ) {
-    container.replaceChildren();
-    if (sessions.length === 0) {
-      container.append(el('div', 'nsm-empty', t('no_sessions')));
-      return;
-    }
-    for (const s of sessions) {
+    if (sessions.length === 0) return renderRows(container, [['', el('div', 'nsm-empty', t('no_sessions'))]]);
+    renderRows(container, sessions.map((s) => {
       const row = el('div', 'nsm-row');
       const avatar = el('span', 'nsm-avatar', (s.groupTitle || '?').trim().charAt(0).toUpperCase());
       avatar.setAttribute('aria-hidden', 'true');
@@ -168,11 +201,11 @@ function createUiParts() {
         iconButton('close', t('close_group_title'), () => handlers.onClose(s.sessionId), 'danger')
       );
       row.append(avatar, main, acts);
-      container.append(row);
-    }
+      return [s.sessionId, row];
+    }));
   }
 
-  return { COLOR_MAP, icon, el, iconButton, textButton, tabCountLabel, renderApprovals, renderSessions };
+  return { COLOR_MAP, icon, el, iconButton, textButton, tabCountLabel, renderRows, renderApprovals, renderSessions };
 }
 
 globalThis.NsmUiParts = createUiParts();

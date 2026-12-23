@@ -80,6 +80,19 @@ function takeResponse(entry: NetworkEntry, response: ResponseInfo) {
   entry.durationMs = Date.now() - entry.timestamp;
 }
 
+/** A text body that Chrome gives as bytes, in the charset of the answer. */
+function decodeText(base64: string, headers: Headers = {}): string {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  const [, type] = Object.entries(headers).find(([name]) => name.toLowerCase() === 'content-type') ?? [];
+  const charset = /charset="?([^\s;"]+)/i.exec(String(type))?.[1];
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    // Not a charset the browser knows.
+    return new TextDecoder().decode(bytes);
+  }
+}
+
 function domainOf(url: string) {
   try {
     return new URL(url).hostname;
@@ -321,11 +334,7 @@ export class PageLog {
         meta,
       };
     }
-    if (res?.base64Encoded) {
-      try {
-        body = atob(body);
-      } catch {}
-    }
+    if (res?.base64Encoded) body = decodeText(body, meta?.responseHeaders);
     body = redactSecrets(body);
     const truncated = body.length > maxChars;
     return {

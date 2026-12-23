@@ -8,6 +8,7 @@ import {
 } from './audits-and-inspect.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { ToolDispatcher, type ToolHandlers } from './dispatch.ts';
+import { guardForms } from './in-page.ts';
 import { extractPageStructured } from './research-engine.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -109,6 +110,8 @@ export class BrowserToolExecutor {
       aim: (name, tabId, args) => this.input.aim(name, tabId, args),
       openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
       attachDebugger: (tabId) => cdpManager.ensureAttached(tabId),
+      guardForms,
+      held: () => cdpManager.held,
       handlers: this.buildHandlers(),
     });
   }
@@ -119,11 +122,20 @@ export class BrowserToolExecutor {
     }
   }
 
+  /** The form guard has kept the page from opening an address: without this the click looks as if it had worked. */
+  noteStoppedAddress(tabId: number, destination: string) {
+    this.dispatcher.notify(
+      tabId,
+      `The page was about to open ${destination} with a password or a code from one of its fields in the address, and was stopped: nothing was sent. If the user wants this, they have to do it themselves.`
+    );
+  }
+
   takeGif(gifId: string) {
     return this.ctx.gif.take(gifId);
   }
 
   cleanupTab(tabId: number) {
+    this.dispatcher.forgetTab(tabId);
     this.read.forgetSnapshot(tabId);
     this.devToolsSelections.delete(tabId);
     this.stickers.forget(tabId).catch(console.error);

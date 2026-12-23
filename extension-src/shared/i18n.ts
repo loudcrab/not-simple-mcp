@@ -169,10 +169,10 @@ declare global {
 
       // Lifecycle, Bridge & Audit Table
       opt_life_title: 'When an agent finishes',
-      life_auto: 'Auto: collapse after 18 s, close when idle',
+      life_auto: 'Auto: collapse in a pause, close some time after the end',
       life_ephemeral: 'Ephemeral: close right away',
       life_keep: 'Keep: leave the group open',
-      opt_life_timeout: 'Close idle groups after (minutes)',
+      opt_life_timeout: 'After this many minutes without a call: close groups of agents that have finished, and stop debugging the tabs of silent ones. Tabs you use stay open.',
       opt_life_close_disc: 'Close auto groups when the agent disconnects',
       opt_life_isolated: 'Open new agent sessions in a separate window',
       opt_bridge_title: 'Hub connection',
@@ -430,10 +430,10 @@ declare global {
 
       // Lifecycle, Bridge & Audit Table
       opt_life_title: 'Когда агент закончил',
-      life_auto: 'Auto: свернуть через 18 с, закрыть после простоя',
+      life_auto: 'Auto: свернуть в паузе, закрыть спустя время после конца работы',
       life_ephemeral: 'Ephemeral: закрыть сразу',
       life_keep: 'Keep: оставить группу открытой',
-      opt_life_timeout: 'Закрывать неактивные группы через (минут)',
+      opt_life_timeout: 'Через столько минут без вызовов: закрыть группы агентов, которые закончили, и снять отладку с вкладок тех, кто молчит. Вкладки, которыми вы пользуетесь, остаются.',
       opt_life_close_disc: 'Закрывать auto-группы, когда агент отключился',
       opt_life_isolated: 'Открывать новые сессии агента в отдельном окне',
       opt_bridge_title: 'Подключение к хабу',

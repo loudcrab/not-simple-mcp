@@ -7,7 +7,7 @@ import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../p
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
-import { runInPage, runIsolated } from './in-page.ts';
+import { runInPage } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { RunningCall } from './running-call.ts';
 import { localStore, sessionStore } from './storage.ts';
@@ -385,7 +385,7 @@ export class WorkflowManager {
 
   async injectRecorderListeners(tabId: number, skipSensitive = true) {
     if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return;
-    await runIsolated(tabId, startWorkflowRecorder, Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')).catch(() => {});
+    await runInPage(tabId, startWorkflowRecorder, Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')).catch(() => {});
   }
 
   async recordIncomingStep(tabId: number, step: WorkflowStep): Promise<boolean> {
@@ -449,7 +449,7 @@ export class WorkflowManager {
     await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
-    await runIsolated(tabId, stopWorkflowRecorder).catch(() => {});
+    await runInPage(tabId, stopWorkflowRecorder).catch(() => {});
 
     const wf = {
       id: rec.id,

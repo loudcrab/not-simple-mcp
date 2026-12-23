@@ -1,6 +1,6 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import { dropIsolationStyle, measureElement, pixelRatio } from '../../page/measure-element.ts';
-import { runInPage, runIsolated } from '../in-page.ts';
+import { runInPage } from '../in-page.ts';
 import { KeyedLock } from '../keyed-lock.ts';
 import { holderOf, inTab, LONG_TIMEOUT_MS, putBack } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
@@ -88,7 +88,7 @@ export class Screenshots {
   private async view(tabId: number): Promise<View> {
     await this.session.ensureAttached(tabId);
     const { cssVisualViewport: seen, visualViewport, cssContentSize } = await this.session.sendCommand<LayoutMetrics>(tabId, 'Page.getLayoutMetrics');
-    const ratio = await runIsolated(tabId, pixelRatio).catch(() => undefined);
+    const ratio = await runInPage(tabId, pixelRatio).catch(() => undefined);
     return {
       x: seen.pageX,
       y: seen.pageY,
@@ -259,7 +259,7 @@ export class Screenshots {
         await this.session.undo(tabId, 'Emulation.setDefaultBackgroundColorOverride');
       }
       if (isolate) {
-        await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: dropIsolationStyle }));
+        await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, func: dropIsolationStyle }));
       }
       await tellPage(tabId, { type: 'SHOW_AFTER_TOOL_USE' });
     }

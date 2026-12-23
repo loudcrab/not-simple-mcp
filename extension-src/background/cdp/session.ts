@@ -1,6 +1,7 @@
 import { removeForeignExtensionFrames } from '../../page/foreign-frames.ts';
 import { assertNoQuestion } from '../page-questions.ts';
-import { inTab, putBack, withTimeout } from '../running-call.ts';
+import { holderOf, inTab, putBack, withTimeout } from '../running-call.ts';
+import { HeldState } from './held-state.ts';
 
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
 
@@ -12,20 +13,20 @@ type TabListener = (tabId: number) => void;
 /** Owns chrome.debugger: attaching, sending commands and handing events to the modules of cdp/. */
 export class CdpSession {
   readonly attachedTabs = new Set<number>();
+  readonly held = new HeldState();
+  private readonly usedAt = new Map<number, number>();
   private readonly attachPromises = new Map<number, Promise<void>>();
   private readonly autoMutedTabs = new Set<number>();
   private readonly eventListeners: EventListener[] = [];
   private readonly closedListeners: TabListener[] = [];
   private readonly detachedListeners: TabListener[] = [];
-  private readonly attachSteps: ((tabId: number) => Promise<unknown>)[] = [];
 
   constructor() {
     if (typeof chrome === 'undefined' || !chrome.debugger) return;
 
     chrome.debugger.onDetach?.addListener((source) => {
       if (source && typeof source.tabId === 'number') {
-        this.attachedTabs.delete(source.tabId);
-        for (const listener of this.detachedListeners) listener(source.tabId);
+        this.left(source.tabId);
         this.restoreMuteIfNeeded(source.tabId);
       }
     });
@@ -33,6 +34,8 @@ export class CdpSession {
     chrome.tabs?.onRemoved?.addListener((tabId) => {
       this.attachedTabs.delete(tabId);
       this.autoMutedTabs.delete(tabId);
+      this.usedAt.delete(tabId);
+      this.held.tabClosed(tabId);
       for (const listener of this.closedListeners) listener(tabId);
     });
 
@@ -60,12 +63,22 @@ export class CdpSession {
     this.detachedListeners.push(listener);
   }
 
-  /** Runs at the end of every attach, before the command that needed it. */
-  onAttach(step: (tabId: number) => Promise<unknown>): void {
-    this.attachSteps.push(step);
+  private left(tabId: number) {
+    this.attachedTabs.delete(tabId);
+    this.usedAt.delete(tabId);
+    for (const listener of this.detachedListeners) listener(tabId);
+    this.held.drop(tabId);
+  }
+
+  /** An attachment outlives the service worker that made it. Whatever it kept is unknown to this one, so it starts anew. */
+  async detachLeftovers(): Promise<void> {
+    const targets = await chrome.debugger.getTargets().catch(() => []);
+    // Chrome refuses to end the attachment of somebody else.
+    await Promise.allSettled(targets.flatMap(({ tabId, attached }) => (attached && tabId && !this.attachedTabs.has(tabId) ? [chrome.debugger.detach({ tabId })] : [])));
   }
 
   async ensureAttached(tabId: number): Promise<void> {
+    this.usedAt.set(tabId, Date.now());
     if (this.attachedTabs.has(tabId)) return;
     if (this.attachPromises.has(tabId)) {
       return this.attachPromises.get(tabId);
@@ -76,14 +89,11 @@ export class CdpSession {
         await withTimeout('Attaching the debugger', 10_000, chrome.debugger.attach({ tabId }, '1.3'));
       } catch (err) {
         const msg = messageOf(err);
-        if (
-          (msg.includes('Already attached') || msg.includes('already attached')) &&
-          !/another debugger/i.test(msg)
-        ) {
-          this.attachedTabs.add(tabId);
-          return;
-        }
-        if (msg.includes('chrome-extension://')) {
+        // Chrome says so only about an attachment of this extension: one from before a restart of the service worker.
+        if (/already attached/i.test(msg)) {
+          await chrome.debugger.detach({ tabId });
+          await chrome.debugger.attach({ tabId }, '1.3');
+        } else if (msg.includes('chrome-extension://')) {
           await this.stripExtensionInterference(tabId);
         } else {
           throw err;
@@ -115,8 +125,6 @@ export class CdpSession {
           withTimeout(method, 5000, chrome.debugger.sendCommand({ tabId }, method, params as CdpParams))
         )
       );
-
-      for (const step of this.attachSteps) await step(tabId);
     })();
 
     this.attachPromises.set(tabId, promise);
@@ -161,9 +169,14 @@ export class CdpSession {
   async detach(tabId: number): Promise<void> {
     await this.restoreMuteIfNeeded(tabId);
     if (!this.attachedTabs.has(tabId)) return;
-    this.attachedTabs.delete(tabId);
-    for (const listener of this.detachedListeners) listener(tabId);
+    this.left(tabId);
     await chrome.debugger.detach({ tabId }).catch(() => {});
+  }
+
+  /** The tabs nobody has needed the debugger on for `idleMs`, apart from `busy`. */
+  protected unusedTabs(idleMs: number, busy: Set<number>): number[] {
+    const since = Date.now() - idleMs;
+    return [...this.attachedTabs].filter((tabId) => !busy.has(tabId) && !holderOf(tabId) && (this.usedAt.get(tabId) ?? 0) <= since);
   }
 
   /** Fails when the call that holds the tab stops, a dialog opens or `timeoutMs` passes. */
@@ -184,7 +197,7 @@ export class CdpSession {
       return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;
     } catch (err) {
       if (/not attached/i.test(messageOf(err))) {
-        this.attachedTabs.delete(tabId);
+        this.left(tabId);
         await this.ensureAttached(tabId);
         return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;
       }

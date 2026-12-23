@@ -1,15 +1,13 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import { describeNode } from '../../page/read.ts';
 import type { PageMessage, Sticker, StickerSessionResult } from '../../shared/messages.ts';
 import type { StickerController } from '../audits-and-inspect.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage } from '../in-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { holderOf, inTab } from '../running-call.ts';
 import { sessionStore } from '../storage.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
-import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
+import { describePicked, ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
 
 /** Notes the user pins to elements for the agent. */
 export class Stickers {
@@ -35,7 +33,7 @@ export class Stickers {
     await this.load();
     const enriched = { ...sticker };
     if (sticker.selector && typeof chrome !== 'undefined' && chrome.scripting) {
-      const meta = await runInPage(tabId, describeNode, sticker.selector).catch(() => null);
+      const meta = await describePicked(tabId, sticker.selector);
       if (meta?.ref) enriched.ref = meta.ref;
       if (meta?.framework) enriched.framework = meta.framework;
     }

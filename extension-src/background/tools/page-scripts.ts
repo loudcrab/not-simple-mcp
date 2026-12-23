@@ -1,5 +1,5 @@
-import { hasAccessibilityTree } from '../../page/read.ts';
-import { injectFiles, runInPage } from '../in-page.ts';
+import { describeNode, hasAccessibilityTree } from '../../page/read.ts';
+import { frameworkOf, injectFiles, runInPage, withMark } from '../in-page.ts';
 import { holderOf } from '../running-call.ts';
 
 export const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
@@ -17,8 +17,15 @@ export async function waitForTabLoad(tabId: number, timeoutMs = 10000) {
 
 export async function ensureAccessibilityScript(tabId: number) {
   if (await runInPage(tabId, hasAccessibilityTree).catch(() => false)) return;
-  await injectFiles(tabId, ['content/accessibility-tree.js'], 'MAIN');
+  await injectFiles(tabId, ['content/accessibility-tree.js']);
 }
+
+/** The ref and the framework source of an element the person has picked. */
+export const describePicked = (tabId: number, selector: string) =>
+  withMark(tabId, async (mark) => {
+    const node = await runInPage(tabId, describeNode, selector, mark);
+    return node && { ref: node.ref, framework: await frameworkOf(tabId, mark, node.isSecret) };
+  }).catch(() => null);
 
 export async function ensureVisualIndicator(tabId: number) {
   if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return;

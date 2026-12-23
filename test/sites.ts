@@ -7,7 +7,7 @@ import { BrowserToolExecutor } from '../extension-src/background/tools.ts';
 import { UserscriptManager } from '../extension-src/background/userscript-manager.ts';
 import { WorkflowManager } from '../extension-src/background/workflow-manager.ts';
 import { installFakeChrome } from './fake-chrome.ts';
-import { openPage, type Page } from './page.ts';
+import { openPage, type Page, type World } from './page.ts';
 
 /** `url` is where the address leads after a redirect. */
 export interface Site {
@@ -85,12 +85,12 @@ export function openBrowser({ sites = () => undefined, debug = metrics, answer =
     },
   });
   Object.assign(env.fake.scripting, {
-    executeScript: async ({ target, func, args = [] }: { target: { tabId: number }; func?: (...a: unknown[]) => unknown; args?: unknown[] }) => {
+    executeScript: async ({ target, func, args = [], files = [], world = 'ISOLATED' }: { target: { tabId: number }; func?: (...a: unknown[]) => unknown; args?: unknown[]; files?: string[]; world?: World }) => {
       const page = pages.get(target.tabId);
       if (!page) throw new Error('Cannot access contents of the page.');
-      if (!func) return [{}];
       try {
-        return [{ result: structuredClone(await page.run(func, ...args)) }];
+        for (const file of files) page.inject(file, world);
+        return [{ result: func ? structuredClone(await page.runIn(world, func, ...args)) : null }];
       } catch {
         // Chrome reports a throwing script as an empty result.
         return [{ result: null }];
