@@ -194,3 +194,14 @@ for (const name of ['popup', 'sidepanel'] as const) {
     assert.equal(await error(real), '');
   });
 }
+
+test('popup: each mode says what it allows, also after a redraw, and a screen reader hears which one is chosen', async () => {
+  const page = await openPage('popup', { health: 'connected', paired: true });
+  const modes = () => [...page.window.document.querySelectorAll<HTMLElement>('#perm-segmented [data-preset]')];
+  await page.tick();
+  assert.match(modes()[2].title, /banks are open/);
+  assert.deepEqual(modes().map((b) => b.getAttribute('aria-pressed')), ['true', 'false', 'false']);
+  Object.assign(page.state, { permissionMode: 'autopilot' });
+  await page.tick();
+  assert.deepEqual(modes().map((b) => b.getAttribute('aria-pressed')), ['false', 'false', 'true']);
+});

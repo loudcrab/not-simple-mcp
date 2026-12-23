@@ -1,6 +1,6 @@
 import type { PageMessage, SecurityPreset } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { ask, byId, getState, inputById, perform, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, getState, inputById, markChosen, perform, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
@@ -24,7 +24,7 @@ function updateSoundIcons(enabled: boolean) {
   const muteBtn = inputById('btn-sound-mute');
   icoOn.style.display = enabled ? '' : 'none';
   icoOff.style.display = enabled ? 'none' : '';
-  muteBtn.classList.toggle('active', enabled);
+  markChosen(muteBtn, enabled);
 }
 
 async function refreshState() {
@@ -43,11 +43,12 @@ async function refreshState() {
   const { presets, switches } = state.lockedSettings;
   const lock = (control: HTMLInputElement | HTMLButtonElement, isLocked: boolean) => {
     control.disabled = isLocked;
-    control.title = isLocked ? t('managed_note') : '';
+    const { i18nTitle } = control.dataset;
+    control.title = isLocked ? t('managed_note') : i18nTitle ? t(i18nTitle) : '';
   };
   for (const seg of document.querySelectorAll<HTMLButtonElement>('#perm-segmented [data-preset]')) {
     const preset = seg.dataset.preset as SecurityPreset;
-    seg.classList.toggle('active', preset === state.permissionMode);
+    markChosen(seg, preset === state.permissionMode);
     lock(seg, presets.includes(preset));
   }
 

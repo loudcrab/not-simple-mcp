@@ -24,7 +24,8 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
+        flex-wrap: wrap;
+        gap: 8px 16px;
       }
       .studio-brand {
         display: flex;
@@ -246,7 +247,7 @@
         bottom: 24px;
         left: 50%;
         transform: translateX(-50%);
-        background: var(--accent);
+        background: var(--accent-solid);
         color: #ffffff;
         padding: 12px 16px;
         border-radius: 4px;
@@ -296,7 +297,7 @@
 
     <div class="studio-shell">
       <aside class="studio-rail">
-        <button type="button" class="rail-item active" data-tab="security">
+        <button type="button" class="rail-item active" data-tab="security" aria-pressed="true">
           <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span data-i18n="opt_nav_security">Security</span>
         </button>

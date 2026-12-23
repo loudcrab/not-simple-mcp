@@ -144,6 +144,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const style = document.createElement('style');
     style.textContent = `
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; }
+      }
       @keyframes nsm-ripple {
         0% { transform: translate(-50%, -50%) scale(0.3); opacity: 0.9; }
         100% { transform: translate(-50%, -50%) scale(2.3); opacity: 0; }
@@ -261,7 +264,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         top: -24px;
         left: -2px;
         background: var(--nsm-accent, #1d9bf0);
-        color: #ffffff;
+        color: #0f1419;
         font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace;
         font-size: 12px;
         padding: 2px 8px;
@@ -399,7 +402,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       .nsm-btn-ui.accent {
         background: var(--nsm-accent, #1d9bf0);
         border-color: var(--nsm-accent, #1d9bf0);
-        color: #ffffff;
+        color: #0f1419;
       }
       .nsm-btn-ui.accent:hover { filter: brightness(0.92); }
       .nsm-btn-ui.danger { border-color: #67070f; color: #f4212e; }

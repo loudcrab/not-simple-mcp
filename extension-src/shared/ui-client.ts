@@ -25,6 +25,12 @@ export const errorOf = (reply: object): string => ('error' in reply && typeof re
 export const byId = (id: string) => document.getElementById(id) as HTMLElement;
 export const inputById = (id: string) => document.getElementById(id) as HTMLInputElement;
 
+/** One of several buttons is the chosen one: to see, and for a screen reader. */
+export function markChosen(button: Element, isChosen: boolean) {
+  button.classList.toggle('active', isChosen);
+  button.setAttribute('aria-pressed', String(isChosen));
+}
+
 export const t = (key: string, vars?: Record<string, unknown>) => globalThis.NsmI18n.t(key, vars);
 
 /** Does what the person has pressed. When that fails, the page says why: the lists are read again and look as if nothing was pressed. A note says what else was done. */

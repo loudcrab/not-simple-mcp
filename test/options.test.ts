@@ -186,3 +186,13 @@ test('the settings name the protected sites, what an answer counts for and what 
   await settle();
   assert.match(note(), /Agenten und Skripte.*\*\.chase\.com/);
 });
+
+test('a screen reader hears which part, mode and sound of the settings is chosen', async () => {
+  const { document } = await openSettings();
+  const chosen = (group: string) => [...document.querySelectorAll<HTMLElement>(group)].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.tab ?? b.dataset.preset ?? b.dataset.tone);
+  assert.deepEqual([chosen('.rail-item'), chosen('.preset-card'), chosen('.tone-card')], [['security'], ['smart_guard'], ['chime']]);
+  document.querySelector<HTMLElement>('[data-tab=audit]')!.click();
+  document.querySelector<HTMLElement>('[data-preset=strict_ask]')!.click();
+  document.querySelector<HTMLElement>('[data-tone=bell]')!.click();
+  assert.deepEqual([chosen('.rail-item'), chosen('.preset-card'), chosen('.tone-card')], [['audit'], ['strict_ask'], ['bell']]);
+});
