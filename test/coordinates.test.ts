@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import os from 'node:os';
 import path from 'node:path';
 import { buildSync } from 'esbuild';
 import type { PageMessage } from '../extension-src/shared/messages.ts';
@@ -352,7 +353,7 @@ test('an emulated device larger than the limit follows the same rule', async () 
 test('a file and an upload keep the full size, a picture that is also shown does not', async () => {
   const browser = openBrowser('<b id="big">x</b><input type="file" id="file">', { layout: { '#big': [0, 0, 1800, 1000] }, screen: { ...FULL_HD } });
   const sizeOf = ({ width, height }: Shown) => [width, height];
-  const save = (args: object) => prepareCall('computer', { tabId: 1, savePath: 'C:/not-there/page.png', ...args }) as never;
+  const save = (args: object) => prepareCall('computer', { tabId: 1, savePath: path.join(os.tmpdir(), 'nsm-not-there', 'page.png'), ...args }) as never;
   const file = await browser.call('computer', save({ action: 'screenshot' }));
   assert.deepEqual(sizeOf(imageOf(file.base64)), [1920, 1080]);
   assert.equal(file.cssPerPixel, 1);
