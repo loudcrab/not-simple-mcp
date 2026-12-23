@@ -102,15 +102,32 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     return node;
   }
 
+  /** The name of a button that shows only a sign. */
+  function nameIcon(btn: HTMLElement, name: string) {
+    btn.title = name;
+    btn.setAttribute('aria-label', name);
+  }
+
+  /** Moves the focus into a card; the returned function gives it back to the page. */
+  function takeFocus(node: HTMLElement) {
+    const before = document.activeElement as HTMLElement | null;
+    node.focus({ preventScroll: true });
+    return () => {
+      if (document.activeElement === hostEl) before?.focus?.({ preventScroll: true });
+    };
+  }
+
   function ensureShadowHost() {
     if (hostEl && document.documentElement.contains(hostEl)) return;
 
     hostEl = document.createElement('div');
     hostEl.id = 'nsm-agent-shadow-host';
     hostEl.style.cssText =
-      'position:fixed;inset:0;pointer-events:none;z-index:2147483646;border:0;margin:0;padding:0;';
+      'position:fixed;inset:0;pointer-events:none;z-index:2147483646;border:0;margin:0;padding:0;transition:none !important;';
     hostEl.style.setProperty('--nsm-accent', currentAccent);
     shadowRoot = hostEl.attachShadow({ mode: 'closed' });
+    // Shortcuts of the page would take the letters typed into a card.
+    for (const type of ['keydown', 'keypress', 'keyup']) shadowRoot.addEventListener(type, (ev) => ev.stopPropagation());
 
     const style = document.createElement('style');
     style.textContent = `
@@ -136,9 +153,10 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         left: 50%;
         transform: translateX(-50%) translateY(90px);
         opacity: 0;
+        visibility: hidden;
         pointer-events: none;
         z-index: 2147483646;
-        transition: transform 200ms ease-out, opacity 150ms ease-out;
+        transition: transform 200ms ease-out, opacity 150ms ease-out, visibility 150ms;
         display: flex;
         align-items: center;
         gap: 12px;
@@ -153,6 +171,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       #nsm-stop-container.active {
         transform: translateX(-50%) translateY(0);
         opacity: 1;
+        visibility: visible;
         pointer-events: auto;
       }
       #nsm-stop-container.dock-top {
@@ -435,7 +454,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       }
       #nsm-ui-ask.pos-top-right { top: 16px; right: 16px; }
       #nsm-ui-ask.pos-bottom-right { bottom: 64px; right: 16px; }
+      #nsm-ui-ask:focus { outline: none; }
       .nsm-field { margin-bottom: 12px; }
+      .nsm-field-error { font-size: 13px; color: #f4212e; margin-top: 4px; }
       .nsm-field-label {
         display: block;
         font-size: 13px;
@@ -595,17 +616,19 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     stopContainer = el('div');
     stopContainer.id = 'nsm-stop-container';
+    stopContainer.setAttribute('role', 'group');
+    stopContainer.setAttribute('aria-labelledby', 'nsm-status-label');
     const dot = el('span', 'nsm-status-dot');
     const lbl = el('span', '', tr('page_stop_default'));
     lbl.id = 'nsm-status-label';
     const moveBtn = el('button', 'nsm-mini-icon-btn', '↑');
     moveBtn.id = 'nsm-stop-move-btn';
-    moveBtn.title = tr('page_move_top');
+    nameIcon(moveBtn, tr('page_move_top'));
     moveBtn.addEventListener('click', () => {
       stopDockedTop = !stopDockedTop;
       stopContainer.classList.toggle('dock-top', stopDockedTop);
       moveBtn.textContent = stopDockedTop ? '↓' : '↑';
-      moveBtn.title = stopDockedTop ? tr('page_move_bottom') : tr('page_move_top');
+      nameIcon(moveBtn, stopDockedTop ? tr('page_move_bottom') : tr('page_move_top'));
     });
     const stopBtn = el('button', 'nsm-stop-btn', tr('page_stop_btn'));
     stopBtn.id = 'nsm-stop-btn';
@@ -636,26 +659,35 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     permissionBanner = el('div', 'nsm-panel');
     permissionBanner.id = 'nsm-permission-banner';
+    permissionBanner.setAttribute('role', 'alertdialog');
 
     askCard = el('div', 'nsm-panel pos-center');
     askCard.id = 'nsm-ui-ask';
+    askCard.setAttribute('role', 'dialog');
+    askCard.tabIndex = -1;
 
     handoffBar = el('div', 'nsm-panel');
     handoffBar.id = 'nsm-ui-handoff';
+    handoffBar.setAttribute('role', 'alertdialog');
 
     mockDock = el('div', 'nsm-panel');
     mockDock.id = 'nsm-ui-mock';
+    mockDock.setAttribute('role', 'region');
 
     progressCard = el('div', 'nsm-panel');
     progressCard.id = 'nsm-ui-progress';
+    progressCard.setAttribute('role', 'region');
 
     tabAskBar = el('div', 'nsm-panel');
     tabAskBar.id = 'nsm-tab-ask-bar';
+    tabAskBar.setAttribute('role', 'alertdialog');
+    // Read aloud when they appear: they do not take the focus, a key meant for the page must not answer them.
+    for (const panel of [permissionBanner, handoffBar, tabAskBar]) panel.setAttribute('aria-live', 'assertive');
 
     tracePill = el('button', '');
     tracePill.id = 'nsm-trace-pill';
     tracePill.type = 'button';
-    tracePill.title = 'Click to download JSONL waterfall trace';
+    tracePill.title = tr('page_trace_title');
     tracePill.addEventListener('click', () => {
       send({ type: 'UI_DOWNLOAD_TRACE_FROM_PILL' });
     });
@@ -697,6 +729,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const head = el('div', 'nsm-panel-head');
     const title = el('div', 'nsm-panel-title', `${msg.agentName || 'Agent'} · ${msg.toolName || 'tool'}`);
+    permissionBanner.setAttribute('aria-label', title.textContent || '');
     const badge = el(
       'span',
       `nsm-badge ${isSensitive ? 'danger' : 'warn'}`,
@@ -739,6 +772,17 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     permissionBanner.classList.add('visible');
   }
 
+  const isEmptyAnswer = (value: unknown) =>
+    value === undefined || value === false || (Array.isArray(value) ? value.length === 0 : String(value).trim() === '');
+
+  let releaseAskFocus = () => {};
+
+  function closeAskCard() {
+    releaseAskFocus();
+    askCard.classList.remove('visible');
+    lastAskPayload = null;
+  }
+
   function renderAskCard(msg: AskPayload) {
     lastAskPayload = msg;
     ensureShadowHost();
@@ -749,12 +793,13 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const head = el('div', 'nsm-panel-head');
     const brand = el('div', 'nsm-panel-brand');
     const badge = el('span', 'nsm-badge accent', msg.agentName || 'Agent');
-    const title = el('div', 'nsm-panel-title', msg.title || 'Input Required');
+    const title = el('div', 'nsm-panel-title', msg.title || tr('page_ask_title'));
+    askCard.setAttribute('aria-label', title.textContent || '');
     brand.append(badge, title);
     const closeBtn = el('button', 'nsm-mini-icon-btn', '×');
+    nameIcon(closeBtn, msg.cancelLabel || tr('page_ask_cancel'));
     closeBtn.addEventListener('click', () => {
-      askCard.classList.remove('visible');
-      lastAskPayload = null;
+      closeAskCard();
       send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values: {} } });
     });
     head.append(brand, closeBtn);
@@ -768,9 +813,18 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const fields = Array.isArray(msg.fields) ? msg.fields : [];
     const hasOnlyButtons = fields.length > 0 && fields.every((f) => f.type === 'buttons');
 
+    const wraps = new Map<string, HTMLElement>();
     const submit = (btnValue?: string) => {
-      askCard.classList.remove('visible');
-      lastAskPayload = null;
+      askCard.querySelector('.nsm-field-error')?.remove();
+      const missing = wraps.get(fields.find((f) => f.required && isEmptyAnswer(values[f.id]))?.id ?? '');
+      if (missing) {
+        const error = el('div', 'nsm-field-error', tr('page_ask_required'));
+        error.setAttribute('role', 'alert');
+        missing.append(error);
+        missing.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+        return;
+      }
+      closeAskCard();
       send({
         type: 'TAB_UI_RESPONSE',
         requestId: msg.requestId,
@@ -778,10 +832,19 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       });
     };
 
-    for (const f of fields) {
+    for (const [index, f] of fields.entries()) {
       const wrap = el('div', 'nsm-field');
-      if (f.label && f.type !== 'checkbox') {
-        wrap.append(el('label', 'nsm-field-label', f.label));
+      wraps.set(f.id, wrap);
+      const marked = f.required ? `${f.label} *` : f.label;
+      const isGroup = f.type === 'buttons' || f.type === 'radio' || (f.type === 'checkbox' && f.options?.length > 0);
+      if (f.label && (isGroup || f.type !== 'checkbox')) {
+        const label = el('label', 'nsm-field-label', marked);
+        if (!isGroup) label.htmlFor = `nsm-field-${index}`;
+        wrap.append(label);
+      }
+      if (isGroup) {
+        wrap.setAttribute('role', f.type === 'radio' ? 'radiogroup' : 'group');
+        wrap.setAttribute('aria-label', f.label);
       }
 
       if (f.type === 'buttons') {
@@ -840,7 +903,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           inp.addEventListener('change', () => {
             values[f.id] = inp.checked;
           });
-          row.append(inp, el('span', '', f.label));
+          row.append(inp, el('span', '', marked));
           wrap.append(row);
         }
       } else if (f.type === 'select') {
@@ -878,14 +941,18 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         });
         wrap.append(inp);
       }
+      const control = isGroup ? null : wrap.querySelector<HTMLInputElement>('input, select, textarea');
+      if (control) {
+        control.id = `nsm-field-${index}`;
+        control.required = Boolean(f.required);
+      }
       askCard.append(wrap);
     }
 
     const footer = el('div', 'nsm-ask-footer');
     const cancelBtn = el('button', 'nsm-btn-ui', msg.cancelLabel || tr('page_ask_cancel'));
     cancelBtn.addEventListener('click', () => {
-      askCard.classList.remove('visible');
-      lastAskPayload = null;
+      closeAskCard();
       send({ type: 'TAB_UI_RESPONSE', requestId: msg.requestId, payload: { status: 'cancelled', values } });
     });
     footer.append(cancelBtn);
@@ -896,6 +963,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       footer.append(subBtn);
     }
     askCard.append(footer);
+    releaseAskFocus = takeFocus(askCard);
   }
 
   function renderHandoffBar(msg: HandoffPayload) {
@@ -913,6 +981,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       el('span', 'nsm-badge accent', tr('page_handoff_badge')),
       el('span', 'nsm-panel-title', msg.title || tr('page_handoff_default_title'))
     );
+    handoffBar.setAttribute('aria-label', msg.title || tr('page_handoff_default_title'));
     const desc = el('div', 'nsm-desc', msg.instructions || tr('page_handoff_default_desc'));
     desc.style.marginBottom = '0';
     info.append(head, desc);
@@ -950,16 +1019,19 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         : tr('page_mock_live');
     const statusBadge = el('span', `nsm-badge ${msg.activeRoutesCount > 0 ? 'accent' : 'ok'}`, countText);
     brand.append(el('span', 'nsm-panel-title', msg.title || tr('page_mock_title')), statusBadge);
+    mockDock.setAttribute('aria-label', msg.title || tr('page_mock_title'));
 
     const winBtns = el('div');
     winBtns.style.display = 'flex';
     winBtns.style.gap = '4px';
     const minBtn = el('button', 'nsm-mini-icon-btn', mockDockCollapsed ? '+' : '−');
+    nameIcon(minBtn, mockDockCollapsed ? tr('page_expand') : tr('page_collapse'));
     minBtn.addEventListener('click', () => {
       mockDockCollapsed = !mockDockCollapsed;
       if (lastMockPayload) renderMockDock(lastMockPayload);
     });
     const closeBtn = el('button', 'nsm-mini-icon-btn', '×');
+    nameIcon(closeBtn, tr('page_close'));
     closeBtn.addEventListener('click', () => {
       mockDock.classList.remove('visible');
       lastMockPayload = null;
@@ -976,6 +1048,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     for (const p of msg.presets || []) {
       const chip = el('button', `nsm-mock-chip ${p.id === msg.activePresetId ? 'active' : ''}`, p.label);
       if (p.description) chip.title = p.description;
+      chip.setAttribute('aria-pressed', String(p.id === msg.activePresetId));
       chip.addEventListener('click', () => {
         send({ type: 'TAB_UI_APPLY_MOCK_PRESET', presetId: p.id, autoReload });
       });
@@ -1015,16 +1088,19 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     if (msg.accentColor) applyAccentColor(msg.accentColor);
     progressCard.replaceChildren();
     progressCard.className = 'nsm-panel visible';
+    const title = msg.title || tr('page_prog_title');
+    progressCard.setAttribute('aria-label', title);
 
     const head = el('div', 'nsm-panel-head');
     const brand = el('div', 'nsm-panel-brand');
     brand.append(
-      el('span', 'nsm-panel-title', msg.title || tr('page_prog_title')),
+      el('span', 'nsm-panel-title', title),
       msg.paused
         ? el('span', 'nsm-badge warn', tr('page_prog_paused_badge'))
         : el('span', 'nsm-badge accent', msg.agentName || 'Agent')
     );
     const closeBtn = el('button', 'nsm-mini-icon-btn', '×');
+    nameIcon(closeBtn, tr('page_close'));
     closeBtn.addEventListener('click', () => {
       progressCard.classList.remove('visible');
       lastProgressPayload = null;
@@ -1043,7 +1119,10 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       const list = el('div', 'nsm-prog-steps');
       for (const s of msg.steps) {
         const row = el('div', `nsm-prog-step ${s.status || 'pending'}`);
-        row.append(el('span', 'nsm-prog-dot'), el('span', '', s.title));
+        const dot = el('span', 'nsm-prog-dot');
+        dot.setAttribute('role', 'img');
+        dot.setAttribute('aria-label', tr(`page_step_${s.status || 'pending'}`));
+        row.append(dot, el('span', '', s.title));
         list.append(row);
       }
       progressCard.append(list);
@@ -1080,6 +1159,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       const btn = stopContainer.querySelector('#nsm-stop-btn');
       if (lbl && !customStopLabel) lbl.textContent = tr('page_stop_default');
       if (btn) btn.textContent = tr('page_stop_btn');
+      const move = stopContainer.querySelector<HTMLElement>('#nsm-stop-move-btn');
+      if (move) nameIcon(move, stopDockedTop ? tr('page_move_bottom') : tr('page_move_top'));
     }
     if (lastPermPayload && permissionBanner?.classList.contains('visible')) {
       renderPermissionBanner(lastPermPayload);
@@ -1301,6 +1382,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       el('span', 'nsm-badge accent', msg.agentName || 'Agent'),
       el('span', 'nsm-panel-title', tr('page_tab_ask_title', { agent: msg.agentName || 'Not Simple MCP' }))
     );
+    tabAskBar.setAttribute('aria-label', tr('page_tab_ask_title', { agent: msg.agentName || 'Not Simple MCP' }));
     info.append(head);
     if (msg.hint) {
       const desc = el('div', 'nsm-desc', msg.hint);
@@ -1310,11 +1392,12 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const actions = el('div', 'nsm-handoff-actions');
     const posBtn = el('button', 'nsm-mini-icon-btn', dockedBottom ? '↑' : '↓');
-    posBtn.title = dockedBottom ? tr('page_move_top') : tr('page_move_bottom');
+    nameIcon(posBtn, dockedBottom ? tr('page_move_top') : tr('page_move_bottom'));
     posBtn.addEventListener('click', () => {
       dockedBottom = !dockedBottom;
       tabAskBar.classList.toggle('dock-bottom', dockedBottom);
       posBtn.textContent = dockedBottom ? '↑' : '↓';
+      nameIcon(posBtn, dockedBottom ? tr('page_move_top') : tr('page_move_bottom'));
     });
 
     const allowBtn = el('button', 'nsm-btn-ui primary', tr('page_tab_ask_allow'));
@@ -1597,6 +1680,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       };color:#fff;font:700 13px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:2px 8px;border-radius:9999px;border:2px solid #fff;pointer-events:auto;cursor:help;`;
       pin.textContent = isResolved ? `#${s.index || idx + 1} ✓` : `#${s.index || idx + 1}`;
       pin.title = `${s.note || ''}${s.resolutionNote ? '\n✓ ' + s.resolutionNote : ''}`;
+      pin.setAttribute('role', 'note');
+      pin.setAttribute('aria-label', `${pin.textContent} ${pin.title}`);
       stickerLayer.appendChild(pin);
     });
   }
@@ -1612,16 +1697,20 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     const toolbar = el('div', '');
     toolbar.style.cssText =
-      'position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#000;border:1px solid #2f3336;color:#e7e9ea;padding:6px 6px 6px 16px;border-radius:9999px;display:flex;align-items:center;gap:12px;pointer-events:auto;box-shadow:0 0 15px rgba(255,255,255,0.2),0 0 3px 1px rgba(255,255,255,0.15);font-size:15px;';
-    const titleSpan = el('span', '', msg.prompt || 'Click elements to attach notes');
-    const freezeBtn = el('button', 'nsm-btn-ui', animationsFrozen ? 'Frozen' : 'Freeze');
+      'position:fixed;top:16px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);background:#000;border:1px solid #2f3336;color:#e7e9ea;padding:6px 6px 6px 16px;border-radius:9999px;display:flex;align-items:center;gap:12px;pointer-events:auto;box-shadow:0 0 15px rgba(255,255,255,0.2),0 0 3px 1px rgba(255,255,255,0.15);font-size:15px;';
+    toolbar.setAttribute('role', 'toolbar');
+    toolbar.setAttribute('aria-label', msg.prompt || tr('page_note_hint'));
+    const titleSpan = el('span', '', msg.prompt || tr('page_note_hint'));
+    const freezeText = () => (animationsFrozen ? tr('page_note_frozen') : tr('page_note_freeze'));
+    const freezeBtn = el('button', 'nsm-btn-ui', freezeText());
     freezeBtn.style.height = '24px';
     freezeBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       setAnimationFreeze(!animationsFrozen);
-      freezeBtn.textContent = animationsFrozen ? 'Frozen' : 'Freeze';
+      freezeBtn.textContent = freezeText();
     });
-    const doneBtn = el('button', 'nsm-btn-ui primary', `✓ Done (${localStickers.length})`);
+    const doneText = () => tr('page_note_done', { count: localStickers.length });
+    const doneBtn = el('button', 'nsm-btn-ui primary', doneText());
     doneBtn.style.height = '24px';
     const cancelBtn = el('button', 'nsm-btn-ui danger', '×');
     cancelBtn.style.height = '24px';
@@ -1683,26 +1772,38 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       if (activePopover) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const target = hoveredTarget || (e.target as HTMLElement | null);
+      // Enter on a focused element is a click without a position.
+      const byKey = e.detail === 0;
+      const target = (!byKey && hoveredTarget) || (e.target as HTMLElement | null);
       if (!target || !target.tagName) return;
 
       const r = target.getBoundingClientRect();
+      const x = Math.round(byKey ? r.left + r.width / 2 : e.clientX);
+      const y = Math.round(byKey ? r.top + r.height / 2 : e.clientY);
       const pop = el('div', 'nsm-panel visible');
-      pop.style.cssText = `position:fixed;left:${Math.min(window.innerWidth - 290, Math.max(12, Math.round(e.clientX)))}px;top:${Math.min(window.innerHeight - 130, Math.max(54, Math.round(e.clientY + 10)))}px;width:276px;padding:10px;pointer-events:auto;z-index:2147483647;`;
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', tr('page_note_placeholder'));
+      pop.style.cssText = `position:fixed;left:${Math.min(window.innerWidth - 290, Math.max(12, x))}px;top:${Math.min(window.innerHeight - 130, Math.max(54, y + 10))}px;width:276px;padding:10px;pointer-events:auto;z-index:2147483647;`;
       const inp = el('input', 'nsm-field-input');
       inp.type = 'text';
-      inp.placeholder = 'Comment for agent (Enter to pin)...';
+      inp.placeholder = tr('page_note_placeholder');
+      inp.setAttribute('aria-label', tr('page_note_placeholder'));
       const btnRow = el('div', '');
       btnRow.style.cssText = 'display:flex;justify-content:flex-end;gap:6px;margin-top:8px;';
-      const addB = el('button', 'nsm-btn-ui primary', 'Pin Note');
+      const addB = el('button', 'nsm-btn-ui primary', tr('page_note_pin'));
       addB.style.height = '25px';
-      const skipB = el('button', 'nsm-btn-ui', 'Cancel');
+      const skipB = el('button', 'nsm-btn-ui', tr('page_ask_cancel'));
       skipB.style.height = '25px';
 
-      const commitNote = () => {
-        const note = inp.value.trim();
+      let releaseFocus = () => {};
+      const closePop = () => {
+        releaseFocus();
         pop.remove();
         activePopover = null;
+      };
+      const commitNote = () => {
+        const note = inp.value.trim();
+        closePop();
         if (!note) return;
         const item: Sticker = {
           id: `stk_${Date.now().toString(36)}_${localStickers.length + 1}`,
@@ -1714,7 +1815,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           elementId: idOf(target),
           className: typeof target.className === 'string' ? target.className.slice(0, 120) : '',
           text: redactText(target, target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
-          coordinate: [Math.round(e.clientX), Math.round(e.clientY)],
+          coordinate: [x, y],
           rect: {
             x: Math.round(r.left),
             y: Math.round(r.top),
@@ -1724,7 +1825,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           createdAt: Date.now(),
         };
         localStickers.push(item);
-        doneBtn.textContent = `✓ Done (${localStickers.length})`;
+        doneBtn.textContent = doneText();
         renderPersistentStickerPins(localStickers);
         send({
           type: 'NSM_STICKER_ADDED',
@@ -1733,18 +1834,14 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       };
 
       addB.addEventListener('click', commitNote);
-      skipB.addEventListener('click', () => {
-        pop.remove();
-        activePopover = null;
-      });
+      skipB.addEventListener('click', closePop);
       inp.addEventListener('keydown', (ke) => {
         if (ke.key === 'Enter') {
           ke.preventDefault();
           commitNote();
         } else if (ke.key === 'Escape') {
           ke.preventDefault();
-          pop.remove();
-          activePopover = null;
+          closePop();
         }
       });
 
@@ -1752,7 +1849,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       pop.append(inp, btnRow);
       stickerLayer.appendChild(pop);
       activePopover = pop;
-      setTimeout(() => inp.focus(), 10);
+      setTimeout(() => (releaseFocus = takeFocus(inp)), 10);
     }
 
     function onKey(e: KeyboardEvent) {
@@ -1810,9 +1907,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     if (msg.type === 'HIDE_FOR_TOOL_USE') {
       isHiddenForScreenshot = true;
-      for (const node of [glowBorder, stopContainer, cursorEl, permissionBanner, askCard, handoffBar, mockDock, progressCard, tabAskBar, tracePill, pickerOverlay, stickerLayer]) {
-        if (node) node.style.visibility = 'hidden';
-      }
+      // Not visibility: a hidden input loses its focus, and the note being typed in it.
+      hostEl?.style.setProperty('opacity', '0', 'important');
       if (document.hidden) {
         sendResponse({ success: true });
         return false;
@@ -1823,9 +1919,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     if (msg.type === 'SHOW_AFTER_TOOL_USE') {
       isHiddenForScreenshot = false;
-      for (const node of [glowBorder, stopContainer, cursorEl, permissionBanner, askCard, handoffBar, mockDock, progressCard, tabAskBar, tracePill, pickerOverlay, stickerLayer]) {
-        if (node) node.style.visibility = '';
-      }
+      hostEl?.style.removeProperty('opacity');
       sendResponse({ success: true });
       return false;
     }
@@ -1981,10 +2075,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
     if (msg.type === 'TAB_UI_DISMISS') {
       const target = msg.target || 'all';
-      if ((target === 'all' || target === 'ask') && askCard) {
-        askCard.classList.remove('visible');
-        lastAskPayload = null;
-      }
+      if ((target === 'all' || target === 'ask') && askCard) closeAskCard();
       if ((target === 'all' || target === 'handoff') && handoffBar) {
         handoffBar.classList.remove('visible');
         lastHandoffPayload = null;

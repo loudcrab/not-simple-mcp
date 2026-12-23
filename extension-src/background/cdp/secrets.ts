@@ -1,0 +1,98 @@
+import { isSecretName, REDACTED } from '../../shared/sensitive.ts';
+
+/** Tokens that are secret under any name: JWT and the keys of well-known services. */
+const TOKEN_RE = /\beyJ[\w-]{10,}(?:\.[\w-]*){1,4}|\b(?:gh[pousr]_|AIza|xox[abprs]-|[sr]k_(?:live|test)_)[\w-]{10,}/g;
+/** The digit or the length tells a token from the words "basic information". */
+const SCHEME_RE = /\b(bearer|basic)\s+(?=\S*[\d=]|\S{20})[\w.~+/=-]{8,}/gi;
+const USER_INFO_RE = /\/\/[^\s/@:"'<>]*:[^\s/@"'<>]+@/g;
+// The text comes from any page: every repetition below is bounded or cannot fail, so none of them gets slow on purpose.
+const FIELD_TAG_RE = /<(?:input|meta)\b(?:"[^"]*"|'[^']*'|[^<>"'])*/gi;
+const PART_RE = /(name="([^"]{1,80})"[^\r\n]*(?:\r?\n[^\r\n]+){0,4}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--|$)/g;
+const ESCAPED_MEMBER_RE = /((?<!\\)\\{1,15}"([^"\\]{1,80})\\{1,15}"\s{0,9}:\s{0,9}\\{1,15}")([\s\S]*?)(?=\\{1,15}"|$)/g;
+const MEMBER_RE = /"([^"\\]{1,80})"\s*:\s*(?=["[{\d-])/g;
+const LITERAL_RE = /(?<![\w$.-])([\w$.-]{1,64})('?\s*[:=]\s*)(["'`])((?:(?!\3)[^\\\n]|\\.)+)/g;
+const LINE_RE = /^([ \t]*)([\w-]{2,60})(:[ \t]+)(\S.*)$/gm;
+const CODE_END_RE = /[,;{([]$/;
+const PAIR_RE = /(^|[?&#\s,;])([^\s=&?#;,"'<>()`]{1,100})=([^\s&#;"'<>`]+)/g;
+
+function decode(text: string) {
+  try {
+    return decodeURIComponent(text.replace(/\+/g, ' '));
+  } catch {
+    return text;
+  }
+}
+
+/** Where the JSON value that starts at `from` ends; a value that is cut off ends with the text. */
+function valueEnd(text: string, from: number) {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      while (++i < text.length && text[i] !== '"') if (text[i] === '\\') i++;
+      if (!depth) return i + 1;
+    } else if (char === '{' || char === '[') depth++;
+    else if (char === '}' || char === ']') {
+      if (!depth) return i;
+      if (!--depth) return i + 1;
+    } else if (!depth && /[,\s]/.test(char)) return i;
+  }
+  return text.length;
+}
+
+function redactMembers(text: string) {
+  const isJson = /^\s*[[{]/.test(text);
+  let out = '';
+  let from = 0;
+  for (const match of text.matchAll(MEMBER_RE)) {
+    const start = match.index + match[0].length;
+    const [, name] = match;
+    if (match.index < from || !isSecretName(name)) continue;
+    // In program code brackets may hold anything, and "max_tokens": 100 is a number of tokens.
+    if (/[[{]/.test(text[start]) ? !isJson : /[\d-]/.test(text[start]) && name.endsWith('s')) continue;
+    if (text.startsWith('""', start)) continue;
+    out += `${text.slice(from, start)}"${REDACTED}"`;
+    from = valueEnd(text, start);
+  }
+  return out + text.slice(from);
+}
+
+function redactField(tag: string) {
+  const names = [...tag.matchAll(/\b(?:name|id|property)\s*=\s*["']?([^\s"'>]+)/gi)].map((m) => m[1]);
+  if (!/\btype\s*=\s*["']?password/i.test(tag) && !names.some(isSecretName)) return tag;
+  return tag.replace(/\b(value|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, `$1="${REDACTED}"`);
+}
+
+/** Takes passwords, tokens and keys out of an address, a request, an answer or a console message; the rest stays as it is. */
+export function redactSecrets(text: string): string {
+  const hide = (all: string, before: string, name: string, after: string) => (isSecretName(name) ? before + name + after : all);
+  return redactMembers(
+    text
+      .replace(FIELD_TAG_RE, redactField)
+      .replace(PART_RE, (all, head: string, name: string) => (isSecretName(name) ? head + REDACTED : all))
+      .replace(ESCAPED_MEMBER_RE, (all, head: string, name: string) => (isSecretName(name) ? head + REDACTED : all))
+  )
+    .replace(LITERAL_RE, (all, name: string, sign: string, quote: string) => hide(all, '', name, sign + quote + REDACTED))
+    .replace(LINE_RE, (all, indent: string, name: string, sign: string, value: string) =>
+      value.includes(REDACTED) || CODE_END_RE.test(value) ? all : hide(all, indent, name, sign + REDACTED)
+    )
+    .replace(PAIR_RE, (all, before: string, name: string, value: string) => {
+      // After a space or a comma it may be code: token=getToken().
+      if (isSecretName(decode(name)) && (/^[?&#]?$/.test(before) || /^(?=.*\d)[\w.~+/=%-]{8,}$/.test(value))) {
+        return `${before}${name}=${REDACTED}`;
+      }
+      if (!value.includes('%')) return all;
+      const plain = decode(value);
+      const clean = redactSecrets(plain);
+      return clean === plain ? all : `${before}${name}=${encodeURIComponent(clean)}`;
+    })
+    .replace(USER_INFO_RE, `//${REDACTED}@`)
+    .replace(SCHEME_RE, `$1 ${REDACTED}`)
+    .replace(TOKEN_RE, REDACTED);
+}
+
+export function redactHeaders(headers: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [name, isSecretName(name) ? REDACTED : redactSecrets(String(value))])
+  );
+}

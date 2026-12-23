@@ -10,19 +10,23 @@ import type { DownloadTracker, SessionTraceManager, WorkflowManager } from '../w
 import type { GifRecorder } from './gif.ts';
 
 const MAX_CACHED_IMAGES = 50;
+const MAX_CACHED_CHARS = 64 * 1024 * 1024;
 
 /** Screenshots an agent can upload later by their id. */
 export class ImageCache {
   private readonly images = new Map<string, Pick<Screenshot, 'base64'>>();
   private counter = 0;
+  private chars = 0;
 
-  add(shot: Pick<Screenshot, 'base64'>): string {
+  add({ base64 }: Pick<Screenshot, 'base64'>): string {
     // Not to be guessed: the pictures of all sessions are kept together.
     const imageId = `img_${++this.counter}_${crypto.randomUUID().slice(0, 8)}`;
-    this.images.set(imageId, shot);
-    if (this.images.size > MAX_CACHED_IMAGES) {
-      const oldestKey = this.images.keys().next().value;
-      if (oldestKey) this.images.delete(oldestKey);
+    this.images.set(imageId, { base64 });
+    this.chars += base64.length;
+    for (const [oldest, image] of this.images) {
+      if (oldest === imageId || (this.images.size <= MAX_CACHED_IMAGES && this.chars <= MAX_CACHED_CHARS)) break;
+      this.images.delete(oldest);
+      this.chars -= image.base64.length;
     }
     return imageId;
   }

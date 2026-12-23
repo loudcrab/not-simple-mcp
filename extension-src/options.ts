@@ -394,7 +394,7 @@ inputById('us-save-btn').addEventListener('click', async () => {
       action: scriptId ? 'update' : 'create',
       scriptId: scriptId || undefined,
       name,
-      matches: matches.length ? matches : ['*://*/*'],
+      matches,
       runAt,
       world,
       js,

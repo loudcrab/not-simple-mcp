@@ -1,4 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { redactHeaders } from './secrets.ts';
 import type { CdpSession } from './session.ts';
 
 interface Route {
@@ -22,9 +23,11 @@ interface PausedRequest {
   request?: { url?: string; method?: string; headers?: Record<string, string> };
 }
 
-function globToRegex(pattern = '*') {
-  const escaped = String(pattern).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp(`^${escaped}$`, 'i');
+/** Without an asterisk a full address means itself, and a piece of an address every address that contains it. */
+function globToRegex(pattern: string) {
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  if (pattern.includes('*')) return new RegExp(`^${escaped}$`, 'i');
+  return new RegExp(pattern.includes('://') ? `^${escaped}/?$` : escaped, 'i');
 }
 
 function toBase64Utf8(str: string) {
@@ -182,6 +185,7 @@ export class NetworkRoutes {
     }
     const routes = this.networkRoutes.get(tabId) || [];
     const next = routes.filter((r) => r.id !== routeId);
+    if (next.length === routes.length) throw new Error(`Route '${routeId}' not found on tab ${tabId}`);
     this.networkRoutes.set(tabId, next);
     if (next.length === 0 && this.session.attachedTabs.has(tabId)) {
       await this.session.sendCommand(tabId, 'Fetch.disable', {}).catch(() => {});
@@ -208,6 +212,6 @@ export class NetworkRoutes {
     } else {
       this.extraHttpHeaders.set(tabId, cleanHeaders);
     }
-    return { tabId, headers: cleanHeaders, traceparent };
+    return { tabId, headers: redactHeaders(cleanHeaders), traceparent };
   }
 }
