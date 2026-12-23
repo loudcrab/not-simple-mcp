@@ -143,6 +143,10 @@ test('an update of a script that is not there is an error', async () => {
   assert.equal((await call('userscript_manager', { action: 'list' })).count, 1);
   const updated = await call<Created>('userscript_manager', { action: 'update', scriptId: script.id, css: 'a{}' });
   assert.deepEqual([updated.status, updated.script.id, updated.script.matches], ['updated', script.id, [`${SITE}*`]]);
+  // Some clients send null for what they leave out.
+  const unset = { code: null, js: null, css: null, rules: null, matches: null, enabled: null, allFrames: null, name: null };
+  const { script: same } = await call<Created>('userscript_manager', { action: 'update', scriptId: script.id, ...unset, description: 'new' });
+  assert.deepEqual({ ...same, description: '', updatedAt: 0 }, { ...updated.script, description: '', updatedAt: 0 });
 });
 
 test('code that is not JavaScript, a rule that does nothing and a site Chrome cannot read are refused', async () => {

@@ -806,7 +806,9 @@ export class UserscriptManager {
 
   /** The script as `create` or `update` will leave it. Nothing is saved yet: this is what the person is asked about. */
   draft(payload: Partial<ToolArgs<'userscript_manager'>>): Userscript {
-    const rawCode = payload.code !== undefined ? String(payload.code) : payload.js !== undefined ? String(payload.js) : '';
+    // null means "not given": it must not overwrite what is saved.
+    const given = payload.code ?? payload.js;
+    const rawCode = String(given ?? '');
     const parsed = parseUserscriptHeader(rawCode);
 
     const isUpdate = payload.action === 'update';
@@ -850,10 +852,10 @@ export class UserscriptManager {
     }
 
     const js =
-      payload.code !== undefined || payload.js !== undefined
+      given != null
         ? rawCode
         : existing?.js || '';
-    const css = payload.css !== undefined ? String(payload.css || '') : existing?.css || '';
+    const css = payload.css != null ? String(payload.css) : existing?.css || '';
     const rules: DomRule[] = Array.isArray(payload.rules) ? payload.rules : existing?.rules || [];
     payload.rules?.forEach(assertRule);
 
@@ -869,8 +871,8 @@ export class UserscriptManager {
       grants: parsed.meta.grants?.length ? parsed.meta.grants : existing?.grants || [],
       runAt: normalizeRunAt(payload.runAt || parsed.meta.runAt || existing?.runAt || 'document_idle'),
       world: (payload.world || parsed.meta.world || existing?.world || 'USER_SCRIPT') === 'MAIN' ? 'MAIN' : 'USER_SCRIPT',
-      allFrames: payload.allFrames !== undefined ? Boolean(payload.allFrames) : Boolean(existing?.allFrames),
-      enabled: payload.enabled !== undefined ? Boolean(payload.enabled) : existing ? Boolean(existing.enabled) : true,
+      allFrames: payload.allFrames != null ? Boolean(payload.allFrames) : Boolean(existing?.allFrames),
+      enabled: payload.enabled != null ? Boolean(payload.enabled) : existing ? Boolean(existing.enabled) : true,
       js,
       css,
       rules,
