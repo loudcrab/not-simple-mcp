@@ -120,9 +120,9 @@ test('"stop all" ends every session, and nothing attaches the debugger again', a
 });
 
 test('a page that never answers ends the call in time and frees the tab', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const tabId = await newTab('stuck');
   await call('stuck', 'javascript_tool', { tabId, text: '0' });
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   page = stuckIn('endless');
   const running = assert.rejects(call('stuck', 'javascript_tool', { tabId, text: 'endless' }), /TimeoutError: Runtime\.evaluate got no answer from the page in 90s/);
   const queued = call('stuck', 'javascript_tool', { tabId, text: '2' });
@@ -133,8 +133,8 @@ test('a page that never answers ends the call in time and frees the tab', async 
 });
 
 test('a dialog from before the agent came is named as a possible reason', async (t) => {
-  const tabId = await newTab('before');
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabId = await newTab('before');
   page = never;
   const failed = assert.rejects(call('before', 'computer', { tabId, action: 'key', text: 'a' }), /dialog that was open before the agent came/);
   for (let i = 0; i < 12; i++) {
