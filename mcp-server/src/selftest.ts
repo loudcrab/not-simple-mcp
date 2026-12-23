@@ -787,7 +787,7 @@ async function testV22GuardFallbackAndTracing() {
 
   // 2. Verify Non-Scriptable HTML Parser & Chrome Web Store URL detection
   const resUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'research-engine.js')
+    path.join(EXT_SRC, 'background', 'research-engine.ts')
   ).href;
   const { isNonScriptableUrl, parseHtmlToStructured } = await import(resUrl);
   assert.equal(

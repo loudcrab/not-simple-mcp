@@ -8,7 +8,7 @@ import {
   handleParallelExtract,
   handleWebSearch,
   handleSemanticTabSearch,
-} from './research-engine.js';
+} from './research-engine.ts';
 import {
   handleA11ySeoAudit,
   handlePerformanceAudit,
@@ -16,7 +16,7 @@ import {
   handlePageAnnotate,
   handleStorageManager,
   handleChromeContext,
-} from './audits-and-inspect.js';
+} from './audits-and-inspect.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.js';
 import { UserscriptManager, formatUserScript } from './userscript-manager.js';
 import { ToolDispatcher } from './dispatch.ts';
@@ -546,7 +546,7 @@ export class BrowserToolExecutor {
         set_logpoints: (args, { tabId }) => this.handleSetLogpoints(tabId, args),
         wipe_logs: (args, { sessionId, tabId }) => this.handleWipeLogs(sessionId, tabId, args),
         configure_webauthn: (args, { tabId }) => this.cdp.configureWebAuthn(tabId, args),
-        storage_manager: (args, { tabId, tab }) => handleStorageManager(this.cdp, tabId, tab.url, args),
+        storage_manager: (args, { tabId, tab }) => handleStorageManager(tabId, tab.url, args),
         upload_image: (args, { tabId }) => this.handleUploadImage(tabId, args),
         file_upload: (args, { tabId }) => this.handleFileUpload(tabId, args),
         gif_creator: (args, { tabId }) => this.handleGifCreator(tabId, args),

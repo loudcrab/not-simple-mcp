@@ -702,7 +702,7 @@ export class SecurityManager {
     return 'prompt';
   }
 
-  async checkToolPermission(sessionId, tabId, toolName, targetUrl = null, args = {}, context = {}) {
+  async checkToolPermission(sessionId, tabId, toolName, targetUrl = /** @type {string | null} */ (null), args = {}, context = {}) {
     await this.loadSettings();
 
     let url = targetUrl;

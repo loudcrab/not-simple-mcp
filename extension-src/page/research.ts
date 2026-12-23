@@ -1,0 +1,393 @@
+// Every export here runs inside the page through executeScript: it may use only its own arguments and page globals.
+
+export type ExtractMode = 'markdown' | 'text' | 'links' | 'tables' | 'metadata' | 'all';
+
+export interface ExtractOptions {
+  mode: ExtractMode;
+  maxChars: number;
+  linkPattern: string;
+  cssSelectors: Record<string, unknown> | null;
+}
+
+export interface PageMetadata {
+  title?: string;
+  url?: string;
+  canonical?: string;
+  description?: string;
+  ogImage?: string;
+  author?: string;
+  publishedTime?: string;
+  selection?: string;
+  headings?: { level: string; text: string }[];
+  jsonLd?: unknown[];
+}
+
+export interface StructuredPage {
+  url: string;
+  title: string;
+  markdown?: string;
+  metadata?: PageMetadata;
+  links?: { text: string; url: string }[];
+  tables?: string[][][];
+  extractedFields?: Record<string, string | string[]>;
+}
+
+interface SerpItem {
+  rank: number;
+  title: string;
+  url: string;
+  domain: string;
+  snippet: string;
+}
+
+export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat, cssSelectors: selectors }: ExtractOptions) {
+  const originUrl = location.href;
+
+  function toAbs(href: string | null) {
+    try {
+      return new URL(href as string, originUrl).href;
+    } catch {
+      return href || '';
+    }
+  }
+
+  function isHidden(el: Element) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName.toLowerCase();
+    if (['script', 'style', 'noscript', 'svg', 'iframe', 'template'].includes(tag)) return true;
+    if (el.id && el.id.startsWith('nsm-')) {
+      return true;
+    }
+    try {
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return true;
+    } catch {}
+    return false;
+  }
+
+  // 1. Metadata & JSON-LD
+  const metadata: PageMetadata = {};
+  if (m === 'metadata' || m === 'all') {
+    const getMeta = (sel: string) => document.querySelector(sel)?.getAttribute('content')?.trim() || '';
+    metadata.title = document.title;
+    metadata.url = location.href;
+    metadata.canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href || '';
+    metadata.description =
+      getMeta('meta[name="description"]') || getMeta('meta[property="og:description"]');
+    metadata.ogImage = getMeta('meta[property="og:image"]');
+    metadata.author = getMeta('meta[name="author"]') || getMeta('meta[property="article:author"]');
+    metadata.publishedTime =
+      getMeta('meta[property="article:published_time"]') ||
+      document.querySelector<HTMLElement>('time[datetime]')?.getAttribute('datetime') ||
+      '';
+    metadata.selection = String(window.getSelection?.() || '').trim();
+    metadata.headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3'))
+      .slice(0, 40)
+      .map((h) => ({ level: h.tagName.toLowerCase(), text: (h.innerText || '').trim().slice(0, 140) }))
+      .filter((h) => h.text);
+
+    const jsonLd: unknown[] = [];
+    document.querySelectorAll<HTMLElement>('script[type="application/ld+json"]').forEach((sc) => {
+      try {
+        jsonLd.push(JSON.parse(sc.textContent || ''));
+      } catch {}
+    });
+    if (jsonLd.length > 0) metadata.jsonLd = jsonLd.slice(0, 5);
+  }
+
+  // 2. CSS Selector Schema Extraction (if requested)
+  let extractedFields: Record<string, string | string[]> | null = null;
+  if (selectors) {
+    extractedFields = {};
+    for (const [key, sel] of Object.entries(selectors)) {
+      const nodes = Array.from(document.querySelectorAll<HTMLElement>(String(sel)));
+      extractedFields[key] =
+        nodes.length <= 1
+          ? (nodes[0]?.innerText || nodes[0]?.textContent || '').trim()
+          : nodes.slice(0, 50).map((n) => (n.innerText || n.textContent || '').trim());
+    }
+  }
+
+  // 3. Links
+  let links: { text: string; url: string }[] = [];
+  if (m === 'links' || m === 'all') {
+    const seen = new Set();
+    document.querySelectorAll<HTMLElement>('a[href]').forEach((a) => {
+      const href = toAbs(a.getAttribute('href'));
+      if (!href || href.startsWith('javascript:') || href.startsWith('mailto:') || seen.has(href)) return;
+      if (lPat && !href.toLowerCase().includes(lPat) && !(a.innerText || '').toLowerCase().includes(lPat)) {
+        return;
+      }
+      seen.add(href);
+      links.push({
+        text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+        url: href,
+      });
+    });
+    links = links.slice(0, 120);
+  }
+
+  // 4. Tables
+  const tables: string[][][] = [];
+  if (m === 'tables' || m === 'all' || m === 'markdown') {
+    document.querySelectorAll<HTMLElement>('table').forEach((tbl) => {
+      if (isHidden(tbl)) return;
+      const rows: string[][] = [];
+      tbl.querySelectorAll('tr').forEach((tr) => {
+        const cells = Array.from(tr.querySelectorAll<HTMLElement>('th, td')).map((c) =>
+          (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim()
+        );
+        if (cells.some(Boolean)) rows.push(cells);
+      });
+      if (rows.length > 0) tables.push(rows.slice(0, 80));
+    });
+  }
+
+  // 5. Markdown Converter
+  let markdown = '';
+  if (m === 'markdown' || m === 'all' || m === 'text') {
+    const root =
+      document.querySelector<HTMLElement>('article') ||
+      document.querySelector<HTMLElement>('main') ||
+      document.querySelector<HTMLElement>('[role="main"]') ||
+      document.body ||
+      document.documentElement;
+
+    if (m === 'text') {
+      markdown = (root.innerText || root.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+    } else {
+      const SKIP_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary']);
+      const SKIP_TAGS = new Set(['nav', 'footer', 'aside', 'script', 'style', 'noscript', 'svg', 'button']);
+
+      function tableToMd(tbl: Element) {
+        const rows: string[][] = [];
+        tbl.querySelectorAll('tr').forEach((tr) => {
+          const cells = Array.from(tr.querySelectorAll<HTMLElement>('th, td')).map((c) =>
+            (c.innerText || '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()
+          );
+          if (cells.length) rows.push(cells);
+        });
+        if (!rows.length) return '';
+        const colCount = Math.max(...rows.map((r) => r.length));
+        const lines = [];
+        const header = rows[0].concat(Array(colCount - rows[0].length).fill(''));
+        lines.push('| ' + header.join(' | ') + ' |');
+        lines.push('| ' + Array(colCount).fill('---').join(' | ') + ' |');
+        for (let i = 1; i < rows.length && i < 60; i++) {
+          const row = rows[i].concat(Array(colCount - rows[i].length).fill(''));
+          lines.push('| ' + row.join(' | ') + ' |');
+        }
+        return '\n\n' + lines.join('\n') + '\n\n';
+      }
+
+      function nodeToMd(node: Node, listDepth = 0): string {
+        if (!node) return '';
+        if (node.nodeType === Node.TEXT_NODE) {
+          return (node.textContent || '').replace(/\s+/g, ' ');
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+        const el = node as Element;
+        const tag = el.tagName.toLowerCase();
+        if (SKIP_TAGS.has(tag) || isHidden(el)) return '';
+        const role = (el.getAttribute('role') || '').toLowerCase();
+        if (SKIP_ROLES.has(role) && node !== root) return '';
+
+        if (tag === 'table') return tableToMd(el);
+        if (tag === 'br') return '\n';
+        if (tag === 'hr') return '\n---\n';
+
+        if (tag === 'pre') {
+          const codeEl = el.querySelector('code') || el;
+          const cls = codeEl.className || '';
+          const langMatch = String(cls).match(/language-([a-zA-Z0-9_-]+)/);
+          const lang = langMatch ? langMatch[1] : '';
+          return `\n\n\`\`\`${lang}\n${(codeEl.textContent || '').trim()}\n\`\`\`\n\n`;
+        }
+
+        if (tag === 'code') {
+          return '`' + (node.textContent || '').trim() + '`';
+        }
+
+        const inner = () =>
+          Array.from(node.childNodes)
+            .map((c) => nodeToMd(c, tag === 'ul' || tag === 'ol' ? listDepth + 1 : listDepth))
+            .join('');
+
+        if (/^h[1-6]$/.test(tag)) {
+          const lvl = '#'.repeat(Number(tag[1]));
+          const txt = inner().trim();
+          return txt ? `\n\n${lvl} ${txt}\n\n` : '';
+        }
+        if (tag === 'a') {
+          const txt = inner().trim();
+          const href = el.getAttribute('href');
+          if (!txt) return '';
+          if (!href || href.startsWith('#') || href.startsWith('javascript:')) return txt;
+          return `[${txt}](${toAbs(href)})`;
+        }
+        if (tag === 'strong' || tag === 'b') {
+          const txt = inner().trim();
+          return txt ? ` **${txt}** ` : '';
+        }
+        if (tag === 'em' || tag === 'i') {
+          const txt = inner().trim();
+          return txt ? ` *${txt}* ` : '';
+        }
+        if (tag === 'blockquote') {
+          const txt = inner().trim();
+          return txt
+            ? '\n\n' + txt.split('\n').map((l: string) => `> ${l.trim()}`).join('\n') + '\n\n'
+            : '';
+        }
+        if (tag === 'li') {
+          const txt = inner().trim();
+          const indent = '  '.repeat(Math.max(0, listDepth - 1));
+          return txt ? `\n${indent}- ${txt}` : '';
+        }
+        if (tag === 'ul' || tag === 'ol') {
+          return `\n${inner()}\n`;
+        }
+        if (['p', 'section', 'article', 'div'].includes(tag)) {
+          const txt = inner();
+          if (tag === 'p') return txt.trim() ? `\n\n${txt.trim()}\n\n` : '';
+          return txt;
+        }
+        return inner();
+      }
+
+      markdown = nodeToMd(root)
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
+
+    if (markdown.length > limit) {
+      markdown = markdown.slice(0, limit) + '\n\n...[truncated]';
+    }
+  }
+
+  const out: StructuredPage = { url: location.href, title: document.title };
+  if (m === 'markdown' || m === 'text' || m === 'all') out.markdown = markdown;
+  if (m === 'metadata' || m === 'all') out.metadata = metadata;
+  if (m === 'links' || m === 'all') out.links = links;
+  if (m === 'tables' || m === 'all') out.tables = tables;
+  if (extractedFields) out.extractedFields = extractedFields;
+  return out;
+}
+
+export function extractSerp(eng: string, limit: number) {
+  const results: SerpItem[] = [];
+  const seenUrls = new Set();
+
+  function pushItem(title: string, url: string, snippet: string) {
+    const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim();
+    let cleanUrl = String(url || '').trim();
+    if (!cleanTitle || !cleanUrl || cleanUrl.startsWith('javascript:')) return;
+    // Unwrap DuckDuckGo /uddg= redirect links
+    if (cleanUrl.includes('duckduckgo.com/l/?') && cleanUrl.includes('uddg=')) {
+      try {
+        const u = new URL(cleanUrl);
+        const target = u.searchParams.get('uddg');
+        if (target) cleanUrl = target;
+      } catch {}
+    }
+    if (seenUrls.has(cleanUrl)) return;
+    seenUrls.add(cleanUrl);
+    let domain = '';
+    try {
+      domain = new URL(cleanUrl).hostname;
+    } catch {}
+    results.push({
+      rank: results.length + 1,
+      title: cleanTitle.slice(0, 180),
+      url: cleanUrl,
+      domain,
+      snippet: String(snippet || '').replace(/\s+/g, ' ').trim().slice(0, 320),
+    });
+  }
+
+  if (eng === 'google') {
+    document.querySelectorAll<HTMLElement>('div.g, div[data-sokoban-container], div.MjjYud').forEach((card) => {
+      const a = card.querySelector<HTMLAnchorElement>('a[href^="http"]');
+      const h3 = card.querySelector<HTMLElement>('h3');
+      if (!a || !h3) return;
+      const snip =
+        card.querySelector<HTMLElement>('div[data-sncf], .VwiC3b, span.aCOpRe')?.innerText || '';
+      pushItem(h3.innerText, a.href, snip);
+    });
+  } else if (eng === 'duckduckgo') {
+    document.querySelectorAll<HTMLElement>('.result, article[data-testid="result"]').forEach((card) => {
+      const a = card.querySelector<HTMLAnchorElement>('a.result__a, a[data-testid="result-title-a"], h2 a');
+      if (!a) return;
+      const snip = card.querySelector<HTMLElement>('.result__snippet, [data-result="snippet"]')?.innerText || '';
+      pushItem(a.innerText, a.href, snip);
+    });
+  } else if (eng === 'bing') {
+    document.querySelectorAll<HTMLElement>('li.b_algo').forEach((card) => {
+      const a = card.querySelector<HTMLAnchorElement>('h2 a');
+      if (!a) return;
+      const snip = card.querySelector<HTMLElement>('.b_caption p, p')?.innerText || '';
+      pushItem(a.innerText, a.href, snip);
+    });
+  } else if (eng === 'yandex') {
+    document.querySelectorAll<HTMLElement>('li.serp-item, .Organic').forEach((card) => {
+      const a = card.querySelector<HTMLAnchorElement>('h2 a, a.OrganicTitle-Link');
+      if (!a) return;
+      const snip = card.querySelector<HTMLElement>('.OrganicTextContentSpan, .text-container')?.innerText || '';
+      pushItem(a.innerText, a.href, snip);
+    });
+  } else if (eng === 'github') {
+    document.querySelectorAll<HTMLElement>('[data-testid="results-list"] > div, .repo-list-item').forEach((card) => {
+      const a = card.querySelector<HTMLAnchorElement>('a[href^="/"]');
+      if (!a) return;
+      const snip = card.querySelector<HTMLElement>('p, span')?.innerText || '';
+      pushItem(a.innerText, a.href, snip);
+    });
+  } else if (eng === 'npm') {
+    document.querySelectorAll<HTMLElement>('section').forEach((card) => {
+      const a = card.querySelector<HTMLAnchorElement>('a[href^="/package/"]');
+      if (!a) return;
+      const snip = card.querySelector<HTMLElement>('p')?.innerText || '';
+      pushItem(a.innerText, a.href, snip);
+    });
+  }
+
+  // Generic high-signal fallback for any engine / custom search URL
+  if (results.length < 3) {
+    const host = location.hostname;
+    document.querySelectorAll<HTMLAnchorElement>('main a[href], article a[href], h2 a[href], h3 a[href]').forEach((a) => {
+      if (!a.href || !a.href.startsWith('http')) return;
+      try {
+        const u = new URL(a.href);
+        if (eng === 'google' || eng === 'bing' || eng === 'duckduckgo') {
+          if (u.hostname === host && !u.searchParams.has('uddg')) return;
+        }
+      } catch {}
+      const parentText = (a.closest<HTMLElement>('div, li, article, section')?.innerText || '').trim();
+      pushItem(a.innerText, a.href, parentText);
+    });
+  }
+
+  return {
+    pageTitle: document.title,
+    searchUrl: location.href,
+    results: results.slice(0, limit),
+  };
+}
+
+export function previewForSearch(toks: string[]) {
+  const bodyText = (document.body?.innerText || '').replace(/\s+/g, ' ');
+  const headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3'))
+    .map((h) => h.innerText)
+    .join(' | ');
+  let excerpt = bodyText.slice(0, 300);
+  for (const tok of toks) {
+    const pos = bodyText.toLowerCase().indexOf(tok);
+    if (pos !== -1) {
+      excerpt = bodyText.slice(Math.max(0, pos - 80), pos + 200);
+      break;
+    }
+  }
+  return { title: document.title, headings, excerpt, bodyPreview: bodyText.slice(0, 6000) };
+}

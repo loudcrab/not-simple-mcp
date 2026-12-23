@@ -343,7 +343,7 @@ export class TabGroupManager {
       displayName = 'Not Simple',
       color = null,
       url = 'about:blank',
-      lifecycle = null,
+      lifecycle = /** @type {string | null} */ (null),
       isolatedWindow = null,
     } = {}
   ) {

@@ -1,0 +1,562 @@
+// Every export here runs inside the page through executeScript: it may use only its own arguments and page globals.
+
+export function auditA11ySeo(limit: number) {
+  type Rgb = { r: number; g: number; b: number; a: number };
+  type Severity = 'critical' | 'serious' | 'moderate' | 'minor';
+  const issues: { severity: Severity; category: string; message: string; ref: string | null; tag: string | null }[] = [];
+  let critical = 0;
+  let serious = 0;
+  let moderate = 0;
+  let minor = 0;
+
+  function assignRef(el: Element) {
+    if (typeof window.__nsmGetOrAssignRef === 'function') {
+      return window.__nsmGetOrAssignRef(el);
+    }
+    return null;
+  }
+
+  function addIssue(severity: Severity, category: string, message: string, el: Element | null = null) {
+    if (severity === 'critical') critical++;
+    else if (severity === 'serious') serious++;
+    else if (severity === 'moderate') moderate++;
+    else minor++;
+    if (issues.length < limit) {
+      issues.push({
+        severity,
+        category,
+        message,
+        ref: el ? assignRef(el) : null,
+        tag: el?.tagName?.toLowerCase() || null,
+      });
+    }
+  }
+
+  function parseRgb(str: string): Rgb | null {
+    const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!m) return null;
+    return {
+      r: Number(m[1]),
+      g: Number(m[2]),
+      b: Number(m[3]),
+      a: m[4] !== undefined ? Number(m[4]) : 1,
+    };
+  }
+
+  function relLuminance({ r, g, b }: Rgb) {
+    const conv = (v: number) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * conv(r) + 0.7152 * conv(g) + 0.0722 * conv(b);
+  }
+
+  function getEffectiveBg(el: Element): Rgb {
+    let cur: Element | null = el;
+    while (cur && cur.nodeType === 1) {
+      const c = parseRgb(window.getComputedStyle(cur).backgroundColor);
+      if (c && c.a > 0.15) return c;
+      cur = cur.parentElement;
+    }
+    return { r: 255, g: 255, b: 255, a: 1 };
+  }
+
+  // 1. Document language & SEO checks
+  if (!document.documentElement.getAttribute('lang')) {
+    addIssue('serious', 'a11y', 'Missing <html lang="..."> attribute');
+  }
+  if (!document.title || !document.title.trim()) {
+    addIssue('serious', 'seo', 'Missing or empty <title> element');
+  }
+  const metaDesc = document.querySelector('meta[name="description"]')?.getAttribute('content');
+  if (!metaDesc || !metaDesc.trim()) {
+    addIssue('moderate', 'seo', 'Missing <meta name="description">');
+  }
+  if (!document.querySelector('meta[name="viewport"]')) {
+    addIssue('moderate', 'seo', 'Missing responsive <meta name="viewport">');
+  }
+
+  // 2. Heading hierarchy
+  let prevLevel = 0;
+  let h1Count = 0;
+  document.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+    const lvl = Number(h.tagName[1]);
+    if (lvl === 1) h1Count++;
+    if (prevLevel > 0 && lvl - prevLevel > 1) {
+      addIssue('moderate', 'a11y', `Skipped heading level <h${prevLevel}> -> <h${lvl}>`, h);
+    }
+    prevLevel = lvl;
+  });
+  if (h1Count === 0) addIssue('moderate', 'seo', 'No <h1> heading found on page');
+
+  // 3. Images missing alt
+  document.querySelectorAll('img').forEach((img) => {
+    if (!img.hasAttribute('alt') && img.getAttribute('role') !== 'presentation') {
+      addIssue('serious', 'a11y', `Image missing alt attribute (src=${String(img.src).slice(0, 60)})`, img);
+    }
+  });
+
+  // 4. Duplicate IDs
+  const seenIds = new Set();
+  document.querySelectorAll('[id]').forEach((el) => {
+    if (el.id && seenIds.has(el.id)) {
+      addIssue('moderate', 'a11y', `Duplicate DOM id="${el.id}"`, el);
+    }
+    seenIds.add(el.id);
+  });
+
+  // 5. Form inputs missing accessible label
+  document.querySelectorAll('input:not([type="hidden"]), select, textarea').forEach((el) => {
+    const hasLabel =
+      Boolean(el.getAttribute('aria-label')) ||
+      Boolean(el.getAttribute('aria-labelledby')) ||
+      Boolean(el.getAttribute('placeholder')) ||
+      Boolean(el.closest('label')) ||
+      (el.id && Boolean(document.querySelector(`label[for="${CSS.escape(el.id)}"]`)));
+    if (!hasLabel) {
+      addIssue('critical', 'a11y', `Form control <${el.tagName.toLowerCase()}> has no accessible label`, el);
+    }
+  });
+
+  // 6. Interactive buttons/links without accessible name & tiny tap targets & contrast sample
+  let checkedContrast = 0;
+  document.querySelectorAll<HTMLElement>('button, a, [role="button"], p, span, h1, h2, h3, label').forEach((el) => {
+    const st = window.getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden') return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'button' || tag === 'a' || el.getAttribute('role') === 'button') {
+      const text = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+      if (!text && !el.querySelector('img[alt]')) {
+        addIssue('critical', 'a11y', `Empty interactive <${tag}> missing accessible text/aria-label`, el);
+      }
+      if (rect.width < 22 || rect.height < 22) {
+        addIssue('minor', 'a11y', `Small tap target (${Math.round(rect.width)}x${Math.round(rect.height)}px < 24px)`, el);
+      }
+    }
+
+    const onlyText = el.childNodes.length === 1 && el.firstChild?.nodeType === 3 ? (el.firstChild.textContent || '').trim() : '';
+    if (checkedContrast < 45 && onlyText) {
+      checkedContrast++;
+      const fg = parseRgb(st.color);
+      const bg = getEffectiveBg(el);
+      if (fg && bg && fg.a > 0.2) {
+        const l1 = relLuminance(fg);
+        const l2 = relLuminance(bg);
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        const fontSize = parseFloat(st.fontSize) || 14;
+        const isLarge = fontSize >= 18 || (fontSize >= 14 && parseInt(st.fontWeight, 10) >= 700);
+        const minRatio = isLarge ? 3.0 : 4.5;
+        if (ratio < minRatio) {
+          addIssue(
+            'serious',
+            'contrast',
+            `Low contrast ratio ${ratio.toFixed(2)}:1 (expected >= ${minRatio}:1) on "${onlyText.slice(0, 35)}"`,
+            el
+          );
+        }
+      }
+    }
+  });
+
+  const penalty = critical * 12 + serious * 6 + moderate * 3 + minor * 1;
+  const a11yScore = Math.max(0, 100 - penalty);
+
+  return {
+    url: location.href,
+    a11yScore,
+    summary: { critical, serious, moderate, minor, totalIssues: critical + serious + moderate + minor },
+    seo: {
+      titleLength: (document.title || '').length,
+      hasDescription: Boolean(metaDesc),
+      canonical: document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href || '',
+      h1Count,
+      hasOgImage: Boolean(document.querySelector('meta[property="og:image"]')),
+    },
+    issues,
+  };
+}
+
+/** Performance entries and fields lib.dom does not describe. */
+type ResourceTiming = PerformanceResourceTiming & { renderBlockingStatus?: string };
+interface LayoutShiftEntry extends PerformanceEntry {
+  hadRecentInput?: boolean;
+  value?: number;
+  sources?: { node?: Element | null }[];
+}
+interface LargestContentfulPaintEntry extends PerformanceEntry {
+  url?: string;
+  size?: number;
+  element?: Element | null;
+}
+interface LongAnimationFrameEntry extends PerformanceEntry {
+  blockingDuration?: number;
+  scripts?: { invoker?: string; sourceURL?: string; sourceFunctionName?: string; duration?: number }[];
+}
+
+export function readWebVitals() {
+  const nav = (performance.getEntriesByType('navigation') as PerformanceNavigationTiming[])[0];
+  const paints: Record<string, number> = {};
+  performance.getEntriesByType('paint').forEach((p) => {
+    paints[p.name] = Math.round(p.startTime);
+  });
+  let cls = 0;
+  try {
+    (performance.getEntriesByType('layout-shift') as LayoutShiftEntry[]).forEach((s) => {
+      if (!s.hadRecentInput) cls += s.value || 0;
+    });
+  } catch {}
+  const resources = (performance.getEntriesByType('resource') as ResourceTiming[])
+    .map((r) => ({
+      name: r.name.slice(0, 140),
+      type: r.initiatorType,
+      durationMs: Math.round(r.duration),
+      transferKB: Number(((r.transferSize || 0) / 1024).toFixed(1)),
+      renderBlocking: r.renderBlockingStatus === 'blocking' || undefined,
+    }))
+    .sort((a, b) => b.durationMs - a.durationMs)
+    .slice(0, 15);
+
+  return {
+    ttfbMs: nav ? Math.round(nav.responseStart - nav.requestStart) : null,
+    domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
+    loadEventMs: nav ? Math.round(nav.loadEventEnd) : null,
+    fcpMs: paints['first-contentful-paint'] ?? null,
+    cls: Number(cls.toFixed(4)),
+    totalResources: performance.getEntriesByType('resource').length,
+    slowestResources: resources,
+  };
+}
+
+export function readPerformanceInsights() {
+  const assignRef = (el: Element) =>
+    el && typeof window.__nsmGetOrAssignRef === 'function' ? window.__nsmGetOrAssignRef(el) : null;
+
+  const describeEl = (el?: Element | null) => {
+    if (!el || !el.tagName) return null;
+    let sel = el.tagName.toLowerCase();
+    if (el.id) sel += `#${el.id}`;
+    else if (typeof el.className === 'string' && el.className.trim()) {
+      sel += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
+    }
+    return {
+      ref: assignRef(el),
+      selector: sel,
+      text: String((el as HTMLElement).innerText || el.getAttribute?.('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    };
+  };
+
+  const nav = (performance.getEntriesByType('navigation') as PerformanceNavigationTiming[])[0];
+  const ttfbMs = nav ? Math.max(0, Math.round(nav.responseStart - nav.requestStart)) : 0;
+
+  // 1. LCP Culprit Breakdown
+  let lcpCulprit = null;
+  try {
+    const lcpEntries = performance.getEntriesByType('largest-contentful-paint') as LargestContentfulPaintEntry[];
+    const lastLcp = lcpEntries[lcpEntries.length - 1];
+    if (lastLcp) {
+      const lcpTime = Math.round(lastLcp.startTime);
+      let resDelay = 0;
+      let resDuration = 0;
+      if (lastLcp.url) {
+        const matchRes = performance.getEntriesByType('resource').find((r) => r.name === lastLcp.url);
+        if (matchRes) {
+          resDelay = Math.max(0, Math.round(matchRes.startTime - ttfbMs));
+          resDuration = Math.round(matchRes.duration);
+        }
+      }
+      const renderDelay = Math.max(0, lcpTime - ttfbMs - resDelay - resDuration);
+      lcpCulprit = {
+        lcpMs: lcpTime,
+        size: lastLcp.size,
+        url: lastLcp.url || undefined,
+        element: describeEl(lastLcp.element),
+        phasesMs: {
+          ttfb: ttfbMs,
+          resourceLoadDelay: resDelay,
+          resourceLoadDuration: resDuration,
+          elementRenderDelay: renderDelay,
+        },
+      };
+    }
+  } catch {}
+
+  // 2. CLS Shifting Element Culprits
+  const clsByNode = new Map<
+    Element | 'anonymous',
+    { score: number; count: number; element: ReturnType<typeof describeEl> }
+  >();
+  let totalCls = 0;
+  try {
+    for (const entry of performance.getEntriesByType('layout-shift') as LayoutShiftEntry[]) {
+      if (entry.hadRecentInput) continue;
+      totalCls += entry.value || 0;
+      for (const src of entry.sources || []) {
+        const node = src?.node;
+        const key = node || 'anonymous';
+        const prev = clsByNode.get(key) || { score: 0, count: 0, element: describeEl(node) };
+        prev.score += entry.value || 0;
+        prev.count++;
+        clsByNode.set(key, prev);
+      }
+    }
+  } catch {}
+  const clsCulprits = Array.from(clsByNode.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 8)
+    .map((c) => ({
+      shiftScore: Number(c.score.toFixed(4)),
+      shiftEvents: c.count,
+      element: c.element,
+    }));
+
+  // 3. Long Animation Frames (LoAF) & Long Tasks (>50ms)
+  const longFrames: { durationMs: number; startTimeMs: number; [detail: string]: unknown }[] = [];
+  try {
+    for (const loaf of performance.getEntriesByType('long-animation-frame') as LongAnimationFrameEntry[]) {
+      longFrames.push({
+        durationMs: Math.round(loaf.duration),
+        blockingDurationMs: Math.round(loaf.blockingDuration || 0),
+        startTimeMs: Math.round(loaf.startTime),
+        scripts: (loaf.scripts || []).slice(0, 4).map((s) => ({
+          invoker: s.invoker || '',
+          sourceURL: s.sourceURL || '',
+          sourceFunctionName: s.sourceFunctionName || '',
+          durationMs: Math.round(s.duration || 0),
+        })),
+      });
+    }
+  } catch {}
+  if (longFrames.length === 0) {
+    try {
+      for (const lt of performance.getEntriesByType('longtask')) {
+        longFrames.push({
+          durationMs: Math.round(lt.duration),
+          startTimeMs: Math.round(lt.startTime),
+          name: lt.name,
+        });
+      }
+    } catch {}
+  }
+  longFrames.sort((a, b) => b.durationMs - a.durationMs);
+
+  // 4. Render-Blocking Resources
+  const renderBlockingResources = (performance.getEntriesByType('resource') as ResourceTiming[])
+    .filter((r) => r.renderBlockingStatus === 'blocking')
+    .map((r) => ({
+      url: r.name.slice(0, 160),
+      type: r.initiatorType,
+      durationMs: Math.round(r.duration),
+    }))
+    .slice(0, 12);
+
+  // 5. Custom User Timing Tracks (performance.measure / performance.mark)
+  const measures = performance
+    .getEntriesByType('measure')
+    .map((m) => ({
+      name: m.name,
+      durationMs: Number(m.duration.toFixed(2)),
+      startTimeMs: Math.round(m.startTime),
+    }))
+    .sort((a, b) => b.durationMs - a.durationMs)
+    .slice(0, 25);
+
+  const recommendations = [];
+  if (lcpCulprit && lcpCulprit.lcpMs > 2500) {
+    recommendations.push(
+      `LCP is ${lcpCulprit.lcpMs}ms (>2500ms); largest phase is ${
+        Object.entries(lcpCulprit.phasesMs).sort((a, b) => b[1] - a[1])[0][0]
+      }.`
+    );
+  }
+  if (totalCls > 0.1) {
+    recommendations.push(`CLS is ${totalCls.toFixed(3)} (>0.10); inspect top shifting elements in clsCulprits.`);
+  }
+  if (renderBlockingResources.length > 0) {
+    recommendations.push(`${renderBlockingResources.length} render-blocking CSS/JS resource(s) delay initial paint.`);
+  }
+  if (longFrames.length > 0) {
+    recommendations.push(`${longFrames.length} long main-thread frame(s) >50ms detected (max ${longFrames[0].durationMs}ms).`);
+  }
+
+  return {
+    lcpCulprit,
+    totalCls: Number(totalCls.toFixed(4)),
+    clsCulprits,
+    longMainThreadFrames: longFrames.slice(0, 12),
+    renderBlockingResources,
+    customUserTimingMeasures: measures,
+    recommendations,
+  };
+}
+
+export function describeElement(targetRef: string | null, sel: string | null, wantFramework: boolean) {
+  let el: HTMLElement | null | undefined = null;
+  if (targetRef && window.__nsmElementMap?.[targetRef]) {
+    el = window.__nsmElementMap[targetRef].deref() as HTMLElement | undefined;
+  } else if (sel) {
+    el = document.querySelector<HTMLElement>(sel);
+  }
+  if (!el || !el.isConnected) {
+    return { error: `Element ${targetRef || sel} not found or detached` };
+  }
+
+  const assignedRef =
+    targetRef || (typeof window.__nsmGetOrAssignRef === 'function' ? window.__nsmGetOrAssignRef(el) : null);
+  const st = window.getComputedStyle(el);
+  const rect = el.getBoundingClientRect();
+  const attrs: Record<string, string> = {};
+  for (const a of el.attributes) attrs[a.name] = a.value.slice(0, 120);
+
+  const pathParts: string[] = [];
+  let cur: Element | null = el;
+  while (cur && cur.nodeType === 1 && pathParts.length < 6) {
+    let part = cur.tagName.toLowerCase();
+    if (cur.id) part += `#${cur.id}`;
+    else if (cur.className && typeof cur.className === 'string') {
+      const cls = cur.className.trim().split(/\s+/).slice(0, 2).join('.');
+      if (cls) part += `.${cls}`;
+    }
+    pathParts.unshift(part);
+    cur = cur.parentElement;
+  }
+
+  const framework =
+    wantFramework && typeof window.__nsmInspectFramework === 'function'
+      ? window.__nsmInspectFramework(el)
+      : null;
+
+  return {
+    ref: assignedRef,
+    tagName: el.tagName.toLowerCase(),
+    domPath: pathParts.join(' > '),
+    attributes: attrs,
+    textPreview: (el.innerText || el.textContent || '').trim().slice(0, 200),
+    rect: {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    },
+    computedStyles: {
+      display: st.display,
+      position: st.position,
+      zIndex: st.zIndex,
+      opacity: st.opacity,
+      color: st.color,
+      backgroundColor: st.backgroundColor,
+      fontSize: st.fontSize,
+      fontFamily: st.fontFamily,
+      margin: st.margin,
+      padding: st.padding,
+      borderRadius: st.borderRadius,
+      overflow: st.overflow,
+    },
+    framework: framework || undefined,
+  };
+}
+
+export function drawElementBadges(act: string, limit: number) {
+  const EXISTING_ID = 'nsm-som-overlay';
+  const old = document.getElementById(EXISTING_ID);
+  if (old) old.remove();
+  if (act === 'clear') return { status: 'cleared', count: 0, elements: [] };
+
+  const overlay = document.createElement('div');
+  overlay.id = EXISTING_ID;
+  overlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483644;';
+  const sr = overlay.attachShadow({ mode: 'open' });
+
+  const interactive = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="link"], [role="tab"]'
+    )
+  );
+
+  const palette = ['#0ea5e9', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899'];
+  const legend = [];
+  let idx = 0;
+
+  for (const el of interactive) {
+    if (idx >= limit) break;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) continue;
+    if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) {
+      continue;
+    }
+    const st = window.getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+
+    idx++;
+    const ref = typeof window.__nsmGetOrAssignRef === 'function' ? window.__nsmGetOrAssignRef(el) : null;
+
+    const color = palette[(idx - 1) % palette.length];
+    const box = document.createElement('div');
+    box.style.cssText = `position:fixed;left:${Math.round(rect.left)}px;top:${Math.round(rect.top)}px;width:${Math.round(rect.width)}px;height:${Math.round(rect.height)}px;border:2px solid ${color};border-radius:4px;box-sizing:border-box;`;
+
+    const tag = document.createElement('span');
+    tag.textContent = String(idx);
+    tag.style.cssText = `position:absolute;top:-16px;left:0;background:${color};color:#fff;font:bold 11px monospace;padding:1px 5px;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,0.4);`;
+    box.appendChild(tag);
+    sr.appendChild(box);
+
+    legend.push({
+      index: idx,
+      ref,
+      tag: el.tagName.toLowerCase(),
+      name: (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80),
+      rect: { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) },
+    });
+  }
+
+  document.documentElement.appendChild(overlay);
+  return { status: 'annotated', count: legend.length, elements: legend };
+}
+
+export function accessStorage(
+  act: string,
+  sType: 'localStorage' | 'sessionStorage',
+  k: string | null,
+  val: string | number | boolean | null,
+  reveal: boolean
+) {
+  const store = window[sType];
+  const secRe = /(?:token|session|auth|jwt|password|passwd|secret|key|sid|csrf)/i;
+  if (act === 'set_storage') {
+    if (!k) return { error: 'key is required' };
+    store.setItem(k, String(val ?? ''));
+    return { set: true, key: k };
+  }
+  if (act === 'remove_storage') {
+    if (!k) return { error: 'key is required' };
+    store.removeItem(k);
+    return { removed: true, key: k };
+  }
+  if (act === 'clear_storage') {
+    store.clear();
+    return { cleared: true, storageType: sType };
+  }
+  const items: Record<string, string> = {};
+  for (let i = 0; i < store.length; i++) {
+    const itemKey = store.key(i) ?? '';
+    if (k && itemKey !== k) continue;
+    const raw = store.getItem(itemKey) || '';
+    items[itemKey] = !reveal && secRe.test(itemKey) ? '[REDACTED]' : raw.slice(0, 4000);
+  }
+  return { storageType: sType, count: Object.keys(items).length, items };
+}
+
+export function readLocalStorage() {
+  return { origin: location.origin, localStorage: Object.entries(localStorage) as [string, string][] };
+}
+
+export function writeLocalStorage(entries: [string, string][]) {
+  for (const [k, v] of entries) {
+    if (v !== '[REDACTED]') localStorage.setItem(k, v);
+  }
+}
