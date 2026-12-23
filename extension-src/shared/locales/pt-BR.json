@@ -292,6 +292,7 @@
   "ask_adopt": "Dar ao agente sua guia “{title}” ({site})",
   "ask_risky": "Ação arriscada em {place}: “{what}”",
   "ask_input": "Entrada ({act}) em {place}",
+  "ask_unseen_field": "um campo que a extensão não consegue ver",
   "ask_every_site": "todos os sites",
   "ask_script_create": "Adicionar o script “{name}”: {scope}",
   "ask_script_update": "Alterar o script “{name}”: {scope}",

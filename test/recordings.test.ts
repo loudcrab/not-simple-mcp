@@ -185,7 +185,8 @@ test('kept screenshots have a limit in bytes, and one copy each', () => {
 test('a GIF shows what was typed into a plain field, never what went into a password or card field', async () => {
   const { gif, sent, call, pageOf, tabs } = await recording('A');
   const tabId = [...tabs.values()].findLast((tab) => tab.url === 'https://shop.example/')?.id as number;
-  const { document } = pageOf(tabId);
+  const { document, window } = pageOf(tabId);
+  window.customElements.define('my-pay', class extends window.HTMLElement {});
   const root = document.body.appendChild(document.createElement('my-pay')).attachShadow({ mode: 'closed' });
   root.innerHTML = '<input id="city"><input id="pw" type="password"><input id="card" autocomplete="cc-number">';
   await gif('start_recording');

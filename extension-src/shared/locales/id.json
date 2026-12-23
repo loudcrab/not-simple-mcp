@@ -292,6 +292,7 @@
   "ask_adopt": "Berikan tab Anda \"{title}\" ({site}) kepada agen",
   "ask_risky": "Tindakan berisiko di {place}: \"{what}\"",
   "ask_input": "Masukan ({act}) di {place}",
+  "ask_unseen_field": "kolom yang tidak dapat dilihat ekstensi",
   "ask_every_site": "semua situs",
   "ask_script_create": "Tambahkan skrip \"{name}\": {scope}",
   "ask_script_update": "Ubah skrip \"{name}\": {scope}",

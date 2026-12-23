@@ -19,6 +19,7 @@ import {
   visibleSize,
   watchDrag,
 } from '../../page/input.ts';
+import '../../shared/i18n.ts';
 import { forAgent, timesTooLarge } from '../cdp/image.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
@@ -31,6 +32,8 @@ import { type Instruction, parseInstruction } from './instruction.ts';
 import { isCtrlShortcut, isKeyName, type KeyPress, macCommand, parseKeys, parseModifiers } from './keys.ts';
 import { ensureAccessibilityScript, messageOf } from './page-scripts.ts';
 import type { ReadTools } from './read.ts';
+
+const { t } = globalThis.NsmI18n;
 
 type ComputerArgs = Omit<ToolArgs<'computer'>, 'tabId'>;
 
@@ -181,7 +184,8 @@ export class InputTools {
     const named = targets.filter(({ ref, selector, point, focused }) => ref || selector || point || focused);
     if (named.length === 0 && !key) return {};
     await ensureAccessibilityScript(tabId);
-    return (await runInPage(tabId, labelTargets, named, key).catch(notNamed)) || {};
+    const label = await runInPage(tabId, labelTargets, named, key).catch(notNamed);
+    return label?.isUnseen ? { targetLabel: t('ask_unseen_field'), isSensitiveField: true } : label || {};
   }
 
   /** A field that is not there yet may appear when the ones before it are filled: it stays a query. */
@@ -630,7 +634,7 @@ export class InputTools {
           : null;
 
       await this.ctx.cdp.sendCommand(tabId, 'Input.insertText', { text });
-      // Inside a frame of another page the field is not known: it may be a password.
+      // A field that cannot be seen may be a password.
       const shown = focusCheck?.hasEditableFocus && !focusCheck.isSecret;
       await this.ctx.gif.record(tabId, { label: shown ? `Type "${text.slice(0, 28)}"` : `Type ${text.length} characters` });
 
@@ -638,8 +642,8 @@ export class InputTools {
         action: 'type',
         length: text.length,
       };
-      if (focusCheck?.inOtherSite) {
-        out.note = 'The focus is inside a frame of another site, whose fields cannot be seen from here. A screenshot shows what was typed.';
+      if (focusCheck?.isHidden) {
+        out.note = 'The focus is inside a frame of another site or a closed part of the page, whose fields cannot be seen from here. A screenshot shows what was typed.';
         out.focusedElement = focusCheck.tag;
       } else if (focusCheck?.hasEditableFocus === false) {
         out.noFocusWarning = `No editable field was focused before typing (activeElement=${focusCheck.tag}). Typed characters may have been ignored; click a target [ref_N] or use form_input.`;

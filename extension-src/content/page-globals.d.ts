@@ -113,6 +113,8 @@ declare global {
     __nsmGetOrAssignRef?: (el: Element) => string | null;
     /** Fields that a person filled for an agent: what is in them is a secret wherever else it shows up. */
     __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
+    /** See shared/focus.ts. */
+    __nsmFocused?: () => { el: Element | null; isHidden: boolean };
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
     /** The shadow roots an agent may read, see `pageShadowRootOf`, each before those inside it. */

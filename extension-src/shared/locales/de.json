@@ -292,6 +292,7 @@
   "ask_adopt": "Dem Agenten Ihren Tab „{title}“ ({site}) geben",
   "ask_risky": "Riskante Aktion auf {place}: „{what}“",
   "ask_input": "Eingabe ({act}) auf {place}",
+  "ask_unseen_field": "ein Feld, das die Erweiterung nicht sehen kann",
   "ask_every_site": "alle Websites",
   "ask_script_create": "Skript „{name}“ hinzufügen: {scope}",
   "ask_script_update": "Skript „{name}“ ändern: {scope}",

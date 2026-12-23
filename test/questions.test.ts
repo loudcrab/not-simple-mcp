@@ -71,6 +71,50 @@ test('a key that sends a form or presses a button asks like a click on that butt
   assert.equal(await isAsked('smart_act', { instruction: 'press Enter key' }), true);
 });
 
+test('typing asks wherever the password field is, and where the field cannot be seen', async () => {
+  type Shop = ReturnType<typeof openShop>;
+  const typeInto = async (field: string, place: (field: string, browser: Shop) => void, args: object = { action: 'type', text: 'x' }) => {
+    const browser = openShop('<shop-login></shop-login><com-vault></com-vault><div id="panel"></div><iframe></iframe>');
+    place(field, browser);
+    return (await browser.run('computer', args)).questions;
+  };
+  const inRoot = (selector: string, mode: ShadowRootMode) => (field: string, { document, page }: Shop) => {
+    page.window.customElements.define('shop-login', class extends page.window.HTMLElement {});
+    const root = (document.querySelector(selector) as Element).attachShadow({ mode });
+    root.innerHTML = field;
+    root.querySelector('input')?.focus();
+  };
+  const inFrame = (isOtherSite: boolean) => (field: string, { document }: Shop) => {
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    const inside = frame.contentDocument as Document;
+    inside.body.innerHTML = field;
+    // jsdom gives the focus inside a frame to nobody.
+    Object.defineProperty(inside, 'activeElement', { value: inside.querySelector('input') });
+    if (isOtherSite) Object.defineProperty(frame, 'contentDocument', { value: null });
+    frame.focus();
+  };
+  const password = '<input type="password" aria-label="Passphrase">';
+  const plain = '<input aria-label="City">';
+
+  const seen = { 'an open root': inRoot('#panel', 'open'), 'a closed root of a component of the page': inRoot('shop-login', 'closed'), 'a frame of the same site': inFrame(false) };
+  for (const [where, place] of Object.entries(seen)) {
+    const questions = await typeInto(password, place);
+    assert.equal(questions.length, 1, where);
+    assert.match(questions[0], /Passphrase/, where);
+    assert.deepEqual(await typeInto(plain, place), [], where);
+  }
+
+  const unseen = { 'a frame of another site': inFrame(true), 'a closed root of anything else': inRoot('#panel', 'closed'), 'a component the page has not defined': inRoot('com-vault', 'closed') };
+  for (const [where, place] of Object.entries(unseen)) {
+    for (const args of [{ action: 'type', text: 'x' }, { action: 'key', text: 'Enter' }]) {
+      const questions = await typeInto(plain, place, args);
+      assert.equal(questions.length, 1, `${where}: ${args.action}`);
+      assert.match(questions[0], /field the extension cannot see/, where);
+    }
+    assert.deepEqual(await typeInto(plain, place, { action: 'key', text: 'Tab' }), [], where);
+  }
+});
+
 test('the name of a button is found from its icon, its label and its web component', async () => {
   const layout = { '#icon': [0, 0, 20, 20], '#close': [0, 40, 20, 20], '#img': [0, 80, 20, 20], '#plain': [0, 120, 20, 20], '#from': [100, 0, 20, 20], '#bin': [100, 40, 20, 20] } as const;
   const { run, document } = openShop(

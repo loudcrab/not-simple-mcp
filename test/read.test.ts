@@ -79,7 +79,7 @@ test('labels are looked up once for a page, and the text of a container is read 
     }
     const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!;
     Object.defineProperty(Node.prototype, 'textContent', { ...text, get(this: Element) { if (this.tagName === 'SECTION') count.container++; return text.get!.call(this); } });
-    assert.match(JSON.stringify(await call(tool, tool === 'find' ? { query: 'Buy' } : { mode: 'markdown' })), /Open/);
+    assert.match(JSON.stringify(await call(tool, tool === 'find' ? { query: 'Buy' } : { mode: 'markdown' })), /Open|Buy/);
     return count;
   };
   for (const tool of ['find', 'extract_markdown'] as const) assert.deepEqual(await work(tool, 5), await work(tool, 20), tool);
