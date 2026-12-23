@@ -151,7 +151,7 @@ export const prepareCall = (tool: string, args: Args, { legacy = false } = {}) =
     const savePath = savePathOf(own);
     if (savePath) {
       checkSave(savePath, own.overwrite === true);
-      const { includeBase64: _asked, savePath: _path, overwrite, ...rest } = own;
+      const { savePath: _path, overwrite, ...rest } = own;
       next = {
         ...rest,
         ...(toolDef(name)?.savePathNeedsBase64 ? { includeBase64: true } : {}),

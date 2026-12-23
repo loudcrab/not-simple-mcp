@@ -92,18 +92,18 @@ test('a call from the hub', async () => {
   await step('a question ends with its call, and a late Allow does nothing', async () => {
     fs.writeFileSync(file, 'the contents');
     injected.length = 0;
-    const before = requests().length;
+    const done = () => sent.filter((m) => m.type === 'TOOL_RESULT' && m.success).length;
+    const before = [requests().length, done()];
     const timedOut = hub.callExtensionTool('s1', 'file_upload', { tabId, paths: [file] }, { timeoutMs: 400 });
     timedOut.catch(() => {});
     await asked();
     const [{ requestId }] = questions();
-    await assert.rejects(soon(timedOut), /timed out/i);
+    await assert.rejects(soon(timedOut), { name: 'TimeoutError', message: "Tool 'file_upload' timed out after 400ms" });
     await until('the question is gone', () => questions().length === 0);
     await ask({ type: 'UI_RESOLVE_APPROVAL', requestId, decision: 'allow_once' });
     await sleep(50);
-    assert.deepEqual([requests().length, files()], [before, []]);
-    const answers = sent.filter((m) => m.type === 'TOOL_RESULT' && m.success === false);
-    assert.match(String(answers.at(-1)!.errorName), /TimeoutError|CancelledError/);
+    assert.deepEqual([requests().length, done()], before);
+    assert.deepEqual(files(), []);
   });
 
   await step('the settings page learns that an address is wrong, and the connection stays', async () => {

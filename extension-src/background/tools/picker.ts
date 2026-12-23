@@ -3,7 +3,8 @@ import type { PageMessage, PickedElement, PickerResult } from '../../shared/mess
 import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
-import type { ToolContext } from './context.ts';
+import { forAgent } from '../cdp/image.ts';
+import { onlyForFile, type ToolContext } from './context.ts';
 import { describePicked, ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
 
 export interface UserPick {
@@ -16,6 +17,8 @@ export interface UserPick {
   element?: PickedElement;
   imageId?: string;
   region?: number[];
+  imageSize?: number[];
+  cssPerPixel?: number;
   base64?: string;
   mimeType?: string;
 }
@@ -104,8 +107,7 @@ export class PickerTools {
       if (shot?.base64) {
         out.imageId = this.ctx.images.add(shot);
         out.region = cropRegion;
-        out.base64 = shot.base64;
-        out.mimeType = 'image/png';
+        Object.assign(out, await forAgent(shot.base64, { scale: picked.fullViewport ? 1 : 2, fullSize: onlyForFile(args) }));
       }
     }
 
