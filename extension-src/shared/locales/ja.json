@@ -116,7 +116,7 @@
   "opt_confirm_js": "エージェントの JavaScript（ページ上と読み込み前）、ログポイント、スクリプトの実行と変更、ページのツールを確認 (javascript_tool, initScript, set_logpoints, userscript_manager, execute_page_tool)",
   "opt_confirm_upload": "ファイルと画像のアップロードを確認 (file_upload、upload_image)",
   "opt_confirm_net_body": "応答の本文の読み取りを確認 (read_network_body)",
-  "opt_confirm_net_mock": "ネットワーク応答の差し替えを確認 (network_intercept)",
+  "opt_confirm_net_mock": "応答の差し替え、ヘッダーの追加、リクエストのブロックを確認 (network_intercept)",
   "opt_confirm_storage": "Cookie とウェブストレージへのアクセスを確認 (storage_manager)",
   "opt_confirm_workspace": "履歴、ブックマーク、ダウンロード、全タブの読み取りを確認 (chrome_context)",
   "opt_confirm_adopt": "開いているタブの引き取りを確認 (adopt_tab, request_user_tab)",

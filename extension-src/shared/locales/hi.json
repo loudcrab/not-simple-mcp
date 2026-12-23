@@ -116,7 +116,7 @@
   "opt_confirm_js": "पेज पर और उसके लोड होने से पहले एजेंट की JavaScript, लॉगपॉइंट, स्क्रिप्ट चलाने और बदलने, और पेज के टूल की पुष्टि करें (javascript_tool, initScript, set_logpoints, userscript_manager, execute_page_tool)",
   "opt_confirm_upload": "फ़ाइल और इमेज अपलोड की पुष्टि करें (file_upload, upload_image)",
   "opt_confirm_net_body": "जवाब की सामग्री पढ़ने की पुष्टि करें (read_network_body)",
-  "opt_confirm_net_mock": "नेटवर्क के जवाब बदलने की पुष्टि करें (network_intercept)",
+  "opt_confirm_net_mock": "जवाब बदलने, हेडर जोड़ने और अनुरोध रोकने की पुष्टि करें (network_intercept)",
   "opt_confirm_storage": "कुकी और वेब स्टोरेज के ऐक्सेस की पुष्टि करें (storage_manager)",
   "opt_confirm_workspace": "इतिहास, बुकमार्क, डाउनलोड और सभी टैब पढ़ने की पुष्टि करें (chrome_context)",
   "opt_confirm_adopt": "आपके खुले टैब लेने की पुष्टि करें (adopt_tab, request_user_tab)",

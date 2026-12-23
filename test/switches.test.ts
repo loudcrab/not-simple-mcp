@@ -34,6 +34,23 @@ async function outcome(tool: string, args: object) {
   return 'asked';
 }
 
+test('the switch for changes on the network asks about mocks, headers and blocking, and its words name all three', async () => {
+  const tabId = await openTab();
+  const outcomes = async () => {
+    const all: string[] = [];
+    for (const args of [{ action: 'add', urlPattern: '*/api/*', responseBody: '{}' }, { action: 'block', urlPattern: '*/ads/*' }, { action: 'set_extra_headers', headers: { 'X-Test': '1' } }]) all.push(await outcome('network_intercept', { tabId, ...args }));
+    return all;
+  };
+  assert.deepEqual(await outcomes(), ['asked', 'asked', 'asked']);
+  await set({ confirmNetworkMock: false });
+  assert.deepEqual(await outcomes(), ['done', 'done', 'done']);
+  await set({ confirmNetworkMock: true });
+
+  const header = /header|заголовк|cabecera|encabezado|en-tête|intestazion|cabeçalho|ヘッダー|헤더|हेडर/i;
+  const block = /block|блокир|bloque|bloqué|bloccat|diblokir|ブロック|차단|रोक/i;
+  for (const { lang, text } of inEveryLanguage('opt_confirm_net_mock')) for (const word of [header, block]) assert.match(text, word, lang);
+});
+
 test('the switch for reading the browser turns off the question about reading, and none about a change', async () => {
   await set({ confirmWorkspaceRead: false });
   const outcomes: Record<string, string> = {};

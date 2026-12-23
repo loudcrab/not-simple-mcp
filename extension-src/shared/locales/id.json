@@ -116,7 +116,7 @@
   "opt_confirm_js": "Konfirmasi JavaScript dari agen di halaman dan sebelum halaman dimuat, logpoint, menjalankan dan mengubah skrip, serta alat milik halaman (javascript_tool, initScript, set_logpoints, userscript_manager, execute_page_tool)",
   "opt_confirm_upload": "Konfirmasi unggahan file dan gambar (file_upload, upload_image)",
   "opt_confirm_net_body": "Konfirmasi pembacaan isi respons (read_network_body)",
-  "opt_confirm_net_mock": "Konfirmasi penggantian respons jaringan (network_intercept)",
+  "opt_confirm_net_mock": "Konfirmasi respons tiruan, header tambahan, dan permintaan yang diblokir (network_intercept)",
   "opt_confirm_storage": "Konfirmasi akses cookie dan penyimpanan web (storage_manager)",
   "opt_confirm_workspace": "Konfirmasi pembacaan histori, bookmark, unduhan, dan semua tab (chrome_context)",
   "opt_confirm_adopt": "Konfirmasi pengambilalihan tab Anda yang terbuka (adopt_tab, request_user_tab)",

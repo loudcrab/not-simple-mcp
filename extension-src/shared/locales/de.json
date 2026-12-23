@@ -116,7 +116,7 @@
   "opt_confirm_js": "JavaScript eines Agenten auf einer Seite und vor dem Laden, Logpoints, das Ausführen und Ändern von Skripten und die Werkzeuge der Seite bestätigen (javascript_tool, initScript, set_logpoints, userscript_manager, execute_page_tool)",
   "opt_confirm_upload": "Hochladen von Dateien und Bildern bestätigen (file_upload, upload_image)",
   "opt_confirm_net_body": "Lesen von Antwortinhalten bestätigen (read_network_body)",
-  "opt_confirm_net_mock": "Ersetzen von Netzwerkantworten bestätigen (network_intercept)",
+  "opt_confirm_net_mock": "Ersetzen von Antworten, zusätzliche Header und Blockieren von Anfragen bestätigen (network_intercept)",
   "opt_confirm_storage": "Zugriff auf Cookies und Webspeicher bestätigen (storage_manager)",
   "opt_confirm_workspace": "Lesen von Verlauf, Lesezeichen, Downloads und allen Tabs bestätigen (chrome_context)",
   "opt_confirm_adopt": "Übernahme Ihrer offenen Tabs bestätigen (adopt_tab, request_user_tab)",

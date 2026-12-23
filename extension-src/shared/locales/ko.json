@@ -116,7 +116,7 @@
   "opt_confirm_js": "에이전트의 JavaScript(페이지에서, 불러오기 전에), 로그포인트, 스크립트 실행과 변경, 페이지의 도구 확인 (javascript_tool, initScript, set_logpoints, userscript_manager, execute_page_tool)",
   "opt_confirm_upload": "파일과 이미지 업로드 확인 (file_upload, upload_image)",
   "opt_confirm_net_body": "응답 본문 읽기 확인 (read_network_body)",
-  "opt_confirm_net_mock": "네트워크 응답 바꾸기 확인 (network_intercept)",
+  "opt_confirm_net_mock": "응답 바꾸기, 헤더 추가, 요청 차단 확인 (network_intercept)",
   "opt_confirm_storage": "쿠키와 웹 저장소 접근 확인 (storage_manager)",
   "opt_confirm_workspace": "방문 기록, 북마크, 다운로드, 모든 탭 읽기 확인 (chrome_context)",
   "opt_confirm_adopt": "열려 있는 내 탭 가져가기 확인 (adopt_tab, request_user_tab)",
