@@ -1,6 +1,7 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { NsmError } from '../../../protocol/errors.ts';
 import type { CdpSession } from './session.ts';
+import { syntaxError } from './syntax.ts';
 
 interface Logpoint {
   id: string;
@@ -54,12 +55,7 @@ export class Logpoints {
     const condition = cleanCond ? `(Boolean(${cleanCond}) && ${logCall})` : logCall;
 
     // Chrome takes any text as a condition and stays silent when it cannot run it.
-    const compiled = await this.session.sendCommand<{ exceptionDetails?: { text?: string; exception?: { description?: string } } }>(
-      tabId,
-      'Runtime.compileScript',
-      { expression: condition, sourceURL: '', persistScript: false }
-    );
-    const problem = compiled?.exceptionDetails?.exception?.description || compiled?.exceptionDetails?.text;
+    const problem = await syntaxError(this.session, tabId, condition);
     // Private fields are allowed at a breakpoint, but not in a separate script.
     if (problem && !/private field/i.test(problem)) {
       throw new NsmError('INVALID_ARGS', `The logpoint ${cleanCond ? 'condition or expression' : 'expression'} cannot run: ${problem}`);

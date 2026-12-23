@@ -12,6 +12,7 @@ import { Screenshots } from './cdp/screenshots.ts';
 import { Screencast } from './cdp/screencast.ts';
 import { WebAuthn } from './cdp/webauthn.ts';
 import { CdpSession } from './cdp/session.ts';
+import { syntaxError } from './cdp/syntax.ts';
 import { tellPage } from './to-page.ts';
 
 export { parseV8HeapSnapshot } from './cdp/heap.ts';
@@ -75,6 +76,10 @@ export class CDPDebuggerManager extends CdpSession {
 
   emulateEnvironment(tabId: number, args: Partial<ToolArgs<'emulate_environment'>>) {
     return emulateEnvironment(this, tabId, args);
+  }
+
+  syntaxError(tabId: number, code: string) {
+    return syntaxError(this, tabId, code);
   }
 
   getCssCascadeForElement(tabId: number, target: { ref?: string; selector?: string }) {

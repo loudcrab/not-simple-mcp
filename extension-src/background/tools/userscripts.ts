@@ -1,6 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
-import { formatUserScript } from '../userscript-manager.ts';
+import { formatUserScript, type SyntaxCheck } from '../userscript-manager.ts';
 import type { ToolContext } from './context.ts';
 
 export class UserscriptTools {
@@ -21,7 +21,7 @@ export class UserscriptTools {
       { call }
     );
     assertAllowed(perm);
-    const res = await this.handleUserscriptManager(args, targetTabUrl);
+    const res = await this.handleUserscriptManager(args, targetTabUrl, (code) => this.syntaxError(sessionId, args.tabId, code));
     this.ctx.permissions.recordAudit({
       sessionId,
       tabId: args.tabId || null,
@@ -35,7 +35,13 @@ export class UserscriptTools {
     return res;
   }
 
-  async handleUserscriptManager(args: Partial<ToolArgs<'userscript_manager'>>, currentTabUrl: string | null) {
+  /** `undefined` when there is no tab to read the code in. */
+  private async syntaxError(sessionId: string, tabId: number | undefined, code: string) {
+    const readIn = tabId ?? (await this.ctx.tabGroups.getOrCreateSessionTabContext(sessionId, { createIfEmpty: false })).tabs[0]?.tabId;
+    return readIn ? this.ctx.cdp.syntaxError(readIn, code).catch(() => undefined) : undefined;
+  }
+
+  async handleUserscriptManager(args: Partial<ToolArgs<'userscript_manager'>>, currentTabUrl: string | null, syntaxError?: SyntaxCheck) {
     await this.ctx.userscripts.init();
     const action = args.action || 'list';
 
@@ -59,7 +65,7 @@ export class UserscriptTools {
     }
 
     if (action === 'create' || action === 'update') {
-      return this.ctx.userscripts.createOrUpdate(args);
+      return this.ctx.userscripts.createOrUpdate(args, syntaxError);
     }
 
     if (action === 'toggle') {

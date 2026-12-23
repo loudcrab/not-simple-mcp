@@ -8,6 +8,7 @@ import { VERSION } from '../../protocol/version.ts';
 import { applyDomRules, type DomRule } from '../page/dom-rules.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { runInPage } from './in-page.ts';
+import { hostOf } from './security/address.ts';
 import { localStore } from './storage.ts';
 import type { SecurityManager } from './security-manager.ts';
 
@@ -54,6 +55,16 @@ interface GmRpc {
   headers?: Record<string, string>;
   data?: unknown;
   timeout?: unknown;
+}
+
+/** Says what is wrong with the code, null when it is fine, undefined when it could not be checked. */
+export type SyntaxCheck = (code: string) => Promise<string | null | undefined>;
+
+interface SyncResult {
+  synced: boolean;
+  reason?: string;
+  registeredCount?: number;
+  registrationErrors?: { id: string; error: string }[];
 }
 
 const messageOf = (err: unknown) => (err as Error)?.message || String(err);
@@ -131,7 +142,7 @@ export function formatUserScript(script: Partial<Userscript>) {
   if (script.description) {
     headerLines.push(`// @description  ${script.description}`);
   }
-  for (const m of script.matches || ['*://*/*']) {
+  for (const m of script.matches || []) {
     headerLines.push(`// @match        ${m}`);
   }
   for (const ex of script.excludeMatches || script.excludes || []) {
@@ -211,8 +222,10 @@ export function urlMatchesPattern(url = '', rawPattern = '') {
   if (schemePat !== '*' && schemePat.toLowerCase() !== urlScheme) return false;
   if (schemePat === '*' && urlScheme !== 'http' && urlScheme !== 'https') return false;
 
+  // Without a port in the pattern every port fits.
+  const [, hostPatLower, portPat = '*'] = hostPat.toLowerCase().match(/^(.*?)(?::(\d+|\*))?$/) as RegExpMatchArray;
+  if (portPat !== '*' && portPat !== (parsedUrl.port || (urlScheme === 'https' ? '443' : '80'))) return false;
   const hostLower = parsedUrl.hostname.toLowerCase();
-  const hostPatLower = hostPat.toLowerCase();
   if (hostPatLower !== '*') {
     if (hostPatLower.startsWith('*.')) {
       const base = hostPatLower.slice(2);
@@ -231,9 +244,7 @@ export function urlMatchesPattern(url = '', rawPattern = '') {
 
 export function scriptMatchesUrl(script: Partial<Userscript>, url = '') {
   if (!script || !url) return false;
-  const matches = Array.isArray(script.matches) && script.matches.length > 0 ? script.matches : ['<all_urls>'];
-  const matched = matches.some((pat) => urlMatchesPattern(url, pat));
-  if (!matched) return false;
+  if (!script.matches?.some((pat) => urlMatchesPattern(url, pat))) return false;
   const excludes = Array.isArray(script.excludeMatches)
     ? script.excludeMatches
     : Array.isArray(script.excludes)
@@ -243,7 +254,36 @@ export function scriptMatchesUrl(script: Partial<Userscript>, url = '') {
   return true;
 }
 
-function buildGmPrelude(script: Userscript, initialValues: Record<string, unknown> = {}, enableMessaging = true) {
+/** What a match pattern may look like; Chrome refuses the whole script for any other. */
+const MATCH_PATTERN_RE = /^(?:<all_urls>|(?:\*|https?):\/\/[^/]+\/.*|file:\/\/\/.*)$/i;
+
+const RULE_FIELDS = new Set(['type', 'selector', 'value', 'attr', 'key', 'storage', 'persist']);
+/** The field each type of rule cannot work without, besides the selector. */
+const RULE_NEEDS = new Map<unknown, keyof DomRule>([
+  ['hide', 'selector'],
+  ['remove', 'selector'],
+  ['click', 'selector'],
+  ['fill', 'selector'],
+  ['setText', 'selector'],
+  ['setAttr', 'attr'],
+  ['addClass', 'value'],
+  ['setStorage', 'key'],
+]);
+
+function assertRule(rule: DomRule | null, index: number) {
+  const refuse = (problem: string) => {
+    throw new NsmError('INVALID_ARGS', `rules[${index}]: ${problem}`);
+  };
+  const need = RULE_NEEDS.get(rule?.type);
+  if (!rule || !need) return refuse(`type must be one of ${[...RULE_NEEDS.keys()].join(', ')}, got ${JSON.stringify(rule?.type)}`);
+  const unknown = Object.keys(rule).filter((field) => !RULE_FIELDS.has(field));
+  if (unknown.length) refuse(`unknown field ${unknown.join(', ')}; a rule has ${[...RULE_FIELDS].join(', ')}`);
+  if (rule.type !== 'setStorage' && !rule.selector) refuse(`selector is required for ${rule.type}`);
+  if (!rule[need]) refuse(`${need} is required for ${rule.type}`);
+}
+
+/** `failLoud`: an error of the script reaches the one who runs it, not only the console. */
+function buildGmPrelude(script: Userscript, initialValues: Record<string, unknown> = {}, enableMessaging = true, failLoud = false) {
   const metaJson = JSON.stringify({
     script: {
       id: script.id,
@@ -387,19 +427,19 @@ function buildGmPrelude(script: Userscript, initialValues: Record<string, unknow
   try {
 ${String(script.js || '')}
   } catch (__nsmErr) {
-    console.error('[Userscript Error:' + GM_info.script.name + ']', __nsmErr);
+    console.error('[Userscript Error:' + GM_info.script.name + ']', __nsmErr);${failLoud ? '\n    throw __nsmErr;' : ''}
   }
 })();`;
 }
 
-function isLoopbackOrLinkLocalHost(hostname = '') {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+/** This computer and its link-local neighbours; an address in brackets may carry an IPv4 one, as [::ffff:7f00:1]. */
+function isLoopbackOrLinkLocalHost(url: string) {
+  const h = hostOf(url).replace(/^\[|\]$/g, '');
   if (!h) return true;
-  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '0.0.0.0') return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '0.0.0.0') return true;
   if (/^127\.\d+\.\d+\.\d+$/.test(h)) return true;
   if (/^169\.254\.\d+\.\d+$/.test(h)) return true;
-  if (h.startsWith('::ffff:127.') || h.startsWith('fe80:')) return true;
-  return false;
+  return /^(?:::1?$|fe[89ab]|::(?:ffff:)?(?:7f..|a9fe|0):)/.test(h);
 }
 
 /** What each script saved with GM_setValue, by script id. */
@@ -411,7 +451,9 @@ export class UserscriptManager {
   private gmValues: GmValues = {};
   private loaded = false;
   private initPromise: Promise<void> | null = null;
-  private syncQueue: Promise<unknown> = Promise.resolve();
+  private syncQueue: Promise<SyncResult | void> = Promise.resolve();
+  /** Scripts whose registered code still carries older GM_setValue values. */
+  private readonly staleValues = new Set<string>();
 
   constructor({ securityManager }: { securityManager?: SecurityManager } = {}) {
     this.securityManager = securityManager || null;
@@ -486,7 +528,7 @@ export class UserscriptManager {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new Error(`Unsupported protocol in GM_xmlhttpRequest: ${parsed.protocol}`);
     }
-    if (isLoopbackOrLinkLocalHost(parsed.hostname)) {
+    if (isLoopbackOrLinkLocalHost(parsed.href)) {
       throw new Error(`GM_xmlhttpRequest to loopback/local host '${parsed.hostname}' is blocked for security.`);
     }
     if (this.securityManager) {
@@ -528,6 +570,7 @@ export class UserscriptManager {
       if (!this.gmValues[scriptId]) this.gmValues[scriptId] = {};
       this.gmValues[scriptId][String(msg.key)] = msg.value;
       await this.persistValues();
+      await this.refreshValues(scriptId);
       return { ok: true };
     }
 
@@ -535,6 +578,7 @@ export class UserscriptManager {
       if (this.gmValues[scriptId]) {
         delete this.gmValues[scriptId][String(msg.key)];
         await this.persistValues();
+        await this.refreshValues(scriptId);
       }
       return { ok: true };
     }
@@ -552,39 +596,21 @@ export class UserscriptManager {
     }
 
     if (op === 'xhr') {
-      let currentUrl = this.assertSafeGmFetchUrl(String(msg.url || ''));
-      let currentMethod = String(msg.method || 'GET').toUpperCase();
-      let currentBody =
-        msg.data !== null && msg.data !== undefined && !/^(?:GET|HEAD)$/i.test(currentMethod)
-          ? String(msg.data)
-          : undefined;
+      const url = this.assertSafeGmFetchUrl(String(msg.url || ''));
+      const method = String(msg.method || 'GET').toUpperCase();
+      const body = msg.data !== null && msg.data !== undefined && !/^(?:GET|HEAD)$/.test(method) ? String(msg.data) : undefined;
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), Math.min(30000, Number(msg.timeout || 15000)));
       try {
-        let resp!: Response;
-        for (let hop = 0; hop <= 5; hop++) {
-          resp = await fetch(currentUrl, {
-            method: currentMethod,
-            headers: msg.headers && typeof msg.headers === 'object' ? msg.headers : undefined,
-            body: currentBody,
-            redirect: 'manual',
-            signal: controller.signal,
-          });
-          if (resp.status >= 300 && resp.status < 400) {
-            const loc = resp.headers.get('location');
-            if (!loc) break;
-            if (hop === 5) throw new Error('Too many redirects in GM_xmlhttpRequest');
-            const nextResolved = new URL(loc, currentUrl).href;
-            currentUrl = this.assertSafeGmFetchUrl(nextResolved);
-            if (resp.status === 301 || resp.status === 302 || resp.status === 303) {
-              currentMethod = 'GET';
-              currentBody = undefined;
-            }
-            continue;
-          }
-          break;
-        }
+        const resp = await fetch(url, {
+          method,
+          headers: msg.headers && typeof msg.headers === 'object' ? msg.headers : undefined,
+          body,
+          signal: controller.signal,
+        });
+        // Chrome names the address of a redirect only after it went there, so the last one is checked before the answer is read.
+        const finalUrl = this.assertSafeGmFetchUrl(resp.url || url);
         const responseText = await resp.text();
         const headerLines: string[] = [];
         resp.headers.forEach((v, k) => headerLines.push(`${k}: ${v}`));
@@ -592,7 +618,7 @@ export class UserscriptManager {
           ok: true,
           status: resp.status,
           statusText: resp.statusText,
-          finalUrl: currentUrl,
+          finalUrl,
           responseHeaders: headerLines.join('\r\n'),
           responseText: responseText.slice(0, 500000),
         };
@@ -605,19 +631,11 @@ export class UserscriptManager {
   }
 
   async persist() {
-    try {
-      await localStore.set({
-        nsmUserscripts: Array.from(this.scripts.values()),
-      });
-    } catch {}
+    await localStore.set({ nsmUserscripts: Array.from(this.scripts.values()) });
   }
 
   async persistValues() {
-    try {
-      await localStore.set({
-        nsmUserscriptValues: this.gmValues,
-      });
-    } catch {}
+    await localStore.set({ nsmUserscriptValues: this.gmValues });
   }
 
   async syncRegisteredUserScripts() {
@@ -625,7 +643,26 @@ export class UserscriptManager {
     return this.syncQueue;
   }
 
-  async _doSyncRegisteredUserScripts() {
+  private registeredCode(script: Userscript) {
+    return buildGmPrelude(script, this.gmValues[script.id] || {}, script.world !== 'MAIN');
+  }
+
+  /** GM_getValue answers at once, so the values are part of the registered code: the next page load has to get the new ones. */
+  private refreshValues(scriptId: string) {
+    if (!this.staleValues.has(scriptId)) {
+      this.staleValues.add(scriptId);
+      this.syncQueue = this.syncQueue
+        .then(async () => {
+          this.staleValues.delete(scriptId);
+          const script = this.scripts.get(scriptId);
+          if (script?.enabled) await chrome.userScripts.update([{ id: scriptId, js: [{ code: this.registeredCode(script) }] }]);
+        })
+        .catch(() => {});
+    }
+    return this.syncQueue;
+  }
+
+  async _doSyncRegisteredUserScripts(): Promise<SyncResult> {
     const apiAvailable = await this.isUserScriptsApiAvailable();
     if (!apiAvailable) return { synced: false, reason: 'userScripts_api_unavailable' };
 
@@ -646,7 +683,7 @@ export class UserscriptManager {
       if (!script.enabled) continue;
       if (!script.js || !String(script.js).trim()) continue;
 
-      const matches = (script.matches || ['*://*/*']).map(normalizeMatchPattern).filter((p) => p !== null);
+      const matches = (script.matches || []).map(normalizeMatchPattern).filter((p) => p !== null);
       if (matches.length === 0) continue;
       const autoProtectedExcludes =
         typeof this.securityManager?.getProtectedExcludeMatchPatterns === 'function'
@@ -659,7 +696,6 @@ export class UserscriptManager {
         ])
       );
       const world = script.world === 'MAIN' ? 'MAIN' : 'USER_SCRIPT';
-      const wrappedCode = buildGmPrelude(script, this.gmValues[script.id] || {}, world === 'USER_SCRIPT');
 
       const def: chrome.userScripts.RegisteredUserScript = {
         id: script.id,
@@ -667,7 +703,7 @@ export class UserscriptManager {
         runAt: normalizeRunAt(script.runAt),
         world,
         allFrames: Boolean(script.allFrames),
-        js: [{ code: wrappedCode }],
+        js: [{ code: this.registeredCode(script) }],
       };
       if (excludeMatches.length > 0) {
         def.excludeMatches = excludeMatches;
@@ -731,8 +767,7 @@ export class UserscriptManager {
   }
 
   async executeDeclarativeRulesOnTab(tabId: number, rules: DomRule[] = [], scriptId = '') {
-    if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return { applied: 0 };
-    return (await runInPage(tabId, applyDomRules, rules, scriptId)) || { applied: 0 };
+    return (await runInPage(tabId, applyDomRules, rules, scriptId)) || { applied: 0, errors: ['the page did not run the rules'] };
   }
 
   findScript(idOrName: string | undefined): Userscript | null {
@@ -749,6 +784,9 @@ export class UserscriptManager {
   }
 
   validateScriptTargets(matches: string[] = []) {
+    if (!matches.length) {
+      throw new NsmError('INVALID_ARGS', 'matches is required: name the sites, as ["https://example.com/*"], or ["<all_urls>"] for every site');
+    }
     if (!this.securityManager) return;
     for (const pat of matches) {
       const low = String(pat || '').toLowerCase();
@@ -766,12 +804,17 @@ export class UserscriptManager {
     }
   }
 
-  async createOrUpdate(payload: Partial<ToolArgs<'userscript_manager'>> = {}) {
+  async createOrUpdate(payload: Partial<ToolArgs<'userscript_manager'>> = {}, syntaxError?: SyntaxCheck) {
     await this.init();
     const rawCode = payload.code !== undefined ? String(payload.code) : payload.js !== undefined ? String(payload.js) : '';
     const parsed = parseUserscriptHeader(rawCode);
 
-    const existing = payload.scriptId ? this.findScript(payload.scriptId) : payload.id ? this.findScript(payload.id) : null;
+    const isUpdate = payload.action === 'update';
+    const wanted = payload.scriptId || payload.id || (isUpdate ? payload.name : undefined);
+    const existing = this.findScript(wanted);
+    if (isUpdate && !existing) {
+      throw wanted ? new Error(`Userscript '${wanted}' not found`) : new NsmError('INVALID_ARGS', 'scriptId is required for update');
+    }
     const id =
       existing?.id ||
       (payload.id && String(payload.id).startsWith('us_')
@@ -787,9 +830,7 @@ export class UserscriptManager {
         ? payload.matches
         : parsed.meta.matches?.length
           ? parsed.meta.matches
-          : existing?.matches?.length
-            ? existing.matches
-            : ['*://*/*'];
+          : existing?.matches || [];
     const matches = rawMatches.map(normalizeMatchPattern).filter((p) => p !== null);
     this.validateScriptTargets(matches);
 
@@ -802,6 +843,10 @@ export class UserscriptManager {
             ? parsed.meta.excludes
             : existing?.excludeMatches || existing?.excludes || [];
     const excludes = rawExcludes.map(normalizeMatchPattern).filter((p) => p !== null);
+    const unreadable = [...matches, ...excludes].find((p) => !MATCH_PATTERN_RE.test(p));
+    if (unreadable) {
+      throw new NsmError('INVALID_ARGS', `'${unreadable}' is not a match pattern; write it as https://example.com/* or *://*.example.com/*`);
+    }
 
     const js =
       payload.code !== undefined || payload.js !== undefined
@@ -809,6 +854,7 @@ export class UserscriptManager {
         : existing?.js || '';
     const css = payload.css !== undefined ? String(payload.css || '') : existing?.css || '';
     const rules: DomRule[] = Array.isArray(payload.rules) ? payload.rules : existing?.rules || [];
+    payload.rules?.forEach(assertRule);
 
     const script: Userscript = {
       id,
@@ -831,9 +877,19 @@ export class UserscriptManager {
       updatedAt: Date.now(),
     };
 
+    const problem = js.trim() ? await syntaxError?.(buildGmPrelude(script)) : null;
+    if (problem) throw new NsmError('INVALID_ARGS', `The code of the userscript cannot run: ${problem}`);
+
     this.scripts.set(id, script);
-    await this.persist();
     const syncRes = await this.syncRegisteredUserScripts();
+    const refused = syncRes?.registrationErrors?.find((e) => e.id === id);
+    if (refused) {
+      if (existing) this.scripts.set(id, existing);
+      else this.scripts.delete(id);
+      await this.syncRegisteredUserScripts();
+      throw new Error(`Chrome did not take the userscript: ${refused.error}`);
+    }
+    await this.persist();
 
     if (payload.applyToOpenTabs !== false && script.enabled && typeof chrome !== 'undefined' && chrome.tabs?.query) {
       const openTabs = await chrome.tabs.query({}).catch(() => []);
@@ -845,17 +901,18 @@ export class UserscriptManager {
     }
 
     const userScriptsApiAvailable = await this.isUserScriptsApiAvailable();
+    const notes = [
+      !userScriptsApiAvailable &&
+        script.js &&
+        `Enable "Allow User Scripts" (or Developer Mode) on chrome://extensions/?id=${chrome.runtime?.id || ''} so Chrome executes persistent JS userscripts automatically on future page loads. Custom CSS and Declarative DOM rules are active immediately.`,
+      problem === undefined && 'The JavaScript was not checked for syntax errors: there was no tab to read it in.',
+    ];
     return {
       status: existing ? 'updated' : 'created',
       script,
       userScriptsApiAvailable,
       sync: syncRes,
-      note:
-        !userScriptsApiAvailable && script.js
-          ? 'Enable "Allow User Scripts" (or Developer Mode) on chrome://extensions/?id=' +
-            (typeof chrome !== 'undefined' && chrome.runtime?.id ? chrome.runtime.id : '') +
-            ' so Chrome executes persistent JS userscripts automatically on future page loads. Custom CSS and Declarative DOM rules are active immediately.'
-          : undefined,
+      note: notes.filter(Boolean).join(' ') || undefined,
     };
   }
 
@@ -967,7 +1024,6 @@ export class UserscriptManager {
       cssInjected: boolean;
       rulesApplied: number;
       jsExecuted: boolean;
-      jsError?: string;
     } = { scriptId: script.id, name: script.name, tabId, cssInjected: false, rulesApplied: 0, jsExecuted: false };
 
     if (script.css && String(script.css).trim() && typeof chrome !== 'undefined' && chrome.scripting?.insertCSS) {
@@ -975,13 +1031,15 @@ export class UserscriptManager {
       applied.cssInjected = true;
     }
 
+    const errors: string[] = [];
     if (Array.isArray(script.rules) && script.rules.length > 0) {
       const r = await this.executeDeclarativeRulesOnTab(tabId, script.rules, script.id);
-      applied.rulesApplied = r.applied || 0;
+      applied.rulesApplied = r.applied;
+      errors.push(...r.errors);
     }
 
     if (script.js && String(script.js).trim() && cdpManager) {
-      const code = buildGmPrelude(script, this.gmValues[script.id] || {}, false);
+      const code = buildGmPrelude(script, this.gmValues[script.id] || {}, false, true);
       const evalRes = await cdpManager.sendCommand<{
         exceptionDetails?: { text?: string; exception?: { description?: string } };
       }>(tabId, 'Runtime.evaluate', {
@@ -992,8 +1050,12 @@ export class UserscriptManager {
       });
       applied.jsExecuted = !evalRes?.exceptionDetails;
       if (evalRes?.exceptionDetails) {
-        applied.jsError = evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text;
+        errors.push(evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || 'the code failed');
       }
+    }
+    if (errors.length) {
+      const { cssInjected, rulesApplied, jsExecuted } = applied;
+      throw new Error(`Userscript '${script.name}' failed: ${errors.join('; ')}. Done before that: ${JSON.stringify({ cssInjected, rulesApplied, jsExecuted })}`);
     }
 
     return applied;
