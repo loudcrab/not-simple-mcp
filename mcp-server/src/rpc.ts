@@ -5,7 +5,8 @@ import { AGENT_LEFT } from './browsers.ts';
 import { formatToolContent, formatToolError } from './content.ts';
 import { resultError, type Args } from './files.ts';
 
-export const MCP_PROTOCOL_VERSION = '2024-11-05';
+/** Newest first. A client of 2026-07-28, which has no `initialize`, falls back to these when it knows them. */
+export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 type Id = string | number;
 export type RpcResponse = { jsonrpc: '2.0'; id: Id | null } & (
@@ -35,7 +36,7 @@ export class RpcServer {
     switch (method) {
       case 'initialize':
         return ok({
-          protocolVersion: params?.protocolVersion || MCP_PROTOCOL_VERSION,
+          protocolVersion: MCP_VERSIONS.find((version) => version === params?.protocolVersion) ?? MCP_VERSIONS[0],
           capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
           serverInfo: { name: 'not-simple-mcp', version: VERSION },
         });

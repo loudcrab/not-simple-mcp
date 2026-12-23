@@ -81,15 +81,35 @@ A command uses the hub that is running. If there is none, the command is the hub
 Authorization: Bearer <key>
 ```
 
+An MCP client takes it as a header of its server entry. The names of the fields differ from client to client, most use these:
+
+```json
+{
+  "mcpServers": {
+    "not-simple-mcp": {
+      "type": "http",
+      "url": "http://127.0.0.1:18991/mcp",
+      "headers": { "Authorization": "Bearer <key>" }
+    }
+  }
+}
+```
+
+Up to version 2.4 `/mcp` and `/api/tool` worked without a key. **A client that you set up by hand then gets the answer 401 now**, until you add this header. The hub no longer reads `NSM_BRIDGE_TOKEN`: there is only the hub key. Deleting `~/.not-simple-mcp` makes a new key, and then these clients need the new one.
+
 ---
 
 ## Security: the key and pairing
 
 - `~/.not-simple-mcp` holds the hub key and the keys of paired browsers. Only your user can open it, on Windows also SYSTEM and Administrators. The hub checks this when it starts.
-- **Limit:** when the folder cannot be closed to others, no hub starts, and `setup`, `doctor` and the agent say why. This is so when your user folder is on a disk that keeps no access rights (FAT32, exFAT, some network folders), and when a company rule blocks `icacls.exe` or `whoami.exe` on Windows. A hub that already runs goes on.
-- When they connect, the hub and the extension prove to each other that they hold the same key. The key itself is not sent, so another program that takes the port gets nothing.
-- This keeps out web pages, other users of the computer and programs that cannot read your files. **It does not keep out a program that runs as you: it can read the key and then use your browser as an agent does.** Run only programs you trust. The pairing code is part of the command line, and other programs can see it there while `setup` runs. It works once.
+- **Limit:** when others have access to this folder and that cannot be changed, no hub starts, and `setup`, `doctor` and the agent say why. When its access rights cannot be read or set, the hub starts and warns in its log, in `doctor` and in `setup`: other accounts may be able to read the keys then. This is so when your user folder is on a disk that keeps no access rights (FAT32, exFAT, some network folders), and when a company rule blocks `icacls.exe` or `whoami.exe` on Windows.
+- When they connect, the hub and the extension prove to each other that they hold the same key. The key itself is not sent. Calls go only over a connection that was opened to the program that has just proved the key, and that proves it there again. The commands and the hub processes of several agents do the same. So a program that has the port, or had it before the hub and passes messages on, gets neither the key nor a call.
+- This keeps out web pages and programs of other accounts on this computer. The sandbox of an agent can be such an account too. What another account can do is hold the port, so that nothing works until it lets go, and ask the hub for its version, its process number, whether a browser is connected and where the folder with the keys is.
+- **It does not keep out a program that runs as you: it can read the key and then use your browser as an agent does.** Run only programs you trust.
+- An HTTP client that you set up by hand sends the key with every request to whoever has the port. Where programs of other accounts run, use the MCP server over stdio.
+- The pairing code is part of the command line, and other programs can see it there while `setup` runs, on macOS and Linux those of other accounts too. It works once.
 - `file_upload` reads files from the disk only for a paired browser.
+- Tools do not read or write the known places of keys and sign-in files, and do not write scripts and settings into the folders from which agents and editors start things. **These lists are a help and not a border:** they cannot name every such place, and an agent that may run commands on this computer does not need the tools for it.
 - An extension of version 2.4 or older still connects on a computer that used it before, until the first pairing. After that only paired browsers connect.
 
 To pair again, take a new code from the extension and run `setup --pair <code>`.
@@ -107,7 +127,7 @@ not-simple-mcp native-host --remove
 
 Then turn on **Start the hub from Chrome** in the extension's Settings → Hub. Chrome asks for the permission to talk to programs on this computer at that moment, and turning the switch off gives it back. When the host cannot be used, the extension connects as usual and the settings show the reason.
 
-Pair the browser first: only paired extensions may start the host. It is registered for the current user, its files are in `~/.not-simple-mcp/native-host`, and `setup` never does this without the flag. On Windows, Chrome starts such a host through `cmd.exe`, and an antivirus may question that. Do not add an exclusion for it: remove the host, everything else works without it.
+Pair the browser first: only paired extensions may start the host. It is registered for the current user, its files are in `~/.not-simple-mcp/native-host`, and `setup` never does this without the flag. It uses the `NSM_PORT` that `setup` was run with: after a change of the port run the command again. On Windows, Chrome starts such a host through `cmd.exe`, and an antivirus may question that. Do not add an exclusion for it: remove the host, everything else works without it.
 
 ---
 
@@ -118,6 +138,7 @@ Pair the browser first: only paired extensions may start the host. It is registe
 3. Reload the extension in `chrome://extensions/` with its new files.
 4. If the extension asks for pairing, send its prompt to your agent.
 5. Start the agents again.
+6. From version 2.4 or older: a client that you connected to `/mcp` or `/api/tool` by hand now needs the hub key, see [Streamable HTTP and the local API](#streamable-http-and-the-local-api). `setup` changes such entries only for the agents it finds.
 
 If an agent says that the port is held by an older version, some process of it still runs. The message names the process and the command that ends it.
 

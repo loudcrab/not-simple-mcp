@@ -28,15 +28,22 @@ const MIME_MAP: Record<string, string> = {
   '.zip': 'application/zip',
 };
 
-const SAVE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.pdf', '.webm', '.gif', '.json', '.jsonl', '.txt', '.md', '.js', '.ts']);
+const PICTURES = new Set(['.png', '.jpg', '.jpeg', '.pdf', '.webm', '.gif']);
+const SAVE_EXTENSIONS = new Set([...PICTURES, '.json', '.jsonl', '.txt', '.md', '.js', '.ts']);
+// These lists are a help and not a border: they name the places that are known.
 const PRIVATE_DIRS =
-  /\/(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.git|\.not-simple-mcp|gcloud|user data|library\/(keychains|launchagents)|microsoft\/(credentials|protect|vault)|programs\/startup|autostart)\//i;
+  /\/(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.git|\.not-simple-mcp|\.sandbox-secrets|\.config\/gh|github cli|github-copilot|gcloud|user data|library\/(keychains|launchagents)|microsoft\/(credentials|protect|vault)|programs\/startup|autostart)\//i;
 const PRIVATE_FILES =
-  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)[^.]*|.*\.(pem|key|pfx|p12|ppk|jks|keystore|kdbx)|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|[._]netrc|\.git-credentials|\.?credentials(\.json)?)$/i;
+  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)[^.]*|.*\.(pem|key|pfx|p12|ppk|jks|keystore|kdbx)|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|[._]netrc|\.git-credentials|.*credentials(\.json)?|.*oauth[\w-]*(\.json)?|auth\.json|\.claude\.json)$/i;
+/** What an agent or an editor runs at its start. The folders for work inside are not meant. */
+const START_FILES =
+  /\/((\.(claude|codex|cursor|gemini|agents|vscode)|(roaming|\.config|application support)\/[^/]+\/user)\/(?!(worktrees|[^/]+\/(scratch|brain|playground))\/)|\.mcp\.json$)/i;
 
 export const HOW_TO_PAIR = 'Update the extension and pair it: not-simple-mcp setup --pair <code from the extension>';
 
 const deny = (message: string) => new NsmError('FILE_ACCESS', message);
+
+const withSlashes = (file: string) => file.split(path.sep).join('/');
 
 /** Follows links in the part of the path that exists. */
 function realPath(target: string): string {
@@ -60,7 +67,7 @@ function checkedPath(raw: string): string {
   }
   const real = realPath(target);
   if (process.platform === 'win32' && !/^[a-z]:\\/i.test(real)) throw deny(`Not a local path: ${raw}`);
-  if (PRIVATE_DIRS.test(real.split(path.sep).join('/')) || PRIVATE_FILES.test(path.basename(real))) {
+  if (PRIVATE_DIRS.test(withSlashes(real)) || PRIVATE_FILES.test(path.basename(real))) {
     throw deny(`${raw} is a place for keys, credentials or autostart entries, tools may not use it`);
   }
   return real;
@@ -92,8 +99,10 @@ export function readUpload(paths: string[]): PageFile[] {
 
 export function checkSave(raw: string, overwrite: boolean): string {
   const target = checkedPath(raw);
-  if (!SAVE_EXTENSIONS.has(path.extname(target).toLowerCase())) {
-    throw deny(`savePath must end in ${[...SAVE_EXTENSIONS].join(', ')}`);
+  const extension = path.extname(target).toLowerCase();
+  if (!SAVE_EXTENSIONS.has(extension)) throw deny(`savePath must end in ${[...SAVE_EXTENSIONS].join(', ')}`);
+  if (!PICTURES.has(extension) && START_FILES.test(withSlashes(target))) {
+    throw deny(`${raw} is where an agent or an editor keeps what it runs at its start. Choose another folder`);
   }
   const stat = fs.statSync(target, { throwIfNoEntry: false });
   if (stat && !stat.isFile()) throw deny(`Not a file: ${target}`);

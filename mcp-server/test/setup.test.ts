@@ -11,7 +11,7 @@ import { BROWSER_WAIT_MS } from '../src/hub-client.ts';
 import { isNativeHostRegistered, launcherText, removeNativeHost } from '../src/native-host.ts';
 import { doctor } from '../src/setup/doctor.ts';
 import { setup } from '../src/setup/setup.ts';
-import { EXTENSION_ID, browser, FakeExtension, home, hub, port, shorten, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
+import { EXTENSION_ID, browser, FakeExtension, home, hub, pair, port, shorten, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
 
 const ENTRY = path.resolve(import.meta.dirname, '../src/index.ts');
 const ENTRY_IN_CONFIG = ENTRY.replaceAll('\\', '/');
@@ -31,7 +31,7 @@ import path from 'node:path';
 const [name, , action, ...rest] = process.argv.slice(2);
 const file = name === 'claude' ? path.join(process.env.USERPROFILE, '.claude.json') : path.join(process.env.CODEX_HOME, 'config.toml');
 fs.appendFileSync(path.join(process.env.USERPROFILE, 'commands.log'), [name, action, ...rest].join(' ') + '\\n');
-const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').split('\\n[')[0]) : {};
 const servers = (all.mcpServers ??= {});
 if (action === 'list') {
   console.log(JSON.stringify(Object.entries(servers).map(([name, transport]) => ({ name, transport: { ...transport, cwd: null } }))));
@@ -42,6 +42,12 @@ const server = words.shift();
 if (action === 'remove') delete servers[server];
 else {
   if (name === 'claude' && servers[server]) { console.error('MCP server ' + server + ' already exists'); process.exit(1); }
+  const fails = path.join(process.env.USERPROFILE, 'add-fails');
+  if (fs.existsSync(fails)) {
+    if (fs.readFileSync(fails, 'utf8') === 'and breaks the file') fs.writeFileSync(file, '{');
+    console.error('EBUSY: the file is held');
+    process.exit(1);
+  }
   const end = words.indexOf('--');
   const env = Object.fromEntries(words.slice(0, end).filter((word) => !word.startsWith('-')).map((pair) => pair.split(/=(.*)/s).slice(0, 2)));
   const [command, ...args] = words.slice(end + 1);
@@ -184,6 +190,47 @@ describe('setup', () => {
     assert.match(out, /cannot be given A=%PATH%/);
   });
 
+  test('an entry that the agent does not take back in its new form is there as before, and the message names the copy', async (t) => {
+    const old = { type: 'stdio', command: 'node', args: ['C:/old/dist/index.js'], env: { NSM_AGENT_NAME: 'QA' }, timeout: 600_000 };
+    const start = (env: Json) => fs.writeFileSync(at('.claude.json'), JSON.stringify({ theme: 'dark', mcpServers: { other: { url: 'x' }, 'not-simple-mcp': { ...old, env } } }));
+    const failed = async (env: Json, reason: RegExp) => {
+      start(env);
+      const before = read('.claude.json');
+      const { ok, out } = await run(t);
+      assert.equal(ok, false);
+      assert.match(out, reason);
+      assert.deepEqual(read('.claude.json'), before);
+      const [, copy] = /Claude Code: .*is not changed: .* The file as it was: (.*\.bak)/.exec(out) ?? [];
+      assert.deepEqual(JSON.parse(fs.readFileSync(copy, 'utf8')), before, out);
+    };
+    // cmd.exe cannot pass this one on, so the command is not even started.
+    if (windows) await failed({ NSM_AGENT_NAME: 'QA 100%' }, /cannot be given NSM_AGENT_NAME=QA 100%/);
+    fs.writeFileSync(at('add-fails'), '');
+    await failed(old.env, /EBUSY: the file is held/);
+
+    // Nothing can be put back into a broken file, and the message does not say that nothing has changed.
+    fs.writeFileSync(at('add-fails'), 'and breaks the file');
+    start(old.env);
+    const { out } = await run(t);
+    assert.match(out, /✖ Claude Code: .*\.claude\.json is changed and has no entry that works: .* The file as it was: .*\.bak/);
+  });
+
+  test('settings of an entry that the command of an agent cannot take are named, and are in the copy', async (t) => {
+    const old = { command: 'node', args: ['C:/old/dist/index.js'], env: {} };
+    fs.writeFileSync(at('.claude.json'), JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, timeout: 600_000 } } }));
+    fs.mkdirSync(at('.cursor'));
+    fs.writeFileSync(at('.cursor/mcp.json'), JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, timeout: 600_000 } } }));
+    // The stand-in for codex reads the first line, the program reads the rest.
+    fs.mkdirSync(at('.codex'));
+    const toml = ['[mcp_servers.other]', 'cwd = "x"', '', '[mcp_servers."not-simple-mcp"]', 'command = "node"', 'tool_timeout_sec = 600 # it waits for me', 'enabled_tools = [', '  "read_page",', ']', '', '[mcp_servers.not-simple-mcp.env]', 'A = "b"'];
+    fs.writeFileSync(at('.codex/config.toml'), `${JSON.stringify({ mcpServers: { 'not-simple-mcp': old } })}\n${toml.join('\n')}\n`);
+    const { out } = await run(t);
+    assert.match(out, /✔ Claude Code: .*\.bak\. Only there the entry has: timeout$/m);
+    assert.match(out, /✔ Codex: .*\.bak\. Only there the entry has: tool_timeout_sec, enabled_tools$/m);
+    assert.match(out, /✔ Cursor: .*\.bak$/m);
+    assert.equal(read('.cursor/mcp.json').mcpServers['not-simple-mcp'].timeout, 600_000);
+  });
+
   test('keeps a copy of a skill that somebody has changed', async (t) => {
     const skill = '.claude/skills/not-simple-mcp';
     fs.mkdirSync(at(skill), { recursive: true });
@@ -264,6 +311,22 @@ describe('setup', () => {
     assert.match(out, /Cursor +: BROKEN, the program of not-simple-mcp is gone/);
     assert.match(out, /Gemini +: UNREADABLE/);
     assert.match(out, /Chrome Extension +: DISCONNECTED/);
+  });
+
+  test('doctor does not say that all is well when the browser works and an agent has a broken entry', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    await pair({ label: 'Work' });
+    fs.mkdirSync(at('.cursor'));
+    const states: [string, boolean][] = [
+      ['{}', true],
+      [JSON.stringify({ mcpServers: { 'not-simple-mcp': { command: 'node', args: [ENTRY] } } }), true],
+      [JSON.stringify({ mcpServers: { 'not-simple-mcp': { command: 'node', args: [at('gone/index.js')] } } }), false],
+      ['{', false],
+    ];
+    for (const [config, ok] of states) {
+      fs.writeFileSync(at('.cursor/mcp.json'), config);
+      assert.equal(await doctor(ENTRY), ok, config);
+    }
   });
 });
 

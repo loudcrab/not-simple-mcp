@@ -16,10 +16,12 @@ export interface Agent {
   skills: string;
   /** Throws when the config cannot be read. */
   read(): Servers;
-  write(changed: Servers, before: Servers): void;
+  /** Returns the settings of the old entries that the new ones do not have. */
+  write(changed: Servers, before: Servers): string[];
 }
 
 const windows = process.platform === 'win32';
+export const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const home = (...parts: string[]) => path.join(os.homedir(), ...parts);
 export const slashes = (file: string) => file.replaceAll('\\', '/');
 
@@ -37,16 +39,18 @@ function readJson(file: string): { all: Record<string, unknown>; servers: Server
   return { all, servers: servers as Servers };
 }
 
+function writeJson(config: string, changed: Servers) {
+  const { all, servers } = readJson(config);
+  fs.mkdirSync(path.dirname(config), { recursive: true });
+  fs.writeFileSync(config, JSON.stringify({ ...all, mcpServers: { ...servers, ...changed } }, null, 2) + '\n');
+}
+
 const jsonAgent = (name: string, config: string, skills: string): Agent => ({
   name,
   config,
   skills,
   read: () => readJson(config).servers,
-  write(changed) {
-    const { all, servers } = readJson(config);
-    fs.mkdirSync(path.dirname(config), { recursive: true });
-    fs.writeFileSync(config, JSON.stringify({ ...all, mcpServers: { ...servers, ...changed } }, null, 2) + '\n');
-  },
+  write: (changed) => (writeJson(config, changed), []),
 });
 
 // ─── agents with a command of their own ─────────────────────────────────────
@@ -72,6 +76,14 @@ function run(command: string, args: string[]): string {
 const envArgs = (flag: string, server: Server) =>
   Object.entries(isObject(server.env) ? server.env : {}).flatMap(([key, value]) => [flag, `${key}=${String(value)}`]);
 const commandOf = (server: Server) => [String(server.command), ...(server.args as string[])];
+/** `mcp add` has no option for anything else, a time limit or a list of allowed tools for example. */
+const notTaken = (settings: string[]) => settings.filter((name) => !['type', 'command', 'args', 'env', 'url'].includes(name));
+/** The settings in the table of a server. `mcp list` shows only some of them. */
+const settingsInToml = (text: string, server: string) =>
+  text
+    .split(/^\[/m)
+    .filter((table) => table.split(']')[0].replaceAll(/["']/g, '') === `mcp_servers.${server}`)
+    .flatMap((table) => [...table.matchAll(/^\s*([\w-]+)\s*=/gm)].map((line) => line[1]));
 
 function claudeCode(command: string): Agent {
   const own = process.env.CLAUDE_CONFIG_DIR;
@@ -84,24 +96,33 @@ function claudeCode(command: string): Agent {
     write(changed, before) {
       for (const [name, server] of Object.entries(changed)) {
         if (before[name]) run(command, ['mcp', 'remove', '--scope', 'user', name]);
-        run(command, ['mcp', 'add', '--scope', 'user', name, ...envArgs('-e', server), '--', ...commandOf(server)]);
+        try {
+          run(command, ['mcp', 'add', '--scope', 'user', name, ...envArgs('-e', server), '--', ...commandOf(server)]);
+        } catch (err) {
+          // Not with the command: it has just refused, and it does not take every value the file may hold.
+          if (before[name]) writeJson(config, { [name]: before[name] });
+          throw err;
+        }
       }
+      return notTaken(Object.values(changed).flatMap(Object.keys));
     },
   };
 }
 
-const codex = (command: string): Agent => ({
+const codex = (command: string, config = path.join(process.env.CODEX_HOME || home('.codex'), 'config.toml')): Agent => ({
   name: 'Codex',
-  config: path.join(process.env.CODEX_HOME || home('.codex'), 'config.toml'),
+  config,
   skills: home('.agents', 'skills'),
   read() {
     const list = JSON.parse(run(command, ['mcp', 'list', '--json'])) as { name: string; transport: Server }[];
     return Object.fromEntries(list.map(({ name, transport: { command, args, env } }) => [name, { command, args, env: env ?? {} }]));
   },
   write(changed) {
+    const lost = Object.keys(changed).flatMap((name) => notTaken(settingsInToml(readText(config), name)));
     for (const [name, server] of Object.entries(changed)) {
       run(command, ['mcp', 'add', name, ...envArgs('--env', server), '--', ...commandOf(server)]);
     }
+    return lost;
   },
 });
 
@@ -164,19 +185,38 @@ function backup(file: string): string | null {
 export interface Change {
   changed: boolean;
   copy: string | null;
+  /** Settings that only the copy has now. */
+  lost: string[];
 }
 
 /** Throws, and has not written anything, when the config cannot be read. */
 export function register(agent: Agent, entry: string): Change {
-  const before = agent.read();
+  let before: Servers;
+  try {
+    before = agent.read();
+  } catch (err) {
+    throw new Error(`${agent.config} is not changed: ${messageOf(err)}`);
+  }
   const names = ourServers(before).map(([name]) => name);
   const wanted = Object.fromEntries((names.length ? names : [NAME]).map((name) => [name, serverEntry(entry, before[name])]));
   const changed = Object.fromEntries(Object.entries(wanted).filter(([name, server]) => !isDeepStrictEqual(before[name], server)));
   // A BOM left by an older installer is worth a rewrite: many clients cannot parse it.
-  if (Object.keys(changed).length === 0 && !readText(agent.config).startsWith(BOM)) return { changed: false, copy: null };
+  if (Object.keys(changed).length === 0 && !readText(agent.config).startsWith(BOM)) return { changed: false, copy: null, lost: [] };
   const copy = backup(agent.config);
-  agent.write(changed, before);
-  return { changed: true, copy };
+  try {
+    return { changed: true, copy, lost: agent.write(changed, before) };
+  } catch (err) {
+    const state = isAsBefore(agent, before) ? 'is not changed' : 'is changed and has no entry that works';
+    throw new Error(`${agent.config} ${state}: ${messageOf(err)}${copy ? `. The file as it was: ${copy}` : ''}`);
+  }
+}
+
+function isAsBefore(agent: Agent, before: Servers): boolean {
+  try {
+    return isDeepStrictEqual(agent.read(), before);
+  } catch {
+    return false;
+  }
 }
 
 // ─── the skill ──────────────────────────────────────────────────────────────

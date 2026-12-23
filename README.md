@@ -30,7 +30,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 11. **Virtual WebAuthn / Passkey Authenticator (`configure_webauthn`) & Extension Reload (`chrome_context`)**
     - Headless passkey registration/sign-in testing via CDP `WebAuthn.*`, plus `chrome_context` `reload_extension` / `list_extensions`.
 12. **Playwright `.spec.ts` Codegen (`workflow_recorder`), Streamable HTTP `/mcp` & `doctor`**
-    - Export recorded human workflows straight to `@playwright/test` TypeScript specs (`export_playwright`), connect HTTP MCP clients to `http://127.0.0.1:18991/mcp` with the hub key, and check every part with `not-simple-mcp doctor`.
+    - Export recorded human workflows straight to `@playwright/test` TypeScript specs (`export_playwright`), connect HTTP MCP clients to `http://127.0.0.1:18991/mcp` with the hub key, and check every part with `not-simple-mcp doctor`. A client set up by hand for version 2.4 has to [add this key](./INSTALL.md#streamable-http-and-the-local-api).
 
 ---
 

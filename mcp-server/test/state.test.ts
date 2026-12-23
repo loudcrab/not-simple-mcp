@@ -189,13 +189,13 @@ describe('the state folder of a hub', () => {
     try {
       for (let n = 0; n < 8; n++) {
         spawnSync('icacls', [stateFile('.'), '/inheritance:e'], { windowsHide: true });
-        assert.equal(secureDir(), false);
+        assert.match(secureDir(), /had access/);
       }
     } finally {
       other.kill();
     }
     await until('the other hub is gone', () => other.exitCode !== null || other.signalCode !== null);
-    assert.equal(secureDir(), true);
+    assert.equal(secureDir(), '');
     for (const list of holders(stateFile('.'))) assert.deepEqual(list, ['BA', 'SY', 'user']);
   });
 
@@ -203,57 +203,83 @@ describe('the state folder of a hub', () => {
     const folders = Array.from({ length: 4 }, () => newHome({ 'hub-key': `${'b'.repeat(64)}\n`, 'pairings.json': '{}' }));
     // An entry on the folder itself goes only with a reset, which opens the folder for a moment.
     for (const at of folders) spawnSync('icacls', [at('.'), '/grant', '*S-1-1-0:(OI)(CI)R'], { windowsHide: true });
-    const results = await atOnce<boolean>(folders.map((at) => path.dirname(at('.'))), 'state.secureDir()');
+    const results = await atOnce<string>(folders.map((at) => path.dirname(at('.'))), 'state.secureDir()');
     for (const [r, at] of folders.entries()) {
-      assert.equal(results.filter((closedByOthers) => !closedByOthers[r]).length, 1, JSON.stringify(results));
+      assert.equal(results.filter((said) => /had access/.test(said[r])).length, 1, JSON.stringify(results));
       for (const list of holders(at('.'))) assert.deepEqual(list, ['BA', 'SY', 'user']);
       assert.deepEqual(fs.readdirSync(path.dirname(at('.'))), ['.not-simple-mcp']);
     }
   });
 
-  /** From now on the folder is open, and the system answers so to every try to close it. */
-  function cannotClose(t: TestContext, answer: object | (() => void) = {}) {
+  /** From now on the folder is open, and this is what the system does when a hub reads or changes that. */
+  interface Rights { saved?: string; answer?: object; all?: boolean; chmod?: () => void; stranger?: boolean }
+  const refuse = () => assert.fail('EPERM, chmod');
+  const STAY_OPEN: Rights = process.platform === 'win32' ? { saved: 'D:PAI(A;OICI;FA;;;WD)', answer: { status: 5 } } : { chmod: refuse, stranger: true };
+  function rightsAre(t: TestContext, { saved = '', answer = { status: 0 }, all = false, chmod = () => {}, stranger = false }: Rights) {
+    // Disks without rights have no links either.
+    const real = fs.linkSync;
+    t.mock.method(fs, 'linkSync', stranger || saved === STAY_OPEN.saved ? real : () => { throw Object.assign(new Error('EISDIR, link'), { code: 'EISDIR' }); });
     if (process.platform !== 'win32') {
       fs.chmodSync(stateFile('.'), 0o755);
-      return void t.mock.method(fs, 'chmodSync', typeof answer === 'function' ? answer : () => {});
+      if (stranger) t.mock.method(process as { getuid(): number }, 'getuid', () => -1);
+      return void t.mock.method(fs, 'chmodSync', chmod);
     }
-    const real = childProcess.spawnSync;
+    const spawnReal = childProcess.spawnSync;
     const fake = t.mock.method(childProcess, 'spawnSync', ((file: string, args: string[], options: object) => {
-      if (!('all' in answer) && !file.endsWith('icacls.exe')) return real(file, args, options);
-      // What icacls writes about a FAT32 disk, where every change ends with success.
-      if (args[1] === '/save') fs.writeFileSync(args[2], '\r\nD:NO_ACCESS_CONTROL\r\n', 'utf16le');
-      return { status: 0, ...answer };
+      if (!all && !file.endsWith('icacls.exe')) return spawnReal(file, args, options);
+      if (args[1] !== '/save' || !saved) return answer;
+      fs.writeFileSync(args[2], `\r\n${saved}\r\n`, 'utf16le');
+      return { status: 0 };
     }) as never);
     syncBuiltinESMExports();
     t.after(() => (fake.mock.restore(), syncBuiltinESMExports()));
   }
 
-  const refusals: [string, object | (() => void), RegExp][] = process.platform === 'win32'
+  test('that others can open and nobody can close stops the start of a hub, which says what to do', async (t) => {
+    await assert.rejects(restartHub(() => rightsAre(t, STAY_OPEN)), (err: Error) => {
+      assert.ok(err.message.startsWith('Not Simple MCP does not start, because other accounts could read'), err.message);
+      assert.ok(err.message.includes(`${stateFile('.')}. `), err.message);
+      assert.match(err.message, /(icacls\.exe ended with code 5|EPERM, chmod).*another account, delete it/);
+      return true;
+    });
+    await assert.rejects(fetch(`http://127.0.0.1:${port}/api/status`), 'the port is free again');
+  });
+
+  const unknown: [string, Rights, RegExp][] = process.platform === 'win32'
     ? [
-        ['a disk without access rights', {}, /disk keeps no access rights.*NTFS/],
-        ['icacls blocked', { error: Object.assign(new Error('spawnSync'), { code: 'EACCES' }), status: null }, /did not run icacls\.exe \(EACCES\).*company/],
-        ['a folder of another account', { status: 5 }, /icacls\.exe ended with code 5.*another account, delete it/],
-        ['no answer from Windows at all', { all: true, status: null, stdout: null }, /whoami\.exe did not name.*company/],
+        ['a disk without access rights', { saved: 'D:NO_ACCESS_CONTROL' }, /disk that keeps none.*NTFS/],
+        ['rights that Windows does not show', { answer: { status: 5 } }, /disk that keeps none.*NTFS/],
+        ['icacls blocked', { answer: { error: Object.assign(new Error('spawnSync'), { code: 'EACCES' }), status: null } }, /did not run icacls\.exe \(EACCES\).*company/],
+        ['no answer from Windows at all', { all: true, answer: { status: null, stdout: null } }, /whoami\.exe did not name.*company/],
       ]
     : [
-        ['a disk without access rights', {}, /disk keeps no access rights/],
-        ['a folder of another account', () => assert.fail('EPERM, chmod'), /EPERM, chmod.*another account, delete it/],
+        ['a disk that accepts every change and keeps none', {}, /disk that keeps none/],
+        ['a disk that refuses every change', { chmod: refuse }, /disk that keeps none/],
       ];
-  for (const [what, answer, why] of refusals) {
-    test(`that cannot be closed stops the start of a hub, which says what to do: ${what}`, async (t) => {
-      await assert.rejects(restartHub(() => cannotClose(t, answer)), (err: Error) => {
-        assert.ok(err.message.startsWith('Not Simple MCP does not start, because other accounts could read'), err.message);
-        assert.ok(err.message.includes(`${stateFile('.')}. `), err.message);
-        assert.match(err.message, why);
-        return true;
+  for (const [what, rights, why] of unknown) {
+    test(`whose rights cannot be read or set: a hub starts, makes its key, pairs, and warns: ${what}`, async (t) => {
+      const said: string[] = [];
+      t.mock.method(console, 'error', (line: string) => said.push(line));
+      await restartHub(() => {
+        fs.rmSync(stateFile('.'), { recursive: true });
+        fs.mkdirSync(stateFile('.'));
+        rightsAre(t, rights);
       });
-      await assert.rejects(fetch(`http://127.0.0.1:${port}/api/status`), 'the port is free again');
+      const warnings = said.filter((line) => line.includes(`may be able to read the keys of your browser in ${stateFile('.')}`));
+      assert.equal(warnings.length, 1, said.join('\n'));
+      assert.match(warnings[0], why);
+      await pair();
+      assert.equal((await call('tabs_context_mcp')).from, 'brw_a');
+      const status = async (headers = {}) => (await fetch(`http://127.0.0.1:${port}/api/status`, { headers })).json() as Promise<Json>;
+      assert.ok(warnings[0].endsWith(String((await status(auth())).folderWarning)));
+      assert.equal((await status()).folderWarning, undefined);
+      assert.deepEqual(fs.readdirSync(stateFile('.')).sort(), ['hub-key', 'pairings.json']);
     });
   }
 
   test('is the matter of the hub that has the port: it goes on, agents join it, and none takes over in an open folder', async (t) => {
     const ext = await browser();
-    cannotClose(t);
+    rightsAre(t, STAY_OPEN);
     const second = new NotSimpleMcpCoordinator(port);
     open.push(second);
     assert.equal((await second.start()).mode, 'secondary-client');

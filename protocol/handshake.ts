@@ -28,11 +28,11 @@ export interface Transcript {
    */
   port: number;
   hello: Pick<Hello, 'protocolVersion' | 'mode' | 'browserId' | 'nonce'>;
-  challenge: Pick<HelloChallenge, 'hubId' | 'nonce'>;
+  challenge: Pick<HelloChallenge, 'hubId' | 'listenId' | 'nonce'>;
 }
 
 const bound = ({ port, hello, challenge }: Transcript) =>
-  [port, hello.protocolVersion, hello.mode, hello.browserId, hello.nonce, challenge.hubId, challenge.nonce] as const;
+  [port, hello.protocolVersion, hello.mode, hello.browserId, hello.nonce, challenge.hubId, challenge.listenId, challenge.nonce] as const;
 
 /** `secret` is the stored key in mode 'paired' and the code in mode 'pairing'. */
 export const hubProof = (secret: string, t: Transcript) => hmacHex(secret, 'nsm-hub-proof', ...bound(t));
