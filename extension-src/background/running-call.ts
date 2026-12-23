@@ -50,8 +50,9 @@ export class RunningCall {
 
   /** Runs `undo` if the call stops before the returned function is called. */
   onStop(undo: () => void): () => void {
-    if (this.reason) undo();
     this.waiting.add(undo);
+    // Already stopped: not before the caller has the function that takes it back.
+    if (this.reason) queueMicrotask(() => this.waiting.has(undo) && undo());
     return () => this.waiting.delete(undo);
   }
 

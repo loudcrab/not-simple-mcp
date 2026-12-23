@@ -260,3 +260,24 @@ test('a question that a stop ended is in the log as refused', async () => {
   const [last] = auditLog as { tool: string; status: string; decision: string }[];
   assert.deepEqual([last?.tool, last?.status, last?.decision], ['javascript_tool', 'denied', 'cancelled']);
 });
+
+test('a stop just before a question to the person ends the call as cancelled and takes the question down', async (t) => {
+  for (const [tool, args, shown, hidden] of [
+    ['pick_from_page', { mode: 'element' }, 'NSM_START_PICKER', 'NSM_STOP_PICKER'],
+    ['tab_ui_overlay', { action: 'ask', title: 'Which one?' }, 'TAB_UI_SHOW_ASK', 'TAB_UI_DISMISS'],
+  ] as const) {
+    const tabId = await newTab(`early ${tool}`);
+    toPages.length = 0;
+    const { update } = chrome.tabs;
+    const focus = t.mock.method(chrome.tabs, 'update', async (...given: Parameters<typeof update>) => {
+      await stopFromPage(tabId);
+      return update(...given);
+    });
+    const ended = await call(`early ${tool}`, tool, { tabId, ...args }).then(({ status }) => String(status), String);
+    assert.match(ended, /cancelled/i, tool);
+    focus.mock.restore();
+    await settle();
+    const last = toPages.map(({ message }) => message.type).findLast((type) => type === shown || type === hidden);
+    assert.notEqual(last, shown, `${tool} is still on the page`);
+  }
+});
