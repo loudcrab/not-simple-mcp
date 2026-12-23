@@ -34,10 +34,16 @@ const SAVE_EXTENSIONS = new Set([...PICTURES, '.json', '.jsonl', '.txt', '.md', 
 const PRIVATE_DIRS =
   /\/(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.git|\.not-simple-mcp|\.sandbox-secrets|\.config\/gh|github cli|github-copilot|gcloud|user data|library\/(keychains|launchagents)|microsoft\/(credentials|protect|vault)|programs\/startup|autostart)\//i;
 const PRIVATE_FILES =
-  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)[^.]*|.*\.(pem|key|pfx|p12|ppk|jks|keystore|kdbx)|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|[._]netrc|\.git-credentials|.*credentials(\.json)?|.*oauth[\w-]*(\.json)?|auth\.json|\.claude\.json)$/i;
-/** What an agent or an editor runs at its start. The folders for work inside are not meant. */
-const START_FILES =
-  /\/((\.(claude|codex|cursor|gemini|agents|vscode)|(roaming|\.config|application support)\/[^/]+\/user)\/(?!(worktrees|[^/]+\/(scratch|brain|playground))\/)|\.mcp\.json$)/i;
+  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)[^.]*|.*\.(pem|key|pfx|p12|ppk|jks|keystore|kdbx)|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|[._]netrc|\.git-credentials|\.claude\.json)$/i;
+/** A sign-in only in a folder where programs keep theirs. Elsewhere it is an ordinary file, a translation for example. */
+const SIGN_IN_FILES =
+  /\/(\.(?![^/]+\/worktrees\/)[^/]+|appdata\/(roaming|local(?!\/temp\/))|application support)\/(.*\/)?([^/]*credentials(\.json)?|[^/]*oauth[\w-]*(\.json)?|auth\.json)$/i;
+/** What an agent or an editor reads or runs at its start. The folders for work inside are not meant. */
+const START_FILES = [
+  /\/(\.(claude|codex|cursor|agents|vscode|clinerules)|\.windsurf\/rules|(roaming|\.config|application support)\/[^/]+\/user)\/(?!worktrees\/)/i,
+  /\/\.gemini\/(?!worktrees\/|(?!(skills|commands|agents|hooks|extensions|policies)\/)[^/]+\/(scratch|brain|playground)\/)/i,
+  /\/((\.mcp|claude_desktop_config|mcp_config|opencode)\.json|(claude|agents|gemini|copilot-instructions)\.md)$/i,
+];
 
 export const HOW_TO_PAIR = 'Update the extension and pair it: not-simple-mcp setup --pair <code from the extension>';
 
@@ -67,7 +73,7 @@ function checkedPath(raw: string): string {
   }
   const real = realPath(target);
   if (process.platform === 'win32' && !/^[a-z]:\\/i.test(real)) throw deny(`Not a local path: ${raw}`);
-  if (PRIVATE_DIRS.test(withSlashes(real)) || PRIVATE_FILES.test(path.basename(real))) {
+  if (PRIVATE_DIRS.test(withSlashes(real)) || PRIVATE_FILES.test(path.basename(real)) || SIGN_IN_FILES.test(withSlashes(real))) {
     throw deny(`${raw} is a place for keys, credentials or autostart entries, tools may not use it`);
   }
   return real;
@@ -101,8 +107,8 @@ export function checkSave(raw: string, overwrite: boolean): string {
   const target = checkedPath(raw);
   const extension = path.extname(target).toLowerCase();
   if (!SAVE_EXTENSIONS.has(extension)) throw deny(`savePath must end in ${[...SAVE_EXTENSIONS].join(', ')}`);
-  if (!PICTURES.has(extension) && START_FILES.test(withSlashes(target))) {
-    throw deny(`${raw} is where an agent or an editor keeps what it runs at its start. Choose another folder`);
+  if (!PICTURES.has(extension) && START_FILES.some((rule) => rule.test(withSlashes(target)))) {
+    throw deny(`${raw} is what an agent or an editor reads or runs at its start. Choose another folder`);
   }
   const stat = fs.statSync(target, { throwIfNoEntry: false });
   if (stat && !stat.isFile()) throw deny(`Not a file: ${target}`);

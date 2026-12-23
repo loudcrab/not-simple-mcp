@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isObject } from '../files.ts';
+import { isThere } from '../state.ts';
+import { hasOnlyProgram, withProgram, type Program } from './toml.ts';
 
 type Server = Record<string, unknown>;
 type Servers = Record<string, Server>;
@@ -16,8 +18,8 @@ export interface Agent {
   skills: string;
   /** Throws when the config cannot be read. */
   read(): Servers;
-  /** Returns the settings of the old entries that the new ones do not have. */
-  write(changed: Servers, before: Servers): string[];
+  /** All of them or none: when it throws, the entries are as before. */
+  write(changed: Servers, before: Servers): void;
 }
 
 const windows = process.platform === 'win32';
@@ -28,7 +30,9 @@ export const slashes = (file: string) => file.replaceAll('\\', '/');
 // ─── configs in JSON ────────────────────────────────────────────────────────
 
 const BOM = '\uFEFF';
-const readText = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+/** In JSON. Codex takes one in its config.toml. */
+const hasBom = (file: string) => file.endsWith('.json') && readText(file).startsWith(BOM);
+const readText = (file: string) => (isThere(file) ? fs.readFileSync(file, 'utf8') : '');
 
 function readJson(file: string): { all: Record<string, unknown>; servers: Servers } {
   const text = readText(file).replace(BOM, '');
@@ -39,7 +43,8 @@ function readJson(file: string): { all: Record<string, unknown>; servers: Server
   return { all, servers: servers as Servers };
 }
 
-function writeJson(config: string, changed: Servers) {
+/** An entry that is undefined goes away. */
+function writeJson(config: string, changed: Record<string, Server | undefined>) {
   const { all, servers } = readJson(config);
   fs.mkdirSync(path.dirname(config), { recursive: true });
   fs.writeFileSync(config, JSON.stringify({ ...all, mcpServers: { ...servers, ...changed } }, null, 2) + '\n');
@@ -50,7 +55,7 @@ const jsonAgent = (name: string, config: string, skills: string): Agent => ({
   config,
   skills,
   read: () => readJson(config).servers,
-  write: (changed) => (writeJson(config, changed), []),
+  write: (changed) => writeJson(config, changed),
 });
 
 // ─── agents with a command of their own ─────────────────────────────────────
@@ -76,14 +81,6 @@ function run(command: string, args: string[]): string {
 const envArgs = (flag: string, server: Server) =>
   Object.entries(isObject(server.env) ? server.env : {}).flatMap(([key, value]) => [flag, `${key}=${String(value)}`]);
 const commandOf = (server: Server) => [String(server.command), ...(server.args as string[])];
-/** `mcp add` has no option for anything else, a time limit or a list of allowed tools for example. */
-const notTaken = (settings: string[]) => settings.filter((name) => !['type', 'command', 'args', 'env', 'url'].includes(name));
-/** The settings in the table of a server. `mcp list` shows only some of them. */
-const settingsInToml = (text: string, server: string) =>
-  text
-    .split(/^\[/m)
-    .filter((table) => table.split(']')[0].replaceAll(/["']/g, '') === `mcp_servers.${server}`)
-    .flatMap((table) => [...table.matchAll(/^\s*([\w-]+)\s*=/gm)].map((line) => line[1]));
 
 function claudeCode(command: string): Agent {
   const own = process.env.CLAUDE_CONFIG_DIR;
@@ -94,17 +91,20 @@ function claudeCode(command: string): Agent {
     skills: path.join(own || home('.claude'), 'skills'),
     read: () => readJson(config).servers,
     write(changed, before) {
-      for (const [name, server] of Object.entries(changed)) {
-        if (before[name]) run(command, ['mcp', 'remove', '--scope', 'user', name]);
-        try {
+      try {
+        for (const [name, server] of Object.entries(changed)) {
+          if (before[name]) run(command, ['mcp', 'remove', '--scope', 'user', name]);
           run(command, ['mcp', 'add', '--scope', 'user', name, ...envArgs('-e', server), '--', ...commandOf(server)]);
-        } catch (err) {
-          // Not with the command: it has just refused, and it does not take every value the file may hold.
-          if (before[name]) writeJson(config, { [name]: before[name] });
-          throw err;
         }
+        // The command has no option for the other settings of an entry, a time limit for example.
+        const { servers } = readJson(config);
+        const whole = Object.fromEntries(Object.entries(changed).map(([name, server]) => [name, { ...server, ...servers[name] }]));
+        if (hasBom(config) || !isDeepStrictEqual({ ...servers, ...whole }, servers)) writeJson(config, whole);
+      } catch (err) {
+        // Not with the command: it has just refused, and it does not take every value the file may hold.
+        if (!isAsBefore(this, before)) writeJson(config, Object.fromEntries(Object.keys(changed).map((name) => [name, before[name]])));
+        throw err;
       }
-      return notTaken(Object.values(changed).flatMap(Object.keys));
     },
   };
 }
@@ -117,14 +117,38 @@ const codex = (command: string, config = path.join(process.env.CODEX_HOME || hom
     const list = JSON.parse(run(command, ['mcp', 'list', '--json'])) as { name: string; transport: Server }[];
     return Object.fromEntries(list.map(({ name, transport: { command, args, env } }) => [name, { command, args, env: env ?? {} }]));
   },
-  write(changed) {
-    const lost = Object.keys(changed).flatMap((name) => notTaken(settingsInToml(readText(config), name)));
-    for (const [name, server] of Object.entries(changed)) {
-      run(command, ['mcp', 'add', name, ...envArgs('--env', server), '--', ...commandOf(server)]);
+  write(changed, before) {
+    const old = readText(config);
+    const has = (name: string, server: Server) => {
+      try {
+        return isDeepStrictEqual(this.read()[name], server);
+      } catch {
+        return false;
+      }
+    };
+    try {
+      for (const [name, server] of Object.entries(changed)) {
+        const text = readText(config);
+        const program = server as unknown as Program;
+        // The command writes an entry anew, without anything else that a person has set in it.
+        const inPlace = before[name] && withProgram(text, name, program);
+        if (inPlace) {
+          fs.writeFileSync(config, inPlace);
+          if (has(name, server)) continue;
+          fs.writeFileSync(config, text);
+        }
+        if (before[name] && !hasOnlyProgram(text, name)) throw new Error(`[mcp_servers.${name}] has settings of yours and a form that setup cannot change without losing them. ${byHand(program)}`);
+        run(command, ['mcp', 'add', name, ...envArgs('--env', server), '--', ...commandOf(server)]);
+      }
+    } catch (err) {
+      if (readText(config) !== old) fs.writeFileSync(config, old);
+      throw err;
     }
-    return lost;
   },
 });
+
+const byHand = ({ command, args, env }: Program) =>
+  `Change it yourself: command = ${JSON.stringify(command)}, args = ${JSON.stringify(args)}, and in env NSM_PORT = ${JSON.stringify(env.NSM_PORT)}. An entry with a url loses the url and its headers.`;
 
 /** Cursor reads the skills of ~/.agents too. */
 export function findAgents(): Agent[] {
@@ -168,15 +192,16 @@ export const programMissing = (server: Server) => {
 };
 
 export function serverEntry(entry: string, old: Server = {}): Server {
-  // An entry of another kind, an HTTP address for example, does not know the hub key.
-  const kept = typeof old.command === 'string' ? old : {};
+  // An address, under the name each agent has for it, does not know the hub key. The other settings stay.
+  const { type, url, httpUrl, serverUrl, ...rest } = old;
+  const kept = typeof old.command === 'string' ? old : rest;
   const env = (kept.env ?? {}) as Record<string, string>;
   return { ...kept, command: 'node', args: [slashes(entry)], env: { ...env, NSM_PORT: process.env.NSM_PORT || env.NSM_PORT || '18991' } };
 }
 
 /** Copies the file next to itself. Returns the copy, or null when there is nothing to copy. */
 function backup(file: string): string | null {
-  if (!fs.existsSync(file)) return null;
+  if (!isThere(file)) return null;
   const copy = `${file}.${new Date().toISOString().replace(/\D/g, '')}.bak`;
   fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
   return copy;
@@ -185,8 +210,6 @@ function backup(file: string): string | null {
 export interface Change {
   changed: boolean;
   copy: string | null;
-  /** Settings that only the copy has now. */
-  lost: string[];
 }
 
 /** Throws, and has not written anything, when the config cannot be read. */
@@ -201,10 +224,11 @@ export function register(agent: Agent, entry: string): Change {
   const wanted = Object.fromEntries((names.length ? names : [NAME]).map((name) => [name, serverEntry(entry, before[name])]));
   const changed = Object.fromEntries(Object.entries(wanted).filter(([name, server]) => !isDeepStrictEqual(before[name], server)));
   // A BOM left by an older installer is worth a rewrite: many clients cannot parse it.
-  if (Object.keys(changed).length === 0 && !readText(agent.config).startsWith(BOM)) return { changed: false, copy: null, lost: [] };
+  if (Object.keys(changed).length === 0 && !hasBom(agent.config)) return { changed: false, copy: null };
   const copy = backup(agent.config);
   try {
-    return { changed: true, copy, lost: agent.write(changed, before) };
+    agent.write(changed, before);
+    return { changed: true, copy };
   } catch (err) {
     const state = isAsBefore(agent, before) ? 'is not changed' : 'is changed and has no entry that works';
     throw new Error(`${agent.config} ${state}: ${messageOf(err)}${copy ? `. The file as it was: ${copy}` : ''}`);
@@ -222,7 +246,7 @@ function isAsBefore(agent: Agent, before: Servers): boolean {
 // ─── the skill ──────────────────────────────────────────────────────────────
 
 function writeIfChanged(file: string, text: string): boolean {
-  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false;
+  if (isThere(file) && fs.readFileSync(file, 'utf8') === text) return false;
   backup(file);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);

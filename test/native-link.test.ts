@@ -89,7 +89,8 @@ async function pairedBefore() {
   const answered = giveCode(bridge.view().pairing!.code);
   await sleep(50);
   bridge.ensureConnected();
-  assert.equal((await answered).paired, true);
+  const said = await answered;
+  assert.equal(said.paired, true, JSON.stringify(said));
   await reaches('connected');
   stop();
   sockets.length = 0;
@@ -143,9 +144,15 @@ test('without the permission no host is started, and pairing takes the WebSocket
   // A hub that has lost the pairing: the host is no way around it.
   stop();
   chromeState.areas.local.nsmHubKey = 'f'.repeat(64);
-  await start(realHost);
-  await until('three tries', () => sockets.length > 6);
-  assert.ok(starts.length <= 1, `${starts.length} starts`);
+  // The pauses between these tries take three seconds of real time, and how often it tries is what matters here.
+  const pauses = [0, 1, 2].map((failures) => shorten('setTimeout', 750 * 1.4 ** failures, 20));
+  try {
+    await start(realHost);
+    await until('three tries', () => sockets.length > 6);
+    assert.ok(starts.length <= 1, `${starts.length} starts`);
+  } finally {
+    for (const pause of pauses.reverse()) pause.mock.restore();
+  }
 });
 
 test('a host that is not registered: the WebSocket works, the reason is shown, and Chrome is not asked again and again', async () => {

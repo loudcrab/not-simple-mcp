@@ -40,10 +40,10 @@ export async function setup(entry: string, { code, nativeHost = false, hostsKey 
   const restart: string[] = [];
   for (const agent of agents) {
     await step(agent.name, () => {
-      const { changed, copy, lost } = register(agent, entry);
+      const { changed, copy } = register(agent, entry);
       if (!changed) return `unchanged, ${agent.config}`;
       restart.push(agent.name);
-      return `added to ${agent.config}${copy ? `, the old file is ${copy}` : ''}${lost.length ? `. Only there the entry has: ${lost.join(', ')}` : ''}`;
+      return `added to ${agent.config}${copy ? `, the old file is ${copy}` : ''}`;
     });
     await step(`${agent.name} skill`, () => `${installSkill(agent, entry) ? 'installed' : 'unchanged'}, ${skillFile(agent)}`);
   }

@@ -48,7 +48,7 @@ export async function withHub<T>(work: (own: boolean) => Promise<T>): Promise<T>
 /** Gives a browser that can connect the time to do it. */
 export async function browserStatus(): Promise<HubStatus> {
   let status = await hubStatus();
-  if (status.pairedBrowsers.length === 0 && !status.oldExtensionsAllowed) return status;
+  if (status.pairedBrowsers?.length === 0 && !status.oldExtensionsAllowed) return status;
   let late = false;
   const timer = setTimeout(() => (late = true), BROWSER_WAIT_MS);
   while (!status.extensionConnected && !late) {
