@@ -88,6 +88,7 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
       extractDomain: () => 'a.example',
       blockedBy: () => null,
       assertNotBlocked: () => {},
+      isUrlBlocked: () => false,
       recordAudit: () => {},
       ...permissions,
     } as unknown as SecurityManager,

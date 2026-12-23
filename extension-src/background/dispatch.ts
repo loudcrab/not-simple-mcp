@@ -349,7 +349,9 @@ export class ToolDispatcher {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
-      if (ACTS_ON_PAGE.has(name)) await this.checkDomainTransition(call, tabId, urlBefore, agentName, out);
+      // A new address has had its question; where it leads may be another site.
+      const allowed = name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : urlBefore;
+      if (ACTS_ON_PAGE.has(name) || name === 'navigate') await this.checkDomainTransition(call, tabId, allowed, agentName, out);
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       if (isObject(out)) {
         const lost = held.takeLost(tabId);

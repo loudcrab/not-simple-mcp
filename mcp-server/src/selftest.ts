@@ -941,6 +941,7 @@ async function testV22GuardFallbackAndTracing() {
       checkToolPermission: async () => ({ allowed: true, tier: 'interact', decision: 'auto' }),
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
       extractDomain: () => 'example.com',
+      isUrlBlocked: () => false,
       recordAudit: () => {},
     },
     cdpManager: {

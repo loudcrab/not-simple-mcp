@@ -7,7 +7,7 @@ import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult 
 import { clearNotification, notifyPermission } from './notifications.ts';
 import { askedInPage } from './page-questions.ts';
 import type { RunningCall } from './running-call.ts';
-import { closedScheme, hostOf } from './security/address.ts';
+import { closedScheme, hostOf, siteOf } from './security/address.ts';
 import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants, printOf } from './security/grants.ts';
@@ -202,7 +202,7 @@ export class SecurityManager {
   ): Promise<PermissionResult> {
     await this.loadSettings();
     const inTab = async () => (typeof tabId === 'number' && (await chrome.tabs?.get(tabId).catch(() => null))?.url) || '';
-    const siteBefore = hostOf(await inTab());
+    const siteBefore = siteOf(await inTab());
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
     const { tier, code, reason, summary, detailPreview, covers } = classify(this.settings, toolName, args, { ...context, urls });
@@ -247,7 +247,7 @@ export class SecurityManager {
       return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
     }
     // The answer was about the page they saw.
-    const siteNow = hostOf(await inTab());
+    const siteNow = siteOf(await inTab());
     if (siteNow !== siteBefore && !opensPages(toolName, args)) {
       const moved = `The tab went from '${siteBefore || 'a blank page'}' to '${siteNow || 'a blank page'}' while the user was answering.`;
       return refuse(asked, 'page_changed', moved, 'PERMISSION_DENIED', `PermissionDeniedError: ${moved} Nothing was done. Look at the page and repeat the call.`);
@@ -373,7 +373,7 @@ export class SecurityManager {
     const fromDomain = hostOf(fromUrl);
     const toDomain = hostOf(toUrl);
     const blocked = this.blockedBy(toUrl);
-    if (!blocked && (!toDomain || fromDomain === toDomain)) return { ok: true };
+    if (!blocked && (!toDomain || siteOf(fromUrl) === siteOf(toUrl))) return { ok: true };
     if (blocked) {
       this.recordAudit({
         sessionId,

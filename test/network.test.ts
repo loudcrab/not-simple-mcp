@@ -81,13 +81,16 @@ test('passwords, tokens and Authorization do not reach a list, a body or a HAR f
 });
 
 test('own extra headers are listed without their secrets', async () => {
-  const { call, tabId, commands } = await shop();
+  const { call, tabId, commands, emit } = await shop();
   const headers = { Authorization: 'Bearer opaque-77', 'X-Mode': 'test' };
   const set = await call('network_intercept', { tabId, action: 'set_extra_headers', headers });
   const list = await call('network_intercept', { tabId, action: 'list' });
   assert.ok(!JSON.stringify([set, list]).includes('opaque-77'));
   assert.equal((list.extraHeaders as typeof headers)['X-Mode'], 'test');
-  assert.deepEqual(commands.find((c) => c.method === 'Network.setExtraHTTPHeaders')?.params, { headers });
+  emit(tabId, 'Fetch.requestPaused', { requestId: 'p', request: { url: SHOP, method: 'GET' } });
+  await new Promise((r) => setImmediate(r));
+  const sent = Object.entries(headers).map(([name, value]) => ({ name, value }));
+  assert.deepEqual(commands.find((c) => c.method === 'Fetch.continueRequest')?.params, { requestId: 'p', headers: sent });
 });
 
 test('reading the log of a tab starts its recording and says that it only starts', async () => {

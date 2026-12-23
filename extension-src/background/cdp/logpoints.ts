@@ -1,12 +1,15 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { NsmError } from '../../../protocol/errors.ts';
 import { beforeAgentCode, noteAgentCode } from '../page-marks.ts';
+import { isOnSite, siteInTab } from './on-site.ts';
 import type { CdpSession } from './session.ts';
 import { syntaxError } from './syntax.ts';
 
 interface Logpoint {
   id: string;
   breakpointId: string;
+  /** It logs on the pages of this site only. */
+  site: string;
   urlPattern: string;
   lineNumber: number;
   columnNumber: number;
@@ -54,13 +57,16 @@ export class Logpoints {
     const zeroBasedLine = Math.max(0, Math.floor(lineNumber) - 1);
     const label = `[NSM Logpoint ${urlPattern}:${lineNumber}]`;
     const logCall = `(console.log(${JSON.stringify(label)}, (${cleanExpr})), false)`;
-    const condition = cleanCond ? `(Boolean(${cleanCond}) && ${logCall})` : logCall;
+    const site = await siteInTab(tabId);
+    const condition = `(${isOnSite(site)} && ${cleanCond ? `Boolean(${cleanCond}) && ` : ''}${logCall})`;
 
-    // Chrome takes any text as a condition and stays silent when it cannot run it.
-    const problem = await syntaxError(this.session, tabId, condition);
-    // Private fields are allowed at a breakpoint, but not in a separate script.
-    if (problem && !/private field/i.test(problem)) {
-      throw new NsmError('INVALID_ARGS', `The logpoint ${cleanCond ? 'condition or expression' : 'expression'} cannot run: ${problem}`);
+    // Chrome takes any text as a condition and stays silent when it cannot run it. Each part has to be whole by itself.
+    for (const code of [...[cleanExpr, cleanCond].filter(Boolean).map((part) => `[${part}]`), condition]) {
+      const problem = await syntaxError(this.session, tabId, code);
+      // Private fields are allowed at a breakpoint, but not in a separate script.
+      if (problem && !/private field/i.test(problem)) {
+        throw new NsmError('INVALID_ARGS', `The logpoint ${cleanCond ? 'condition or expression' : 'expression'} cannot run: ${problem}`);
+      }
     }
 
     const bp = await this.session.sendCommand<{ breakpointId: string; locations?: unknown[] }>(tabId, 'Debugger.setBreakpointByUrl', {
@@ -86,6 +92,7 @@ export class Logpoints {
     const entry: Logpoint = {
       id,
       breakpointId: bp.breakpointId,
+      site,
       urlPattern,
       lineNumber,
       columnNumber: Number(columnNumber || 0),

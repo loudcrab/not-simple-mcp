@@ -55,10 +55,11 @@ export class NetworkTools {
       });
     }
     if (action === 'list') {
+      const extra = this.ctx.cdp.extraHttpHeaders.get(tabId);
       return {
         tabId,
         routes: this.ctx.cdp.listNetworkRoutes(tabId),
-        extraHeaders: this.ctx.cdp.extraHttpHeaders.has(tabId) ? redactHeaders(this.ctx.cdp.extraHttpHeaders.get(tabId)) : undefined,
+        ...(extra ? { extraHeaders: redactHeaders(extra.headers), extraHeadersSite: extra.site } : {}),
       };
     }
     if (action === 'remove' || action === 'clear') {

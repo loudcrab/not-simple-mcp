@@ -52,7 +52,7 @@ export const read_network_body = defineTool({
 export const network_intercept = defineTool({
   name: 'network_intercept',
   description:
-    'Live CDP Fetch & Network header interceptor: mock API responses (fulfill), abort requests, modify per-route headers, or set persistent extra HTTP headers on all requests (set_extra_headers + optional W3C OpenTelemetry traceparent injection).',
+    'Live CDP Fetch & Network header interceptor: mock API responses (fulfill), abort requests, modify per-route headers, or set persistent extra HTTP headers on all requests (set_extra_headers + optional W3C OpenTelemetry traceparent injection). Holds only for pages of the site the tab shows when you set it: open the page first.',
   scope: 'tab',
   risk: 'safe_read',
   params: {

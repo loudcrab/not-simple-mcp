@@ -94,6 +94,8 @@ const PASSIVE_COMPUTER = new Set(['screenshot', 'zoom', 'wait', 'scroll_to']);
 const PRESSES = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'left_click_drag', 'type', 'key']);
 const INTERACTIVE = new Set(['navigate', 'form_input', 'smart_act', 'resize_window', 'gif_creator', 'handle_dialog', 'configure_webauthn']);
 
+const SETS_ON_NETWORK = new Set(['add', 'mock', 'block', 'set_extra_headers']);
+
 /** Tools whose addresses are pages they will open. Reading a new site needs an answer as much as visiting it does. */
 export const opensPages = (toolName: string, args: ActionArgs) =>
   toolName === 'navigate' || toolName === 'parallel_extract' || (toolName === 'web_search' && args.engine?.toLowerCase() === 'custom');
@@ -161,6 +163,10 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   const act = args.action;
 
+  if (toolName === 'network_intercept' && SETS_ON_NETWORK.has(String(act)) && urls.every((url) => !url || url.startsWith('about:blank'))) {
+    return { ...blocked('Open the page first: a mock or a header holds for the site it is set on, and a blank page has none.', ''), code: 'INVALID_ARGS' };
+  }
+
   if (toolName === 'update_plan') {
     const domains = Array.isArray(args.domains) ? args.domains.map((d) => String(d).trim().toLowerCase()).filter(Boolean) : [];
     for (const d of domains) {
@@ -211,7 +217,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     return ask('Reading raw HTTP response body via CDP', t('ask_response', { place }), `requestId: ${args.requestId || 'unknown'}`, toolName);
   }
 
-  if (toolName === 'network_intercept' && settings.confirmNetworkMock && ['add', 'mock', 'block', 'set_extra_headers'].includes(String(act))) {
+  if (toolName === 'network_intercept' && settings.confirmNetworkMock && SETS_ON_NETWORK.has(String(act))) {
     const names = [...Object.keys(args.headers || args.extraHeaders || {}), ...(args.injectTraceparent ? ['traceparent'] : [])];
     const pattern =
       act === 'set_extra_headers' ? `${act}: ${names.join(', ')}` : `${act === 'block' ? 'abort' : args.routeAction || 'fulfill'}: ${args.urlPattern || '*'}`;
