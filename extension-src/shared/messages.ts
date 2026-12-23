@@ -337,6 +337,7 @@ export type UiMessage =
   | { type: 'UI_PAIR_BRIDGE' }
   | { type: 'UI_OPEN_SIDEPANEL' }
   | { type: 'UI_OPEN_OPTIONS' }
+  | { type: 'UI_INSTALL_UPDATE' }
   | { type: 'POPUP_EXECUTE_TOOL'; tool: string; sessionId?: string; arguments?: Record<string, unknown> }
   | { type: 'UI_SAVE_BRIDGE' | 'POPUP_RECONNECT_BRIDGE'; bridgeUrl?: string; bridgeToken?: string };
 

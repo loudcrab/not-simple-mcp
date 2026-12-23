@@ -1,5 +1,5 @@
 import type { PageMessage, SecurityPreset } from './shared/messages.ts';
-import { ask, byId, getState, inputById, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, getState, inputById, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
@@ -42,6 +42,7 @@ async function refreshState() {
   if (!state) return;
 
   byId('popup-version').textContent = `v${state.version}`;
+  showUpdate(state);
   const usBtn = inputById('btn-userscripts');
   const activeOnTab = state.userscripts.filter((s) => s.enabled && s.matchesCurrentTab).length;
   usBtn.textContent = activeOnTab > 0 ? `${t('popup_userscripts_btn')} (${activeOnTab})` : t('popup_userscripts_btn');

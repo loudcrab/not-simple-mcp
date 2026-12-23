@@ -1,5 +1,5 @@
 import type { UiMessage } from './shared/messages.ts';
-import { ask, byId, getState, inputById, t, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, getState, inputById, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
@@ -38,6 +38,7 @@ async function refresh() {
   const state = await getState();
   if (!state) return;
 
+  showUpdate(state);
   byId('sp-status').className = `nsm-status-pill ${state.bridgeConnected ? 'online' : 'offline'}`;
   byId('sp-status-text').textContent = state.bridgeConnected ? t('bridge_connected') : t('bridge_waiting');
   const modeKey = { smart_guard: 'preset_smart_guard', strict_ask: 'preset_strict_ask', autopilot: 'preset_autopilot' }[state.permissionMode];

@@ -152,6 +152,8 @@ export function installFakeChrome() {
       onMessage: event('runtime.onMessage'),
       onInstalled: event('runtime.onInstalled'),
       onStartup: event('runtime.onStartup'),
+      onUpdateAvailable: event('runtime.onUpdateAvailable'),
+      reload: () => {},
     },
   };
   Object.assign(globalThis, { chrome: fake });

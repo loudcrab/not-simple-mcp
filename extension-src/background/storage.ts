@@ -30,6 +30,8 @@ interface SessionKeys {
   nsmSessions: Record<string, StoredSession>;
   nsmGrants: Grant[];
   nsmPageMarks: PageMarks;
+  /** A version Chrome has downloaded and not installed yet. */
+  nsmUpdateVersion: string;
   [openedByAgent: `sessionOpenedTab.${number}`]: true;
 }
 

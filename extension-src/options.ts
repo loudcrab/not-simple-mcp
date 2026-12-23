@@ -3,7 +3,7 @@ import type { AuditItem } from './background/security-manager.ts';
 import type { UserscriptTools } from './background/tools/userscripts.ts';
 import type { Userscript } from './background/userscript-manager.ts';
 import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind } from './shared/messages.ts';
-import { ask, byId, errorOf, getState, inputById, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, errorOf, getState, inputById, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const i18n = globalThis.NsmI18n;
 
@@ -127,6 +127,7 @@ async function loadState() {
   const state = await getState();
   if (!state) return;
 
+  showUpdate(state);
   const sec = state.securitySettings;
   setActivePreset(sec.preset);
   const { switches, presets, blockedDomains } = state.lockedSettings;

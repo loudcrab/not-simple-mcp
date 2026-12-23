@@ -3,6 +3,7 @@ import type { CDPDebuggerManager } from './cdp-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
+import { sessionStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { TabUiOverlayManager } from './tab-ui-manager.ts';
 import type { BrowserToolExecutor } from './tools.ts';
@@ -57,6 +58,7 @@ export function createUiApi(deps: UiApiDeps) {
     return {
       name: 'Not Simple MCP',
       version: chrome.runtime.getManifest().version,
+      updateVersion: (await sessionStore.get('nsmUpdateVersion')).nsmUpdateVersion,
       extensionId: chrome.runtime.id,
       uiLang: securityManager.uiLang || 'en',
       bridgeConnected: wsBridge.connected,
@@ -284,6 +286,10 @@ export function createUiApi(deps: UiApiDeps) {
     async UI_OPEN_SIDEPANEL() {
       const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
       if (win?.id) await chrome.sidePanel.open({ windowId: win.id }).catch(() => {});
+      return { ok: true };
+    },
+    UI_INSTALL_UPDATE() {
+      chrome.runtime.reload();
       return { ok: true };
     },
     UI_OPEN_OPTIONS() {

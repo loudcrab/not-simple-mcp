@@ -521,6 +521,21 @@ textarea {
 .nsm-window-title {
   margin: 0;
 }
+.nsm-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.nsm-notice:has([hidden]) {
+  padding: 0;
+  border: 0;
+}
+.nsm-notice > button {
+  flex-shrink: 0;
+}
 .nsm-window-note {
   margin: 0;
   padding: 12px 16px;

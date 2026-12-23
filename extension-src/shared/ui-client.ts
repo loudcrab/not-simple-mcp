@@ -22,6 +22,17 @@ export const inputById = (id: string) => document.getElementById(id) as HTMLInpu
 
 export const t = (key: string, vars?: Record<string, unknown>) => globalThis.NsmI18n.t(key, vars);
 
+/** Tells about a version that waits; only a click installs it. */
+export function showUpdate({ updateVersion }: UiState) {
+  const text = byId('update-text');
+  const next = updateVersion ? t('update_ready', { version: updateVersion }) : '';
+  // The same text again would be read out again.
+  if (text.textContent !== next) text.textContent = next;
+  const button = byId('btn-update');
+  button.hidden = !updateVersion;
+  button.onclick = () => ask({ type: 'UI_INSTALL_UPDATE' });
+}
+
 /** The EN | RU switch every page has. */
 export function wireLanguageSwitch(onChange?: () => unknown) {
   for (const btn of document.querySelectorAll('[data-lang-opt]')) {

@@ -14,6 +14,7 @@ import { ApprovalWindow } from './own-windows.ts';
 import { loadPageMarks, registerPageMarkListeners } from './page-marks.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound } from './sound.ts';
+import { sessionStore } from './storage.ts';
 import { WebSocketBridge } from './ws-bridge.ts';
 
 const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
@@ -186,6 +187,11 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onStartup.addListener(() => {
   bootstrap().catch(console.error);
+});
+
+// Chrome installs it by itself once nothing of the extension runs; until then only a click of the person does.
+chrome.runtime.onUpdateAvailable.addListener(({ version }) => {
+  sessionStore.set({ nsmUpdateVersion: version }).catch(console.error);
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
