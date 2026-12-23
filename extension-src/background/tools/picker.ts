@@ -2,6 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { describeNode } from '../../page/read.ts';
 import type { PageMessage, PickedElement, PickerResult } from '../../shared/messages.ts';
 import { runInPage } from '../in-page.ts';
+import { activeTab } from '../own-windows.ts';
 import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
@@ -39,9 +40,9 @@ export class PickerTools {
     if (targetTabId) {
       await this.ctx.tabGroups.assertTabConfinement(sessionId, targetTabId);
     } else {
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      if (!activeTab?.id) throw new Error('No active Chrome tab available for interactive picker');
-      targetTabId = activeTab.id;
+      const tab = await activeTab();
+      if (!tab?.id) throw new Error('No active Chrome tab available for interactive picker');
+      targetTabId = tab.id;
     }
 
     await chrome.tabs.update(targetTabId, { active: true }).catch(() => {});

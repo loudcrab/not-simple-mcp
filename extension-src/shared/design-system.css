@@ -510,6 +510,15 @@ textarea {
 .nsm-approval-btns > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
 }
+.nsm-window-title {
+  margin: 0;
+}
+.nsm-window-note {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
 .nsm-attention {
   color: var(--accent);
 }

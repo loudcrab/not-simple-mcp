@@ -79,6 +79,7 @@ await esbuild.build({
     'content/agent-visual-indicator',
     'shared/i18n',
     'shared/ui-parts',
+    'approval',
     'devtools',
     'gif_viewer',
     'offscreen',

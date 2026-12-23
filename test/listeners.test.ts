@@ -30,6 +30,7 @@ test('every event that can wake the service worker has its listener before the f
     'tabs.onActivated',
     'tabGroups.onRemoved',
     'webNavigation.onCreatedNavigationTarget',
+    'windows.onRemoved',
     'downloads.onCreated',
     'downloads.onChanged',
     'commands.onCommand',

@@ -108,11 +108,19 @@ function createUiParts() {
     t: Translate,
     onResolve: (requestId: string, decision: ApprovalDecision) => void
   ) {
+    // The pages ask for the state every second or two: what has not changed keeps its keyboard focus.
+    const shown = JSON.stringify([t('deny_btn'), ...approvals.map((a) => a.requestId)]);
+    if (container.dataset.shown === shown) return;
+    container.dataset.shown = shown;
+    const shownAt = performance.now();
     container.replaceChildren();
     for (const app of approvals) {
       const box = el('div', `nsm-approval-card ${app.riskTier === 'sensitive' ? 'sensitive' : ''}`.trim());
+      const title = t('approval_title', { agent: app.agentName, tool: app.toolName });
+      box.role = 'group';
+      box.ariaLabel = title;
       box.append(
-        el('div', 'nsm-approval-title', t('approval_title', { agent: app.agentName, tool: app.toolName })),
+        el('div', 'nsm-approval-title', title),
         el('div', 'nsm-row-sub', app.domain || ''),
         el('div', '', app.summary || '')
       );
@@ -125,7 +133,9 @@ function createUiParts() {
         ['allow_session', '', 'allow_session'],
         ['allow_domain', '', 'allow_domain'],
       ] as const) {
-        btns.append(textButton(t(key), () => onResolve(app.requestId, decision), cls));
+        // A click meant for what was here a moment ago answers nothing.
+        const answer = () => performance.now() - shownAt > 500 && onResolve(app.requestId, decision);
+        btns.append(textButton(t(key), answer, cls));
       }
       box.append(btns);
       container.append(box);

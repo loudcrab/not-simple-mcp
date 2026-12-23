@@ -2,6 +2,7 @@ import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { PageMessage } from '../../shared/messages.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
+import { activeTab, isOwnWindow } from '../own-windows.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
@@ -98,12 +99,12 @@ export class TabTools {
         all.find(
           (t) =>
             !String(t.url || '').startsWith('chrome://') &&
+            !isOwnWindow(t) &&
             (String(t.title || '').toLowerCase().includes(q) || String(t.url || '').toLowerCase().includes(q))
         ) || null;
     }
     if (!targetTab) {
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      targetTab = activeTab || null;
+      targetTab = (await activeTab()) || null;
     }
     if (!targetTab || !targetTab.id) {
       throw new Error('No candidate user tab found to share.');

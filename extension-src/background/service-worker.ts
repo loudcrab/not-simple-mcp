@@ -10,6 +10,7 @@ import { BrowserToolExecutor } from './tools.ts';
 import { createUiApi, routeMessages } from './ui-api.ts';
 import { ensureOffscreenDocument } from './offscreen.ts';
 import { clearNotification, parseAgentNotification, showAgentState, showTab } from './notifications.ts';
+import { ApprovalWindow } from './own-windows.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound } from './sound.ts';
 import { WebSocketBridge } from './ws-bridge.ts';
@@ -33,6 +34,8 @@ const securityManager = new SecurityManager({
   tabGroupManager,
   playOffscreenSound: playSound,
 });
+const approvalWindow = new ApprovalWindow(securityManager.approvals);
+securityManager.approvals.addSurface(approvalWindow);
 
 const tabUiManager = new TabUiOverlayManager({
   tabGroupManager,
@@ -151,6 +154,7 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
 tabGroupManager.registerListeners();
 userscriptManager.registerListeners();
 downloadTracker.registerListeners();
+approvalWindow.registerListeners();
 
 async function bootstrap() {
   await globalThis.NsmI18n.init();

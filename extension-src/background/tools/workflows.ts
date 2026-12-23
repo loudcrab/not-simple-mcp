@@ -1,5 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
+import { activeTab } from '../own-windows.ts';
 import type { RunningCall } from '../running-call.ts';
 import type { ToolContext } from './context.ts';
 
@@ -70,8 +71,7 @@ export class WorkflowTools {
     if (action === 'start') {
       let targetTabId = typeof args.tabId === 'number' ? args.tabId : null;
       if (!targetTabId) {
-        const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-        targetTabId = active?.id || null;
+        targetTabId = (await activeTab())?.id || null;
       }
       if (!targetTabId) throw new Error('tabId or active browser tab is required to start recording');
       return this.ctx.workflows.startRecording(targetTabId, {

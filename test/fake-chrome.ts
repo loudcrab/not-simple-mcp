@@ -39,7 +39,20 @@ export function installFakeChrome() {
     tabs.set(tab.id as number, tab);
     return tab;
   };
-  const windowOf = (id: number) => ({ id, focused: id === focusedWindow, state: 'normal' });
+  const closedWindows = new Set<number>();
+  const windowOf = (id: number) => {
+    if (closedWindows.has(id)) throw new Error(`No window with id: ${id}.`);
+    return { id, focused: id === focusedWindow, state: 'normal' };
+  };
+  const tabsOf = (id: number) => [...tabs.values()].filter((t) => t.windowId === id);
+  /** Closed by the extension or by the person. */
+  const closeWindow = async (id: number) => {
+    windowOf(id);
+    closedWindows.add(id);
+    for (const tab of tabsOf(id)) tabs.delete(tab.id as number);
+    if (focusedWindow === id) focusedWindow = 1;
+    await fire('windows.onRemoved', id);
+  };
   const fake = {
     tabs: {
       get: async (id: number) => ({ ...mustGet(id) }),
@@ -73,7 +86,14 @@ export function installFakeChrome() {
     windows: {
       WINDOW_ID_NONE: -1,
       get: async (id: number) => windowOf(id),
-      getLastFocused: async () => windowOf(1),
+      getLastFocused: async ({ populate }: { populate?: boolean } = {}) => ({ ...windowOf(1), ...(populate ? { tabs: tabsOf(1) } : {}) }),
+      create: async ({ url, focused }: { url: string; type?: string; focused?: boolean }) => {
+        const windowId = nextId++;
+        addTab({ windowId, active: true, url: URL.canParse(url) ? url : fake.runtime.getURL(url) });
+        if (focused) focusedWindow = windowId;
+        return { ...windowOf(windowId), tabs: tabsOf(windowId) };
+      },
+      remove: closeWindow,
       update: async (id: number, props: { focused?: boolean }) => {
         if (props.focused) focusedWindow = id;
         return windowOf(id);
@@ -120,5 +140,5 @@ export function installFakeChrome() {
     },
   };
   Object.assign(globalThis, { chrome: fake });
-  return { fake, tabs, areas, addTab, fire, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
+  return { fake, tabs, areas, addTab, fire, closeWindow, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
 }

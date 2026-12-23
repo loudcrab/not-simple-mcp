@@ -13,7 +13,7 @@
 ## 2. Local On-Device Storage
 All settings and user artifacts remain strictly on your device and can be edited or deleted at any time in Options Studio:
 - **`chrome.storage.local`**: Security preset & policy (`nsmSecuritySettings`), UI language & sound preferences (`nsmUiLang`, `nsmSoundSettings`), tab-group lifecycle settings (`nsmLifecycleSettings`), local bridge endpoint/identity/token (`nsmBridgeUrl`, `nsmBridgeToken`, `nsmBrowserId`, `nsmBrowserLabel`), user-created site scripts & `GM_*` key-value data (`nsmUserscripts`, `nsmUserscriptValues`), user-recorded workflows & local schedules (`nsmWorkflows`, `nsmWorkflowSchedules`), temporary GIF preview blobs (`nsmGif_*`, deleted after viewing), and the local Audit Log (`nsmAuditLog`, capped at 500 entries).
-- **`chrome.storage.session`**: Ephemeral tab-group session mapping (`nsmSessions`, `sessionOpenedTab.*`) cleared automatically when Chrome closes.
+- **`chrome.storage.session`**: Ephemeral tab-group session mapping (`nsmSessions`, `sessionOpenedTab.*`) and the permissions you gave for a session or an hour (`nsmGrants`), cleared automatically when Chrome closes.
 
 ## 3. Built-In Secret Redaction & Exfiltration Guards
 - Sensitive form fields (`type="password"`, credit-card autocomplete fields, API key/token inputs) and any text the page draws as dots with a style or a font are replaced with `[REDACTED]` in every tool that reads the page: accessibility snapshots, page text and Markdown, search, element and React/Vue prop inspection, audits, and permission questions. The Workflow Recorder skips such fields.

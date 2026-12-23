@@ -14,6 +14,7 @@ import {
 } from '../page/audits.ts';
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { runInPage } from './in-page.ts';
+import { isOwnWindow } from './own-windows.ts';
 
 interface AuditCdp {
   startTrace(tabId: number, categories?: string[]): Promise<object>;
@@ -232,7 +233,7 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
   const limit = Math.min(100, Math.max(1, Number(args.limit || 30)));
 
   if (action === 'list_all_tabs') {
-    const tabs = await chrome.tabs.query({});
+    const tabs = (await chrome.tabs.query({})).filter((t) => !isOwnWindow(t));
     const filtered = query
       ? tabs.filter(
           (t) =>
