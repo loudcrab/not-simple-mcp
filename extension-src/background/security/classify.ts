@@ -14,6 +14,7 @@ const { t } = globalThis.NsmI18n;
 /** The arguments of any tool that the rules look at. */
 export interface ActionArgs {
   action?: string;
+  applyPresetId?: string;
   approach?: string;
   arguments?: unknown;
   code?: string;
@@ -40,6 +41,7 @@ export interface ActionArgs {
   matches?: string[];
   name?: string;
   paths?: string[];
+  presets?: { routes?: unknown }[];
   query?: string;
   ref?: string;
   requestId?: string;
@@ -137,7 +139,15 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     covers,
   });
 
+  // Answers for the page are mocks, whichever tool brings them.
+  const bringsMocks = args.action === 'mock_switcher' && Boolean(args.presets?.length || args.applyPresetId);
+  if (toolName === 'tab_ui_overlay' && settings.enableInteractiveTabUi && bringsMocks) {
+    const patterns = (args.presets ?? []).flatMap(({ routes }) => (Array.isArray(routes) ? routes.map((r: { urlPattern?: string }) => r?.urlPattern || '*') : []));
+    return classify(settings, 'network_intercept', { ...args, action: 'mock', urlPattern: patterns.join(', ') || args.urlPattern || '*api*' }, context);
+  }
+
   if (toolName === 'tab_ui_overlay') {
+
     if (!settings.enableInteractiveTabUi) {
       return {
         ...blocked(
