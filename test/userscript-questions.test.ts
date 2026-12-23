@@ -54,6 +54,57 @@ test('changing, switching and deleting a script asks, with the scope it has', as
   assert.deepEqual(questions(), []);
 });
 
+test('a new script does not take the place of one that is there', async () => {
+  const add = async (args: object) => {
+    const adding = scripts({ action: 'create', name: 'Mine', matches: ['a.test'], js: 'mine()', ...args });
+    await answer('allow_once');
+    return ((await adding).script as { id: string }).id;
+  };
+  const id = await add({});
+  for (const scriptId of [id, 'mine']) {
+    const refused = assert.rejects(scripts({ action: 'create', scriptId, name: 'helper', matches: ['b.test'], js: 'other()' }), /exists already, and nothing was saved.*action="update"/);
+    await settle();
+    assert.deepEqual(questions(), []);
+    await refused;
+  }
+  assert.equal(((await scripts({ action: 'get', scriptId: id })).script as { js: string }).js, 'mine()');
+
+  await add({ name: 'Second' });
+  assert.deepEqual((await list()).map(([name]) => name).sort(), ['Mine', 'Second']);
+  for (const name of ['Mine', 'Second']) {
+    const going = scripts({ action: 'delete', name });
+    await answer('allow_once');
+    await going;
+  }
+});
+
+test('what is done is done to the script the question was about', async () => {
+  for (const args of [{ action: 'toggle' }, { action: 'delete' }, { action: 'run_now', tabId }]) {
+    const adding = scripts({ action: 'create', name: 'Mine', matches: ['http://localhost/*'], js: 'mine()' });
+    await answer('allow_once');
+    const { id } = (await adding).script as { id: string };
+
+    const going = scripts({ ...args, scriptId: 'Mine' });
+    await settle();
+    const [asked] = questions();
+    // Another script gets this name before the person answers.
+    const changing = scripts({ action: 'update', scriptId: id, js: 'other()' });
+    await settle();
+    const change = questions().find((question) => question !== asked);
+    assert.ok(change, 'the change is asked about');
+    await worker.ask({ type: 'UI_RESOLVE_APPROVAL', requestId: change.requestId, decision: 'allow_once' });
+    await changing;
+    const refused = assert.rejects(going, /was changed or deleted while the user was asked about it/, args.action);
+    await answer('allow_once');
+    await refused;
+    assert.deepEqual(await list(), [['Mine', true]], args.action);
+
+    const cleaning = scripts({ action: 'delete', scriptId: id });
+    await answer('allow_once');
+    await cleaning;
+  }
+});
+
 test('nothing presses a page while it shows a question', async () => {
   const waiting = scripts({ action: 'create', name: 'x', css: 'p{}', matches: ['a.test'], tabId });
   await settle();

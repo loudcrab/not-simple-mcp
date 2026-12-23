@@ -376,8 +376,8 @@ export class ToolDispatcher {
     if (perm.decision && perm.decision !== 'auto') {
       // The person took their time: they may have taken the tab back, and the page may show something else by now.
       ({ tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId));
-      const asked = aim.targetLabel;
-      aim = await this.deps.aim(name, tabId, wanted);
+      const { targetLabel: asked, script } = aim;
+      aim = { ...(await this.deps.aim(name, tabId, wanted)), script };
       if (!aim.error && aim.targetLabel !== asked) {
         throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The user was asked about "${asked}", and the page shows "${aim.targetLabel ?? ''}" there now. Nothing was done. Look at the page and repeat the call.`);
       }

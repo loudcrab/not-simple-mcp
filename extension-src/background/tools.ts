@@ -239,7 +239,7 @@ export class BrowserToolExecutor {
         },
         pick_from_page: (args, { tabId, sessionId, call }) => this.picker.pick(tabId, args, sessionId, call),
         execute_page_tool: (args, { tabId }) => this.script.handleExecutePageTool(tabId, args),
-        userscript_manager: (args, { tab }) => this.userscripts.handleUserscriptManager(args, tab.url || null),
+        userscript_manager: (args, { tab, aim }) => this.userscripts.handleUserscriptManager(args, tab.url || null, aim.script),
       },
     };
   }

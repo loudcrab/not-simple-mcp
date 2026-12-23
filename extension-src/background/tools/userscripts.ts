@@ -56,10 +56,11 @@ export class UserscriptTools {
   async handleUserscriptManager(
     args: Partial<ToolArgs<'userscript_manager'>>,
     currentTabUrl: string | null,
-    script = this.scriptMeant(args),
+    asked?: Userscript,
     syntaxError?: SyntaxCheck
   ) {
     await this.ctx.userscripts.init();
+    const script = asked ?? this.scriptMeant(args);
     const action = args.action || 'list';
 
     if (action === 'check_api') {
@@ -85,12 +86,14 @@ export class UserscriptTools {
       return this.ctx.userscripts.save(script as Userscript, args.applyToOpenTabs, syntaxError);
     }
 
+    if (action === 'toggle' || action === 'delete' || action === 'run_now') this.ctx.userscripts.assertUnchanged(script as Userscript);
+
     if (action === 'toggle') {
-      return this.ctx.userscripts.toggle(args.scriptId || args.name, args.enabled);
+      return this.ctx.userscripts.toggle(script?.id, args.enabled);
     }
 
     if (action === 'delete') {
-      return this.ctx.userscripts.remove(args.scriptId || args.name);
+      return this.ctx.userscripts.remove(script?.id);
     }
 
     if (action === 'export_userjs') {
@@ -109,7 +112,7 @@ export class UserscriptTools {
       if (typeof args.tabId !== 'number') {
         throw new Error('tabId is required for userscript_manager action="run_now"');
       }
-      return this.ctx.userscripts.runNow(args.tabId, args.scriptId || args.name, this.ctx.cdp);
+      return this.ctx.userscripts.runNow(args.tabId, script?.id, this.ctx.cdp);
     }
 
     throw new Error(`Unknown userscript_manager action: ${action}`);
