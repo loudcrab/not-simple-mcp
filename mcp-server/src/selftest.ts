@@ -514,7 +514,7 @@ async function testInteractiveTabUiAndI18n() {
   };
 
   try {
-    const uiUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tab-ui-manager.js')).href;
+    const uiUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tab-ui-manager.ts')).href;
     const { TabUiOverlayManager } = await import(uiUrl);
     const uiMgr = new TabUiOverlayManager({ cdpManager: mockCdp });
     tabMgrRef = uiMgr;

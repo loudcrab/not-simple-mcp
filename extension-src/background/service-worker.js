@@ -2,7 +2,7 @@
 import { TabGroupManager } from './tab-group-manager.ts';
 import { CDPDebuggerManager } from './cdp-manager.ts';
 import { SecurityManager } from './security-manager.ts';
-import { TabUiOverlayManager } from './tab-ui-manager.js';
+import { TabUiOverlayManager } from './tab-ui-manager.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.js';
 import { UserscriptManager } from './userscript-manager.js';
 import { BrowserToolExecutor } from './tools.js';
