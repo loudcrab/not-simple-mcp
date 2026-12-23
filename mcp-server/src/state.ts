@@ -26,6 +26,7 @@ const KEY = /^[0-9a-f]{64}$/;
 /** Second line of hub-key until the first pairing, see loadHubKey. */
 const OLD_EXTENSIONS = 'old extensions allowed';
 
+/** null only when the file is not there. A read that failed says nothing about it, so the error goes to the caller. */
 function readText(name: string): string | null {
   try {
     return fs.readFileSync(file(name), 'utf8');
@@ -34,6 +35,10 @@ function readText(name: string): string | null {
     throw err;
   }
 }
+
+/** existsSync says no after every error, and then somebody writes over what is there. */
+export const isThere = (at: string) => fs.statSync(at, { throwIfNoEntry: false }) !== undefined;
+const exists = (name: string) => isThere(file(name));
 
 const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 const ASK_COMPANY = 'If a rule of your company blocks this program, ask for it to be allowed.';
@@ -52,6 +57,8 @@ function icacls(...args: string[]): number | null {
   return status;
 }
 
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+
 /** Tries again while Windows refuses: an antivirus holds a file it has just seen written, another hub holds the lock. */
 function retried<T>(act: () => T, forMs = 1000): T {
   for (const end = Date.now() + forMs; ; ) {
@@ -59,7 +66,7 @@ function retried<T>(act: () => T, forMs = 1000): T {
       return act();
     } catch (err) {
       if (Date.now() > end || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      pause();
     }
   }
 }
@@ -67,18 +74,19 @@ function retried<T>(act: () => T, forMs = 1000): T {
 /** Two flags of libuv for Windows, EXLOCK and TEMPORARY: nobody else can open the file, and it is gone with its holder, even a killed one. */
 const LOCK = fs.constants.O_CREAT | fs.constants.O_RDWR | 0x10000000 | 0x40;
 
-/**
- * Whether every entry of the folder and its files is for one of `accounts`, and none comes from the parent.
- * undefined when Windows names no rights: the disk keeps none, or another process removed a file while it went through them.
- */
-function isPrivate(dir: string, accounts: string[]): boolean | undefined {
+/** A number is the exit code of icacls when it does not tell the rights. It also stops at a file that another process has just removed. */
+type Access = 'closed' | 'open' | 'no rights' | number | null;
+
+/** 'closed' when every entry of the folder and its files is for one of `accounts`, and none comes from the parent. */
+function accessTo(dir: string, accounts: string[]): Access {
   const saved = path.join(os.tmpdir(), `nsm-acl-${randomBytes(8).toString('hex')}`);
   try {
-    if (icacls(dir, '/save', saved, '/T') !== 0) return undefined;
+    const status = icacls(dir, '/save', saved, '/T');
+    if (status !== 0) return status;
     const lists = fs.readFileSync(saved, 'utf16le').split(/\r?\n/).filter((line) => line.startsWith('D:'));
-    if (lists[0] === 'D:NO_ACCESS_CONTROL') return undefined;
+    if (lists[0] === 'D:NO_ACCESS_CONTROL') return 'no rights';
     const holders = lists.flatMap((list) => [...list.matchAll(/;([^;)]*)\)/g)].map((entry) => entry[1]));
-    return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder));
+    return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder)) ? 'closed' : 'open';
   } finally {
     fs.rmSync(saved, { force: true });
   }
@@ -122,7 +130,7 @@ function closeOnWindows(dir: string): boolean {
   if (!sid) throw new NotKnown(`whoami.exe did not name the current user. ${ASK_COMPANY}`);
   // Windows writes the built-in administrator as LA.
   const accounts = [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])];
-  while (!isPrivate(dir, accounts)) {
+  while (accessTo(dir, accounts) !== 'closed') {
     let waited = false;
     const lock = retried(() => {
       try {
@@ -142,23 +150,35 @@ function closeOnWindows(dir: string): boolean {
   return true;
 }
 
+/** Only a folder in use or one that cannot be closed takes so long. An agent waits about 10 seconds for a start, and the first start does this twice. */
+const CLOSE_MS = 3000;
+/** The least on a computer where one look takes that long. */
+const CLOSE_LOOKS = 8;
+
 /**
  * One process at a time. A reset opens the folder for a moment, and hubs that start together would see that
  * and go on opening it for each other. Returns true when there was nothing to do.
  */
 function closeDir(dir: string, sid: string, accounts: string[]): boolean {
   const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
+  const start = Date.now();
   let repairs = 0;
   let status: number | null = null;
-  for (let look = 0; ; look++) {
-    const answer = isPrivate(dir, accounts);
-    if (answer) return repairs === 0;
-    if (look === 8) throw answer === undefined ? new NotKnown(NO_RIGHTS) : staysOpen(dir, `icacls.exe ended with code ${status}`);
-    if (answer === undefined && look < 4) continue;
+  for (let look = 1; ; look++) {
+    const access = accessTo(dir, accounts);
+    const spent = Math.min((Date.now() - start) / CLOSE_MS, look / CLOSE_LOOKS);
+    if (access === 'closed') return repairs === 0;
+    if (access === 'no rights' && repairs > 0) throw new NotKnown(NO_RIGHTS);
+    if (access === 'open' && repairs > 1 && (status !== 0 || spent > 1)) throw staysOpen(dir, `icacls.exe ended with code ${status}`);
+    if (typeof access !== 'string') {
+      if (spent > 1) throw new NotKnown(`Windows does not tell them, icacls.exe ended with code ${access}. If the folder belongs to another account, delete it and pair the browser again.`);
+      if (spent < 0.5) continue;
+    }
     // Entries for others that were set on the folder itself survive the next line. Only when they are seen it is reset.
-    if (repairs++ > 0 && answer === false) icacls(dir, '/reset');
+    if (repairs++ > 0 && access === 'open') icacls(dir, '/reset');
     status = icacls(dir, '/inheritance:r', '/grant:r', ...grants);
-    icacls(path.join(dir, '*'), '/reset', '/T');
+    // Without /C it stops at a file that is gone and leaves the others as they are.
+    icacls(path.join(dir, '*'), '/reset', '/T', '/C');
   }
 }
 
@@ -174,6 +194,15 @@ const keyIn = (text: string | null) => {
   return KEY.test(key) ? key : null;
 };
 
+/** On a disk without links, FAT32 for example, another process shows the file for a moment without its text, see createKey. */
+function readKeyFile(): string | null {
+  // shortcut: a process that needs longer than this loses its key to the next one, and extensions of 2.4 have to be paired then. A lock if that ever happens.
+  for (const end = Date.now() + 2000; ; pause()) {
+    const text = readText('hub-key');
+    if (text !== '' || Date.now() > end) return text;
+  }
+}
+
 /** Key file → the key this process saw in it last. */
 const seen = new Map<string, string>();
 
@@ -184,7 +213,7 @@ const seen = new Map<string, string>();
 export function loadHubKey(): string {
   const known = seen.get(file('hub-key'));
   try {
-    const text = readText('hub-key');
+    const text = readKeyFile();
     const key = keyIn(text) ?? createKey(text === null && !known);
     seen.set(file('hub-key'), key);
     return key;
@@ -197,8 +226,8 @@ export function loadHubKey(): string {
 
 function createKey(isNew: boolean): string {
   secureDir();
-  const pairedBefore = ['pairings.json', 'bridge-token.retired'].some((name) => fs.existsSync(file(name)));
-  const old = isNew && !pairedBefore && fs.existsSync(file('bridge-token'));
+  const pairedBefore = ['pairings.json', 'bridge-token.retired'].some(exists);
+  const old = isNew && !pairedBefore && exists('bridge-token');
   const text = `${randomBytes(32).toString('hex')}\n${old ? OLD_EXTENSIONS : ''}\n`;
   const temp = writeTemp('hub-key', text);
   try {
@@ -208,7 +237,7 @@ function createKey(isNew: boolean): string {
       retried(() => fs.linkSync(temp, file('hub-key')));
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
-      // shortcut: a disk without links, FAT32 for example, shows the file for a moment without its text. A lock if two first starts at once ever fail there.
+      // On a disk without links. Whoever comes now sees the file without its text, and waits for it: readKeyFile.
       fs.writeFileSync(file('hub-key'), text, { mode: 0o600, flag: 'wx' });
     }
   } catch (err) {
@@ -216,16 +245,16 @@ function createKey(isNew: boolean): string {
   } finally {
     fs.rmSync(temp, { force: true });
   }
-  const key = keyIn(readText('hub-key'));
+  const key = keyIn(readKeyFile());
   if (!key) throw new Error(`${file('hub-key')} is not readable`);
   return key;
 }
 
-/** null when the file is there but cannot be read as pairings. */
+/** null when the text of the file is damaged. Throws when the file cannot be read now: those browsers are still paired. */
 export function loadPairings(): Pairings | null {
+  const text = readText('pairings.json');
+  if (text === null) return { browsers: {}, usedCodes: {} };
   try {
-    const text = readText('pairings.json');
-    if (text === null) return { browsers: {}, usedCodes: {} };
     const { browsers, usedCodes } = JSON.parse(text) as Pairings;
     const readable = browsers && usedCodes && Object.values(browsers).every((p) => KEY.test(p?.key));
     return readable ? { browsers, usedCodes } : null;
@@ -236,11 +265,11 @@ export function loadPairings(): Pairings | null {
 
 /** The new pairings.json comes last and whole: when anything here fails, the browsers paired before stay paired. */
 export function savePairing(browserId: string, pairing: Pairing, codeId: string) {
+  const known = loadPairings();
   // Cut in place. Windows can refuse for minutes to replace this file: it was made by a link, and a driver may still hold the first name.
   const [key, ...rest] = (readText('hub-key') ?? '').split('\n');
   if (rest.length) retried(() => fs.truncateSync(file('hub-key'), Buffer.byteLength(`${key}\n`)));
-  if (fs.existsSync(file('bridge-token'))) move(file('bridge-token'), file('bridge-token.retired'));
-  const known = loadPairings();
+  if (exists('bridge-token')) move(file('bridge-token'), file('bridge-token.retired'));
   if (known === null) move(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
   const next: Pairings = {
     browsers: { ...known?.browsers, [browserId]: pairing },

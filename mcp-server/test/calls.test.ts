@@ -208,7 +208,7 @@ describe('sizes and other hub processes', () => {
     await hub.close();
     await outcome;
     const next = second.callExtensionTool('s_second', 'browser_targets', { action: 'list' }) as Promise<Json>;
-    assert.equal((await soon(next)).connectedCount, 0);
+    assert.equal((await soon(next, 15_000)).connectedCount, 0);
     assert.equal(second.isPrimaryHub, true);
   });
 

@@ -357,6 +357,22 @@ describe('another program on the port', () => {
 });
 
 describe('lost state', () => {
+  test('of the hub for a moment only: the browser keeps its key, is offered no new pairing, and comes back by itself', async () => {
+    const me = await paired();
+    const { key } = me;
+    const list = stateFile('pairings.json');
+    await restartHub(() => {
+      fs.renameSync(list, `${list}.kept`);
+      fs.mkdirSync(list);
+    });
+    await me.triesAgain();
+    assert.deepEqual([me.key, me.code, me.bridge.health], [key, undefined, 'no-hub']);
+    fs.rmdirSync(list);
+    fs.renameSync(`${list}.kept`, list);
+    me.bridge.ensureConnected();
+    await me.reaches('connected');
+    assert.deepEqual([me.key, (await status()).pairedBrowsers.map((b) => b.browserId)], [key, [me.id]]);
+  });
   test('of the browser: without the key it pairs again under its id, without anything as a new browser', async () => {
     const me = await paired();
     const [id, first] = [me.id, me.key];
