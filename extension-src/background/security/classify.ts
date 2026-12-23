@@ -239,9 +239,10 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     return ask('Accessing or modifying browser cookies / web storage', summary, listed(args), summary);
   }
 
-  if (toolName === 'chrome_context' && settings.confirmWorkspaceRead) {
+  const isRead = /^(?:list|search)_/.test(act || 'list_all_tabs');
+  // The switch speaks of reading: a change has its question all the same.
+  if (toolName === 'chrome_context' && (settings.confirmWorkspaceRead || !isRead)) {
     const summary = context.summary || t('ask_context', { act });
-    const isRead = /^(?:list|search)_/.test(act || 'list_all_tabs');
     return ask('Reading or changing browser-wide tabs, bookmarks, history, downloads or extensions', summary, listed(args), isRead ? summary : undefined);
   }
 
