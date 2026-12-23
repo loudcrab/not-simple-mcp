@@ -2,7 +2,7 @@ import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { findTextField } from '../../page/protected-field.ts';
 import type { TabCall } from '../dispatch.ts';
-import { runInPage } from '../in-page.ts';
+import { guardForms, runInPage } from '../in-page.ts';
 import { holdSecret, openPageWith, type PageMark, pageIn, releaseSecret } from '../page-marks.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import type { ToolContext } from './context.ts';
@@ -53,6 +53,7 @@ export class ProtectedInput {
     const isNew = holdSecret(page);
     try {
       await this.assertNobodyWatches(page, tab.url || '');
+      await guardForms(tabId);
     } catch (err) {
       if (isNew) releaseSecret(page);
       throw err;

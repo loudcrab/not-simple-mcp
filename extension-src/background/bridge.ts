@@ -208,7 +208,7 @@ export class HubBridge {
         this.hubVersion = hubVersion;
         this.keyRefused = false;
         // The hub has the key by now. Without it here the browser has to be paired again after a restart, not now.
-        const unsaved = mode === 'pairing' ? await this.paired(key).then(() => '', (err) => `Chrome did not save the pairing: ${messageOf(err)}`) : '';
+        const unsaved = mode === 'pairing' ? await this.paired(key).then(() => '', (err) => `The pairing holds until the browser restarts. ${messageOf(err)}`) : '';
         return await this.serve(pipe, unsaved);
       } catch (err) {
         const problem = problemOf(err);

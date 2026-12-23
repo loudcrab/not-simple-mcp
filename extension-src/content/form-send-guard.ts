@@ -1,6 +1,8 @@
-// Not Simple MCP v2.2 — Anti-Exfiltration URL & Form Send Guard (MAIN world)
-// Blocks cross-origin navigations and GET redirects that leak sensitive tokens/passwords entered on the page,
-// even when obfuscated with up to 3 layers of %XX percent-encoding, '+' space encoding, or Base64.
+// Not Simple MCP: stops a page an agent works on from opening an address with a password or a code in it.
+// The value is found under up to 3 layers of %XX percent-encoding, '+' space encoding, or Base64.
+// Put into a page when an agent first acts there, in the isolated world: other pages have none of it.
+import type { ContentMessage } from '../shared/messages.ts';
+
 (function () {
   if ('__nsmSendGuard' in window && window.__nsmSendGuard) return;
 
@@ -71,15 +73,29 @@
   }
 
   // Keep captured secrets strictly inside private closure (never readable via window.__nsmSendGuard)
-  const capturedSecrets: string[] = [];
+  const capturedSecrets = new Map<string, { isPassword: boolean }>();
 
-  function rememberSecret(val: string) {
-    const clean = String(val || '').trim();
+  function rememberSecret(field: TextField) {
+    const clean = String(field.value || '').trim();
     if (clean.length < 6 || clean.length > 512) return;
-    if (!capturedSecrets.includes(clean)) {
-      capturedSecrets.push(clean);
-      if (capturedSecrets.length > 40) capturedSecrets.shift();
-    }
+    capturedSecrets.set(clean, { isPassword: isPasswordField(field) || capturedSecrets.get(clean)?.isPassword === true });
+    const [oldest] = capturedSecrets.keys();
+    if (capturedSecrets.size > 40) capturedSecrets.delete(oldest);
+  }
+
+  /** A code or a key typed on a site may be in an address of the same site, like a postal code in a search. A password may not. */
+  function leaks(destination: string): boolean {
+    const isSameSite = new URL(destination, location.href).origin === location.origin;
+    const secrets = [...capturedSecrets].filter(([, { isPassword }]) => isPassword || !isSameSite).map(([value]) => value);
+    return checkUrlExfiltration(destination, location.href, secrets);
+  }
+
+  const MAX_REPORTS = 5;
+  function report(destination: string) {
+    state.stops += 1;
+    // A page can go on trying for ever.
+    if (state.stops > MAX_REPORTS) return;
+    chrome.runtime.sendMessage({ type: 'EXFILTRATION_BLOCKED_AUDIT', destination, url: location.href } satisfies ContentMessage).catch(() => {});
   }
 
   const state = {
@@ -96,26 +112,36 @@
 
   type TextField = HTMLInputElement | HTMLTextAreaElement;
 
+  /** A person typed into it for an agent, see page/protected-field.ts. */
+  const isProtected = (el: Element) => Boolean(window.__nsmProtectedFields?.includes(el as TextField));
+
+  function isPasswordField(el: Element) {
+    if (isProtected(el)) return true;
+    const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
+    return (el.getAttribute('type') || '').toLowerCase() === 'password' || autocomplete.includes('password') || autocomplete.startsWith('cc-');
+  }
+
   function isSensitiveInput(node: EventTarget | null): node is TextField {
     const el = node as Element | null;
     if (!el || !el.tagName) return false;
     const tag = el.tagName.toLowerCase();
     if (tag !== 'input' && tag !== 'textarea') return false;
-    if (window.__nsmProtectedFields?.includes(el as TextField)) return true;
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'password') return true;
-    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-    if (ac.includes('password') || ac.startsWith('cc-') || ac === 'one-time-code') return true;
+    // The page itself has put it there, nobody typed it.
+    if ((el.getAttribute('type') || '').toLowerCase() === 'hidden') return false;
+    if (isPasswordField(el) || (el.getAttribute('autocomplete') || '').toLowerCase() === 'one-time-code') return true;
     const meta = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('aria-label') || ''}`;
     return SENSITIVE_FIELD_RE.test(meta);
   }
 
   if (typeof document !== 'undefined' && document.addEventListener) {
+    const captureFrom = (root: ParentNode) =>
+      root.querySelectorAll('input, textarea').forEach((field) => {
+        if (isSensitiveInput(field)) rememberSecret(field);
+      });
+    // Filled before the agent came to this page.
+    captureFrom(document);
     const captureSecret = (e: Event) => {
-      const t = e && e.target;
-      if (isSensitiveInput(t) && t.value) {
-        rememberSecret(t.value);
-      }
+      if (isSensitiveInput(e.target)) rememberSecret(e.target);
     };
     document.addEventListener('change', captureSecret, true);
     document.addEventListener('blur', captureSecret, true);
@@ -124,9 +150,7 @@
       (e) => {
         const form = (e && e.target) as HTMLFormElement | null;
         if (!form || !form.querySelectorAll) return;
-        form.querySelectorAll('input, textarea').forEach((inp) => {
-          if (isSensitiveInput(inp) && inp.value) rememberSecret(inp.value);
-        });
+        captureFrom(form);
       },
       true
     );
@@ -162,13 +186,10 @@
             }
             // Of any length and to any site: an address is stored in the history and shown to every tool.
             const inAddress = window.__nsmProtectedFields?.some((field) => field.form === form && field.name && field.value);
-            if (inAddress || checkUrlExfiltration(u.href, location.href, capturedSecrets)) {
+            if (inAddress || leaks(u.href)) {
               e.preventDefault();
               e.stopImmediatePropagation();
-              state.stops += 1;
-              window.dispatchEvent(
-                new CustomEvent('nsm-exfiltration-blocked', { detail: { destination: u.origin } })
-              );
+              report(u.origin);
             }
           } catch {}
         }
@@ -181,14 +202,9 @@
     window.navigation.addEventListener('navigate', (ev) => {
       try {
         if (!ev.cancelable || !ev.destination?.url) return;
-        if (checkUrlExfiltration(ev.destination.url, location.href, capturedSecrets)) {
+        if (leaks(ev.destination.url)) {
           ev.preventDefault();
-          state.stops += 1;
-          window.dispatchEvent(
-            new CustomEvent('nsm-exfiltration-blocked', {
-              detail: { destination: new URL(ev.destination.url).origin },
-            })
-          );
+          report(new URL(ev.destination.url).origin);
         }
       } catch {}
     });

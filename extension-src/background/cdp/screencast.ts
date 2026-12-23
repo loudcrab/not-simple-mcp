@@ -21,7 +21,7 @@ export class Screencast {
     session.onTabEvent((tabId, method, params) => {
       if (method === 'Page.screencastFrame' && params.data) this.forwardFrame(tabId, params);
     });
-    session.onTabClosed((tabId) => this.abort(tabId));
+    session.held.register('screen recording', this.screencasts, (tabId) => this.abort(tabId));
   }
 
   private forwardFrame(tabId: number, params: CdpParams) {
@@ -34,7 +34,7 @@ export class Screencast {
       .catch(() => {});
   }
 
-  abort(tabId: number) {
+  private abort(tabId: number) {
     if (!this.screencasts.delete(tabId)) return;
     askOffscreen({ type: 'SCREENCAST_ABORT', tabId }).catch(() => {});
   }
@@ -75,6 +75,9 @@ export class Screencast {
       maxWidth: Number(maxWidth || 1280),
       maxHeight: Number(maxHeight || 800),
       everyNthFrame: Math.max(1, Number(everyNthFrame || 1)),
+    }).catch((err: unknown) => {
+      this.abort(tabId);
+      throw err;
     });
 
     return { status: 'screencast_recording', tabId, maxWidth, maxHeight, fps };

@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { buildSync } from 'esbuild';
+import { JSDOM } from 'jsdom';
 import { ImageCache } from '../extension-src/background/tools/context.ts';
+import { createUiApi, routeMessages } from '../extension-src/background/ui-api.ts';
 import type { GifFrame } from '../extension-src/shared/messages.ts';
 import { openBrowser } from './sites.ts';
 
@@ -16,14 +20,15 @@ async function recording() {
   env.fake.runtime.sendMessage = async (message) => {
     if (message.type !== 'GENERATE_GIF') return sendMessage(message);
     frames = message.frames as GifFrame[];
-    return { success: true, base64: '', frameCount: frames.length, width: 1, height: 1, byteLength: 1 };
+    return { success: true, base64: 'R0lGODlh', frameCount: frames.length, width: 1, height: 1, byteLength: 1 };
   };
-  const gif = (action: string) => env.call<{ frameCount: number; note?: string }>('gif_creator', { tabId, action, download: false });
+  const gif = (action: string, args: object = { download: false }) =>
+    env.call<{ frameCount: number; note?: string }>('gif_creator', { tabId, action, ...args });
   const type = (field: string, text: string) => {
     env.pageOf(tabId).document.querySelector<HTMLElement>(`[name=${field}]`)?.focus();
     return env.call('computer', { tabId, action: 'type', text });
   };
-  return { gif, type, sent: () => frames };
+  return { ...env, gif, type, sent: () => frames };
 }
 
 test('a long GIF recording stays small enough for the encoder and says what is missing', async () => {
@@ -39,6 +44,33 @@ test('a long GIF recording stays small enough for the encoder and says what is m
 
   await gif('start_recording');
   assert.equal((await gif('stop_recording')).note, undefined);
+});
+
+test('a GIF goes to its page through memory, once, and takes no room in the storage', async () => {
+  const { gif, executor, tabs, areas } = await recording();
+  await gif('start_recording');
+  await gif('export', { filename: 'flow.gif' });
+  assert.deepEqual(Object.keys(areas.local).filter((key) => /gif/i.test(key)), []);
+  const { url } = [...tabs.values()].find((tab) => tab.url?.includes('gif_viewer.html'))!;
+  const { search } = new URL(url!);
+
+  const route = routeMessages(createUiApi({ toolExecutor: executor } as unknown as Parameters<typeof createUiApi>[0]));
+  const askFrom = (from: string) => (message: unknown) => new Promise((reply) => route(message, { id: 'self', url: from } as chrome.runtime.MessageSender, reply));
+  assert.deepEqual(await askFrom('https://shop.example/')({ type: 'UI_TAKE_GIF', id: search.slice(4) }), { ok: false, error: 'Unauthorized message sender' });
+
+  const source = path.join(import.meta.dirname, '../extension-src/gif_viewer.ts');
+  const code = buildSync({ entryPoints: [source], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
+  const show = async () => {
+    const { window } = new JSDOM('<div id="content"></div>', { runScripts: 'outside-only', url: `https://extension.test/gif_viewer.html${search}` });
+    Object.assign(window, { chrome: { runtime: { sendMessage: askFrom('chrome-extension://self/gif_viewer.html') } }, NsmI18n: { init: async () => {}, t: (key: string) => key } });
+    window.URL.createObjectURL = () => 'blob:gif';
+    window.eval(code);
+    await new Promise((r) => setTimeout(r, 20));
+    return window.document;
+  };
+  const page = await show();
+  assert.deepEqual([page.title, page.querySelector('a')?.download, page.querySelector('img')?.src], ['flow.gif', 'flow.gif', 'blob:gif']);
+  assert.equal((await show()).querySelector('.error')?.textContent, 'gif_not_found');
 });
 
 test('a typed password is not written on a frame', async () => {

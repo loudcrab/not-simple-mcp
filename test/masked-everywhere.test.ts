@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { before, beforeEach } from 'node:test';
-import { openPage } from './page.ts';
+import { executeIn, type Injection, openPage } from './page.ts';
 import { settle, startWorker } from './worker.ts';
 
 let count = 0;
@@ -40,13 +40,9 @@ let pointed = '#code';
 page.document.elementFromPoint = () => at(pointed);
 
 const worker = await startWorker(({ fake, addTab }) => {
-  const run = async ({ func, args = [], files }: { func?: (...a: unknown[]) => unknown; args?: unknown[]; files?: string[] }) => {
-    if (files?.includes('content/accessibility-tree.js')) page.loadTree();
-    return [{ result: func && (await page.run(func, ...args)) }];
-  };
-  fake.scripting.executeScript = run as never;
+  fake.scripting.executeScript = ((injection: Injection) => executeIn(page, injection)) as never;
   fake.tabs.create = async (props) => ({ ...addTab({ ...props, url: 'https://a.example/' }) });
-  Object.assign(page.window, { chrome: { runtime: { sendMessage: async (m: object) => void (await worker.ask(m as { type: string }, { url: 'https://a.example/', tab: worker.tabs.get(tabId) })) } } });
+  page.chrome.runtime.sendMessage = async (m) => void (await worker.ask(m as { type: string }, { url: 'https://a.example/', tab: worker.tabs.get(tabId) }));
 });
 const { ask, answer, call, areas, toExtension, toPages, notifications } = worker;
 let tabId = 0;
@@ -72,7 +68,11 @@ before(async () => {
 });
 
 // The page was reloaded: a tool has to bring the script that knows what is masked.
-beforeEach(() => page.window.eval('for (const k of ["__generateAccessibilityTree", "__nsmRedactText", "__nsmIsSensitive", "__nsmInspectFramework"]) delete window[k]'));
+beforeEach(() =>
+  page.run(() => {
+    Object.assign(window, { __generateAccessibilityTree: undefined, __nsmRedactText: undefined, __nsmIsSensitive: undefined, __nsmSecretFor: undefined });
+  })
+);
 
 /** Each reads the page in its own way; `sees` proves that it did. */
 const readers: [string, object, RegExp][] = [

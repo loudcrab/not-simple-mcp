@@ -24,6 +24,7 @@ export class Dialogs {
 
   constructor(session: CdpSession) {
     this.session = session;
+    session.held.register('dialog policy', this.dialogPolicies);
     session.onTabEvent((tabId, method, params) => {
       if (method === 'Page.javascriptDialogOpening') this.handleOpening(tabId, params);
       if (method === 'Page.javascriptDialogClosed') this.markHandled(tabId);
@@ -31,7 +32,6 @@ export class Dialogs {
     session.onDetached((tabId) => this.markHandled(tabId));
     session.onTabClosed((tabId) => {
       this.beforeUnloadState.delete(tabId);
-      this.dialogPolicies.delete(tabId);
       this.lastDialogs.delete(tabId);
     });
   }

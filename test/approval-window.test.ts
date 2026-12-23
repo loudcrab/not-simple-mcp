@@ -7,7 +7,11 @@ import { settle, startWorker } from './worker.ts';
 /** The tabs that a debugger or a script came to. */
 const touched: number[] = [];
 const worker = await startWorker(({ fake }) => {
-  fake.debugger.attach = (async ({ tabId }: { tabId: number }) => void touched.push(tabId)) as never;
+  const { attach } = fake.debugger;
+  fake.debugger.attach = async (target) => {
+    touched.push(target.tabId);
+    await attach(target);
+  };
   fake.scripting.executeScript = (async ({ target }: { target: { tabId: number } }) => {
     touched.push(target.tabId);
     return [];

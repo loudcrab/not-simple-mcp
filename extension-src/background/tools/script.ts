@@ -2,7 +2,7 @@ import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { runPageTool } from '../../page/page-tools.ts';
 import type { CdpParams } from '../cdp/session.ts';
-import { runInPage } from '../in-page.ts';
+import { runInPageWorld } from '../in-page.ts';
 import { assertNoSecret, beforeAgentCode } from '../page-marks.ts';
 import { LONG_TIMEOUT_MS, withTimeout } from '../running-call.ts';
 import type { ToolContext } from './context.ts';
@@ -124,7 +124,7 @@ export class ScriptTools {
   async handleExecutePageTool(tabId: number, args: ToolArgs<'execute_page_tool'>) {
     const action = args.action || (args.toolName ? 'call' : 'list');
     await assertNoSecret(tabId);
-    const raw = await runInPage(tabId, runPageTool, action, args.toolName || '', args.arguments || {});
+    const raw = await runInPageWorld(tabId, runPageTool, action, args.toolName || '', args.arguments || {});
     if (!raw) throw new Error('Failed to inspect or invoke WebMCP page tools');
     if (raw.error !== undefined) throw new Error(raw.error);
     if ('toolName' in raw) {

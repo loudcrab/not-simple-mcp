@@ -34,6 +34,16 @@ export function installFakeChrome() {
     set: async (values: Record<string, unknown>) => void Object.assign(areas[name], structuredClone(values)),
     remove: async (keys: string | string[]) => [keys].flat().forEach((k) => delete areas[name][k]),
   });
+  const regroup = async (tab: Tab, groupId: number) => {
+    if (tab.groupId === groupId) return;
+    tab.groupId = groupId;
+    await fire('tabs.onUpdated', tab.id, { groupId }, { ...tab });
+  };
+  /** What Chrome says when the debugger is attached twice, or used without being attached. */
+  const attached = new Set<number>();
+  const mustBeAttached = (tabId: number) => {
+    if (!attached.has(tabId)) throw new Error(`Debugger is not attached to the tab with id: ${tabId}.`);
+  };
   const addTab = (props: Partial<Tab> = {}) => {
     const tab = { id: nextId++, windowId: 1, groupId: -1, status: 'complete', url: 'about:blank', active: false, ...props } as Tab;
     tabs.set(tab.id as number, tab);
@@ -64,19 +74,22 @@ export function installFakeChrome() {
   const fake = {
     tabs: {
       get: async (id: number) => ({ ...mustGet(id) }),
+      getZoom: async () => 1,
       query: async ({ lastFocusedWindow, ...q }: Partial<Tab> & { lastFocusedWindow?: boolean }) =>
         [...tabs.values()].filter(
           (t) => (!lastFocusedWindow || t.windowId === focusedWindow) && Object.entries(q).every(([k, v]) => t[k as keyof Tab] === v)
         ),
       create: async (props: Partial<Tab>) => ({ ...addTab(props) }),
       update: async (id: number, props: Partial<Tab>) => ({ ...Object.assign(mustGet(id), props) }),
-      remove: async (ids: number | number[]) => [ids].flat().forEach((id) => tabs.delete(id)),
-      ungroup: async (id: number) => void Object.assign(mustGet(id), { groupId: -1 }),
+      remove: async (ids: number | number[]) => {
+        for (const id of [ids].flat()) if (tabs.delete(id)) await fire('tabs.onRemoved', id, {});
+      },
+      ungroup: async (id: number) => regroup(mustGet(id), -1),
       move: async (id: number) => mustGet(id),
       group: async ({ tabIds, groupId }: { tabIds: number[]; groupId?: number }) => {
         const id = groupId ?? nextId++;
         groups.set(id, { id, windowId: 1 });
-        for (const tabId of tabIds) mustGet(tabId).groupId = id;
+        for (const tabId of tabIds) await regroup(mustGet(tabId), id);
         return id;
       },
       sendMessage: async (tabId: number, message: (typeof toPages)[number]['message']): Promise<unknown> => void toPages.push({ tabId, message }),
@@ -95,9 +108,9 @@ export function installFakeChrome() {
       WINDOW_ID_NONE: -1,
       get: async (id: number) => windowOf(id),
       getLastFocused: async ({ populate }: { populate?: boolean } = {}) => ({ ...windowOf(1), ...(populate ? { tabs: tabsOf(1) } : {}) }),
-      create: async ({ url, focused }: { url: string; type?: string; focused?: boolean }) => {
+      create: async ({ url, focused }: { url?: string; type?: string; focused?: boolean }) => {
         const windowId = nextId++;
-        addTab({ windowId, active: true, url: URL.canParse(url) ? url : fake.runtime.getURL(url) });
+        addTab({ windowId, active: true, url: !url || URL.canParse(url) ? url : fake.runtime.getURL(url) });
         if (focused) focusedWindow = windowId;
         return { ...windowOf(windowId), tabs: tabsOf(windowId) };
       },
@@ -129,9 +142,19 @@ export function installFakeChrome() {
     commands: { onCommand: event('commands.onCommand') },
     contextMenus: { create() {}, removeAll: (done: () => void) => done(), onClicked: event('contextMenus.onClicked') },
     debugger: {
-      attach: async () => {},
-      detach: async () => {},
-      sendCommand: async (): Promise<unknown> => ({}),
+      attach: async ({ tabId }: { tabId: number }): Promise<void> => {
+        if (attached.has(tabId)) throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
+        attached.add(tabId);
+      },
+      detach: async ({ tabId }: { tabId: number }) => {
+        mustBeAttached(tabId);
+        attached.delete(tabId);
+      },
+      getTargets: async () => [...tabs.keys()].map((tabId) => ({ tabId, attached: attached.has(tabId) })),
+      sendCommand: async ({ tabId }: { tabId: number }): Promise<unknown> => {
+        mustBeAttached(tabId);
+        return {};
+      },
       onEvent: event('debugger.onEvent'),
       onDetach: event('debugger.onDetach'),
     },
@@ -148,6 +171,7 @@ export function installFakeChrome() {
       sendMessage: async (message: (typeof toExtension)[number]): Promise<unknown> => void toExtension.push(message),
       getURL: (path: string) => `chrome-extension://self/${path}`,
       getManifest: () => ({ version: '0.0.0' }),
+      getPlatformInfo: async () => ({ os: 'win' }),
       id: 'self',
       onMessage: event('runtime.onMessage'),
       onInstalled: event('runtime.onInstalled'),
@@ -157,5 +181,5 @@ export function installFakeChrome() {
     },
   };
   Object.assign(globalThis, { chrome: fake });
-  return { fake, tabs, areas, addTab, fire, closeWindow, documentOf, showPage, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
+  return { fake, tabs, areas, attached, addTab, fire, closeWindow, documentOf, showPage, listeners, notifications, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };
 }

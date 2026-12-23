@@ -72,10 +72,10 @@ async function refresh() {
   recBtn.className = `nsm-btn sm ${isRec ? 'danger' : 'accent'}`;
   recBtn.dataset.recording = isRec ? '1' : '0';
 
-  const wfEl = byId('sp-workflows');
-  wfEl.replaceChildren();
-  for (const wf of state.workflows.slice(0, 8)) {
-    wfEl.append(
+  ui.renderRows(
+    byId('sp-workflows'),
+    state.workflows.slice(0, 8).map((wf) => [
+      wf.id,
       listRow({
         title: wf.name,
         sub: t('sp_wf_steps', { n: wf.stepCount }),
@@ -83,15 +83,11 @@ async function refresh() {
           ui.iconButton('play', t('sp_run_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'run', workflowId: wf.id } })),
           ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'delete', workflowId: wf.id } }), 'danger'),
         ],
-      })
-    );
-  }
+      }),
+    ])
+  );
 
-  const usEl = byId('sp-userscripts');
-  usEl.replaceChildren();
-  const scripts = state.userscripts;
-  if (scripts.length === 0) usEl.append(ui.el('div', 'nsm-empty', t('sp_no_userscripts')));
-  for (const s of scripts) {
+  const scripts = state.userscripts.map((s): [string, HTMLElement] => {
     const sw = ui.el('label', 'nsm-switch');
     const chk = ui.el('input');
     chk.type = 'checkbox';
@@ -99,7 +95,8 @@ async function refresh() {
     chk.setAttribute('aria-label', s.name);
     chk.addEventListener('change', () => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'toggle', scriptId: s.id, enabled: chk.checked } }));
     sw.append(chk, ui.el('span', 'nsm-switch-track'));
-    usEl.append(
+    return [
+      s.id,
       listRow({
         title: s.name,
         sub: s.matchesCurrentTab ? t('sp_us_on_tab') : (s.matches || []).join(', '),
@@ -109,20 +106,18 @@ async function refresh() {
           ui.iconButton('play', t('sp_run_wf_btn'), () => ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'run_now', scriptId: s.id } })),
           ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', scriptId: s.id } }), 'danger'),
         ],
-      })
-    );
-  }
+      }),
+    ];
+  });
+  ui.renderRows(byId('sp-userscripts'), scripts.length ? scripts : [['', ui.el('div', 'nsm-empty', t('sp_no_userscripts'))]]);
 
-  const auditEl = byId('sp-audit');
-  auditEl.replaceChildren();
-  const logs = state.auditLog.slice(0, 30);
-  if (logs.length === 0) auditEl.append(ui.el('div', 'nsm-empty', t('audit_empty')));
-  for (const entry of logs) {
+  const logs = state.auditLog.slice(0, 30).map((entry): [string, HTMLElement] => {
     const ok = entry.status === 'ok' || entry.status === 'allowed';
     const trailing = ui.el('span', `sp-trailing ${ok ? '' : 'err'}`.trim(), ok ? new Date(entry.ts).toLocaleTimeString() : entry.status);
     trailing.title = `${entry.durationMs} ms`;
-    auditEl.append(listRow({ title: entry.tool, sub: entry.domain ? t('sp_audit_sub', { agent: entry.agentName, domain: entry.domain }) : entry.agentName, trailing }));
-  }
+    return [entry.id, listRow({ title: entry.tool, sub: entry.domain ? t('sp_audit_sub', { agent: entry.agentName, domain: entry.domain }) : entry.agentName, trailing })];
+  });
+  ui.renderRows(byId('sp-audit'), logs.length ? logs : [['', ui.el('div', 'nsm-empty', t('audit_empty'))]]);
 }
 
 wireLanguageSwitch(refresh);

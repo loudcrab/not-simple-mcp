@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { type Health, HubBridge } from '../extension-src/background/bridge.ts';
 import type { RunningCall } from '../extension-src/background/running-call.ts';
 import {
-  auth, browser, call, giveCode, hub, type Json, open, port, restartHub, shorten, sleep, soon, stateFile, until, useHub, WebSocket, WebSocketServer,
+  auth, browser, call, hub, type Json, offerCode, open, port, restartHub, shorten, sleep, soon, stateFile, until, useHub, WebSocket, WebSocketServer,
 } from '../mcp-server/test/hub-helpers.ts';
 import { HANDSHAKE_TIMEOUT_MS, MAX_MESSAGE_BYTES, PAIRING_CODE_TTL_MS, RECONNECT_GRACE_MS, RESULT_TTL_MS } from '../protocol/messages.ts';
 import { sockets } from './browser-socket.ts';
@@ -54,8 +54,7 @@ const reaches = (bridge: HubBridge, health: Health, ms?: number) =>
 /** Does what the person and the agent do: the code goes from the card to `setup --pair`. */
 async function pairWith(bridge: HubBridge) {
   await until('a code', () => bridge.view().pairing);
-  const answer = giveCode(bridge.view().pairing!.code);
-  await sleep(50);
+  const { answer } = await offerCode(bridge.view().pairing!.code);
   bridge.ensureConnected();
   const answered = await soon(answer, 8000);
   assert.equal(answered.paired, true, JSON.stringify(answered));
@@ -155,21 +154,22 @@ describe('health', () => {
   });
 
   test('a code that somebody else has used is replaced at once', async () => {
-    const bridge = await start();
-    await reaches(bridge, 'unpaired');
-    const { code } = bridge.view().pairing!;
-    const answer = giveCode(code);
+    // It must not try by itself before the other one has used the code.
     const pauses = shorten('setTimeout', 750, 60_000);
+    const bridge = await start();
     try {
+      await reaches(bridge, 'unpaired');
+      const { code } = bridge.view().pairing!;
+      const { answer } = await offerCode(code);
       await browser({ id: 'brw_thief', secret: code, mode: 'pairing' });
       assert.equal((await answer).paired, true);
       bridge.ensureConnected();
-      await until('a new code', () => bridge.view().pairing?.code !== code);
+      await until('the reason', () => bridge.view().detail.includes('already used'));
+      assert.equal(bridge.health, 'unpaired');
+      assert.notEqual(bridge.view().pairing!.code, code);
     } finally {
       pauses.mock.restore();
     }
-    await reaches(bridge, 'unpaired');
-    assert.match(bridge.view().detail, /already used/);
     await pairWith(bridge);
   });
 
@@ -371,9 +371,35 @@ describe('calls', () => {
     await until('the stop', () => stopped.length === 1);
     assert.match(stopped[0], /CancelledError: The agent took the call back/);
 
-    await assert.rejects(soon(hub.callExtensionTool('s1', 'read_page', { tabId: 1 }, { timeoutMs: 200 })), /timed out|ran out of time/i);
+    await assert.rejects(soon(hub.callExtensionTool('s1', 'read_page', { tabId: 1 }, { timeoutMs: 200 })), { name: 'TimeoutError', message: "Tool 'read_page' timed out after 200ms" });
     await until('the second stop', () => stopped.length === 2);
     assert.match(stopped[1], /TimeoutError|CancelledError/);
+  });
+
+  test('a deadline has one answer, also when the extension is first and the tool goes on without an error', async () => {
+    const stopped: string[] = [];
+    const frames = sending();
+    await paired(async (_tool, _args, own) => {
+      await own.race(new Promise(() => {})).catch((err) => stopped.push(String(err)));
+      return 'half of the work';
+    });
+    // The first timer of this length is the one of the hub.
+    const real = globalThis.setTimeout as (act: () => void, ms?: number) => unknown;
+    let hubTimer = true;
+    const late = mock.method(globalThis, 'setTimeout', ((act: () => void, ms?: number) => {
+      const slower = ms === 200 && hubTimer;
+      if (slower) hubTimer = false;
+      return real(act, slower ? 600 : ms);
+    }) as never);
+    try {
+      const asked = hub.callExtensionTool('s1', 'read_page', { tabId: 1 }, { timeoutMs: 200 });
+      await assert.rejects(soon(asked), { name: 'TimeoutError', message: "Tool 'read_page' timed out after 200ms" });
+      assert.match(stopped[0], /ran out of time/);
+      assert.deepEqual(frames.frames.filter((m) => m.type === 'TOOL_RESULT'), []);
+    } finally {
+      late.mock.restore();
+      frames.stop();
+    }
   });
 
   test('a call knows by when the hub wants its answer', async () => {
@@ -438,6 +464,6 @@ test('Chrome did not save the pairing: it works now and says so', async () => {
   const set = chromeState.fake.storage.local.set;
   chromeState.fake.storage.local.set = async (values) => ('nsmHubKey' in values ? Promise.reject(new Error('QUOTA_BYTES')) : set(values));
   await pairWith(bridge);
-  assert.match(bridge.view().detail, /did not save the pairing: QUOTA_BYTES/);
+  assert.match(bridge.view().detail, /The pairing holds until the browser restarts\. Chrome did not save this: QUOTA_BYTES/);
   assert.equal((await soon(call('tabs_context_mcp'))).from, 'extension');
 });

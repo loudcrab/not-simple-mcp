@@ -1,9 +1,8 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import type { Screenshot } from '../cdp/screenshots.ts';
 import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
-import type { ToolContext } from './context.ts';
+import { screenshotForAgent, type ToolContext } from './context.ts';
 import { messageOf, waitForTabLoad } from './page-scripts.ts';
 
 type BatchArgs = Omit<ToolArgs<'browser_batch'>, 'tabId'>;
@@ -42,7 +41,7 @@ export class BatchTools {
       this.ctx.tabGroups.assertTabConfinement(sessionId, tabId).then(({ tab }) => tab, () => null);
     const told = new Set<number>();
     const results: object[] = [];
-    let failureShot: { imageId: string; failedStep: number; shot: Screenshot } | null = null;
+    let failureShot: { about: object; base64: string; mimeType: string } | null = null;
     try {
       for (let i = 0; i < steps.length; i++) {
         // What was done before the dialog is still the answer.
@@ -90,7 +89,12 @@ export class BatchTools {
             const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png' }).catch(() => null);
             if (shot?.base64) {
               const imageId = this.ctx.images.add(shot);
-              failureShot = { imageId, failedStep: i + 1, shot };
+              const { base64, mimeType, ...scale } = await screenshotForAgent(shot);
+              failureShot = {
+                about: { imageId, failedStep: i + 1, viewportWidth: shot.viewportWidth, viewportHeight: shot.viewportHeight, ...scale },
+                base64,
+                mimeType,
+              };
               stepErr.screenshotImageId = imageId;
             }
           }
@@ -109,14 +113,9 @@ export class BatchTools {
       results,
       ...(failureShot
         ? {
-            failureScreenshot: {
-              imageId: failureShot.imageId,
-              failedStep: failureShot.failedStep,
-              viewportWidth: failureShot.shot.viewportWidth,
-              viewportHeight: failureShot.shot.viewportHeight,
-            },
-            base64: failureShot.shot.base64,
-            mimeType: 'image/png',
+            failureScreenshot: failureShot.about,
+            base64: failureShot.base64,
+            mimeType: failureShot.mimeType,
           }
         : {}),
     };

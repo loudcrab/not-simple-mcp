@@ -1,6 +1,8 @@
+import { inspectFramework } from '../page/framework.ts';
 import { hideInResult } from '../page/protected-field.ts';
+import { unmark } from '../page/read.ts';
 import { heldDocument } from './page-marks.ts';
-import { inTab } from './running-call.ts';
+import { inTab, putBack } from './running-call.ts';
 
 async function run<Args extends unknown[], Result>(world: 'MAIN' | 'ISOLATED', tabId: number, func: (...args: Args) => Result, args: Args) {
   const held = heldDocument(tabId);
@@ -15,18 +17,42 @@ async function run<Args extends unknown[], Result>(world: 'MAIN' | 'ISOLATED', t
 export async function withoutSecret<Result>(tabId: number, result: Result, held = heldDocument(tabId)): Promise<Result> {
   if (!held || !result) return result;
   const target = { tabId, documentIds: [held] };
-  const clean = () => chrome.scripting.executeScript({ target, world: 'MAIN', func: hideInResult, args: [result] });
+  const clean = () => chrome.scripting.executeScript({ target, func: hideInResult, args: [result] });
   const frames = await inTab(tabId, 'Checking the answer of the page', clean).catch(() => null);
   if (!frames?.[0]?.result) throw new Error('The action ran, but the page changed before its answer could be checked for the value the person typed. Look at the page again.');
   return frames[0].result as Result;
 }
 
-/** Runs a self-contained function from page/ in the tab's MAIN world and returns its result. */
-export const runInPage = <Args extends unknown[], Result>(tabId: number, func: (...args: Args) => Result, ...args: Args) => run('MAIN', tabId, func, args);
+/** Runs a self-contained function from page/ in the tab and returns its result. Scripts of the page cannot change what it sees. */
+export const runInPage = <Args extends unknown[], Result>(tabId: number, func: (...args: Args) => Result, ...args: Args) => run('ISOLATED', tabId, func, args);
 
-/** The same where scripts of the page cannot change what the function sees. */
-export const runIsolated = <Args extends unknown[], Result>(tabId: number, func: (...args: Args) => Result, ...args: Args) => run('ISOLATED', tabId, func, args);
+/** The same among the scripts of the page, for what only they have. The page decides what comes back. */
+export const runInPageWorld = <Args extends unknown[], Result>(tabId: number, func: (...args: Args) => Result, ...args: Args) => run('MAIN', tabId, func, args);
 
 /** Puts content scripts into a page that was open before the extension. Chrome allows none on its own pages: not an error. */
-export const injectFiles = (tabId: number, files: string[], world: 'MAIN' | 'ISOLATED' = 'ISOLATED'): Promise<void> =>
-  inTab(tabId, 'Adding the page scripts', () => chrome.scripting.executeScript({ target: { tabId }, world, files })).then(() => {}, () => {});
+export const injectFiles = (tabId: number, files: string[]): Promise<void> =>
+  inTab(tabId, 'Adding the page scripts', () => chrome.scripting.executeScript({ target: { tabId }, files })).then(() => {}, () => {});
+
+/** The guard of passwords in addresses, in every frame of the page. A frame that hangs must not hold the action of the agent. */
+export const guardForms = (tabId: number): Promise<void> =>
+  inTab(
+    tabId,
+    'Adding the form guard',
+    () => chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['content/form-send-guard.js'], injectImmediately: true }),
+    1000
+  ).then(() => {}, () => {});
+
+/** An element cannot be handed to the debugger or to the page's own world: they find it by an attribute that is there for a moment. */
+export async function withMark<T>(tabId: number, use: (mark: string) => Promise<T>): Promise<T> {
+  const mark = `nsm-${crypto.randomUUID()}`;
+  try {
+    return await use(mark);
+  } finally {
+    // Not through runInPage: also after the call has been stopped.
+    await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, func: unmark, args: [mark] }));
+  }
+}
+
+/** Not on a page that holds what a person typed: components keep it under any name, and long texts are cut there. */
+export const frameworkOf = async (tabId: number, mark: string, secret: PageSecret) =>
+  heldDocument(tabId) ? null : runInPageWorld(tabId, inspectFramework, mark, secret).catch(() => null);

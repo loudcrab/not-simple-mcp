@@ -14,7 +14,7 @@ import {
   writeLocalStorage,
 } from '../page/audits.ts';
 import type { DevToolsSelection } from '../shared/messages.ts';
-import { runInPage } from './in-page.ts';
+import { frameworkOf, runInPage, withMark } from './in-page.ts';
 import { isOwnWindow } from './own-windows.ts';
 import { assertNoSecret } from './page-marks.ts';
 import { isLocalPage } from './security/address.ts';
@@ -24,7 +24,7 @@ interface AuditCdp {
   startTrace(tabId: number, categories?: string[]): Promise<object>;
   stopTrace(tabId: number): Promise<object>;
   getPerformanceMetrics(tabId: number): Promise<Record<string, number>>;
-  getCssCascadeForElement(tabId: number, target: { ref?: string; selector?: string }): Promise<unknown>;
+  getCssCascadeForElement(tabId: number, mark: string): Promise<unknown>;
 }
 
 export interface StickerController {
@@ -98,21 +98,21 @@ export async function handleInspectElement(
     throw new Error('Provide ref, selector, or fromDevTools=true for inspect_element');
   }
 
-  const data = await runInPage(tabId, describeElement, ref || null, selector || null, args.includeFramework !== false);
-  if (!data || 'error' in data) {
-    if (fromDevTools && devToolsSelection) {
-      return { ...devToolsSelection, fromDevToolsCache: true };
+  return withMark(tabId, async (mark) => {
+    const data = await runInPage(tabId, describeElement, ref || null, selector || null, mark);
+    if (!data || 'error' in data) {
+      if (fromDevTools && devToolsSelection) {
+        return { ...devToolsSelection, fromDevToolsCache: true };
+      }
+      throw new Error(data?.error || 'inspect_element failed');
     }
-    throw new Error(data?.error || 'inspect_element failed');
-  }
 
-  let cssCascade: unknown;
-  if (args.includeCascade !== false && args.includeCssCascade !== false && cdp?.getCssCascadeForElement) {
-    cssCascade = await cdp
-      .getCssCascadeForElement(tabId, { ref: data.ref || ref, selector })
-      .catch(() => null);
-  }
-  return { ...data, ...(cssCascade ? { cssCascade } : {}), ...(fromDevTools ? { fromDevTools } : {}) };
+    const { secret, ...element } = data;
+    const framework = args.includeFramework !== false && (await frameworkOf(tabId, mark, secret));
+    const cssCascade =
+      args.includeCascade !== false && args.includeCssCascade !== false && (await cdp?.getCssCascadeForElement?.(tabId, mark).catch(() => null));
+    return { ...element, ...(framework ? { framework } : {}), ...(cssCascade ? { cssCascade } : {}), ...(fromDevTools ? { fromDevTools } : {}) };
+  });
 }
 
 export async function handlePageAnnotate(

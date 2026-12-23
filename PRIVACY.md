@@ -27,6 +27,6 @@ All settings and user artifacts remain strictly on your device. What the extensi
   - `javascript_tool`, userscripts, logpoints and init scripts are the agent's own code in the page and can read any field. They ask for your permission by default.
   - Screenshots, PDFs, GIFs and screen recordings show the page as you see it. Dots stay dots, but a card number, a code or a password you made visible is in the picture.
   - A value that the page sends or stores is in network requests and bodies, the console, cookies and web storage. Network bodies, cookies and storage ask for your permission by default.
-- `form-send-guard.js` tracks sensitive values strictly in ephemeral page memory (never persisted or transmitted) to block prompt-injection attempts that try to exfiltrate secrets via cross-origin URL query parameters or fragments (including URL-encoded and Base64-encoded variants).
+- `form-send-guard.js` runs only on pages where an agent clicks, types, runs a script or asks you to type a value. It keeps sensitive values strictly in ephemeral memory of that page (never persisted or transmitted), out of reach of the page's own scripts, to stop addresses that carry a password, or to another site any secret typed on the page, in their query or fragment (including URL-encoded and Base64-encoded variants).
 - Cookies and `localStorage` keys matching secret/token patterns are redacted by default unless explicitly requested and approved by you.
 - Banking, webmail, password-manager, Chrome Web Store account, and `chrome://` URLs are blocked by default.

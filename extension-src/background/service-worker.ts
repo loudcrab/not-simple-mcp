@@ -24,8 +24,11 @@ const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
 const cdpManager = new CDPDebuggerManager();
 
 const tabGroupManager = new TabGroupManager({
-  onSessionQuiet: (_sessionId, tabIds) => {
-    cdpManager.detachMany(tabIds).catch(() => {});
+  onTabsQuiet: (tabIds, options) => {
+    cdpManager.detachMany(tabIds, options).catch(() => {});
+  },
+  onIdleLimit: (idleMs, busyTabs) => {
+    cdpManager.detachUnused(idleMs, busyTabs).catch(() => {});
   },
   closeTab: (tabId) => closeTab(cdpManager, tabId),
   onAgentState: (state, session, tabId) => {
@@ -141,6 +144,7 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
       return;
     }
     if (info.menuItemId === 'nsm-record-workflow') {
+      await workflowManager.init();
       const activeRec = workflowManager.activeRecordings.get(tab.id);
       if (activeRec) {
         await workflowManager.stopRecording(tab.id, { save: true });
@@ -170,6 +174,7 @@ chrome.storage.onChanged.addListener(async (_changes, area) => {
 });
 
 async function bootstrap() {
+  await cdpManager.detachLeftovers();
   await i18n.init(registerContextMenus);
   await loadSoundSettings();
   await loadPageMarks();
@@ -182,11 +187,18 @@ async function bootstrap() {
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
 }
 
+/** Up to 2.4 a GIF whose page was closed too early stayed in the storage for good. */
+async function dropOldGifs() {
+  const keys = Object.keys(await chrome.storage.local.get(null));
+  await chrome.storage.local.remove(keys.filter((key) => key.startsWith('nsmGif_')));
+}
+
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   bootstrap()
     // A new version may have new texts in the chosen language.
-    .then(() => i18n.setLang(i18n.getLang()))
+    .then(async () => (await chrome.storage.local.get('nsmUiPack')).nsmUiPack && i18n.setLang(i18n.getLang()))
     .catch(console.error);
+  dropOldGifs().catch(console.error);
   if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(console.error);
 });
 
@@ -225,7 +237,7 @@ chrome.windows.onFocusChanged.addListener((winId) => {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete') {
     tabUiManager.rehydrateTab(tabId).catch(() => {});
-    if (tab?.url) workflowManager.onTabNavigated(tabId, tab.url);
+    if (tab?.url) workflowManager.onTabNavigated(tabId, tab.url).catch(console.error);
   }
 });
 chrome.tabs.onRemoved.addListener((tabId) => {

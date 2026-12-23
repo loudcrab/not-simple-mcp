@@ -19,9 +19,9 @@ const approvals = [
   { requestId: 'r2', agentName: 'agy-research', toolName: 'navigate', domain: 'accounts.long-subdomain-name.example.org', summary: 'Open a site that no agent has used before', detailPreview: 'https://accounts.long-subdomain-name.example.org/oauth/authorize?client_id=preview&redirect_uri=https%3A%2F%2Fexample.org%2Fcallback', riskTier: 'interact' },
 ];
 const auditLog = [
-  { ts: now - 4000, agentName: 'claude-review', tool: 'read_page', domain: 'github.com', riskTier: 'read', status: 'allowed', durationMs: 182 },
-  { ts: now - 9000, agentName: 'cursor-qa', tool: 'computer', domain: 'shop.example.com', riskTier: 'interact', status: 'allowed', durationMs: 640 },
-  { ts: now - 15000, agentName: 'agy-research', tool: 'javascript_tool', domain: 'news.example.org', riskTier: 'sensitive', status: 'denied', durationMs: 3 },
+  { id: 'a3', ts: now - 4000, agentName: 'claude-review', tool: 'read_page', domain: 'github.com', riskTier: 'read', status: 'allowed', durationMs: 182 },
+  { id: 'a2', ts: now - 9000, agentName: 'cursor-qa', tool: 'computer', domain: 'shop.example.com', riskTier: 'interact', status: 'allowed', durationMs: 640 },
+  { id: 'a1', ts: now - 15000, agentName: 'agy-research', tool: 'javascript_tool', domain: 'news.example.org', riskTier: 'sensitive', status: 'denied', durationMs: 3 },
 ];
 const securitySettings = {
   preset: 'smart_guard', protectSensitiveSites: true, allowFileUrls: false, confirmNewDomains: true, confirmJsExecution: true, confirmFileUpload: true,

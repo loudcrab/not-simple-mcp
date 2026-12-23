@@ -1,6 +1,6 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import { dropIsolationStyle, measureElement, pixelRatio } from '../../page/measure-element.ts';
-import { runInPage, runIsolated } from '../in-page.ts';
+import { runInPage } from '../in-page.ts';
 import { KeyedLock } from '../keyed-lock.ts';
 import { holderOf, inTab, LONG_TIMEOUT_MS, putBack } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
@@ -73,7 +73,8 @@ function onPage(clip: Area, width: number, height: number): Area {
 /**
  * Screenshots and PDF. There is one coordinate system: CSS pixels from the top left corner of the visible page, which is what
  * mouse events take. A picture of the visible page has exactly one pixel per CSS pixel at any display scale, zoom or emulated
- * density, so what an agent sees at (x, y) it clicks at (x, y), and nothing has to be remembered between calls.
+ * density. An agent gets it through `forAgent`, which says how much smaller it had to be, and sends that number back with its
+ * coordinates, so nothing has to be remembered between calls.
  */
 export class Screenshots {
   private readonly session: CdpSession;
@@ -87,7 +88,7 @@ export class Screenshots {
   private async view(tabId: number): Promise<View> {
     await this.session.ensureAttached(tabId);
     const { cssVisualViewport: seen, visualViewport, cssContentSize } = await this.session.sendCommand<LayoutMetrics>(tabId, 'Page.getLayoutMetrics');
-    const ratio = await runIsolated(tabId, pixelRatio).catch(() => undefined);
+    const ratio = await runInPage(tabId, pixelRatio).catch(() => undefined);
     return {
       x: seen.pageX,
       y: seen.pageY,
@@ -248,6 +249,7 @@ export class Screenshots {
         dataUrl: `data:image/png;base64,${base64}`,
         width: rect.width,
         height: rect.height,
+        scale: perPixel,
         ...(area.width < full.width || area.height < full.height ? { truncated: true, shownWidth: area.width, shownHeight: area.height } : {}),
         omitBackground: Boolean(omitBackground),
         mimeType: 'image/png',
@@ -257,7 +259,7 @@ export class Screenshots {
         await this.session.undo(tabId, 'Emulation.setDefaultBackgroundColorOverride');
       }
       if (isolate) {
-        await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: dropIsolationStyle }));
+        await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, func: dropIsolationStyle }));
       }
       await tellPage(tabId, { type: 'SHOW_AFTER_TOOL_USE' });
     }

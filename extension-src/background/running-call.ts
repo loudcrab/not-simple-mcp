@@ -20,6 +20,8 @@ export class RunningCall {
   readonly readFiles?: (paths: string[]) => Promise<PageFile[]>;
   /** The page opened this dialog during the call, and nothing else can run on the tab until it is answered. */
   dialog: PageDialog | null = null;
+  /** The time ran out, and nothing else had stopped the call before. */
+  expired = false;
   private reason: Error | null = null;
   private readonly timer?: ReturnType<typeof setTimeout>;
   private readonly waiting = new Set<(reason: Error) => void>();
@@ -34,13 +36,18 @@ export class RunningCall {
     running.add(this);
     const left = expiresAt - Date.now();
     // A longer timer would fire at once.
-    if (left < 2 ** 31) this.timer = setTimeout(() => this.stop(outOfTime()), Math.max(0, left));
+    if (left < 2 ** 31) this.timer = setTimeout(() => this.expire(), Math.max(0, left));
   }
 
   stop(reason: Error) {
     if (this.reason) return;
     this.reason = reason;
     for (const reject of this.waiting) reject(reason);
+  }
+
+  private expire() {
+    this.expired ||= !this.reason;
+    this.stop(outOfTime());
   }
 
   stopForDialog(dialog: PageDialog) {
@@ -58,7 +65,7 @@ export class RunningCall {
 
   /** Call before every step: nothing may start after a cancel or past the deadline. */
   throwIfStopped() {
-    if (Date.now() >= this.expiresAt) this.stop(outOfTime());
+    if (Date.now() >= this.expiresAt) this.expire();
     if (this.reason) throw this.reason;
   }
 
@@ -96,6 +103,8 @@ export function stopCalls(reason: Error, sessionId?: string) {
     if (sessionId === undefined || call.sessionId === sessionId) call.stop(reason);
   }
 }
+
+export const hasRunningCall = (sessionId: string) => [...running].some((call) => call.sessionId === sessionId);
 
 export const holderOf = (tabId: number) => holders.get(tabId);
 

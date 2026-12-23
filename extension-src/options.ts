@@ -61,11 +61,20 @@ document.querySelectorAll('.rail-item').forEach((btn) => {
   btn.addEventListener('click', () => activateStudioTab(btn.getAttribute('data-tab')));
 });
 
-function showToast(text: string) {
+let toastTimer = 0;
+function showToast(text: string, ms = 2200) {
   const el = byId('saved-toast');
   el.textContent = text || t('toast_saved');
   el.style.display = 'block';
-  setTimeout(() => (el.style.display = 'none'), 2200);
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (el.style.display = 'none'), ms);
+}
+
+/** False when there was none. */
+function showErrors(...replies: object[]): boolean {
+  const errors = [...new Set(replies.map(errorOf).filter(Boolean))].join(' ');
+  if (errors) showToast(errors, 10_000);
+  return errors !== '';
 }
 
 function setActivePreset(preset: string | null) {
@@ -227,7 +236,7 @@ inputById('btn-save-all').addEventListener('click', async () => {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
 
-  await ask({
+  const security = await ask({
     type: 'UI_UPDATE_SECURITY',
     settings: {
       preset: selectedPreset,
@@ -237,7 +246,7 @@ inputById('btn-save-all').addEventListener('click', async () => {
     },
   });
 
-  await ask({
+  const sound = await ask({
     type: 'UI_UPDATE_SOUND',
     settings: {
       enabled: inputById('snd-enabled').checked,
@@ -250,7 +259,7 @@ inputById('btn-save-all').addEventListener('click', async () => {
     },
   });
 
-  await ask({
+  const lifecycle = await ask({
     type: 'UI_UPDATE_LIFECYCLE',
     settings: {
       defaultLifecycle: inputById('life-default').value as Lifecycle,
@@ -260,24 +269,19 @@ inputById('btn-save-all').addEventListener('click', async () => {
     },
   });
 
-  if (await saveBridge()) showToast(t('toast_saved'));
+  if (!showErrors(security, sound, lifecycle, await saveBridge())) showToast(t('toast_saved'));
 });
 
-/** The settings in the other cards are saved by now, so only the address is reported as wrong. */
-async function saveBridge(): Promise<boolean> {
-  const error = errorOf(await ask({ type: 'UI_SAVE_BRIDGE', bridgeUrl: inputById('opt-bridge-url').value.trim() }));
-  if (error) showToast(error);
-  return !error;
-}
+const saveBridge = () => ask({ type: 'UI_SAVE_BRIDGE', bridgeUrl: inputById('opt-bridge-url').value.trim() });
 
 inputById('opt-reconnect-btn').addEventListener('click', async () => {
-  if (await saveBridge()) showToast(t('toast_reconnecting'));
+  if (!showErrors(await saveBridge())) showToast(t('toast_reconnecting'));
 });
 
 inputById('opt-clear-audit').addEventListener('click', async () => {
-  await ask({ type: 'UI_CLEAR_AUDIT_LOG' });
+  const reply = await ask({ type: 'UI_CLEAR_AUDIT_LOG' });
   await loadState();
-  showToast(t('toast_audit_cleared'));
+  if (!showErrors(reply)) showToast(t('toast_audit_cleared'));
 });
 
 inputById('opt-export-audit').addEventListener('click', () => {
@@ -324,11 +328,12 @@ function renderUserscriptsStudio(state: UiState) {
     track.className = 'nsm-switch-track';
     sw.append(chk, track);
     chk.addEventListener('change', async () => {
-      await ask({
+      const reply = await ask({
         type: 'UI_USERSCRIPT_ACTION',
         payload: { action: 'toggle', scriptId: s.id, enabled: chk.checked },
       });
       await loadState();
+      showErrors(reply);
     });
 
     const meta = document.createElement('div');
@@ -364,11 +369,12 @@ function renderUserscriptsStudio(state: UiState) {
     delB.className = 'nsm-btn danger sm';
     delB.textContent = t('sp_del_wf_btn');
     delB.addEventListener('click', async () => {
-      await ask({
+      const reply = await ask({
         type: 'UI_USERSCRIPT_ACTION',
         payload: { action: 'delete', scriptId: s.id },
       });
       await loadState();
+      showErrors(reply);
     });
 
     acts.append(editB, delB);
@@ -433,7 +439,7 @@ inputById('us-save-btn').addEventListener('click', async () => {
     showToast(t('toast_saved'));
     await loadState();
   } else {
-    showToast(errorOf(res) || 'Failed to save userscript');
+    showErrors(res);
   }
 });
 
@@ -476,7 +482,7 @@ inputById('us-import-file').addEventListener('change', async () => {
     showToast(t('toast_saved'));
     await loadState();
   } else {
-    showToast(errorOf(res) || 'Import failed');
+    showErrors(res);
   }
 });
 

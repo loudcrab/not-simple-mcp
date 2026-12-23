@@ -315,6 +315,12 @@ function buildGmPrelude(script: Userscript, initialValues: Record<string, unknow
     }
   }
 
+  function __saveValue(payload) {
+    __sendGmRpc(payload).then((reply) => {
+      if (reply && reply.ok === false) console.error('[Userscript] ' + payload.key + ' was not saved: ' + reply.error);
+    });
+  }
+
   const GM_info = ${metaJson};
 
   function GM_addStyle(cssText) {
@@ -332,13 +338,13 @@ function buildGmPrelude(script: Userscript, initialValues: Record<string, unknow
 
   function GM_setValue(key, value) {
     __nsmStore[key] = value;
-    __sendGmRpc({ op: 'setValue', key: String(key), value: value });
+    __saveValue({ op: 'setValue', key: String(key), value: value });
     return value;
   }
 
   function GM_deleteValue(key) {
     delete __nsmStore[key];
-    __sendGmRpc({ op: 'deleteValue', key: String(key) });
+    __saveValue({ op: 'deleteValue', key: String(key) });
   }
 
   function GM_listValues() {
@@ -631,8 +637,12 @@ export class UserscriptManager {
     return { ok: false, error: `Unsupported GM op: ${op}` };
   }
 
-  async persist() {
-    await localStore.set({ nsmUserscripts: Array.from(this.scripts.values()) });
+  /** `undo` runs when Chrome has not saved the scripts: then nothing has changed. */
+  private async persist(undo: () => unknown) {
+    await localStore.set({ nsmUserscripts: [...this.scripts.values()], nsmUserscriptValues: this.gmValues }).catch(async (err) => {
+      await undo();
+      throw err;
+    });
   }
 
   async persistValues() {
@@ -896,16 +906,19 @@ export class UserscriptManager {
     const { id } = script;
     const existing = this.scripts.get(id);
     if (existing) await this.noteWhereItRan(existing);
+    const undo = () => {
+      if (existing) this.scripts.set(id, existing);
+      else this.scripts.delete(id);
+      return this.syncRegisteredUserScripts();
+    };
     this.scripts.set(id, script);
     const syncRes = await this.syncRegisteredUserScripts();
     const refused = syncRes?.registrationErrors?.find((e) => e.id === id);
     if (refused) {
-      if (existing) this.scripts.set(id, existing);
-      else this.scripts.delete(id);
-      await this.syncRegisteredUserScripts();
+      await undo();
       throw new Error(`Chrome did not take the userscript: ${refused.error}`);
     }
-    await this.persist();
+    await this.persist(undo);
 
     if (applyToOpenTabs && script.enabled && typeof chrome !== 'undefined' && chrome.tabs?.query) {
       const openTabs = await chrome.tabs.query({}).catch(() => []);
@@ -943,9 +956,10 @@ export class UserscriptManager {
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
     await this.noteWhereItRan(script);
+    const before = { enabled: script.enabled, updatedAt: script.updatedAt };
     script.enabled = enabled !== undefined ? Boolean(enabled) : !script.enabled;
     script.updatedAt = Date.now();
-    await this.persist();
+    await this.persist(() => Object.assign(script, before));
     await this.syncRegisteredUserScripts();
 
     if (typeof chrome !== 'undefined' && chrome.tabs?.query) {
@@ -969,6 +983,15 @@ export class UserscriptManager {
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
     await this.noteWhereItRan(script);
 
+    const values = this.gmValues[script.id];
+    this.scripts.delete(script.id);
+    delete this.gmValues[script.id];
+    await this.persist(() => {
+      this.scripts.set(script.id, script);
+      if (values) this.gmValues[script.id] = values;
+    });
+    await this.syncRegisteredUserScripts();
+
     if (script.css && typeof chrome !== 'undefined' && chrome.tabs?.query && chrome.scripting?.removeCSS) {
       const tabs = await chrome.tabs.query({}).catch(() => []);
       for (const t of tabs) {
@@ -977,12 +1000,6 @@ export class UserscriptManager {
         }
       }
     }
-
-    this.scripts.delete(script.id);
-    delete this.gmValues[script.id];
-    await this.persist();
-    await this.persistValues();
-    await this.syncRegisteredUserScripts();
     return { deleted: script.id, name: script.name };
   }
 

@@ -96,14 +96,13 @@ test('a refused action is an error with the way to go on, and nothing is clicked
 test('a recorded click is found again by its label, however long the name', async () => {
   const name = 'Yes, delete the invoice and everything that was ever attached to it, including the correspondence';
   const { act: say, clicks, page, document } = act(`<button>${name}</button>`);
-  const steps: { label: string }[] = [];
-  Object.assign(page.window, { chrome: { runtime: { sendMessage: async (m: { step: { label: string } }) => steps.push(m.step) } } });
   // Only real input is recorded, and events made in a test are not.
   document.addEventListener = ((type: string, record: (e: object) => void) => {
     if (type === 'click') record({ isTrusted: true, target: document.querySelector('button') });
   }) as typeof document.addEventListener;
   page.run(startWorkflowRecorder, false, 'Recording');
-  assert.ok(steps[0].label.length <= 80);
-  await say(`click ${steps[0].label}`);
+  const [{ step }] = page.sent as { step: { label: string } }[];
+  assert.ok(step.label.length <= 80);
+  await say(`click ${step.label}`);
   assert.equal(clicks().length, 1);
 });

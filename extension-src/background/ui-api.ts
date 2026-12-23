@@ -85,7 +85,7 @@ export function createUiApi(deps: UiApiDeps) {
       nativeHostAllowed,
       activeTabId: activeTab?.id || null,
       activeTabUrl: activeTab?.url || '',
-      lastUserPick: toolExecutor.picker.lastUserPick,
+      lastUserPick: await toolExecutor.picker.last(),
       tracePillEnabled: Boolean(traceManager.showTracePill),
       traceSpanCount: traceManager.spans.length,
       auditLog: securityManager.getAuditLog({ limit: 80 }),
@@ -148,11 +148,12 @@ export function createUiApi(deps: UiApiDeps) {
       return { ok: Boolean(sticker), sticker };
     },
     NSM_STICKER_SESSION_DONE: (msg) => ({ ok: toolExecutor.stickers.sessions.answer(msg.requestId, msg) }),
-    WORKFLOW_RECORDER_STEP(msg, sender) {
+    async WORKFLOW_RECORDER_STEP(msg, sender) {
       const tabId = sender.tab?.id;
-      return { ok: tabId ? workflowManager.recordIncomingStep(tabId, msg.step) : false };
+      return { ok: tabId ? await workflowManager.recordIncomingStep(tabId, msg.step) : false };
     },
     EXFILTRATION_BLOCKED_AUDIT(msg, sender) {
+      if (sender.tab?.id) toolExecutor.noteStoppedAddress(sender.tab.id, msg.destination);
       securityManager.recordAudit({
         sessionId: 'guard',
         agentName: 'FormSendGuard',
@@ -209,6 +210,7 @@ export function createUiApi(deps: UiApiDeps) {
       });
       return { ok: true, ...res };
     },
+    UI_TAKE_GIF: (msg) => ({ ok: true as const, gif: toolExecutor.takeGif(msg.id) }),
     UI_START_PICKER: async (msg) => ({
       ok: true,
       result: await toolExecutor.picker.pick((await requireActiveTab()).id, { mode: msg.mode || 'element' }),

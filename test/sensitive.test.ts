@@ -115,7 +115,7 @@ test('no page reader returns masked text, and the text around it stays', () => {
 test('inspection and approval texts do not carry the value of a masked field', () => {
   const input = el('input', { style: dots, value: 'hunter2', attrs: { value: 'hunter2', 'aria-label': 'Access code' } });
   openPage(el('body', { children: [input] }), input);
-  const described = describeElement(null, 'input', false) as { attributes: Record<string, string> };
+  const described = describeElement(null, 'input', 'mark') as { attributes: Record<string, string> };
   assert.equal(described.attributes.value, '[REDACTED]');
   assert.deepEqual(labelTargets([{ point: [1, 1] }], null), { targetLabel: 'Access code', isSensitiveField: true });
 });

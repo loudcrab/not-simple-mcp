@@ -24,7 +24,6 @@ async function start() {
     const [frame] = await chrome.scripting
       .executeScript({
         target: { tabId: form.tabId, documentIds: [form.documentId] },
-        world: 'MAIN',
         func: fillProtectedField,
         args: [form.ref, form.origin, value],
       })

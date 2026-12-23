@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { after, afterEach, beforeEach, mock } from 'node:test';
+import { afterEach, beforeEach, mock } from 'node:test';
 import { WebSocket, WebSocketServer } from 'ws';
 import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, pairedKey } from '../../protocol/handshake.ts';
 import { PROTOCOL_VERSION } from '../../protocol/messages.ts';
@@ -17,9 +17,16 @@ export type Json = Record<string, unknown>;
 export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 const ORIGIN = `chrome-extension://${EXTENSION_ID}`;
 
+const homes: string[] = [];
+// At the end of the process, so that a test that fails leaves nothing either.
+process.once('exit', () => {
+  for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 /** Moves ~ for this process, and the folders of agents that do not go by ~. Nothing here sees the real ones. */
 export function tempHome({ oldToken = true } = {}): string {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-hub-')));
+  homes.push(home);
   process.env.HOME = process.env.USERPROFILE = home;
   process.env.CODEX_HOME = path.join(home, '.codex');
   delete process.env.CLAUDE_CONFIG_DIR;
@@ -129,18 +136,13 @@ export let hub: NotSimpleMcpCoordinator;
 export const open: { close(): unknown }[] = [];
 
 export function useHub() {
-  const homes: string[] = [];
   beforeEach(async () => {
     home = tempHome();
-    homes.push(home);
     port = await freePort();
     hub = await startHub();
   });
   afterEach(async () => {
     for (const item of open.splice(0).reverse()) await item.close();
-  });
-  after(() => {
-    for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
   });
 }
 
@@ -199,19 +201,27 @@ export async function browser(options: BrowserOptions = {}) {
 }
 /** What `setup --pair` does: gives the hub the code and waits for the browser. */
 export const giveCode = async (code: string) => (await (await post('/api/pair', { code })).json()) as Json;
+/** Up to the moment when the hub knows the code. `answer` comes when a browser has used it, which may be at once. */
+export async function offerCode(code: string) {
+  let used = false;
+  const answer = giveCode(code).finally(() => (used = true));
+  const { browsers } = hub as unknown as { browsers: { codes: Map<string, unknown> } };
+  const codeId = await codeIdOf(code);
+  await until('the hub knows the code', () => used || browsers.codes.has(codeId));
+  return { answer };
+}
 export async function pair(options: BrowserOptions = {}) {
   const code = newPairingCode();
-  const asked = giveCode(code);
-  await sleep(50);
+  const { answer } = await offerCode(code);
   const ext = await browser({ ...options, secret: code, mode: 'pairing' });
-  assert.equal((await asked).paired, true);
+  assert.equal((await answer).paired, true);
   return ext;
 }
 
 /** Makes one timer of the hub, known by its length, short enough for a test. */
 export function shorten(timer: 'setTimeout' | 'setInterval', longMs: number, ms: number) {
-  const real = globalThis[timer] as (act: () => void, delay: number) => unknown;
-  return mock.method(globalThis, timer, ((act: () => void, delay: number) => real(act, delay === longMs ? ms : delay)) as never);
+  const real = globalThis[timer] as (act: () => void, delay: number, ...given: unknown[]) => unknown;
+  return mock.method(globalThis, timer, ((act: () => void, delay: number, ...given: unknown[]) => real(act, delay === longMs ? ms : delay, ...given)) as never);
 }
 
 /** The outcome within `ms`, so that a call that hangs fails here and not after minutes. */

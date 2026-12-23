@@ -264,7 +264,7 @@ export function checkPoint(x: number, y: number, ref: string | null, isClick: bo
   const height = Math.round(window.innerHeight / scale);
   const what = ref ? `${ref} at (${x}, ${y})` : `(${x}, ${y})`;
   if (x < 0 || y < 0 || x >= width || y >= height) {
-    return { error: `${what} is outside the visible page, which is ${width}x${height}. Scroll first.` };
+    return { error: `${what} is outside the visible page, which is ${width}x${height} CSS pixels. Scroll first.` };
   }
   if (!isClick) return {};
   const el = ref ? window.__nsmElementMap?.[ref]?.deref() : window.__nsmElementAt?.(x, y);
@@ -275,10 +275,10 @@ export function checkPoint(x: number, y: number, ref: string | null, isClick: bo
   return marked ? { warning: `${name(marked)} is marked as disabled (aria-disabled), the page may ignore the click.` } : {};
 }
 
-/** The middle of the visible page, in the coordinates of a screenshot. */
-export function middleOfPage() {
+/** Width and height of the visible page in CSS pixels, scrollbars included, as on a screenshot. */
+export function visibleSize() {
   const scale = Math.max(1, window.visualViewport?.scale ?? 1);
-  return [Math.round(window.innerWidth / scale / 2), Math.round(window.innerHeight / scale / 2)];
+  return [Math.round(window.innerWidth / scale), Math.round(window.innerHeight / scale)];
 }
 
 export function hitTest(ref: string, x: number, y: number) {

@@ -1,72 +1,7 @@
 // The setup card in the real popup, side panel, settings and welcome page.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { mock, test } from 'node:test';
-import { buildSync } from 'esbuild';
-import { JSDOM } from 'jsdom';
-import type { Health } from '../extension-src/background/bridge.ts';
-import { DEFAULT_LIFECYCLE_SETTINGS } from '../extension-src/background/tab-group-manager.ts';
-import { lockedBy } from '../extension-src/background/security/managed.ts';
-import { DEFAULT_SECURITY_SETTINGS } from '../extension-src/background/security/policy.ts';
-
-const SRC = path.join(import.meta.dirname, '../extension-src');
-const PAGES = ['popup', 'sidepanel', 'options', 'welcome'] as const;
-const code = '0123456789abcdef0123456789abcdef';
-const pairing = { code, expiresAt: new Date(2026, 11, 23, 14, 35).getTime() };
-
-const bridge = {
-  health: 'no-hub' as Health, detail: 'Nothing answers at 127.0.0.1:18991.', url: 'ws://127.0.0.1:18991/extension', hubVersion: '',
-  browserId: 'brw_7f3a21', browserLabel: 'Chrome', protocolVersion: 2, paired: false, pairing: null as typeof pairing | null,
-  nativeHost: { used: false, problem: '' },
-};
-const stateOf = (change: Partial<typeof bridge>) => ({
-  version: '9.8.7', bridge: { ...bridge, ...change }, securitySettings: DEFAULT_SECURITY_SETTINGS, ownBlockedDomains: [],
-  lockedSettings: lockedBy({}), soundSettings: { enabled: true, volume: 0.65, tone: 'chime' },
-  permissionMode: 'smart_guard', lifecycleSettings: DEFAULT_LIFECYCLE_SETTINGS, pendingApprovals: [], sessions: [], workflows: [], activeRecordings: [],
-  schedules: [], userscripts: [], userScriptsApiAvailable: true, managementPermissionGranted: false, tracePillEnabled: false, auditLog: [],
-});
-
-async function openPage(name: (typeof PAGES)[number], first: Partial<typeof bridge> = {}, lang = 'en') {
-  const { window } = new JSDOM(fs.readFileSync(path.join(SRC, `${name}.html`), 'utf8'), { runScripts: 'outside-only', url: `https://extension.test/${name}.html`, pretendToBeVisual: true });
-  const page = { state: stateOf(first), sent: [] as { type: string }[], copied: [] as string[], ticks: [] as (() => unknown)[] };
-  const event = { addListener() {} };
-  const clipboard = { writeText: async (text: string) => void page.copied.push(text) };
-  Object.assign(window, {
-    chrome: {
-      runtime: {
-        getURL: (file: string) => `https://extension.test/${file}`, openOptionsPage() {}, onMessage: event,
-        sendMessage: async (message: { type: string }) => {
-          page.sent.push(message);
-          return message.type === 'UI_GET_STATE' ? structuredClone(page.state) : { ok: true, auditLog: [] };
-        },
-      },
-      storage: { local: { get: async () => ({ nsmUiLang: lang }), set: async () => {} }, onChanged: event },
-      tabs: { query() {} }, windows: { getCurrent() {} },
-    },
-    setInterval: (tick: () => unknown) => page.ticks.push(tick),
-  });
-  Object.defineProperty(window.navigator, 'clipboard', { value: clipboard });
-  for (const script of window.document.scripts) {
-    const file = script.getAttribute('src')!.replace(/js$/, 'ts');
-    window.eval(buildSync({ entryPoints: [path.join(SRC, file)], bundle: true, write: false, format: 'iife' }).outputFiles[0].text);
-  }
-  const settle = () => new Promise((r) => setTimeout(r, 5));
-  await settle();
-  const card = window.document.getElementById('setup-card')!;
-  const button = (text: string) => [...card.querySelectorAll('button')].find((b) => b.textContent === text)!;
-  return {
-    ...page, window, card, button, clipboard, settle,
-    prompt: () => card.querySelector('textarea')!,
-    title: () => card.querySelector('h2')!.textContent,
-    /** The next look at the state. */
-    async become(change: Partial<typeof bridge>) {
-      Object.assign(page.state, stateOf(change));
-      for (const tick of page.ticks) await tick();
-      await settle();
-    },
-  };
-}
+import { bridge, code, openPage, PAGES, pairing } from './extension-page.ts';
 
 for (const name of PAGES) {
   test(`${name}: every state but "connected" has its reason and a prompt`, async () => {
@@ -136,12 +71,16 @@ test('an update of the state leaves the card alone when nothing has changed in i
   assert.equal(page.prompt().selectionStart, 3);
 });
 
-test('the settings: an address the hub cannot have is shown as an error and not as saved', async () => {
+test('the settings page says "saved" only when every part was saved', async () => {
   const page = await openPage('options', { health: 'connected', paired: true });
   const { document, chrome } = page.window as unknown as { document: Document; chrome: { runtime: { sendMessage(m: { type: string }): Promise<unknown> } } };
   const real = chrome.runtime.sendMessage;
-  chrome.runtime.sendMessage = async (message) => (message.type === 'UI_SAVE_BRIDGE' ? { ok: false, error: 'Not an address' } : real(message));
-  document.getElementById('btn-save-all')!.click();
-  await page.settle();
-  assert.equal(document.getElementById('saved-toast')!.textContent, 'Not an address');
+  const save = async (failing = '') => {
+    chrome.runtime.sendMessage = async (message) => (message.type === failing ? { ok: false, error: `No: ${failing}` } : real(message));
+    document.getElementById('btn-save-all')!.click();
+    await page.settle();
+    return document.getElementById('saved-toast')!.textContent;
+  };
+  assert.equal(await save(), 'Settings saved');
+  for (const part of ['UI_UPDATE_SECURITY', 'UI_UPDATE_SOUND', 'UI_UPDATE_LIFECYCLE', 'UI_SAVE_BRIDGE']) assert.equal(await save(part), `No: ${part}`);
 });

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import test, { beforeEach } from 'node:test';
-import { buildSync } from 'esbuild';
 import { openExtensionPage } from './extension-page.ts';
-import { openPage } from './page.ts';
+import { executeIn, type Injection, openPage } from './page.ts';
 import { installCanvas, Screen } from './screen.ts';
 import { settle, startWorker } from './worker.ts';
 
@@ -30,7 +28,6 @@ const HTML = `<main><h1>Sign in to the bank</h1>
   <form id="login"><label for="f1">Memorable phrase</label><input id="f1" name="f1"><input id="twin" name="shown"><input id="city" value="Oslo">
   <textarea id="note">about</textarea><button id="go">Go</button></form>
   <p id="echo">nothing</p><p id="cut"></p><a id="cutlink">Far</a><a id="link" href="/next">Next</a><img id="pic" alt="Logo" src="/logo.png"><input id="off" disabled><input id="box" type="checkbox"></main>`;
-const guard = buildSync({ entryPoints: [path.join(import.meta.dirname, '../extension-src/content/form-send-guard.ts')], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
 
 let page: ReturnType<typeof openPage>;
 let events: string[];
@@ -42,13 +39,10 @@ const screen = new Screen();
 installCanvas();
 
 const worker = await startWorker(({ fake, addTab, documentOf, tabs }) => {
-  fake.scripting.executeScript = (async ({ target, func, args = [], files }: Injection) => {
+  fake.scripting.executeScript = (async ({ target, ...injection }: Injection) => {
     if (!tabs.has(target.tabId)) throw new Error(`No tab with id: ${target.tabId}`);
     if (target.documentIds && !target.documentIds.includes(documentOf(target.tabId))) throw new Error('No document with this id');
-    if (files?.includes('content/accessibility-tree.js')) page.loadTree();
-    // As in Chrome: a function that throws gives an empty result, not an error.
-    const run = async () => func && structuredClone(await page.run(func, ...args));
-    return [{ result: await run().catch(() => null) }];
+    return executeIn(page, injection);
   }) as never;
   fake.tabs.create = async (props) => ({ ...addTab({ ...props, url: `${SITE}/login` }) });
   fake.debugger.sendCommand = (async ({ tabId }: { tabId: number }, method: string, params?: object) => {
@@ -61,12 +55,6 @@ const worker = await startWorker(({ fake, addTab, documentOf, tabs }) => {
     return {};
   }) as never;
 });
-interface Injection {
-  target: { tabId: number; documentIds?: string[] };
-  func?: (...args: unknown[]) => unknown;
-  args?: unknown[];
-  files?: string[];
-}
 const { ask, call, tabs, areas, toExtension, toPages, notifications, fire, showPage, closeWindow, documentOf, fake } = worker;
 const inPage = (selector: string) => page.document.querySelector(selector) as HTMLInputElement;
 const windowTabs = () => [...tabs.values()].filter((t) => t.url?.includes('protected-input.html'));
@@ -176,7 +164,8 @@ test('no reading tool shows it: not the field, not its copy, not a text or a com
     ['find', { query: 'lamp' }, /"matchCount":0/],
     ['smart_act', { instruction: 'click Go', includeSnapshot: 'all' }, /left_click/],
     ['form_input', { selector: '#city', value: 'Bergen', includeSnapshot: 'all' }, /Bergen/],
-    ['inspect_element', { selector: '#f1' }, /"size":4/],
+    // Its component keeps the value under any name, so nothing of it is shown.
+    ['inspect_element', { selector: '#f1' }, /"tagName":"input"(?!.*framework)/],
     ['inspect_element', { selector: '#twin' }, /twin/],
     ['inspect_element', { selector: '#echo' }, /Your phrase is/],
     ['a11y_seo_audit', {}, /issues|score/],
@@ -331,7 +320,7 @@ test('requests, console and dialogs of that page are kept without their content 
 
 test('the recorder notes neither the filling nor the value', async () => {
   const listeners = new Map<string, (event: object) => void>();
-  Object.assign(page.window, { chrome: { runtime: { sendMessage: async (m: object) => void (await ask(m as { type: string }, { url: `${SITE}/login`, tab: tabs.get(tabId) })) } } });
+  page.chrome.runtime.sendMessage = async (m) => void (await ask(m as { type: string }, { url: `${SITE}/login`, tab: tabs.get(tabId) }));
   const add = page.document.addEventListener;
   page.document.addEventListener = (type: string, listener: never) => void listeners.set(type, listener);
   await call(me, 'workflow_recorder', { action: 'start', tabId, name: 'w', skipSensitiveInputs: false });
@@ -355,16 +344,18 @@ test('the recorder notes neither the filling nor the value', async () => {
 test('the page cannot put the value into an address', async () => {
   const navigation = new page.window.EventTarget();
   Object.assign(page.window, { navigation });
-  page.window.eval(guard);
   const goesTo = (url: string) => navigation.dispatchEvent(Object.assign(new page.window.Event('navigate', { cancelable: true }), { destination: { url } }));
   const submitted = () => inPage('#login').dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
   assert.equal(submitted(), true, 'before that the form works');
   await fillIn();
   assert.equal(submitted(), false);
   assert.equal(goesTo(`https://evil.example/?q=${encodeURIComponent(VALUE)}`), false, 'by a script of the page');
+  assert.equal(goesTo(`${SITE}/?q=${encodeURIComponent(VALUE)}`), false, 'also of the same site');
   assert.equal(goesTo('https://evil.example/?q=other'), true);
   inPage('#f1').value = '7';
   assert.equal(submitted(), false, 'however short it is');
+  inPage('#f1').type = 'hidden';
+  assert.equal(submitted(), false, 'also when the page hides the field on its next step');
   inPage('#login').setAttribute('method', 'post');
   assert.equal(submitted(), true);
 });

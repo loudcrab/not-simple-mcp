@@ -275,7 +275,7 @@ describe('setup without a hub of its own', () => {
       res.end(JSON.stringify({ ok: true, name: 'not-simple-mcp', version: '2.4.0', hubPid: 4242 }));
     });
     await new Promise<void>((resolve) => old.listen(0, '127.0.0.1', resolve));
-    const oldHome = tempHome();
+    tempHome();
     try {
       process.env.NSM_PORT = String((old.address() as { port: number }).port);
       process.env.PATH = '';
@@ -286,7 +286,6 @@ describe('setup without a hub of its own', () => {
       assert.deepEqual([...new Set(asked)], [undefined]);
     } finally {
       old.close();
-      fs.rmSync(oldHome, { recursive: true, force: true });
     }
   });
 });

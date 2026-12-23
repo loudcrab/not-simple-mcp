@@ -8,7 +8,7 @@ export class InitScripts {
 
   constructor(session: CdpSession) {
     this.session = session;
-    session.onTabClosed((tabId) => this.initScripts.delete(tabId));
+    session.held.register('init scripts', this.initScripts);
   }
 
   async addInitScript(tabId: number, source: string) {

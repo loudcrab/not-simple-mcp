@@ -334,6 +334,7 @@ export type UiMessage =
   | { type: 'UI_GET_AUDIT_LOG'; limit?: number; sessionId?: string; riskTier?: string }
   | { type: 'UI_CLEAR_AUDIT_LOG' }
   | { type: 'UI_NEW_PAIRING_CODE' }
+  | { type: 'UI_TAKE_GIF'; id: string }
   | { type: 'UI_OPEN_SIDEPANEL' }
   | { type: 'UI_OPEN_OPTIONS' }
   | { type: 'UI_INSTALL_UPDATE' }

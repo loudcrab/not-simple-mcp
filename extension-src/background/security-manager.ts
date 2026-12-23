@@ -100,6 +100,7 @@ export class SecurityManager {
   async saveSettings(partial: Partial<SecuritySettings> = {}) {
     await this.loadSettings();
     if (partial.preset && this.locked.presets.includes(partial.preset)) throw new Error('Your administrator does not allow this mode.');
+    const before = this.own;
     this.own = {
       ...this.own,
       ...partial,
@@ -107,9 +108,11 @@ export class SecurityManager {
       blockedDomains: Array.isArray(partial.blockedDomains) ? cleanRules(partial.blockedDomains) : this.own.blockedDomains,
     };
     this.settings = tighten(this.own, this.locked);
-    try {
-      await localStore.set({ nsmSecuritySettings: this.own });
-    } catch {}
+    await localStore.set({ nsmSecuritySettings: this.own }).catch((err) => {
+      this.own = before;
+      this.settings = tighten(before, this.locked);
+      throw err;
+    });
     return this.settings;
   }
 
@@ -237,7 +240,8 @@ export class SecurityManager {
     if (decision === 'allow_hour') await this.grants.add({ ...grant, expiresAt: Date.now() + HOUR_MS }, asked);
     else if (decision === 'allow_session' || decision === 'allow_domain') {
       await this.grants.add({ ...grant, expiresAt: null }, asked);
-      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.settings.allowedDomains, ...asked] });
+      // The action is allowed all the same: only the next session has to ask again.
+      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.settings.allowedDomains, ...asked] }).catch(console.error);
     } else if (decision !== 'allow_once') {
       return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
     }
@@ -347,9 +351,7 @@ export class SecurityManager {
 
   async clearAuditLog() {
     this.auditLog = [];
-    try {
-      await localStore.remove('nsmAuditLog');
-    } catch {}
+    await localStore.remove('nsmAuditLog');
   }
 
   /** The sites of an approved plan need no answer of their own. */

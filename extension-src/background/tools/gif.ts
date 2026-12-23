@@ -1,7 +1,6 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { GifFrame } from '../../shared/messages.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
-import { localStore } from '../storage.ts';
 import { askOffscreen } from '../to-page.ts';
 
 interface EncodedGif {
@@ -35,6 +34,8 @@ const frameOf = (
 
 export class GifRecorder {
   private readonly gifRecorders = new Map<number, Recording>();
+  /** For the page that shows them. In memory, because the storage of the extension ends at 10 MB. */
+  private readonly exported = new Map<string, { base64: string; filename: string }>();
 
   constructor(
     private readonly cdp: CDPDebuggerManager,
@@ -61,6 +62,13 @@ export class GifRecorder {
       rec.chars += shot.dataUrl.length;
       rec.frames.push(frameOf(shot, 850, label, coordinate, startCoordinate));
     } catch {}
+  }
+
+  /** Once: the page keeps it from then on. */
+  take(gifId: string) {
+    const gif = this.exported.get(gifId);
+    this.exported.delete(gifId);
+    return gif ?? null;
   }
 
   forget(tabId: number) {
@@ -116,13 +124,7 @@ export class GifRecorder {
 
       if (args.download !== false) {
         const gifId = `gif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        await localStore.set({
-          [`nsmGif_${gifId}`]: {
-            base64: encoded.base64,
-            filename,
-            timestamp: Date.now(),
-          },
-        });
+        this.exported.set(gifId, { base64: encoded.base64, filename });
         const tab = await chrome.tabs.get(tabId).catch(() => null);
         const viewerTab = await chrome.tabs.create({
           url: chrome.runtime.getURL(`gif_viewer.html?id=${encodeURIComponent(gifId)}`),

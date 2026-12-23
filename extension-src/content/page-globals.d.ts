@@ -1,4 +1,4 @@
-/** What content/accessibility-tree.ts puts on `window` in the page's MAIN world. */
+/** What content/accessibility-tree.ts puts on `window` in the isolated world, where only scripts of the extension see it. */
 export {};
 
 declare global {
@@ -11,6 +11,14 @@ declare global {
     props?: unknown;
     hooksCount?: number;
     mobxStores?: { propName: string; className: string; keys: string[] }[];
+  }
+
+  /** What framework data must not show around one element. It stays inside the extension and the page. */
+  interface PageSecret {
+    /** The element is a field with a hidden value: nothing of its props is shown. */
+    isField: boolean;
+    /** Values the page masks and what a person typed for an agent. */
+    texts: string[];
   }
 
   interface NsmFindItem {
@@ -95,7 +103,9 @@ declare global {
     __nsmElementReverseMap: WeakMap<Element, string>;
     __nsmRefCounter: number;
     __nsmDrag?: { started: boolean; dropped: boolean; ended: boolean };
-    __nsmClosedShadows?: WeakMap<Element, ShadowRoot>;
+    /** Puts the attribute `mark` on an element and on the shadow hosts around it, see `withMark`. */
+    __nsmMark?: (el: Element, mark: string) => void;
+    __nsmMarks?: Map<string, Element[]>;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
     /** Fields that a person filled for an agent: what is in them is a secret wherever else it shows up. */
@@ -107,7 +117,8 @@ declare global {
     __nsmRedactText?: (root: Element, text: string) => string;
     /** `text` without what a person typed into a protected field. */
     __nsmHideProtected?: (text: string) => string;
-    __nsmInspectFramework?: (el: Element) => NsmFrameworkInfo | null;
+    /** What `inspectFramework` has to hide around this element. */
+    __nsmSecretFor?: (el: Element) => PageSecret;
     __nsmCheckHitTest?: (ref: string | null, x: number, y: number) => NsmHitTest;
     __nsmResolveRef: (ref: string, scrollIntoViewIfNeeded?: boolean) => NsmResolvedRef | { error: string };
     __generateAccessibilityTree: (

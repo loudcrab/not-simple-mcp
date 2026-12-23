@@ -16,7 +16,7 @@ export class WebAuthn {
 
   constructor(session: CdpSession) {
     this.session = session;
-    session.onTabClosed((tabId) => this.webAuthnAuthenticators.delete(tabId));
+    session.held.register('virtual authenticator', this.webAuthnAuthenticators);
   }
 
   async configureWebAuthn(tabId: number, args: Partial<ToolArgs<'configure_webauthn'>> = {}) {

@@ -57,8 +57,9 @@ async function refreshState() {
   inputById('chk-popup-sound').checked = state.soundSettings.enabled;
   updateSoundIcons(state.soundSettings.enabled);
 
+  // Not over what a person is typing, also when the focus has moved on to the button.
   const urlInput = inputById('bridge-url');
-  if (document.activeElement !== urlInput) urlInput.value = state.bridge.url;
+  if (urlInput.defaultValue !== state.bridge.url) urlInput.value = urlInput.defaultValue = state.bridge.url;
 
   ui.renderApprovals(byId('approvals-container'), state.pendingApprovals, t, async (requestId, decision) => {
     await ask({ type: 'UI_RESOLVE_APPROVAL', requestId, decision });

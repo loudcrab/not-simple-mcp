@@ -29,6 +29,12 @@ export class CDPDebuggerManager extends CdpSession {
   private readonly screenshots = new Screenshots(this);
   private readonly screencast = new Screencast(this);
   private readonly webAuthn = new WebAuthn(this);
+  private readonly emulated = new Map<number, true>();
+
+  constructor() {
+    super();
+    this.held.register('emulation', this.emulated);
+  }
 
   readonly startRecording = this.log.startRecording.bind(this.log);
   readonly getConsoleMessages = this.log.getConsoleMessages.bind(this.log);
@@ -75,15 +81,15 @@ export class CDPDebuggerManager extends CdpSession {
   readonly configureWebAuthn = this.webAuthn.configureWebAuthn.bind(this.webAuthn);
 
   emulateEnvironment(tabId: number, args: Partial<ToolArgs<'emulate_environment'>>) {
-    return emulateEnvironment(this, tabId, args);
+    return emulateEnvironment(this, tabId, args, this.emulated);
   }
 
   syntaxError(tabId: number, code: string) {
     return syntaxError(this, tabId, code);
   }
 
-  getCssCascadeForElement(tabId: number, target: { ref?: string; selector?: string }) {
-    return getCssCascadeForElement(this, tabId, target);
+  getCssCascadeForElement(tabId: number, mark: string) {
+    return getCssCascadeForElement(this, tabId, mark);
   }
 
   async reloadTab(tabId: number, { ignoreCache = false } = {}) {
@@ -97,22 +103,22 @@ export class CDPDebuggerManager extends CdpSession {
     return this.log.wipe(tabId, args);
   }
 
-  override async detach(tabId: number) {
-    this.screencast.abort(tabId);
-    await super.detach(tabId);
-  }
-
-  async detachMany(tabIds: number[] = []) {
+  /**
+   * `ended`: nobody works in these tabs any more. In a pause the debugger stays where it holds something, and where a dialog is open:
+   * after a new attach Chrome does not tell of that dialog, and only the person could answer it.
+   */
+  async detachMany(tabIds: number[], { ended }: { ended: boolean }) {
     for (const id of tabIds) {
-      await this.detach(id);
+      if (ended || (!this.held.on(id).length && !this.getOpenDialog(id))) await this.detach(id);
       await tellPage(id, { type: 'HIDE_AGENT_INDICATORS' });
     }
   }
 
-  async detachAll() {
-    for (const tabId of Array.from(this.attachedTabs)) {
-      await this.detach(tabId);
-      await tellPage(tabId, { type: 'HIDE_AGENT_INDICATORS' });
-    }
+  detachUnused(idleMs: number, busy: Set<number>) {
+    return this.detachMany(this.unusedTabs(idleMs, busy), { ended: true });
+  }
+
+  detachAll() {
+    return this.detachMany([...this.attachedTabs], { ended: true });
   }
 }
