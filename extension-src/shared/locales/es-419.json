@@ -100,7 +100,7 @@
   "opt_preset_auto_desc": "Nunca pregunta. Los sitios bloqueados y las páginas del navegador siguen prohibidos.",
   "opt_granular_title": "Confirmaciones del modo inteligente",
   "opt_protect_sensitive": "Proteger los sitios sensibles (bancos, correo, administradores de contraseñas, criptomonedas)",
-  "opt_confirm_dangerous": "Confirmar clics y textos con palabras de riesgo en inglés o ruso (Pay, Delete, Transfer, Send)",
+  "opt_confirm_dangerous": "Confirmar clics y textos con palabras de riesgo (Pagar, Eliminar, Transferir, Enviar) en los doce idiomas de la extensión. La lista ayuda, no es completa.",
   "opt_confirm_js": "Confirmar la ejecución de JavaScript (javascript_tool)",
   "opt_confirm_upload": "Confirmar la subida de archivos e imágenes (file_upload, upload_image)",
   "opt_confirm_net_body": "Confirmar la lectura del contenido de las respuestas (read_network_body)",

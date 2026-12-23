@@ -100,7 +100,7 @@
   "opt_preset_auto_desc": "묻지 않습니다. 차단된 사이트와 브라우저 페이지에는 들어갈 수 없습니다.",
   "opt_granular_title": "스마트 모드에서 확인할 항목",
   "opt_protect_sensitive": "민감한 사이트 보호 (은행, 이메일, 비밀번호 관리자, 암호화폐)",
-  "opt_confirm_dangerous": "영어나 러시아어의 위험한 단어가 있는 클릭과 입력 확인 (Pay, Delete, Transfer, Send)",
+  "opt_confirm_dangerous": "확장 프로그램의 12개 언어로 된 위험한 단어(결제, 삭제, 송금, 보내기)가 있는 클릭과 입력을 확인합니다. 이 목록은 도움일 뿐 완전하지 않습니다.",
   "opt_confirm_js": "JavaScript 실행 확인 (javascript_tool)",
   "opt_confirm_upload": "파일과 이미지 업로드 확인 (file_upload, upload_image)",
   "opt_confirm_net_body": "응답 본문 읽기 확인 (read_network_body)",

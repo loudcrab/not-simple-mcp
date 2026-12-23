@@ -100,7 +100,7 @@
   "opt_preset_auto_desc": "Tidak pernah bertanya. Situs yang diblokir dan halaman browser tetap terlarang.",
   "opt_granular_title": "Konfirmasi dalam mode cerdas",
   "opt_protect_sensitive": "Lindungi situs sensitif (bank, email, pengelola sandi, kripto)",
-  "opt_confirm_dangerous": "Konfirmasi klik dan isian dengan kata berisiko berbahasa Inggris atau Rusia (Pay, Delete, Transfer, Send)",
+  "opt_confirm_dangerous": "Konfirmasi klik dan isian dengan kata berisiko (Bayar, Hapus, Transfer, Kirim) dalam dua belas bahasa ekstensi. Daftar ini membantu, tetapi tidak lengkap.",
   "opt_confirm_js": "Konfirmasi eksekusi JavaScript (javascript_tool)",
   "opt_confirm_upload": "Konfirmasi unggahan file dan gambar (file_upload, upload_image)",
   "opt_confirm_net_body": "Konfirmasi pembacaan isi respons (read_network_body)",

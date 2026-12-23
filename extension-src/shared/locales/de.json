@@ -100,7 +100,7 @@
   "opt_preset_auto_desc": "Fragt nie. Blockierte Websites und Browserseiten bleiben gesperrt.",
   "opt_granular_title": "Bestätigungen im intelligenten Modus",
   "opt_protect_sensitive": "Sensible Websites schützen (Banken, E-Mail, Passwortmanager, Krypto)",
-  "opt_confirm_dangerous": "Klicks und Eingaben mit riskanten englischen oder russischen Wörtern bestätigen (Pay, Delete, Transfer, Send)",
+  "opt_confirm_dangerous": "Klicks und Eingaben mit riskanten Wörtern bestätigen (Bezahlen, Löschen, Überweisen, Senden), in den zwölf Sprachen der Erweiterung. Die Liste hilft, sie ist nicht vollständig.",
   "opt_confirm_js": "Ausführen von JavaScript bestätigen (javascript_tool)",
   "opt_confirm_upload": "Hochladen von Dateien und Bildern bestätigen (file_upload, upload_image)",
   "opt_confirm_net_body": "Lesen von Antwortinhalten bestätigen (read_network_body)",

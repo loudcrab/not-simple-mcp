@@ -37,6 +37,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 ## 🧑 What you see and decide
 
 - **Questions of agents** open in a small window of the extension, outside of every page. The panel in the page only points to it: there you can refuse or bring the window to the front. Answer once, for the session or for one hour. Closing the window refuses.
+- **Risky words**: before an agent presses a button or fills a field with a word such as Pay, Send, Delete, Publish or Sign, you are asked. The list covers the twelve languages of the extension. It is a help and not complete, and a page can name its buttons as it likes.
 - **Blocked sites** can be whole sites or paths, such as `example.com/admin`.
 - **Passwords and codes** go from a window of the extension straight into the field of the page (`protected_input`). The agent only learns that the field is filled. What stays readable for an agent is listed in the [Privacy Policy](./PRIVACY.md).
 - **Pictures for agents**: a password, a card number or a code that is open in a field is drawn as dots in screenshots, GIFs and PDFs. Screen recordings show it; the limits are in the [Privacy Policy](./PRIVACY.md).

@@ -100,7 +100,7 @@
   "opt_preset_auto_desc": "Non chiede mai. I siti bloccati e le pagine del browser restano vietati.",
   "opt_granular_title": "Conferme nella modalità intelligente",
   "opt_protect_sensitive": "Proteggi i siti sensibili (banche, email, gestori di password, criptovalute)",
-  "opt_confirm_dangerous": "Conferma clic e testi con parole rischiose in inglese o russo (Pay, Delete, Transfer, Send)",
+  "opt_confirm_dangerous": "Conferma clic e testi con parole rischiose (Paga, Elimina, Trasferisci, Invia) nelle dodici lingue dell’estensione. L’elenco aiuta, non è completo.",
   "opt_confirm_js": "Conferma l’esecuzione di JavaScript (javascript_tool)",
   "opt_confirm_upload": "Conferma il caricamento di file e immagini (file_upload, upload_image)",
   "opt_confirm_net_body": "Conferma la lettura del contenuto delle risposte (read_network_body)",

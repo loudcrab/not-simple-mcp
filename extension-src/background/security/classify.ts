@@ -5,6 +5,7 @@ import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
 import { blockedBy, siteRule } from './policy.ts';
+import { isDangerous } from './risky-words.ts';
 
 const { t } = globalThis.NsmI18n;
 
@@ -78,16 +79,6 @@ export interface Classification {
   /** Set when an answer is always needed: what a longer one holds for. In full, where the question may cut it. */
   covers?: string;
 }
-
-const DANGEROUS_WORDS = [
-  'pay|buy|check ?out|purchase|(?<!sort )order(?! by)|transfer|wire|send|delete|remove|destroy|drop(?! ?(?:down|zone))|purge|merge|deploy|publish|approve',
-  '(?:submit|confirm|make|complete|authorize) (?:\\p{L}+ )?payment',
-  'оплат(?:ить|ите|и|а|у)|куп(?:ить|ите|и)|перевести|переведите|удал(?:ить|ите|и|ять|яйте|ение)|опублик(?:овать|уйте|уй)',
-  'отправ(?:ить|ьте|ь|лять|ляйте|ка)|подтверд(?:ить|ите|и)',
-];
-const DANGEROUS_RE = new RegExp(`(?<!\\p{L})(?:${DANGEROUS_WORDS.join('|')})(?!\\p{L})`, 'iu');
-/** Whole words only: "sender" and "dropdown" are harmless. `deleteAll` and `delete-all` are "delete all". */
-export const isDangerous = (text: string) => DANGEROUS_RE.test(text.replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, '$1 $2').replace(/[\s_-]+/g, ' '));
 
 const INPUT_TOOLS = new Set(['computer', 'smart_act', 'form_input']);
 const PASSIVE_COMPUTER = new Set(['screenshot', 'zoom', 'wait', 'scroll_to']);
