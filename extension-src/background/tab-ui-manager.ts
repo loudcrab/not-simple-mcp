@@ -472,6 +472,20 @@ export class TabUiOverlayManager {
     };
   }
 
+  private async removeMockRoutes(tabId: number, mockState: MockState) {
+    for (const routeId of mockState.appliedRouteIds.splice(0)) {
+      await this.cdp?.removeNetworkRoute(tabId, routeId).catch(() => {});
+    }
+  }
+
+  private async endMocks(tabId: number) {
+    const mockState = this.tabMockPresets.get(tabId);
+    if (!mockState) return;
+    this.tabMockPresets.delete(tabId);
+    mockState.activePresetId = '__live__';
+    await this.removeMockRoutes(tabId, mockState);
+  }
+
   async applyMockPreset(tabId: number, presetId: string, autoReload = false) {
     const mockState = this.tabMockPresets.get(tabId);
     if (!mockState) return { ok: false, error: 'No mock switcher configured on this tab' };
@@ -480,10 +494,7 @@ export class TabUiOverlayManager {
     if (!target) return { ok: false, error: `Preset '${presetId}' not found` };
 
     if (this.cdp) {
-      for (const routeId of mockState.appliedRouteIds) {
-        await this.cdp.removeNetworkRoute(tabId, routeId).catch(() => {});
-      }
-      mockState.appliedRouteIds = [];
+      await this.removeMockRoutes(tabId, mockState);
       for (const r of target.routes || []) {
         const added = await this.cdp.addNetworkRoute(tabId, r);
         if (added?.routeId) mockState.appliedRouteIds.push(added.routeId);
@@ -640,6 +651,7 @@ export class TabUiOverlayManager {
         this.persistentOverlays.delete(tabId);
       }
     }
+    if (targets.includes('mock_switcher')) await this.endMocks(tabId);
 
     for (const [reqId, p] of Array.from(this.pendingPrompts.entries())) {
       if (p.tabId === tabId && (target === 'all' || p.kind === target)) {
@@ -661,6 +673,8 @@ export class TabUiOverlayManager {
   }
 
   async cancelAll(reason = 'cancelled') {
+    const mocksEnded = Promise.all(Array.from(this.tabMockPresets.keys(), (tabId) => this.endMocks(tabId)));
+
     for (const p of Array.from(this.pendingPrompts.values())) {
       p.resolve({ status: reason });
     }
@@ -677,6 +691,7 @@ export class TabUiOverlayManager {
       await this.sendToTab(tabId, { type: 'TAB_UI_DISMISS', target: 'all' });
     }
     this.persistentOverlays.clear();
+    await mocksEnded;
   }
 
   cleanupTab(tabId: number) {

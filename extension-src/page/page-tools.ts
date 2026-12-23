@@ -17,6 +17,7 @@ interface DiscoveredTool {
   description: string;
   inputSchema: unknown;
   source: string;
+  callable?: false;
 }
 type PageToolReply =
   | { error: string }
@@ -98,21 +99,30 @@ export async function runPageTool(act: string, name: string, callArgs: unknown):
             inputSchema: t.inputSchema || { type: 'object' },
             source: 'script[application/mcp+json]',
           });
+          if (typeof mc?.callTool === 'function') handlers.set(t.name, (a) => mc.callTool?.(t.name, a));
         }
       }
     } catch {}
   });
 
   if (act === 'list') {
-    return { toolCount: discovered.length, tools: discovered };
+    const tools = discovered.map((t) => (handlers.has(t.name) ? t : { ...t, callable: false as const }));
+    return { toolCount: tools.length, tools };
   }
 
   const fn = handlers.get(name);
   if (!fn) {
+    if (discovered.some((d) => d.name === name)) {
+      return { error: `Page tool '${name}' is only declared: the page offers no code to run it` };
+    }
     return {
       error: `Page tool '${name}' not found. Discovered tools: ${discovered.map((d) => d.name).join(', ') || '(none)'}`,
     };
   }
-  const out = await fn(callArgs);
-  return { ok: true, toolName: name, output: out };
+  try {
+    return { ok: true, toolName: name, output: await fn(callArgs) };
+  } catch (err) {
+    // Chrome drops what an injected function throws.
+    return { error: `Page tool '${name}' failed: ${String((err as Error | null)?.message || err).slice(0, 1000)}` };
+  }
 }
