@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess, { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -90,6 +91,16 @@ describe('the hub key', () => {
     const second = state.loadHubKey();
     assert.notEqual(second, first);
     assert.equal((await fresh()).loadHubKey(), second);
+  });
+
+  test('is the one another process is about to write, on a disk where the file is seen before its text', async () => {
+    const at = newHome({ 'hub-key': '' });
+    const text = `${'c'.repeat(64)}\nold extensions allowed\n`;
+    const write = 'console.log("ready"); setTimeout(() => require("fs").writeFileSync(process.argv[1], process.argv[2]), 300)';
+    const other = spawn(process.execPath, ['-e', write, at('hub-key'), text], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    await once(other.stdout, 'data');
+    assert.equal((await fresh()).loadHubKey(), 'c'.repeat(64));
+    assert.equal(fs.readFileSync(at('hub-key'), 'utf8'), text);
   });
 });
 

@@ -56,6 +56,8 @@ function icacls(...args: string[]): number | null {
   return status;
 }
 
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+
 /** Tries again while Windows refuses: an antivirus holds a file it has just seen written, another hub holds the lock. */
 function retried<T>(act: () => T, forMs = 1000): T {
   for (const end = Date.now() + forMs; ; ) {
@@ -63,7 +65,7 @@ function retried<T>(act: () => T, forMs = 1000): T {
       return act();
     } catch (err) {
       if (Date.now() > end || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      pause();
     }
   }
 }
@@ -178,6 +180,15 @@ const keyIn = (text: string | null) => {
   return KEY.test(key) ? key : null;
 };
 
+/** On a disk without links, FAT32 for example, another process shows the file for a moment without its text, see createKey. */
+function readKeyFile(): string | null {
+  // shortcut: a process that needs longer than this loses its key to the next one, and extensions of 2.4 have to be paired then. A lock if that ever happens.
+  for (const end = Date.now() + 2000; ; pause()) {
+    const text = readText('hub-key');
+    if (text !== '' || Date.now() > end) return text;
+  }
+}
+
 /** Key file → the key this process saw in it last. */
 const seen = new Map<string, string>();
 
@@ -188,7 +199,7 @@ const seen = new Map<string, string>();
 export function loadHubKey(): string {
   const known = seen.get(file('hub-key'));
   try {
-    const text = readText('hub-key');
+    const text = readKeyFile();
     const key = keyIn(text) ?? createKey(text === null && !known);
     seen.set(file('hub-key'), key);
     return key;
@@ -212,7 +223,7 @@ function createKey(isNew: boolean): string {
       retried(() => fs.linkSync(temp, file('hub-key')));
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
-      // shortcut: a disk without links, FAT32 for example, shows the file for a moment without its text. A lock if two first starts at once ever fail there.
+      // On a disk without links. Whoever comes now sees the file without its text, and waits for it: readKeyFile.
       fs.writeFileSync(file('hub-key'), text, { mode: 0o600, flag: 'wx' });
     }
   } catch (err) {
@@ -220,7 +231,7 @@ function createKey(isNew: boolean): string {
   } finally {
     fs.rmSync(temp, { force: true });
   }
-  const key = keyIn(readText('hub-key'));
+  const key = keyIn(readKeyFile());
   if (!key) throw new Error(`${file('hub-key')} is not readable`);
   return key;
 }
