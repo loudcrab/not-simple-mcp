@@ -491,12 +491,12 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
           const label = getLabel(el);
           const ref = getOrAssignRef(el);
           const sensitive = isSensitiveField(el);
+          // The name of a text field is not its value, unless the page repeats the value there.
+          const isNamed = !sensitive || ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !(el.value && label.includes(el.value)));
 
           let line = `${'  '.repeat(depth)}${role}`;
           if (label) {
-            const cleanLabel = sensitive
-              ? REDACTED
-              : label.replace(/\s+/g, ' ').slice(0, 120).replace(/"/g, '\\"');
+            const cleanLabel = isNamed ? label.replace(/\s+/g, ' ').slice(0, 120).replace(/"/g, '\\"') : REDACTED;
             line += ` "${cleanLabel}"`;
           }
           line += ` [${ref}]`;
@@ -545,7 +545,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
             items.push({
               ref,
               role,
-              name: sensitive ? '' : label.replace(/\s+/g, ' ').slice(0, 100),
+              name: !isNamed ? '' : label.replace(/\s+/g, ' ').slice(0, 100),
               value: itemValue,
               ...(isNear(el) ? {} : { offscreen: true }),
               ...meta,

@@ -3,6 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { activeTab } from '../own-windows.ts';
 import type { RunningCall } from '../running-call.ts';
+import { leftOutNote } from '../workflow-manager.ts';
 import type { ToolContext } from './context.ts';
 
 export class WorkflowTools {
@@ -62,7 +63,7 @@ export class WorkflowTools {
     if (action === 'to_batch') {
       const wf = this.ctx.workflows.findWorkflow(args.workflowId || args.name);
       if (!wf) throw new Error(`Workflow '${args.workflowId || args.name}' not found`);
-      return { workflowId: wf.id, name: wf.name, steps: this.ctx.workflows.toBrowserBatchSteps(wf) };
+      return { workflowId: wf.id, name: wf.name, steps: this.ctx.workflows.toBrowserBatchSteps(wf), ...leftOutNote(wf) };
     }
 
     if (action === 'export_playwright') {

@@ -145,11 +145,11 @@ test('a batch made of a workflow fills by selector with form_input', async () =>
 test('the value typed before Enter is recorded before Enter, and once', () => {
   const page = openPage(PAGE, SITE);
   const steps: { type: string; value?: string; key?: string }[] = [];
-  Object.assign(page.window, { chrome: { runtime: { sendMessage: async (m: { step: (typeof steps)[number] }) => void steps.push(m.step) } } });
+  page.chrome.runtime.sendMessage = async (message) => void steps.push((message as { step: (typeof steps)[number] }).step);
   // Events made by a test are never trusted, so the recorder runs without that one check.
   const source = String(startWorkflowRecorder);
   assert.equal(source.split('!e.isTrusted').length, 5);
-  page.window.eval(`(${source.replaceAll('!e.isTrusted', 'false')})(true, 'Recording')`);
+  page.run(source.replaceAll('!e.isTrusted', 'false') as never, true, 'Recording', '');
   const input = page.document.querySelector('input') as HTMLInputElement;
   const { Event, KeyboardEvent, MouseEvent } = page.window;
   const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));

@@ -1,14 +1,13 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { runPageTool } from '../../page/page-tools.ts';
+import { isSecretMember, REDACTED } from '../../shared/sensitive.ts';
 import type { CdpParams } from '../cdp/session.ts';
 import { runInPageWorld } from '../in-page.ts';
 import { assertNoSecret, beforeAgentCode } from '../page-marks.ts';
 import { LONG_TIMEOUT_MS, withTimeout } from '../running-call.ts';
 import type { ToolContext } from './context.ts';
 
-const SENSITIVE_KEY_RE =
-  /^(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|authorization|cookie|set-cookie|session[_-]?id|jwt|bearer)$/i;
 const JWT_VALUE_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/;
 
 const DEFAULT_JS_LIMITS = { maxChars: 120000, maxItems: 1000 };
@@ -28,8 +27,8 @@ export function sanitizeJsValue(val: unknown, depth = 0, limits = DEFAULT_JS_LIM
   if (typeof val === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
-      if (SENSITIVE_KEY_RE.test(k)) {
-        out[k] = '[REDACTED]';
+      if (isSecretMember(k, v)) {
+        out[k] = REDACTED;
       } else {
         out[k] = sanitizeJsValue(v, depth + 1, limits);
       }

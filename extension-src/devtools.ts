@@ -1,6 +1,7 @@
 // F12 DevTools Elements ($0) Live Selection Bridge
 import { inspectFramework } from './page/framework.ts';
 import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
+import { hideMembers } from './shared/sensitive.ts';
 
 (function () {
   if (typeof chrome === 'undefined' || !chrome.devtools?.panels?.elements) return;
@@ -53,7 +54,7 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
           .sendMessage({
             type: 'DEVTOOLS_SELECTION_UPDATED',
             tabId,
-            selection: { ...selection, framework: framework ?? null },
+            selection: { ...selection, framework: hideMembers(framework ?? null) },
           } satisfies UiMessage)
           .catch(() => {});
       });
