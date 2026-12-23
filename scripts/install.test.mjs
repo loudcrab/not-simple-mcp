@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-install-'));
+// CI has an 8.3 short path in TEMP, PowerShell reports the long one.
+const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-install-')));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const GEMINI = '.gemini/config/mcp_config.json';

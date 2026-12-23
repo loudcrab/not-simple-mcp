@@ -47,7 +47,8 @@ New-Item -ItemType Directory -Force -Path $TargetScriptsDir | Out-Null
 Copy-Item (Join-Path $RootDir "skill\not-simple-mcp\SKILL.md") (Join-Path $TargetSkillDir "SKILL.md") -Force
 Copy-Item (Join-Path $RootDir "skill\not-simple-mcp\scripts\nsm-cli.mjs") (Join-Path $TargetScriptsDir "nsm-cli.mjs") -Force
 
-$NsmConfig = @{
+# [ordered]: иначе в PowerShell 7 порядок ключей меняется от запуска к запуску
+$NsmConfig = [ordered]@{
     mcpServerEntry = $McpEntry
     extensionDir   = ($ExtensionDir -replace "\\", "/")
 } | ConvertTo-Json -Depth 4
