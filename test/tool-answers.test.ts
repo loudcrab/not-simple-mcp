@@ -314,3 +314,8 @@ test('an icon that is a control or a picture with a name is on the list, once', 
     }
   }
 });
+
+test('an exported test clicks at numbers', async () => {
+  const { specCode } = await exported([{ type: 'click', coordinate: ['1e2', 34] }], 't');
+  assert.match(specCode, /page\.mouse\.click\(100, 34\);/);
+});

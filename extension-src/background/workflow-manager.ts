@@ -598,7 +598,7 @@ export class WorkflowManager {
         if (loc) {
           lines.push(`  await ${loc}.click();`);
         } else if (Array.isArray(s.coordinate)) {
-          lines.push(`  await page.mouse.click(${s.coordinate[0]}, ${s.coordinate[1]});`);
+          lines.push(`  await page.mouse.click(${Number(s.coordinate[0])}, ${Number(s.coordinate[1])});`);
         }
       } else if (s.leftOut) {
         lines.push(`  // ${String(s.description).replace(/\s+/g, ' ')}`);
