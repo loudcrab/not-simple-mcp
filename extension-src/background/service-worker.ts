@@ -12,7 +12,7 @@ import { ensureOffscreenDocument } from './offscreen.ts';
 import { clearNotification, parseAgentNotification, showAgentState, showTab } from './notifications.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound } from './sound.ts';
-import { WebSocketBridge } from './ws-bridge.ts';
+import { HubBridge } from './bridge.ts';
 
 const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
 
@@ -78,13 +78,13 @@ async function emergencyStopAll() {
   return { stopped: true as const, ts: Date.now() };
 }
 
-const wsBridge = new WebSocketBridge({
-  toolExecutor,
-  tabGroupManager,
-  onEmergencyStop: emergencyStopAll,
-  onStatusChange: (connected) => {
-    chrome.action.setBadgeText({ text: connected ? 'ON' : '' }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ color: connected ? '#3B82F6' : '#71717A' }).catch(() => {});
+const bridge = new HubBridge({
+  execute: (sessionId, tool, args, options) => toolExecutor.executeTool(sessionId, tool, args, options),
+  onAgentLeft: (sessionId) => tabGroupManager.handleSessionDisconnected(sessionId),
+  onHealth: (health) => {
+    const text = health === 'connected' ? 'ON' : health === 'no-hub' || health === 'connecting' ? '' : '!';
+    chrome.action.setBadgeText({ text }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ color: text === 'ON' ? '#3B82F6' : '#FFAD1F' }).catch(() => {});
   },
 });
 
@@ -160,13 +160,14 @@ async function bootstrap() {
   await workflowManager.init();
   await userscriptManager.init();
   registerContextMenus();
-  await wsBridge.start();
+  await bridge.start();
   await chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(({ reason }) => {
   bootstrap().catch(console.error);
+  if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(console.error);
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -175,7 +176,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === WS_WATCHDOG_ALARM) {
-    wsBridge.ensureConnected();
+    bridge.ensureConnected();
     return;
   }
   workflowManager.handleAlarm(alarm).catch((err) => console.warn('[WorkflowAlarm]', err));
@@ -183,10 +184,10 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // Self-heal WS connection on user activity
 chrome.tabs.onActivated.addListener(() => {
-  wsBridge.ensureConnected();
+  bridge.ensureConnected();
 });
 chrome.windows.onFocusChanged.addListener((winId) => {
-  if (winId !== chrome.windows.WINDOW_ID_NONE) wsBridge.ensureConnected();
+  if (winId !== chrome.windows.WINDOW_ID_NONE) bridge.ensureConnected();
 });
 
 // Rehydrate interactive in-tab overlays across navigations / login redirects & clean closed tabs
@@ -248,7 +249,7 @@ chrome.runtime.onMessage.addListener(
       workflowManager,
       userscriptManager,
       toolExecutor,
-      wsBridge,
+      bridge,
       emergencyStopAll,
     })
   )

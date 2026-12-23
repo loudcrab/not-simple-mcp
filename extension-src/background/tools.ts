@@ -201,7 +201,7 @@ export class BrowserToolExecutor {
         configure_webauthn: (args, { tabId }) => this.ctx.cdp.configureWebAuthn(tabId, args),
         storage_manager: (args, { tabId, tab }) => handleStorageManager(tabId, tab.url || '', args),
         upload_image: (args, { tabId }) => this.input.handleUploadImage(tabId, args),
-        file_upload: (args, { tabId }) => this.input.handleFileUpload(tabId, args),
+        file_upload: (args, { tabId, call }) => this.input.handleFileUpload(tabId, args, call),
         gif_creator: (args, { tabId }) => this.ctx.gif.handle(tabId, args),
         browser_batch: (args, { sessionId, tabId, call }) => this.batch.handleBrowserBatch(sessionId, tabId, args, call),
         tab_ui_overlay: async (args, { tabId, session }) => {

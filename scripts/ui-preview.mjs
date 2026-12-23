@@ -23,8 +23,8 @@ const auditLog = [
   { ts: now - 15000, agentName: 'agy-research', tool: 'javascript_tool', domain: 'news.example.org', riskTier: 'sensitive', status: 'denied', durationMs: 3 },
 ];
 const base = {
-  name: 'Not Simple MCP', version: '2.4.0', extensionId: 'preview', uiLang: 'en', bridgeUrl: 'ws://127.0.0.1:18991/extension',
-  browserId: 'b_7f3a', browserLabel: 'Chrome · Work', securitySettings: { preset: 'smart_guard', enableInteractiveTabUi: true, allowlist: [], blocklist: [] },
+  name: 'Not Simple MCP', version: '2.4.0', extensionId: 'preview', uiLang: 'en',
+  securitySettings: { preset: 'smart_guard', enableInteractiveTabUi: true, allowlist: [], blocklist: [] },
   soundSettings: { enabled: true, volume: 0.6 }, permissionMode: 'smart_guard', lifecycleSettings: { defaultLifecycle: 'auto', idleCollapseMinutes: 10 },
   workflows: [{ id: 'w1', name: 'checkout', stepCount: 12, startUrl: 'https://shop.example.com' }], activeRecordings: [], schedules: [],
   userscripts: [
@@ -34,10 +34,20 @@ const base = {
   userScriptsApiAvailable: true, managementPermissionGranted: false, activeTabId: 1, activeTabUrl: 'https://github.com/loudcrab/not-simple-mcp', lastUserPick: null,
   tracePillEnabled: false, traceSpanCount: 0, auditLog,
 };
+const bridge = (health, extra = {}) => ({
+  health, detail: '', url: 'ws://127.0.0.1:18991/extension', hubVersion: '2.4.0', browserId: 'brw_7f3a', browserLabel: 'Chrome · Work', protocolVersion: 2, paired: true, pairing: null, ...extra,
+});
+const pairing = { code: '0123456789abcdef0123456789abcdef', expiresAt: now + 15 * 60_000 };
+const online = { ...base, bridge: bridge('connected'), sessions, pendingApprovals: [] };
+const off = (health, extra) => ({ ...base, bridge: bridge(health, extra), sessions: [], pendingApprovals: [] });
 const STATES = {
-  offline: { ...base, bridgeConnected: false, hasToken: false, sessions: [], pendingApprovals: [] },
-  online: { ...base, bridgeConnected: true, hasToken: true, sessions, pendingApprovals: [] },
-  approval: { ...base, bridgeConnected: true, hasToken: true, sessions, pendingApprovals: approvals },
+  first: off('no-hub', { paired: false, pairing, hubVersion: '', detail: 'Nothing answers at 127.0.0.1:18991.' }),
+  offline: off('no-hub', { detail: 'Nothing answers at 127.0.0.1:18991.' }),
+  unpaired: off('unpaired', { pairing, detail: 'This browser is not paired with the hub.' }),
+  unauthorized: off('unauthorized', { pairing, detail: 'The program on port 18991 did not prove that it is the hub this browser was paired with.' }),
+  mismatch: off('version-mismatch', { detail: 'Another program or a hub of an older version answers at 127.0.0.1:18991.' }),
+  online,
+  approval: { ...online, pendingApprovals: approvals },
 };
 
 const stub = (stateName) => `(() => {
@@ -101,4 +111,4 @@ http
     }
     res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
   })
-  .listen(PORT, '127.0.0.1', () => console.log(`ui preview: http://127.0.0.1:${PORT}/popup.html?state=offline|online|approval&lang=en|ru`));
+  .listen(PORT, '127.0.0.1', () => console.log(`ui preview: http://127.0.0.1:${PORT}/popup.html?state=first|offline|unpaired|unauthorized|mismatch|online|approval&lang=en|ru`));
