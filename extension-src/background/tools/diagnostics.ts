@@ -1,0 +1,84 @@
+import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { tellPage } from '../to-page.ts';
+import type { ToolContext } from './context.ts';
+import { ensureVisualIndicator } from './page-scripts.ts';
+import type { ReadTools } from './read.ts';
+
+export class DiagnosticsTools {
+  constructor(
+    private readonly ctx: ToolContext,
+    private readonly read: ReadTools
+  ) {}
+
+  async handleSetLogpoints(tabId: number, args: ToolArgs<'set_logpoints'>) {
+    const action = args.action || 'add';
+    if (action === 'add') {
+      const added = await this.ctx.cdp.addLogpoint(tabId, args);
+      return { status: 'logpoint_added', tabId, logpoint: added };
+    }
+    if (action === 'list') {
+      return { tabId, logpoints: this.ctx.cdp.listLogpoints(tabId) };
+    }
+    if (action === 'remove') {
+      if (!args.logpointId) throw new Error('logpointId is required for set_logpoints.remove');
+      return this.ctx.cdp.removeLogpoint(tabId, args.logpointId);
+    }
+    if (action === 'clear') {
+      return this.ctx.cdp.clearLogpoints(tabId);
+    }
+    throw new Error(`Unknown set_logpoints action: ${action}`);
+  }
+
+  handleWipeLogs(sessionId: string, tabId: number, args: ToolArgs<'wipe_logs'>) {
+    const cdpCleared = this.ctx.cdp.wipeLogs(tabId, {
+      clearConsole: args.clearConsole !== false,
+      clearNetwork: args.clearNetwork !== false,
+      clearDialogs: args.clearDialogs !== false,
+      preserveLog: args.preserveLog,
+    });
+    const traceCleared = args.clearTraces ? this.ctx.traces.clear(sessionId).cleared : 0;
+    if (args.clearSnapshotCache) {
+      this.read.forgetSnapshot(tabId);
+    }
+    return {
+      status: 'wiped',
+      ...cdpCleared,
+      traceSpansCleared: traceCleared,
+    };
+  }
+
+  /** wipe_logs without a tab. */
+  wipeSessionTraces(sessionId: string, args: ToolArgs<'wipe_logs'>) {
+    const { cleared } = args.clearTraces !== false ? this.ctx.traces.clear(sessionId) : { cleared: 0 };
+    return { status: 'wiped', scope: 'session', traceSpansCleared: cleared };
+  }
+
+  async handleSessionTrace(sessionId: string, args: ToolArgs<'session_trace'>) {
+    const action = args.action || 'export_jsonl';
+    const targetSession = args.allSessions ? undefined : args.targetSessionId || sessionId;
+
+    if (action === 'toggle_pill') {
+      this.ctx.traces.showTracePill = Boolean(args.enabled);
+      if (typeof args.tabId === 'number' && typeof chrome !== 'undefined') {
+        await ensureVisualIndicator(args.tabId);
+        await tellPage(args.tabId, {
+          type: 'UPDATE_TRACE_PILL',
+          visible: this.ctx.traces.showTracePill,
+          spanCount: this.ctx.traces.getSpans({ sessionId: targetSession }).length,
+        });
+      }
+      return { showTracePill: this.ctx.traces.showTracePill };
+    }
+
+    if (action === 'clear') {
+      return this.ctx.traces.clear(targetSession);
+    }
+
+    if (action === 'list_spans') {
+      const spans = this.ctx.traces.getSpans({ sessionId: targetSession, limit: args.limit || 100 });
+      return { count: spans.length, spans };
+    }
+
+    return this.ctx.traces.exportJsonl({ sessionId: targetSession, limit: args.limit || 1000 });
+  }
+}

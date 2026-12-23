@@ -598,7 +598,7 @@ async function testSavePathAndJavaScriptToolLimits() {
     );
     assert.equal(typeof postKeep.base64, 'string', 'includeBase64: true preserves base64 alongside savedTo');
 
-    const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
+    const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
     const { BrowserToolExecutor, sanitizeJsValue } = await import(toolsUrl);
     const arr600 = Array.from({ length: 600 }, (_, i) => i);
     assert.equal(sanitizeJsValue(arr600).length, 600, 'default array limit raised above 200 (1000)');
@@ -936,7 +936,7 @@ async function testV22GuardFallbackAndTracing() {
   assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_1\]/, 'Must discover button inside closed Shadow DOM');
 
   // 5. Verify browser_batch auto-attaches diagnostic failure screenshot
-  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
+  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
   const { BrowserToolExecutor } = await import(toolsUrl);
   const batchExec = new BrowserToolExecutor({
     tabGroupManager: {
@@ -1350,7 +1350,7 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
 
 async function testV23FeaturesDomDiffHeapReactPlaywright() {
   // 1. Incremental DOM Snapshot Diffing
-  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
+  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
   const { computeSnapshotDiff } = await import(toolsUrl);
   const diff = computeSnapshotDiff(
     {

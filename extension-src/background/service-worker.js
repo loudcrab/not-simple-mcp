@@ -5,7 +5,7 @@ import { SecurityManager } from './security-manager.ts';
 import { TabUiOverlayManager } from './tab-ui-manager.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
 import { UserscriptManager } from './userscript-manager.ts';
-import { BrowserToolExecutor } from './tools.js';
+import { BrowserToolExecutor } from './tools.ts';
 import { WebSocketBridge } from './ws-bridge.js';
 
 const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
@@ -206,15 +206,15 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
     }
     if (!tab?.id) return;
     if (info.menuItemId === 'nsm-pick-element') {
-      await toolExecutor.handlePickFromPage('user-ctx', { mode: 'element', tabId: undefined });
+      await toolExecutor.picker.handlePickFromPage('user-ctx', { mode: 'element', tabId: undefined });
       return;
     }
     if (info.menuItemId === 'nsm-pick-region') {
-      await toolExecutor.handlePickFromPage('user-ctx', { mode: 'region', tabId: undefined });
+      await toolExecutor.picker.handlePickFromPage('user-ctx', { mode: 'region', tabId: undefined });
       return;
     }
     if (info.menuItemId === 'nsm-start-stickers') {
-      const ctrl = toolExecutor.buildStickerController(null);
+      const ctrl = toolExecutor.stickers.controller();
       await ctrl.handleAction(tab.id, { action: 'start_stickers', waitForDone: false });
       return;
     }
@@ -358,7 +358,7 @@ async function buildUiState() {
     managementPermissionGranted: Boolean(hasMgmtPerm),
     activeTabId: activeTab?.id || null,
     activeTabUrl: activeTab?.url || '',
-    lastUserPick: toolExecutor?.lastUserPick || null,
+    lastUserPick: toolExecutor?.picker.lastUserPick || null,
     tracePillEnabled: Boolean(traceManager.showTracePill),
     traceSpanCount: traceManager.spans.length,
     auditLog: securityManager.getAuditLog({ limit: 80 }),
@@ -445,13 +445,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'TAB_ASK_RESPONSE') {
-    const ok = toolExecutor.resolveTabAsk(msg.requestId, msg.decision);
+    const ok = toolExecutor.tabs.tabAsks.answer(msg.requestId, msg.decision);
     sendResponse({ ok });
     return false;
   }
 
   if (msg.type === 'NSM_PICKER_RESULT') {
-    const ok = toolExecutor.resolvePickerResult(msg.requestId, msg);
+    const ok = toolExecutor.picker.pickers.answer(msg.requestId, msg);
     sendResponse({ ok });
     return false;
   }
@@ -464,7 +464,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'NSM_STICKER_ADDED') {
     const tabId = sender.tab?.id;
-    toolExecutor
+    toolExecutor.stickers
       .recordStickerFromPage(tabId, msg.sticker)
       .then((item) => sendResponse({ ok: Boolean(item), sticker: item }))
       .catch(() => sendResponse({ ok: false }));
@@ -472,7 +472,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'NSM_STICKER_SESSION_DONE') {
-    const ok = toolExecutor.resolveStickerSession(msg.requestId, msg);
+    const ok = toolExecutor.stickers.sessions.answer(msg.requestId, msg);
     sendResponse({ ok });
     return false;
   }
@@ -481,7 +481,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       if (!activeTab?.id) throw new Error('No active tab');
-      const ctrl = toolExecutor.buildStickerController(null);
+      const ctrl = toolExecutor.stickers.controller();
       const res = await ctrl.handleAction(activeTab.id, { action: 'start_stickers', waitForDone: false });
       sendResponse({ ok: true, result: res });
     })().catch((err) => sendResponse({ ok: false, error: err?.message }));
@@ -495,7 +495,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (payload.action === 'run_now' && !payload.tabId && activeTab?.id) {
         payload.tabId = activeTab.id;
       }
-      const res = await toolExecutor.handleUserscriptManager('ui-userscript', payload, activeTab?.url || '');
+      const res = await toolExecutor.userscripts.handleUserscriptManager(payload, activeTab?.url || '');
       sendResponse({ ok: true, result: res });
     })().catch((err) => sendResponse({ ok: false, error: err?.message }));
     return true;
@@ -544,7 +544,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'UI_TOGGLE_TRACE_PILL') {
     (async () => {
       const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      const res = await toolExecutor.handleSessionTrace('ui', {
+      const res = await toolExecutor.diagnostics.handleSessionTrace('ui', {
         action: 'toggle_pill',
         enabled: Boolean(msg.enabled),
         tabId: activeTab?.id,
@@ -555,7 +555,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'UI_START_PICKER') {
-    toolExecutor
+    toolExecutor.picker
       .handlePickFromPage('ui-picker', { mode: msg.mode || 'element' })
       .then((res) => sendResponse({ ok: true, result: res }))
       .catch((err) => sendResponse({ ok: false, error: err?.message }));
@@ -574,7 +574,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'UI_WORKFLOW_ACTION') {
-    toolExecutor
+    toolExecutor.workflows
       .handleWorkflowRecorder('ui-workflow', msg.payload || {})
       .then((res) => sendResponse({ ok: true, result: res }))
       .catch((err) => sendResponse({ ok: false, error: err?.message }));

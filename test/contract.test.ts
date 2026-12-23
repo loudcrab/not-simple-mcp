@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BrowserToolExecutor } from '../extension-src/background/tools.js';
+import { BrowserToolExecutor } from '../extension-src/background/tools.ts';
 import type { ToolDef } from '../protocol/define.ts';
 import { MCP_TOOLS } from '../protocol/json-schema.ts';
 import { TOOLS } from '../protocol/tools/index.ts';

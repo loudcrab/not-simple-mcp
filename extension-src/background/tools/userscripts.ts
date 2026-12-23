@@ -1,0 +1,93 @@
+import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import type { SessionCall } from '../dispatch.ts';
+import { formatUserScript } from '../userscript-manager.ts';
+import type { ToolContext } from './context.ts';
+
+export class UserscriptTools {
+  constructor(private readonly ctx: ToolContext) {}
+
+  async runUserscriptManager(args: ToolArgs<'userscript_manager'>, { sessionId, startTs }: SessionCall) {
+    let targetTabUrl: string | null = null;
+    if (typeof args.tabId === 'number') {
+      const asserted = await this.ctx.tabGroups.assertTabConfinement(sessionId, args.tabId);
+      targetTabUrl = asserted.tab?.url || null;
+    }
+    const perm = await this.ctx.permissions.checkToolPermission(
+      sessionId,
+      args.tabId || null,
+      'userscript_manager',
+      targetTabUrl,
+      args
+    );
+    if (!perm.allowed) throw new Error(perm.error);
+    const res = await this.handleUserscriptManager(args, targetTabUrl);
+    this.ctx.permissions.recordAudit({
+      sessionId,
+      tabId: args.tabId || null,
+      tool: 'userscript_manager',
+      riskTier: perm.tier || 'safe_read',
+      decision: perm.decision || 'auto',
+      status: 'ok',
+      durationMs: Date.now() - startTs,
+      summary: `userscript_manager.${args.action || 'list'}`,
+    });
+    return res;
+  }
+
+  async handleUserscriptManager(args: Partial<ToolArgs<'userscript_manager'>>, currentTabUrl: string | null) {
+    await this.ctx.userscripts.init();
+    const action = args.action || 'list';
+
+    if (action === 'check_api') {
+      const available = await this.ctx.userscripts.isUserScriptsApiAvailable();
+      return {
+        userScriptsApiAvailable: available,
+        extensionId: typeof chrome !== 'undefined' && chrome.runtime?.id ? chrome.runtime.id : '',
+        instructions: available
+          ? 'chrome.userScripts MV3 API is enabled and ready for persistent JS userscripts.'
+          : 'To run persistent JS userscripts automatically on page load, open chrome://extensions, click Details on Not Simple MCP, and enable "Allow User Scripts" (or enable Developer Mode). Custom CSS and Declarative DOM rules work immediately even without it.',
+      };
+    }
+
+    if (action === 'list') {
+      return this.ctx.userscripts.list({ url: args.url || currentTabUrl || '' });
+    }
+
+    if (action === 'get') {
+      return this.ctx.userscripts.get(args.scriptId || args.name);
+    }
+
+    if (action === 'create' || action === 'update') {
+      return this.ctx.userscripts.createOrUpdate(args);
+    }
+
+    if (action === 'toggle') {
+      return this.ctx.userscripts.toggle(args.scriptId || args.name, args.enabled);
+    }
+
+    if (action === 'delete') {
+      return this.ctx.userscripts.remove(args.scriptId || args.name);
+    }
+
+    if (action === 'export_userjs') {
+      const found = await this.ctx.userscripts.get(args.scriptId || args.name);
+      const source = formatUserScript(found.script);
+      return {
+        scriptId: found.script.id,
+        name: found.script.name,
+        filename: `${found.script.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'script'}.user.js`,
+        textContent: source,
+        userjsSource: source,
+      };
+    }
+
+    if (action === 'run_now') {
+      if (typeof args.tabId !== 'number') {
+        throw new Error('tabId is required for userscript_manager action="run_now"');
+      }
+      return this.ctx.userscripts.runNow(args.tabId, args.scriptId || args.name, this.ctx.cdp);
+    }
+
+    throw new Error(`Unknown userscript_manager action: ${action}`);
+  }
+}

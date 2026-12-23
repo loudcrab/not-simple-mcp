@@ -1,0 +1,125 @@
+import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import type { GifFrame } from '../../shared/messages.ts';
+import type { CDPDebuggerManager } from '../cdp-manager.ts';
+import { askOffscreen } from '../to-page.ts';
+
+interface EncodedGif {
+  base64: string;
+  frameCount: number;
+  width: number;
+  height: number;
+  byteLength: number;
+}
+
+const frameOf = (
+  shot: { dataUrl: string },
+  delay: number,
+  label: string,
+  coordinate: number[] | null = null,
+  startCoordinate: number[] | null = null
+): GifFrame => ({ dataUrl: shot.dataUrl, timestamp: Date.now(), delay, coordinate, startCoordinate, label });
+
+export class GifRecorder {
+  private readonly gifRecorders = new Map<number, { active: boolean; frames: GifFrame[] }>();
+
+  constructor(
+    private readonly cdp: CDPDebuggerManager,
+    private readonly ensureOffscreen: () => Promise<unknown>
+  ) {}
+
+  /** Adds a frame when this tab is being recorded. */
+  async record(
+    tabId: number,
+    { label, coordinate, startCoordinate }: { label: string; coordinate?: number[]; startCoordinate?: number[] }
+  ) {
+    const rec = this.gifRecorders.get(tabId);
+    if (!rec || !rec.active) return;
+    try {
+      const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' });
+      rec.frames.push(frameOf(shot, 850, label, coordinate, startCoordinate));
+    } catch {}
+  }
+
+  forget(tabId: number) {
+    this.gifRecorders.delete(tabId);
+  }
+
+  async handle(tabId: number, args: ToolArgs<'gif_creator'>) {
+    const action = args.action;
+    if (action === 'start_recording') {
+      const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' });
+      this.gifRecorders.set(tabId, {
+        active: true,
+        frames: [frameOf(shot, 900, 'Start recording')],
+      });
+      return { status: 'recording_started', tabId, frameCount: 1 };
+    }
+
+    if (action === 'stop_recording') {
+      const rec = this.gifRecorders.get(tabId);
+      if (!rec) return { status: 'not_recording', frameCount: 0 };
+      const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' }).catch(() => null);
+      if (shot) {
+        rec.frames.push(frameOf(shot, 1100, 'Completed'));
+      }
+      rec.active = false;
+      return { status: 'recording_stopped', tabId, frameCount: rec.frames.length };
+    }
+
+    if (action === 'clear') {
+      this.gifRecorders.delete(tabId);
+      return { status: 'cleared', tabId };
+    }
+
+    if (action === 'export') {
+      const rec = this.gifRecorders.get(tabId);
+      if (!rec || rec.frames.length === 0) {
+        throw new Error('No GIF frames recorded for this tab. Call start_recording first.');
+      }
+      await this.ensureOffscreen();
+      const filename = args.filename || `not-simple-mcp-${Date.now()}.gif`;
+
+      const encoded = await askOffscreen<EncodedGif>({
+        type: 'GENERATE_GIF',
+        frames: rec.frames,
+        options: args.options || {},
+      });
+
+      if (!encoded || !encoded.success) {
+        throw new Error(encoded?.error || 'GIF encoding failed in offscreen document');
+      }
+
+      if (args.download !== false) {
+        const gifId = `gif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await chrome.storage.local.set({
+          [`nsmGif_${gifId}`]: {
+            base64: encoded.base64,
+            filename,
+            timestamp: Date.now(),
+          },
+        });
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        const viewerTab = await chrome.tabs.create({
+          url: chrome.runtime.getURL(`gif_viewer.html?id=${encodeURIComponent(gifId)}`),
+          windowId: tab?.windowId,
+          active: false,
+        });
+        if (tab?.groupId && tab.groupId !== -1) {
+          await chrome.tabs.group({ tabIds: [viewerTab.id as number], groupId: tab.groupId }).catch(() => {});
+        }
+      }
+
+      return {
+        status: 'exported',
+        filename,
+        frameCount: encoded.frameCount,
+        width: encoded.width,
+        height: encoded.height,
+        byteLength: encoded.byteLength,
+        base64: args.includeBase64 ? encoded.base64 : undefined,
+      };
+    }
+
+    throw new Error(`Unknown gif_creator action: ${action}`);
+  }
+}
