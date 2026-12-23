@@ -295,7 +295,7 @@
   "ask_close_tab": "Fermer votre onglet « {title} » ({site})",
   "ask_risky": "Action risquée sur {place} : « {what} »",
   "ask_input": "Saisie ({act}) sur {place}",
-  "ask_unseen_field": "un champ que l’extension ne peut pas voir",
+  "ask_unseen_field": "saisie, Entrée et Espace dans un champ que l’extension ne peut pas voir ({site})",
   "ask_every_site": "tous les sites",
   "ask_script_create": "Ajouter le script « {name} » : {scope}",
   "ask_script_update": "Modifier le script « {name} » : {scope}",

@@ -295,7 +295,7 @@
   "ask_close_tab": "Ihren Tab „{title}“ ({site}) schließen",
   "ask_risky": "Riskante Aktion auf {place}: „{what}“",
   "ask_input": "Eingabe ({act}) auf {place}",
-  "ask_unseen_field": "ein Feld, das die Erweiterung nicht sehen kann",
+  "ask_unseen_field": "Tippen, Eingabe- und Leertaste in einem Feld, das die Erweiterung nicht sehen kann ({site})",
   "ask_every_site": "alle Websites",
   "ask_script_create": "Skript „{name}“ hinzufügen: {scope}",
   "ask_script_update": "Skript „{name}“ ändern: {scope}",

@@ -115,6 +115,7 @@ export interface PermissionContext {
   agentName?: string;
   targetLabel?: string;
   isSensitiveField?: boolean;
+  unseenIn?: string;
   /** A question to the user ends with the call that asked it. */
   call?: RunningCall;
   note?: CallNote;
@@ -354,7 +355,7 @@ export class ToolDispatcher {
       name,
       goesTo ?? (tab.url || ''),
       args,
-      { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField }
+      { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField, unseenIn: aim.unseenIn }
     );
     assertAllowed(perm);
     if (perm.decision && perm.decision !== 'auto') {

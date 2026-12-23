@@ -295,7 +295,7 @@
   "ask_close_tab": "あなたのタブ「{title}」({site}) を閉じる",
   "ask_risky": "危険な操作 ({place}): 「{what}」",
   "ask_input": "入力 ({act}): {place}",
-  "ask_unseen_field": "拡張機能から見えない入力欄",
+  "ask_unseen_field": "拡張機能から見えない入力欄での入力、Enter、Space ({site})",
   "ask_every_site": "すべてのサイト",
   "ask_script_create": "スクリプト「{name}」を追加: {scope}",
   "ask_script_update": "スクリプト「{name}」を変更: {scope}",

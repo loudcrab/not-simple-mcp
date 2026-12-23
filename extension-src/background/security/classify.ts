@@ -63,6 +63,8 @@ export interface ActionContext {
   /** What the page calls the element the call acts on. */
   targetLabel?: string;
   isSensitiveField?: boolean;
+  /** The page or frame of a field the extension cannot see. */
+  unseenIn?: string;
   /** Says it better than the tool and the site would. */
   summary?: string;
   /** What the summary leaves out. */
@@ -257,9 +259,10 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     if (context.isSensitiveField || isDangerous(words)) {
       // The value of a secret field is for that field alone, neither for the screen nor for the log.
       const shown = context.isSensitiveField ? context.targetLabel || args.selector || args.ref || '' : words;
-      const what = shown.trim().slice(0, 60);
+      const what = context.unseenIn ? shown : shown.trim().slice(0, 60);
       const detail = `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || (context.isSensitiveField ? shown : args.instruction || args.ref || '')}"`;
-      return ask('Potentially irreversible or financial action detected', t('ask_risky', { place, what }), detail, `${detail}\n${words}`);
+      return ask('Potentially irreversible or financial action detected', t('ask_risky', { place, what }), detail, context.unseenIn ? `typing in ${context.unseenIn}` : `${detail}\n${words}`);
+
     }
   }
 

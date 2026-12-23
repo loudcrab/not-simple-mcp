@@ -295,7 +295,7 @@
   "ask_close_tab": "आपका टैब \"{title}\" ({site}) बंद करें",
   "ask_risky": "{place} पर जोखिम वाली कार्रवाई: \"{what}\"",
   "ask_input": "{place} पर इनपुट ({act})",
-  "ask_unseen_field": "ऐसा फ़ील्ड जिसे एक्सटेंशन नहीं देख सकता",
+  "ask_unseen_field": "ऐसे फ़ील्ड में टाइपिंग, Enter और Space जिसे एक्सटेंशन नहीं देख सकता ({site})",
   "ask_every_site": "सभी साइटें",
   "ask_script_create": "स्क्रिप्ट \"{name}\" जोड़ें: {scope}",
   "ask_script_update": "स्क्रिप्ट \"{name}\" बदलें: {scope}",

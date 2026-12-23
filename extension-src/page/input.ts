@@ -209,11 +209,13 @@ export type PressKey = 'Enter' | 'Space' | null;
 export function labelTargets(targets: TargetPointer[], key: PressKey) {
   const BUTTONS = 'button, a[href], summary, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
   const SUBMITS = 'button:not([type="button"], [type="reset"]), input[type="submit"], input[type="image"]';
-  let isUnseen = false as boolean;
+  let unseenIn = '' as string;
   const focused = () => {
     const { el, isHidden } = window.__nsmFocused?.() ?? { el: null, isHidden: true };
-    isUnseen ||= isHidden;
-    return isHidden ? null : el;
+    if (!isHidden) return el;
+    const src = (el as HTMLIFrameElement | null)?.src || '';
+    unseenIn = (/^https?:/.test(src) ? src : location.href).split(/[?#]/)[0];
+    return null;
   };
   const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
@@ -252,7 +254,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
-  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(isUnseen && { isUnseen }) };
+  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(unseenIn && { unseenIn }) };
 }
 
 export function resolveRef(ref: string, scroll: boolean) {

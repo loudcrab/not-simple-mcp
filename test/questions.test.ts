@@ -115,6 +115,33 @@ test('typing asks wherever the password field is, and where the field cannot be 
   }
 });
 
+test('an answer about a field that cannot be seen holds for typing, Enter and Space in it, and never for a click', async () => {
+  const shop = () => {
+    const { run, document, page } = openShop('<button id="pay">Pay $99</button><iframe src="https://card.example/number?id=1"></iframe><iframe src="https://chat.example/box"></iframe>');
+    const frames = [...document.querySelectorAll('iframe')];
+    for (const frame of frames) Object.defineProperty(frame, 'contentDocument', { value: null });
+    const asked = async (args: object, decision: ApprovalDecision = 'deny') => (await run('computer', args, decision)).questions;
+    return { asked, card: frames[0], chat: frames[1], click: { action: 'left_click', ref: page.refOf('#pay') } };
+  };
+  const type = (text: string) => ({ action: 'type', text });
+  const press = (text: string) => ({ action: 'key', text });
+
+  const first = shop();
+  first.card.focus();
+  const [question] = await first.asked(type('4242'), 'allow_session');
+  assert.match(question, /typing, Enter and Space in a field the extension cannot see \(card\.example\)/);
+  for (const args of [type('12/30'), press('Enter'), press('Space')]) assert.deepEqual(await first.asked(args), [], JSON.stringify(args));
+  assert.match((await first.asked(first.click))[0], /Pay \$99/);
+  first.chat.focus();
+  assert.match((await first.asked(type('hello')))[0], /chat\.example/, 'another frame is another question');
+
+  const second = shop();
+  await second.asked(second.click, 'allow_session');
+  assert.deepEqual(await second.asked(second.click), []);
+  second.card.focus();
+  for (const args of [type('4242'), press('Enter')]) assert.equal((await second.asked(args)).length, 1, JSON.stringify(args));
+});
+
 test('the name of a button is found from its icon, its label and its web component', async () => {
   const layout = { '#icon': [0, 0, 20, 20], '#close': [0, 40, 20, 20], '#img': [0, 80, 20, 20], '#plain': [0, 120, 20, 20], '#from': [100, 0, 20, 20], '#bin': [100, 40, 20, 20] } as const;
   const { run, document } = openShop(
