@@ -111,7 +111,7 @@ export class TabTools {
       throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Tab #${targetTab.id} uses protected scheme '${blockedScheme}'.`);
     }
     const domain = this.ctx.permissions.extractDomain(targetTab.url || '');
-    const blockedDomain = this.ctx.permissions.isDomainBlocked(domain);
+    const blockedDomain = this.ctx.permissions.isUrlBlocked(targetTab.url);
     if (blockedDomain) {
       throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Tab #${targetTab.id} domain '${domain}' is blocked (${blockedDomain}).`);
     }

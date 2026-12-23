@@ -113,7 +113,7 @@ declare global {
       opt_confirm_new_domain: 'Ask before opening a new untrusted domain',
       opt_allow_file_urls: 'Allow file:// pages',
       opt_allowlist_title: 'Allowed sites, one per line (*.example.com works)',
-      opt_blocklist_title: 'Blocked sites, one per line (*.example.com works)',
+      opt_blocklist_title: 'Blocked sites, one per line (*.example.com and example.com/admin work)',
 
       // Interactive In-Tab UI & Sound Settings (Options)
       opt_tab_ui_card_title: 'Agent UI on pages',
@@ -339,7 +339,7 @@ declare global {
       opt_confirm_new_domain: 'Спрашивать при первом открытии нового домена',
       opt_allow_file_urls: 'Разрешить страницы file://',
       opt_allowlist_title: 'Разрешённые сайты, по одному в строке (можно *.example.com)',
-      opt_blocklist_title: 'Заблокированные сайты, по одному в строке (можно *.example.com)',
+      opt_blocklist_title: 'Заблокированные сайты, по одному в строке (можно *.example.com и example.com/admin)',
 
       // Interactive In-Tab UI & Sound Settings (Options)
       opt_tab_ui_card_title: 'Интерфейс агента на страницах',

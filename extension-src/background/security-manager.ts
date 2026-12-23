@@ -137,6 +137,32 @@ export function matchDomainPattern(domain: string, pattern: string) {
   }
 }
 
+/** `example.com/admin*` → its host and path patterns; a scheme and a lone slash mean nothing. */
+function splitSitePattern(pattern: string): { host: string; path: string } {
+  const [, host, path] = /^([^/]*)(.*)$/.exec(String(pattern || '').trim().toLowerCase().replace(/^[a-z*]+:\/\//, '')) || [];
+  return { host: (host || '').replace(/:\d+$/, ''), path: path === '/' || path === '/*' ? '' : path || '' };
+}
+
+/** The address as the server reads it: `/%61dmin` and `//admin` open the same page as `/admin`. */
+function normalizedPath(url: URL): string {
+  let path = url.pathname + url.search + url.hash;
+  try {
+    path = decodeURIComponent(path);
+  } catch {}
+  return path.replace(/\/{2,}/g, '/').toLowerCase();
+}
+
+/** `example.com/admin` covers that page and everything below it, on every port. */
+function matchSitePattern(url: string, pattern: string): boolean {
+  const { host, path } = splitSitePattern(pattern);
+  if (!URL.canParse(url)) return false;
+  const target = new URL(url);
+  if (!matchDomainPattern(target.hostname, host)) return false;
+  if (!path) return true;
+  const wanted = path.replace(/\/$/, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${wanted}(?:[/?#].*)?$`, 's').test(normalizedPath(target));
+}
+
 export class SecurityManager {
   private readonly tabGroupManager: TabGroupManager | null;
   private readonly playOffscreenSound: (kind: SoundKind) => unknown;
@@ -265,9 +291,20 @@ export class SecurityManager {
   isExplicitlyBlockedDomain(domain: string) {
     if (!domain) return false;
     for (const pat of this.settings.blockedDomains || []) {
-      if (matchDomainPattern(domain, pat)) return `blockedDomains (${pat})`;
+      const { host, path } = splitSitePattern(pat);
+      if (!path && matchDomainPattern(domain, host)) return `blockedDomains (${pat})`;
     }
     return false;
+  }
+
+  private isPathBlocked(url: string) {
+    const pat = (this.settings.blockedDomains || []).find((p) => splitSitePattern(p).path && matchSitePattern(url, p));
+    return pat ? `blockedDomains (${pat})` : false;
+  }
+
+  /** The site or this very page is blocked. */
+  isUrlBlocked(url?: string | null) {
+    return this.isDomainBlocked(this.extractDomain(url)) || this.isPathBlocked(url || '');
   }
 
   isDomainBlocked(domain: string) {
@@ -297,14 +334,14 @@ export class SecurityManager {
       }
     }
     for (const d of rawDomains) {
-      const clean = String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      if (!clean) continue;
-      if (clean.startsWith('*.')) {
-        const root = clean.slice(2);
-        patterns.add(`*://${root}/*`);
-        patterns.add(`*://*.${root}/*`);
-      } else {
-        patterns.add(`*://${clean}/*`);
+      const { host, path } = splitSitePattern(d);
+      if (!host) continue;
+      const base = path.replace(/\/$/, '');
+      const hosts = host.startsWith('*.') ? [host.slice(2), host] : [host];
+      for (const h of hosts) {
+        // A match pattern ends where it ends, so the page itself and what is below it are two patterns.
+        if (path) for (const end of ['', '/*', '?*']) patterns.add(`*://${h}${base}${end}`);
+        else patterns.add(`*://${h}/*`);
       }
     }
     return Array.from(patterns);
@@ -380,7 +417,7 @@ export class SecurityManager {
           detailPreview: args.action || 'tab_ui_overlay',
         };
       }
-      const explicitBlock = this.isExplicitlyBlockedDomain(domain);
+      const explicitBlock = this.isExplicitlyBlockedDomain(domain) || this.isPathBlocked(url);
       if (explicitBlock) {
         return {
           tier: 'blocked',
@@ -397,7 +434,7 @@ export class SecurityManager {
       };
     }
 
-    const blockedReason = this.isDomainBlocked(domain);
+    const blockedReason = this.isDomainBlocked(domain) || this.isPathBlocked(url);
     if (blockedReason) {
       return {
         tier: 'blocked',
@@ -415,7 +452,7 @@ export class SecurityManager {
           return { tier: 'blocked', reason: `Protected scheme '${s}' in parallel_extract`, summary: s, detailPreview: u };
         }
         const d = this.extractDomain(u);
-        const br = this.isDomainBlocked(d);
+        const br = this.isUrlBlocked(u);
         if (br) {
           return { tier: 'blocked', reason: `Blocked domain '${d}' in parallel_extract (${br})`, summary: d, detailPreview: u };
         }
@@ -615,7 +652,7 @@ export class SecurityManager {
           return { tier: 'blocked', reason: `Protected scheme '${bs}' in storage_manager`, summary: bs, detailPreview: tu };
         }
         const td = this.extractDomain(tu);
-        const bd = this.isDomainBlocked(td);
+        const bd = this.isUrlBlocked(tu);
         if (bd) {
           return { tier: 'blocked', reason: `Blocked domain '${td}' in storage_manager (${bd})`, summary: td, detailPreview: tu };
         }
@@ -1061,9 +1098,10 @@ export class SecurityManager {
     await this.loadSettings();
     const fromDomain = this.extractDomain(fromUrl);
     const toDomain = this.extractDomain(toUrl);
-    if (!fromDomain || !toDomain || fromDomain === toDomain) return { ok: true };
+    if (!fromDomain || !toDomain) return { ok: true };
 
-    const blocked = this.isDomainBlocked(toDomain) || this.isBlockedScheme(toUrl);
+    const blocked = this.isUrlBlocked(toUrl) || this.isBlockedScheme(toUrl);
+    if (fromDomain === toDomain && !blocked) return { ok: true };
     if (blocked) {
       this.recordAudit({
         sessionId,
