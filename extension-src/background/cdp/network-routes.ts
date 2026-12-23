@@ -50,17 +50,8 @@ export class NetworkRoutes {
       if (method !== 'Fetch.requestPaused') return;
       this.handleFetchPaused(tabId, params as unknown as PausedRequest).catch(() => {});
     });
-    // Interception ends with the debugger session.
-    session.onAttach(async (tabId) => {
-      if (!this.networkRoutes.get(tabId)?.length) return;
-      await chrome.debugger
-        .sendCommand({ tabId }, 'Fetch.enable', { patterns: [{ urlPattern: '*' }] })
-        .catch(() => {});
-    });
-    session.onTabClosed((tabId) => {
-      this.networkRoutes.delete(tabId);
-      this.extraHttpHeaders.delete(tabId);
-    });
+    session.held.register('network mocks', this.networkRoutes);
+    session.held.register('extra headers', this.extraHttpHeaders);
   }
 
   private async handleFetchPaused(tabId: number, params: PausedRequest) {
@@ -154,13 +145,13 @@ export class NetworkRoutes {
       hitCount: 0,
     };
 
-    const routes = this.networkRoutes.get(tabId) || [];
-    routes.push(route);
-    this.networkRoutes.set(tabId, routes);
-
+    // First, or a route that Chrome has not taken would be listed.
     await this.session.sendCommand(tabId, 'Fetch.enable', {
       patterns: [{ urlPattern: '*' }],
     });
+    const routes = this.networkRoutes.get(tabId) || [];
+    routes.push(route);
+    this.networkRoutes.set(tabId, routes);
 
     return {
       routeId: route.id,
@@ -176,21 +167,18 @@ export class NetworkRoutes {
   }
 
   async removeNetworkRoute(tabId: number, routeId: string | null = null) {
-    if (!routeId) {
+    const routes = this.networkRoutes.get(tabId) || [];
+    const next = routeId ? routes.filter((r) => r.id !== routeId) : [];
+    if (routeId && next.length === routes.length) throw new Error(`Route '${routeId}' not found on tab ${tabId}`);
+    if (next.length > 0) {
+      this.networkRoutes.set(tabId, next);
+    } else {
       this.networkRoutes.delete(tabId);
       if (this.session.attachedTabs.has(tabId)) {
         await this.session.sendCommand(tabId, 'Fetch.disable', {}).catch(() => {});
       }
-      return { removed: 'all', remaining: 0 };
     }
-    const routes = this.networkRoutes.get(tabId) || [];
-    const next = routes.filter((r) => r.id !== routeId);
-    if (next.length === routes.length) throw new Error(`Route '${routeId}' not found on tab ${tabId}`);
-    this.networkRoutes.set(tabId, next);
-    if (next.length === 0 && this.session.attachedTabs.has(tabId)) {
-      await this.session.sendCommand(tabId, 'Fetch.disable', {}).catch(() => {});
-    }
-    return { removed: routeId, remaining: next.length };
+    return { removed: routeId || 'all', remaining: next.length };
   }
 
   async setExtraHttpHeaders(tabId: number, headers: Record<string, unknown> = {}, { injectTraceparent = false } = {}) {

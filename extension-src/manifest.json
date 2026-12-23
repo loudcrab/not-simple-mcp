@@ -67,14 +67,8 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content/accessibility-tree.js", "content/form-send-guard.js"],
-      "run_at": "document_start",
-      "world": "MAIN",
-      "all_frames": true
-    },
-    {
-      "matches": ["<all_urls>"],
       "js": [
+        "content/accessibility-tree.js",
         "shared/i18n.js",
         "content/cursor-motion.js",
         "content/agent-visual-indicator.js"

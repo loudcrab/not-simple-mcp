@@ -3,7 +3,6 @@ import type { CdpSession } from './session.ts';
 const MAX_TRACE_EVENTS = 15000;
 
 interface Trace {
-  active: boolean;
   startedAt: number;
   categories: string[];
   eventCount: number;
@@ -23,13 +22,12 @@ export class Tracing {
       if (method === 'Tracing.dataCollected') this.collect(params.value, sourceTabId);
       else if (method === 'Tracing.tracingComplete') this.complete(sourceTabId);
     });
-    session.onTabClosed((tabId) => this.traces.delete(tabId));
+    session.held.register('performance trace', this.traces);
   }
 
   private collect(value: unknown, sourceTabId: number | undefined) {
     const items: { name: string; cat: string; dur?: number }[] = Array.isArray(value) ? value : [];
     for (const [tabId, tr] of this.traces.entries()) {
-      if (!tr.active) continue;
       if (typeof sourceTabId === 'number' && sourceTabId !== tabId) continue;
       tr.eventCount += items.length;
       for (const ev of items) {
@@ -59,7 +57,6 @@ export class Tracing {
         ? categories
         : ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing', 'v8.execute'];
     this.traces.set(tabId, {
-      active: true,
       startedAt: Date.now(),
       categories: cats,
       eventCount: 0,
@@ -69,13 +66,16 @@ export class Tracing {
     await this.session.sendCommand(tabId, 'Tracing.start', {
       categories: cats.join(','),
       transferMode: 'ReportEvents',
+    }).catch((err: unknown) => {
+      this.traces.delete(tabId);
+      throw err;
     });
     return { status: 'trace_started', tabId, categories: cats };
   }
 
   async stopTrace(tabId: number) {
     const tr = this.traces.get(tabId);
-    if (!tr || !tr.active) {
+    if (!tr) {
       return { status: 'no_active_trace', tabId };
     }
     const waiter = new Promise<void>((resolve) => {
@@ -84,7 +84,7 @@ export class Tracing {
     });
     await this.session.sendCommand(tabId, 'Tracing.end', {});
     await waiter;
-    tr.active = false;
+    this.traces.delete(tabId);
     return {
       status: 'trace_stopped',
       tabId,

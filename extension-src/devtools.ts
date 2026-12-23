@@ -1,4 +1,5 @@
 // Not Simple MCP v2.3 — F12 DevTools Elements ($0) Live Selection Bridge
+import { inspectFramework } from './page/framework.ts';
 import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
 
 (function () {
@@ -7,7 +8,6 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
   const SYNC_EXPR = `(function(el) {
     if (!el || el.nodeType !== 1) return null;
     const ref = typeof window.__nsmGetOrAssignRef === 'function' ? window.__nsmGetOrAssignRef(el) : null;
-    const fw = typeof window.__nsmInspectFramework === 'function' ? window.__nsmInspectFramework(el) : null;
     const r = el.getBoundingClientRect();
     let selector = el.tagName.toLowerCase();
     const id = el.getAttribute('id') || '';
@@ -22,6 +22,7 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
       attrs[a.name] = sensitive && a.name === 'value' ? '[REDACTED]' : String(a.value || '').slice(0, 120);
     }
     return {
+      isSecret: sensitive,
       ref,
       tagName: el.tagName.toLowerCase(),
       id,
@@ -35,7 +36,6 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
         width: Math.round(r.width),
         height: Math.round(r.height),
       },
-      framework: fw,
       selectedAt: Date.now(),
     };
   })($0)`;
@@ -43,15 +43,20 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
   function notifySelectedElement() {
     const tabId = chrome.devtools.inspectedWindow?.tabId;
     if (typeof tabId !== 'number') return;
-    chrome.devtools.inspectedWindow.eval<DevToolsSelection | null>(SYNC_EXPR, (result, exceptionInfo) => {
+    const { inspectedWindow } = chrome.devtools;
+    // Beside the content scripts, where the page cannot change what is read; only the framework data is among its own scripts.
+    inspectedWindow.eval<(DevToolsSelection & { isSecret: boolean }) | null>(SYNC_EXPR, { useContentScriptContext: true }, (result, exceptionInfo) => {
       if (exceptionInfo || !result) return;
-      chrome.runtime
-        .sendMessage({
-          type: 'DEVTOOLS_SELECTION_UPDATED',
-          tabId,
-          selection: result,
-        } satisfies UiMessage)
-        .catch(() => {});
+      const { isSecret, ...selection } = result;
+      inspectedWindow.eval<NsmFrameworkInfo | null>(`(${inspectFramework})($0, ${isSecret})`, (...[framework]) => {
+        chrome.runtime
+          .sendMessage({
+            type: 'DEVTOOLS_SELECTION_UPDATED',
+            tabId,
+            selection: { ...selection, framework: framework ?? null },
+          } satisfies UiMessage)
+          .catch(() => {});
+      });
     });
   }
 

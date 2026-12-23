@@ -439,7 +439,8 @@ export function readPerformanceInsights() {
   };
 }
 
-export function describeElement(targetRef: string | null, sel: string | null, wantFramework: boolean) {
+/** `mark` stays on the element, see `withMark`. */
+export function describeElement(targetRef: string | null, sel: string | null, mark: string) {
   let el: HTMLElement | null | undefined = null;
   if (targetRef && window.__nsmElementMap?.[targetRef]) {
     el = window.__nsmElementMap[targetRef].deref() as HTMLElement | undefined;
@@ -475,12 +476,9 @@ export function describeElement(targetRef: string | null, sel: string | null, wa
     cur = cur.parentElement;
   }
 
-  const framework =
-    wantFramework && typeof window.__nsmInspectFramework === 'function'
-      ? window.__nsmInspectFramework(el)
-      : null;
-
+  window.__nsmMark?.(el, mark);
   return {
+    isSecret: secret,
     ref: assignedRef,
     tagName: el.tagName.toLowerCase(),
     domPath: pathParts.join(' > '),
@@ -506,7 +504,6 @@ export function describeElement(targetRef: string | null, sel: string | null, wa
       borderRadius: st.borderRadius,
       overflow: st.overflow,
     },
-    framework: framework || undefined,
   };
 }
 

@@ -55,9 +55,14 @@ async function setLocale(session: CdpSession, tabId: number, locale: string) {
   await confirm(session, tabId, `locale '${locale}'`, 'Intl.DateTimeFormat().resolvedOptions().locale', wanted);
 }
 
-export async function emulateEnvironment(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>> = {}) {
+/** `emulated` has an entry for a tab while anything is emulated on it. */
+export async function emulateEnvironment(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>>, emulated: Map<number, true>) {
   await session.ensureAttached(tabId);
   const applied: string[] = [];
+  const add = (setting: string) => {
+    applied.push(setting);
+    emulated.set(tabId, true);
+  };
 
   if (opts.preset === 'reset') {
     const steps: [method: string, params: Record<string, unknown>][] = [
@@ -74,6 +79,7 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
     const failed: string[] = [];
     await Promise.all(steps.map(([method, params]) => session.sendCommand(tabId, method, params).catch((err: Error) => failed.push(`${method}: ${err.message}`))));
     if (failed.length) throw new Error(`Not everything was reset: ${failed.join('; ')}`);
+    emulated.delete(tabId);
     return { reset: true, tabId };
   }
 
@@ -98,19 +104,19 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
     await session.sendCommand(tabId, 'Emulation.setTouchEmulationEnabled', {
       enabled: opts.touch != null ? Boolean(opts.touch) : Boolean(vp?.touch || mobile),
     });
-    applied.push(`viewport=${width || 'auto'}x${height || 'auto'}@${dsf}x`);
+    add(`viewport=${width || 'auto'}x${height || 'auto'}@${dsf}x`);
   }
 
   if (opts.network) {
     await session.sendCommand(tabId, 'Network.emulateNetworkConditions', NETWORK_PRESETS[opts.network]);
-    applied.push(`network=${opts.network}`);
+    add(`network=${opts.network}`);
   }
 
   if (opts.cpuThrottlingRate != null) {
     const rate = Number(opts.cpuThrottlingRate);
     if (!(rate >= 1)) throw wrongArgument('cpuThrottlingRate must be 1 (no slowdown) or more');
     await session.sendCommand(tabId, 'Emulation.setCPUThrottlingRate', { rate });
-    applied.push(`cpu=${rate}x`);
+    add(`cpu=${rate}x`);
   }
 
   if (opts.colorScheme || opts.reducedMotion != null) {
@@ -120,7 +126,7 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
       features.push({ name: 'prefers-reduced-motion', value: opts.reducedMotion ? 'reduce' : 'no-preference' });
     }
     await session.sendCommand(tabId, 'Emulation.setEmulatedMedia', { features });
-    applied.push(`media=${JSON.stringify(features)}`);
+    add(`media=${JSON.stringify(features)}`);
   }
 
   if (opts.geolocation) {
@@ -132,18 +138,18 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
       longitude: Number(longitude),
       accuracy: Number(accuracy || 50),
     });
-    applied.push(`geo=${latitude},${longitude}`);
+    add(`geo=${latitude},${longitude}`);
   }
 
   if (opts.timezone) {
     await setTimezone(session, tabId, opts.timezone);
-    applied.push(`tz=${opts.timezone}`);
+    add(`tz=${opts.timezone}`);
   }
 
   const locale = opts.locale?.replace(/_/g, '-');
   if (locale) {
     await setLocale(session, tabId, locale);
-    applied.push(`locale=${locale} (navigator.language and Accept-Language from the next page load)`);
+    add(`locale=${locale} (navigator.language and Accept-Language from the next page load)`);
   }
 
   if (opts.userAgent || locale) {
@@ -151,7 +157,7 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
       userAgent: opts.userAgent || '',
       ...(locale ? { acceptLanguage: locale } : {}),
     });
-    if (opts.userAgent) applied.push('userAgent=custom');
+    if (opts.userAgent) add('userAgent=custom');
   }
 
   if (!applied.length) throw wrongArgument('Nothing to emulate: pass a preset or at least one setting');

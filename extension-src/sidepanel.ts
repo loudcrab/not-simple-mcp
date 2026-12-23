@@ -1,13 +1,13 @@
 import type { UiMessage } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { ask, byId, getState, inputById, t, wireLanguageSwitch } from './shared/ui-client.ts';
+import { byId, getState, inputById, perform, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
 const updateSetupCard = mountSetupCard(byId('setup-card'));
 
 const send = async (msg: UiMessage) => {
-  await ask(msg);
+  await perform(msg);
   await refresh();
 };
 
@@ -71,10 +71,10 @@ async function refresh() {
   recBtn.className = `nsm-btn sm ${isRec ? 'danger' : 'accent'}`;
   recBtn.dataset.recording = isRec ? '1' : '0';
 
-  const wfEl = byId('sp-workflows');
-  wfEl.replaceChildren();
-  for (const wf of state.workflows.slice(0, 8)) {
-    wfEl.append(
+  ui.renderRows(
+    byId('sp-workflows'),
+    state.workflows.slice(0, 8).map((wf) => [
+      wf.id,
       listRow({
         title: wf.name,
         sub: t('sp_wf_steps', { n: wf.stepCount }),
@@ -82,15 +82,11 @@ async function refresh() {
           ui.iconButton('play', t('sp_run_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'run', workflowId: wf.id } })),
           ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'delete', workflowId: wf.id } }), 'danger'),
         ],
-      })
-    );
-  }
+      }),
+    ])
+  );
 
-  const usEl = byId('sp-userscripts');
-  usEl.replaceChildren();
-  const scripts = state.userscripts;
-  if (scripts.length === 0) usEl.append(ui.el('div', 'nsm-empty', t('sp_no_userscripts')));
-  for (const s of scripts) {
+  const scripts = state.userscripts.map((s): [string, HTMLElement] => {
     const sw = ui.el('label', 'nsm-switch');
     const chk = ui.el('input');
     chk.type = 'checkbox';
@@ -98,36 +94,35 @@ async function refresh() {
     chk.setAttribute('aria-label', s.name);
     chk.addEventListener('change', () => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'toggle', scriptId: s.id, enabled: chk.checked } }));
     sw.append(chk, ui.el('span', 'nsm-switch-track'));
-    usEl.append(
+    return [
+      s.id,
       listRow({
         title: s.name,
         sub: s.matchesCurrentTab ? t('sp_us_on_tab') : (s.matches || []).join(', '),
         subClass: s.matchesCurrentTab ? 'nsm-attention' : 'nsm-mono',
         leading: sw,
         actions: [
-          ui.iconButton('play', t('sp_run_wf_btn'), () => ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'run_now', scriptId: s.id } })),
+          ui.iconButton('play', t('sp_run_wf_btn'), () => perform({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'run_now', scriptId: s.id } })),
           ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', scriptId: s.id } }), 'danger'),
         ],
-      })
-    );
-  }
+      }),
+    ];
+  });
+  ui.renderRows(byId('sp-userscripts'), scripts.length ? scripts : [['', ui.el('div', 'nsm-empty', t('sp_no_userscripts'))]]);
 
-  const auditEl = byId('sp-audit');
-  auditEl.replaceChildren();
-  const logs = state.auditLog.slice(0, 30);
-  if (logs.length === 0) auditEl.append(ui.el('div', 'nsm-empty', t('audit_empty')));
-  for (const entry of logs) {
+  const logs = state.auditLog.slice(0, 30).map((entry): [string, HTMLElement] => {
     const ok = entry.status === 'ok' || entry.status === 'allowed';
     const trailing = ui.el('span', `sp-trailing ${ok ? '' : 'err'}`.trim(), ok ? new Date(entry.ts).toLocaleTimeString() : entry.status);
     trailing.title = `${entry.durationMs} ms`;
-    auditEl.append(listRow({ title: entry.tool, sub: entry.domain ? t('sp_audit_sub', { agent: entry.agentName, domain: entry.domain }) : entry.agentName, trailing }));
-  }
+    return [entry.id, listRow({ title: entry.tool, sub: entry.domain ? t('sp_audit_sub', { agent: entry.agentName, domain: entry.domain }) : entry.agentName, trailing })];
+  });
+  ui.renderRows(byId('sp-audit'), logs.length ? logs : [['', ui.el('div', 'nsm-empty', t('audit_empty'))]]);
 }
 
 wireLanguageSwitch(refresh);
 
 inputById('chk-sp-tab-ui').addEventListener('change', async () => {
-  await ask({
+  await perform({
     type: 'UI_UPDATE_SECURITY',
     settings: { enableInteractiveTabUi: inputById('chk-sp-tab-ui').checked },
   });
@@ -135,7 +130,7 @@ inputById('chk-sp-tab-ui').addEventListener('change', async () => {
 });
 
 inputById('chk-sp-sound').addEventListener('change', async () => {
-  await ask({
+  await perform({
     type: 'UI_UPDATE_SOUND',
     settings: { enabled: inputById('chk-sp-sound').checked },
   });
@@ -143,7 +138,7 @@ inputById('chk-sp-sound').addEventListener('change', async () => {
 });
 
 inputById('chk-sp-trace-pill').addEventListener('change', async () => {
-  await ask({
+  await perform({
     type: 'UI_TOGGLE_TRACE_PILL',
     enabled: inputById('chk-sp-trace-pill').checked,
   });
@@ -151,15 +146,15 @@ inputById('chk-sp-trace-pill').addEventListener('change', async () => {
 });
 
 inputById('sp-pick-el').addEventListener('click', () => {
-  ask({ type: 'UI_START_PICKER', mode: 'element' }).catch(() => {});
+  perform({ type: 'UI_START_PICKER', mode: 'element' }).catch(() => {});
 });
 
 inputById('sp-pick-area').addEventListener('click', () => {
-  ask({ type: 'UI_START_PICKER', mode: 'region' }).catch(() => {});
+  perform({ type: 'UI_START_PICKER', mode: 'region' }).catch(() => {});
 });
 
 inputById('sp-stickers').addEventListener('click', () => {
-  ask({ type: 'UI_START_STICKERS' }).catch(() => {});
+  perform({ type: 'UI_START_STICKERS' }).catch(() => {});
 });
 
 inputById('sp-new-userscript').addEventListener('click', () => {
@@ -167,13 +162,13 @@ inputById('sp-new-userscript').addEventListener('click', () => {
 });
 
 inputById('sp-share-tab').addEventListener('click', async () => {
-  await ask({ type: 'UI_SHARE_ACTIVE_TAB' });
+  await perform({ type: 'UI_SHARE_ACTIVE_TAB' });
   await refresh();
 });
 
 inputById('sp-rec-toggle').addEventListener('click', async () => {
   const isRec = byId('sp-rec-toggle').dataset.recording === '1';
-  await ask({
+  await perform({
     type: 'UI_WORKFLOW_ACTION',
     payload: { action: isRec ? 'stop' : 'start' },
   });
@@ -181,22 +176,22 @@ inputById('sp-rec-toggle').addEventListener('click', async () => {
 });
 
 inputById('sp-export-trace').addEventListener('click', async () => {
-  await ask({ type: 'UI_EXPORT_TRACE', downloadDirect: true });
+  await perform({ type: 'UI_EXPORT_TRACE', downloadDirect: true });
 });
 
 inputById('sp-options').addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
 });
 inputById('sp-kill').addEventListener('click', async () => {
-  await ask({ type: 'UI_EMERGENCY_STOP' });
+  await perform({ type: 'UI_EMERGENCY_STOP' });
   await refresh();
 });
 inputById('sp-cleanup').addEventListener('click', async () => {
-  await ask({ type: 'UI_CLEANUP_COMPLETED' });
+  await perform({ type: 'UI_CLEANUP_COMPLETED' });
   await refresh();
 });
 inputById('sp-clear-audit').addEventListener('click', async () => {
-  await ask({ type: 'UI_CLEAR_AUDIT_LOG' });
+  await perform({ type: 'UI_CLEAR_AUDIT_LOG' });
   await refresh();
 });
 

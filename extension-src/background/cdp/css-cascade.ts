@@ -28,34 +28,22 @@ interface PropertyReport {
   overloaded: boolean;
 }
 
-export async function getCssCascadeForElement(session: CdpSession, tabId: number, { ref, selector }: { ref?: string; selector?: string } = {}) {
+/** For the element with this mark, see `withMark`. */
+export async function getCssCascadeForElement(session: CdpSession, tabId: number, mark: string) {
   await session.ensureAttached(tabId);
   await Promise.allSettled([
     session.sendCommand(tabId, 'DOM.enable', {}),
     session.sendCommand(tabId, 'CSS.enable', {}),
   ]);
-  // Ensure DOM document tree is initialized in CDP before requestNode
+  // Ensure DOM document tree is initialized in CDP before a node is asked for
   await session.sendCommand(tabId, 'DOM.getDocument', { depth: 1 }).catch(() => {});
 
-  const objectGroup = `nsm_css_${Date.now()}`;
+  const { searchId, resultCount } = await session.sendCommand<{ searchId?: string; resultCount?: number }>(tabId, 'DOM.performSearch', { query: `[${mark}]` });
   try {
-    const expr = ref
-      ? `(window.__nsmElementMap && window.__nsmElementMap[${JSON.stringify(ref)}]?.deref()) || null`
-      : `document.querySelector(${JSON.stringify(selector || '')})`;
-    const evalRes = await session.sendCommand<{ result?: { objectId?: string; subtype?: string } }>(tabId, 'Runtime.evaluate', {
-      expression: expr,
-      objectGroup,
-      returnByValue: false,
-    });
-    if (!evalRes?.result?.objectId || evalRes?.result?.subtype === 'null') {
-      return null;
-    }
-
-    const reqNode = await session.sendCommand<{ nodeId?: number }>(tabId, 'DOM.requestNode', {
-      objectId: evalRes.result.objectId,
-    });
-    const nodeId = reqNode?.nodeId;
-    if (!nodeId) return null;
+    if (!searchId || !resultCount) return null;
+    // The shadow hosts around the element have the mark as well and come before it.
+    const { nodeIds } = await session.sendCommand<{ nodeIds: number[] }>(tabId, 'DOM.getSearchResults', { searchId, fromIndex: resultCount - 1, toIndex: resultCount });
+    const [nodeId] = nodeIds;
 
     const [matched, computedRes] = await Promise.all([
       session.sendCommand<MatchedStyles>(tabId, 'CSS.getMatchedStylesForNode', { nodeId }),
@@ -144,6 +132,6 @@ export async function getCssCascadeForElement(session: CdpSession, tabId: number
       resolvedCssVariables: Object.keys(resolvedVars).length > 0 ? resolvedVars : undefined,
     };
   } finally {
-    await session.undo(tabId, 'Runtime.releaseObjectGroup', { objectGroup });
+    if (searchId) await session.undo(tabId, 'DOM.discardSearchResults', { searchId });
   }
 }

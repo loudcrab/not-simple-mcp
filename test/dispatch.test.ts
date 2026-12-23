@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { HeldState } from '../extension-src/background/cdp/held-state.ts';
 import { ToolDispatcher, type DispatcherDeps, type ToolHandlers } from '../extension-src/background/dispatch.ts';
 import { inTab, type PageDialog, RunningCall, stopCalls, stoppedByUser } from '../extension-src/background/running-call.ts';
+import { MCP_TOOLS } from '../protocol/json-schema.ts';
 import { TOOLS, type ToolName } from '../protocol/tools/index.ts';
 import { findArgProblems } from '../protocol/validate.ts';
 
@@ -31,6 +33,21 @@ test('validation names what is missing or of the wrong type', () => {
   assert.match(problems('file_upload', { tabId: 1, paths: 'a.txt' })[0] ?? '', /^paths: /);
 });
 
+test('a value that is not on the list of a tool is refused, in every tool that has a list', () => {
+  // These take the names people know from elsewhere, and the answer says what was used.
+  const otherSpellings = ['web_search.engine', 'userscript_manager.runAt', 'userscript_manager.world'];
+  const checked: string[] = [];
+  for (const { name, inputSchema } of MCP_TOOLS) {
+    for (const [key, property] of Object.entries(inputSchema.properties as Record<string, { enum?: string[] }>)) {
+      if (!property.enum || otherSpellings.includes(`${name}.${key}`)) continue;
+      assert.ok(problems(name as ToolName, { tabId: 1, [key]: 'nonsense' }).some((p) => p.startsWith(`${key}: `)), `${name}.${key}`);
+      checked.push(`${name}.${key}`);
+    }
+  }
+  for (const known of ['tabs_manage_mcp.action', 'page_annotate.action', 'session_trace.action', 'capture_page.mode', 'pick_from_page.mode', 'extract_markdown.mode'])
+    assert.ok(checked.includes(known), known);
+});
+
 function harness({ allowed = true, handler = async (_args?: { tabId: number }): Promise<unknown> => ({ ok: true }), extra = {} as Record<string, unknown>, openDialog = (): PageDialog | null => null } = {}) {
   const log: string[] = [];
   const deps: DispatcherDeps = {
@@ -58,6 +75,8 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
     aim: async (_name, _tabId, args) => ({ args }),
     openDialog,
     attachDebugger: async () => {},
+    guardForms: async () => {},
+    held: () => new HeldState(),
     handlers: { session: {}, tab: { navigate: handler, read_page: handler, ...extra } } as unknown as ToolHandlers,
   };
   return { log, dispatcher: new ToolDispatcher(deps) };

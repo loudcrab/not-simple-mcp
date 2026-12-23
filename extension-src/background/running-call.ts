@@ -104,6 +104,8 @@ export function stopCalls(reason: Error, sessionId?: string) {
   }
 }
 
+export const hasRunningCall = (sessionId: string) => [...running].some((call) => call.sessionId === sessionId);
+
 export const holderOf = (tabId: number) => holders.get(tabId);
 
 export async function holdTab<T>(tabId: number, call: RunningCall, work: () => Promise<T>): Promise<T> {

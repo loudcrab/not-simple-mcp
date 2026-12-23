@@ -27,6 +27,11 @@ export async function startWorker(prepare: (browser: ReturnType<typeof installFa
   prepare(browser);
   await import('../extension-src/background/service-worker.ts');
   await settle();
+  /** Chrome has ended the worker and starts it for an event, which does not wait: only what is in the storage is left. */
+  const restart = async () => {
+    browser.listeners.clear();
+    await import(`../extension-src/background/service-worker.ts?start=${Math.random()}`);
+  };
 
   /** A message from the extension's own page or, with a tab, from the page in it. */
   const ask = (message: { type: string; [field: string]: unknown }, sender: object = {}) =>
@@ -49,6 +54,7 @@ export async function startWorker(prepare: (browser: ReturnType<typeof installFa
   after(() => ask({ type: 'UI_EMERGENCY_STOP' }));
   return {
     ...browser,
+    restart,
     ask,
     questions,
     answer,

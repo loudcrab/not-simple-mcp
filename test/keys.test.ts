@@ -47,3 +47,22 @@ test('Enter as a key and as submitKey reaches the page as a real Enter', async (
   await input.handleFormInput(SESSION, 1, { selector: '#q', value: 'x', submitKey: 'Enter' });
   assert.deepEqual(cdp.keyEvents().map((k) => [k.type, k.text]), [['keyDown', '\r'], ['keyDown', '\r']]);
 });
+
+test('on macOS an editing shortcut comes with the command its menu would give', async () => {
+  const commandsOf = async (text: string, os: string) => {
+    const { call, keys, chrome } = openBrowser('<input>');
+    chrome.runtime.getPlatformInfo = async () => ({ os });
+    const { note } = await call('computer', { action: 'key', text });
+    return [keys().map((key) => key.commands), note];
+  };
+  assert.deepEqual(await commandsOf('cmd+a cmd+c Delete cmd+v', 'mac'), [[['selectAll'], ['copy'], undefined, ['paste']], undefined]);
+  assert.deepEqual(await commandsOf('cmd+x cmd+z shift+cmd+Z', 'mac'), [[['cut'], ['undo'], ['redo']], undefined]);
+  assert.deepEqual(await commandsOf('cmd+Left shift+cmd+Down cmd+Backspace', 'mac'), [[['moveToLeftEndOfLine'], ['moveToEndOfDocumentAndModifySelection'], ['deleteToBeginningOfLine']], undefined]);
+  assert.deepEqual(await commandsOf('a alt+Left cmd+k shift+cmd+a', 'mac'), [[undefined, undefined, undefined, undefined], undefined]);
+  // Elsewhere Chrome does it from the key alone.
+  assert.deepEqual(await commandsOf('ctrl+a cmd+a', 'win'), [[undefined, undefined], undefined]);
+
+  const [commands, note] = await commandsOf('ctrl+a', 'mac');
+  assert.deepEqual(commands, [undefined]);
+  assert.match(note as string, /cmd\+a/);
+});

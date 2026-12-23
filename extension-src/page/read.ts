@@ -75,12 +75,15 @@ export function meetsCondition(sel: string | null, st: string, txt: string | nul
   return true;
 }
 
-/** The ref and framework source of an element the user picked. */
-export function describeNode(sel: string) {
+/** An element the user picked; `mark` stays on it, see `withMark`. */
+export function describeNode(sel: string, mark: string) {
   const node = document.querySelector(sel);
   if (!node) return null;
-  return {
-    ref: typeof window.__nsmGetOrAssignRef === 'function' ? window.__nsmGetOrAssignRef(node) : null,
-    framework: typeof window.__nsmInspectFramework === 'function' ? window.__nsmInspectFramework(node) : null,
-  };
+  window.__nsmMark?.(node, mark);
+  return { ref: window.__nsmGetOrAssignRef?.(node) ?? null, isSecret: Boolean(window.__nsmIsSensitive?.(node)) };
+}
+
+export function unmark(mark: string) {
+  for (const el of window.__nsmMarks?.get(mark) ?? []) el.removeAttribute(mark);
+  window.__nsmMarks?.delete(mark);
 }

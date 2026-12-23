@@ -21,14 +21,14 @@ import {
 } from '../../page/input.ts';
 import { forAgent, timesTooLarge } from '../cdp/image.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage, runIsolated } from '../in-page.ts';
+import { runInPage } from '../in-page.ts';
 import { assertNoQuestion } from '../page-questions.ts';
 import { holderOf, inTab, type RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { onlyForFile, screenshotForAgent, type ToolContext } from './context.ts';
 import { pickElement, TARGETS } from './find.ts';
 import { type Instruction, parseInstruction } from './instruction.ts';
-import { isKeyName, type KeyPress, parseKeys, parseModifiers } from './keys.ts';
+import { isCtrlShortcut, isKeyName, type KeyPress, macCommand, parseKeys, parseModifiers } from './keys.ts';
 import { ensureAccessibilityScript, messageOf } from './page-scripts.ts';
 import type { ReadTools } from './read.ts';
 
@@ -68,6 +68,8 @@ interface MouseButton {
   clickCount: number;
   modifiers?: number;
 }
+
+const isMac = async () => (await chrome.runtime.getPlatformInfo()).os === 'mac';
 
 /** Waits, but no longer than the call that holds the tab lives. */
 async function pause(tabId: number, sec: number) {
@@ -120,7 +122,7 @@ export class InputTools {
   private async inCssPixels(tabId: number, args: Record<string, unknown>): Promise<Record<string, unknown>> {
     const points = ['coordinate', 'start_coordinate', 'region'].filter((name) => Array.isArray(args[name]));
     if (points.length === 0) return args;
-    let size = await runIsolated(tabId, visibleSize).catch(() => null);
+    let size = await runInPage(tabId, visibleSize).catch(() => null);
     if (!size) {
       const [tab, zoom] = await Promise.all([chrome.tabs.get(tabId), chrome.tabs.getZoom(tabId)]);
       size = [(tab.width || 1280) / zoom, (tab.height || 800) / zoom];
@@ -582,7 +584,7 @@ export class InputTools {
     }
 
     if (action === 'scroll') {
-      const [x, y] = args.coordinate ? pointOf(args.coordinate) : ((await runIsolated(tabId, visibleSize).catch(() => null))?.map((side) => Math.round(side / 2)) ?? [100, 100]);
+      const [x, y] = args.coordinate ? pointOf(args.coordinate) : ((await runInPage(tabId, visibleSize).catch(() => null))?.map((side) => Math.round(side / 2)) ?? [100, 100]);
       await this.assertUsable(tabId, x, y);
       const dir = args.scroll_direction || 'down';
       const ticks = Number(args.scroll_amount ?? 3);
@@ -644,7 +646,8 @@ export class InputTools {
       for (let r = 0; r < repeat; r++) await this.pressKeys(tabId, keys);
 
       await this.ctx.gif.record(tabId, { label: `Key: ${rawText}` });
-      return { action: 'key', keys: rawText, repeat };
+      const note = (await isMac()) && keys.some(isCtrlShortcut) ? 'This is macOS: select all, copy, cut, paste and undo are cmd+a, cmd+c, cmd+x, cmd+v and cmd+z here.' : undefined;
+      return { action: 'key', keys: rawText, repeat, ...(note ? { note } : {}) };
     }
 
     throw new Error(`Unsupported computer action: ${action}`);
@@ -664,10 +667,12 @@ export class InputTools {
 
   private async pressKeys(tabId: number, keys: KeyPress[]) {
     const method = 'Input.dispatchKeyEvent';
+    const onMac = await isMac();
     for (const { text, ...key } of keys) {
       assertNoQuestion(tabId);
+      const command = onMac && macCommand(key);
       try {
-        await this.ctx.cdp.sendCommand(tabId, method, { type: text ? 'keyDown' : 'rawKeyDown', ...key, text });
+        await this.ctx.cdp.sendCommand(tabId, method, { type: text ? 'keyDown' : 'rawKeyDown', ...key, text, ...(command ? { commands: [command] } : {}) });
         await this.ctx.cdp.sendCommand(tabId, method, { type: 'keyUp', ...key });
       } catch (err) {
         // A stopped call can send nothing more, but the key must not stay down in the page.

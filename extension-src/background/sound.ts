@@ -29,13 +29,16 @@ export async function loadSoundSettings(): Promise<SoundSettings> {
 }
 
 export async function saveSoundSettings(partial: Partial<SoundSettings> = {}): Promise<SoundSettings> {
-  await loadSoundSettings();
+  const before = await loadSoundSettings();
   settings = {
     ...settings,
     ...partial,
     volume: partial.volume !== undefined ? Math.max(0, Math.min(1, Number(partial.volume))) : settings.volume,
   };
-  await localStore.set({ nsmSoundSettings: settings }).catch(() => {});
+  await localStore.set({ nsmSoundSettings: settings }).catch((err) => {
+    settings = before;
+    throw err;
+  });
   return settings;
 }
 

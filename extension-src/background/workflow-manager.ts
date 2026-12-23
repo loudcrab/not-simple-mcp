@@ -7,10 +7,10 @@ import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../p
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
-import { runInPage, runIsolated } from './in-page.ts';
+import { runInPage } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { RunningCall } from './running-call.ts';
-import { localStore } from './storage.ts';
+import { localStore, sessionStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
 
@@ -240,7 +240,7 @@ export interface Schedule {
   lastStatus: string | null;
 }
 
-interface Recording {
+export interface Recording {
   id: string;
   sessionId: string;
   name: string;
@@ -293,8 +293,8 @@ export class WorkflowManager {
   private readonly tabGroupManager: TabGroupManager | null;
   private readonly getToolExecutor: () => StepRunner | null;
   readonly activeRecordings = new Map<number, Recording>();
-  readonly workflows = new Map<string, Workflow>();
-  readonly schedules = new Map<string, Schedule>();
+  workflows = new Map<string, Workflow>();
+  schedules = new Map<string, Schedule>();
   private loaded = false;
   private initPromise: Promise<void> | null = null;
 
@@ -310,6 +310,8 @@ export class WorkflowManager {
     if (this.loaded) return;
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
+      const { nsmRecordings = [] } = await sessionStore.get('nsmRecordings');
+      for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
       try {
         const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
         if (Array.isArray(data.nsmWorkflows)) {
@@ -336,13 +338,22 @@ export class WorkflowManager {
     }
   }
 
-  async persist() {
-    try {
-      await localStore.set({
-        nsmWorkflows: Array.from(this.workflows.values()),
-        nsmWorkflowSchedules: Array.from(this.schedules.values()),
+  /** Without room on the disk there is no change either: what the agent sees is what a restart will find. */
+  private async change(act: () => void) {
+    const { workflows, schedules } = this;
+    this.workflows = new Map(workflows);
+    this.schedules = new Map(schedules);
+    act();
+    await localStore
+      .set({ nsmWorkflows: [...this.workflows.values()], nsmWorkflowSchedules: [...this.schedules.values()] })
+      .catch((err) => {
+        Object.assign(this, { workflows, schedules });
+        throw err;
       });
-    } catch {}
+  }
+
+  private async keepRecordings() {
+    await sessionStore.set({ nsmRecordings: [...this.activeRecordings.values()] }).catch(console.error);
   }
 
   async startRecording(tabId: number, { name = '', skipSensitiveInputs = true, sessionId = PERSON } = {}) {
@@ -367,16 +378,24 @@ export class WorkflowManager {
       steps: [{ type: 'navigate', url: tab.url, ts: Date.now(), description: `Open ${tab.url}` }],
     };
     this.activeRecordings.set(tabId, rec);
+    await this.keepRecordings();
     await this.injectRecorderListeners(tabId, rec.skipSensitiveInputs);
     return { status: 'recording', workflowId: id, name: wfName, tabId, startUrl: tab.url };
   }
 
   async injectRecorderListeners(tabId: number, skipSensitive = true) {
     if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return;
-    await runIsolated(tabId, startWorkflowRecorder, Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')).catch(() => {});
+    await runInPage(tabId, startWorkflowRecorder, Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')).catch(() => {});
   }
 
-  recordIncomingStep(tabId: number, step: WorkflowStep) {
+  async recordIncomingStep(tabId: number, step: WorkflowStep): Promise<boolean> {
+    await this.init();
+    const added = this.addStep(tabId, step);
+    if (added) await this.keepRecordings();
+    return added;
+  }
+
+  private addStep(tabId: number, step: WorkflowStep): boolean {
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !step) return false;
     const prev = rec.steps[rec.steps.length - 1];
@@ -405,20 +424,24 @@ export class WorkflowManager {
     return true;
   }
 
-  onTabNavigated(tabId: number, url: string) {
+  async onTabNavigated(tabId: number, url: string) {
+    await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !url) return;
     this.injectRecorderListeners(tabId, rec.skipSensitiveInputs).catch(() => {});
     const last = rec.steps[rec.steps.length - 1];
     if (!last || last.url !== url) {
       rec.steps.push({ type: 'navigate', url, ts: Date.now(), description: `Navigate to ${url}` });
+      await this.keepRecordings();
     }
   }
 
-  pauseRecording(tabId: number, paused = true) {
+  async pauseRecording(tabId: number, paused = true) {
+    await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
     rec.paused = Boolean(paused);
+    await this.keepRecordings();
     return { status: rec.paused ? 'paused' : 'recording', tabId, stepCount: rec.steps.length };
   }
 
@@ -426,9 +449,7 @@ export class WorkflowManager {
     await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
-    this.activeRecordings.delete(tabId);
-
-    await runIsolated(tabId, stopWorkflowRecorder).catch(() => {});
+    await runInPage(tabId, stopWorkflowRecorder).catch(() => {});
 
     const wf = {
       id: rec.id,
@@ -440,10 +461,10 @@ export class WorkflowManager {
       steps: rec.steps,
     };
 
-    if (save !== false) {
-      this.workflows.set(wf.id, wf);
-      await this.persist();
-    }
+    // Not saved: the recording stays, for another stop when there is room.
+    if (save !== false) await this.change(() => this.workflows.set(wf.id, wf));
+    this.activeRecordings.delete(tabId);
+    await this.keepRecordings();
     return { status: 'stopped', saved: save !== false, workflow: wf };
   }
 
@@ -487,8 +508,7 @@ export class WorkflowManager {
       stepCount: steps.length,
       steps,
     };
-    this.workflows.set(id, wf);
-    await this.persist();
+    await this.change(() => this.workflows.set(id, wf));
     return wf;
   }
 
@@ -496,13 +516,8 @@ export class WorkflowManager {
     await this.init();
     const wf = this.findWorkflow(idOrName);
     if (!wf) throw new Error(`Workflow '${idOrName}' not found`);
-    this.workflows.delete(wf.id);
-    for (const [sid, sc] of Array.from(this.schedules.entries())) {
-      if (sc.workflowId === wf.id) {
-        await this.unscheduleWorkflow(sid);
-      }
-    }
-    await this.persist();
+    for (const sc of [...this.schedules.values()]) if (sc.workflowId === wf.id) await this.unscheduleWorkflow(sc.id);
+    await this.change(() => this.workflows.delete(wf.id));
     return { deleted: wf.id, name: wf.name };
   }
 
@@ -735,8 +750,7 @@ export class WorkflowManager {
       lastRunAt: null,
       lastStatus: null,
     };
-    this.schedules.set(scheduleId, sched);
-    await this.persist();
+    await this.change(() => this.schedules.set(scheduleId, sched));
 
     if (typeof chrome !== 'undefined' && chrome.alarms?.create) {
       await chrome.alarms.create(alarmName, alarmTimes(sched));
@@ -748,11 +762,10 @@ export class WorkflowManager {
     await this.init();
     const sc = this.schedules.get(scheduleId || '');
     if (!sc) throw new Error(`Schedule '${scheduleId}' not found`);
-    this.schedules.delete(sc.id);
+    await this.change(() => this.schedules.delete(sc.id));
     if (typeof chrome !== 'undefined' && chrome.alarms?.clear) {
       await chrome.alarms.clear(sc.alarmName);
     }
-    await this.persist();
     return { unscheduled: scheduleId };
   }
 
@@ -781,7 +794,7 @@ export class WorkflowManager {
         await this.tabGroupManager.closeSessionGroup(sessionId).catch(() => {});
       }
     }
-    await this.persist();
+    await this.change(() => {});
     return true;
   }
 }

@@ -246,3 +246,22 @@ test('names of secrets are told from names about them', () => {
   assert.deepEqual(secret.filter((n) => !isSecretName(n)), []);
   assert.deepEqual(plain.filter(isSecretName), []);
 });
+
+test('a text answer that Chrome gives in base64 is read in its own charset', async () => {
+  const answers: Record<string, [headers: Record<string, string>, mimeType: string, bytes: Buffer]> = {
+    utf8: [{}, 'application/json', Buffer.from('{"город":"Осло 🙂"}')],
+    named: [{ 'Content-Type': 'text/plain; charset="windows-1251"' }, 'text/plain', Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2])],
+    unknown: [{ 'content-type': 'text/plain; charset=no-such-charset' }, 'text/plain', Buffer.from('Grüße')],
+  };
+  const { call, tabId, send, respond } = await shop((method, { requestId }) =>
+    method === 'Network.getResponseBody' ? { body: answers[requestId as string][2].toString('base64'), base64Encoded: true } : {}
+  );
+  await call('read_network_requests', { tabId });
+  const bodies: string[] = [];
+  for (const [requestId, [headers, mimeType]] of Object.entries(answers)) {
+    send(requestId, { url: SHOP + requestId });
+    respond(requestId, { headers, mimeType });
+    bodies.push((await call<{ body: string }>('read_network_body', { tabId, requestId })).body);
+  }
+  assert.deepEqual(bodies, ['{"город":"Осло 🙂"}', 'Привет', 'Grüße']);
+});
