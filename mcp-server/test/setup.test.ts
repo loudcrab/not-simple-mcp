@@ -416,6 +416,23 @@ describe('setup', () => {
     if (windows) assert.ok(reg('query', `${HOSTS_KEY}\\${NATIVE_HOST_NAME}`, '/ve').stdout.includes(at(file)));
     else assert.equal(fs.statSync(launcher).mode & 0o777, 0o700);
 
+    if (windows) {
+      // Without an answer from the registry it is neither removed nor said to be.
+      const { SystemRoot } = process.env;
+      process.env.SystemRoot = at('nowhere');
+      try {
+        const now = snapshot();
+        assert.throws(() => removeNativeHost(HOSTS_KEY), /did not run reg\.exe \(ENOENT\)/);
+        assert.deepEqual(snapshot(), now);
+        const lines: string[] = [];
+        const log = t.mock.method(console, 'log', (line: string) => lines.push(line));
+        await doctor(ENTRY);
+        log.mock.restore();
+        assert.match(lines.join('\n'), /Native host +: UNKNOWN, Windows did not run reg\.exe/);
+      } finally {
+        process.env.SystemRoot = SystemRoot;
+      }
+    }
     removeNativeHost(HOSTS_KEY);
     assert.equal(isNativeHostRegistered(HOSTS_KEY), false);
     if (windows) assert.notEqual(reg('query', `${HOSTS_KEY}\\${NATIVE_HOST_NAME}`).status, 0);

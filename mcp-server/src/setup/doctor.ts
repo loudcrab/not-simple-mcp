@@ -44,6 +44,15 @@ function agentState(agent: Agent) {
   }
 }
 
+function nativeHostState(): { registered: boolean | null; text: string } {
+  try {
+    const registered = isNativeHostRegistered();
+    return { registered, text: registered ? 'REGISTERED' : '' };
+  } catch (err) {
+    return { registered: null, text: `UNKNOWN, ${messageOf(err)}` };
+  }
+}
+
 interface Hub {
   status: HubStatus;
   http: Awaited<ReturnType<typeof checkHttp>>;
@@ -58,6 +67,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
   const { status, http, own } = hub instanceof Error ? { status: null, http: null, own: false } : hub;
   const pairing = status ? pairingOf(status) : { ok: false, text: 'UNKNOWN (no hub)' };
   const agents = findAgents().map(agentState);
+  const nativeHost = nativeHostState();
   const found = {
     ok: Boolean(status?.extensionConnected && http?.available && pairing.ok) && agents.every((agent) => agent.ok),
     version: VERSION,
@@ -72,7 +82,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
     pairing: pairing.text,
     extensionConnected: Boolean(status?.extensionConnected),
     browsers: status?.browsers ?? [],
-    nativeHost: isNativeHostRegistered(),
+    nativeHost: nativeHost.registered,
     agents,
   };
   if (json) {
@@ -99,7 +109,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
       ? `CONNECTED (${found.browsers.map((b) => b.label).join(', ')})`
       : 'DISCONNECTED (is Chrome open, and Not Simple MCP on in chrome://extensions?)'
   );
-  if (found.nativeHost) line('Native host', 'REGISTERED');
+  if (nativeHost.text) line('Native host', nativeHost.text);
   for (const { name, state, skill } of found.agents) line(name, `${state}${skill ? '' : ', no skill'}`);
   if (!found.agents.length) line('Agents', 'none found');
   return found.ok;
