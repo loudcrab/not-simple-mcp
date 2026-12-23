@@ -14,7 +14,7 @@ const { ask, call, answer, alarms } = await startWorker(({ fake }) => {
     },
   });
 });
-type State = { securitySettings: { preset: string; allowedDomains: string[]; blockedDomains: string[] }; soundSettings: { volume: number } };
+type State = { securitySettings: { preset: string; allowedDomains: string[]; blockedDomains: string[] }; soundSettings: { enabled: boolean; volume: number }; lifecycleSettings: { autoIdleTimeoutMinutes: number } };
 const state = async () => (await ask({ type: 'UI_GET_STATE' })) as unknown as State;
 
 async function openSettings(reply: (message: { type: string }) => unknown = ask) {
@@ -222,4 +222,49 @@ test('a screen reader hears which part, mode and sound of the settings is chosen
   document.querySelector<HTMLElement>('[data-preset=strict_ask]')!.click();
   document.querySelector<HTMLElement>('[data-tone=bell]')!.click();
   assert.deepEqual([chosen('.rail-item'), chosen('.preset-card'), chosen('.tone-card')], [['audit'], ['strict_ask'], ['bell']]);
+});
+
+test('a mode that is shown as chosen, but was changed in the popup, is really chosen by a click and "Save"', async () => {
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'smart_guard' });
+  const { document, save, toast } = await openSettings();
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'autopilot' });
+  document.querySelector<HTMLElement>('[data-preset=smart_guard]')!.click();
+  await save();
+  assert.deepEqual([(await state()).securitySettings.preset, toast()], ['smart_guard', 'Settings saved']);
+});
+
+test('sites that an answer has added while the settings were open stay after "Save", and a line that is taken out goes', async () => {
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { allowedDomains: ['a.example', 'old.example'], blockedDomains: ['b.example'] } });
+  const { field, save } = await openSettings();
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { allowedDomains: ['a.example', 'old.example', 'answered.example'], blockedDomains: ['b.example', 'elsewhere.example'] } });
+  field('sec-allowlist').value = 'a.example\ntyped.example';
+  field('sec-blocklist').value = 'typed.b.example';
+  await save();
+  const { allowedDomains, blockedDomains } = (await state()).securitySettings;
+  assert.deepEqual([allowedDomains, blockedDomains], [['a.example', 'answered.example', 'typed.example'], ['elsewhere.example', 'typed.b.example']]);
+});
+
+test('"Save" does not turn the sound on again that was muted in the popup meanwhile', async () => {
+  const { field, save } = await openSettings();
+  await ask({ type: 'UI_UPDATE_SOUND', settings: { enabled: false } });
+  field('snd-volume').value = '35';
+  await save();
+  assert.equal((await state()).soundSettings.enabled, false);
+});
+
+test('"Save" does not take back the rules of tab groups that another settings page has saved', async () => {
+  const { field, save } = await openSettings();
+  await ask({ type: 'UI_UPDATE_LIFECYCLE', settings: { autoIdleTimeoutMinutes: 25 } });
+  field('life-close-disconnect').checked = !field('life-close-disconnect').checked;
+  await save();
+  assert.equal((await state()).lifecycleSettings.autoIdleTimeoutMinutes, 25);
+});
+
+test('another language keeps what a person has typed and not saved yet', async () => {
+  const { field, window, settle } = await openSettings();
+  field('sec-blocklist').value = 'bank.example';
+  field('lang').value = 'de';
+  field('lang').dispatchEvent(new window.Event('change'));
+  await settle();
+  assert.equal(field('sec-blocklist').value, 'bank.example');
 });

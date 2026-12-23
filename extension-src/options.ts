@@ -111,7 +111,11 @@ function setActiveTone(tone: string | null) {
 }
 
 document.querySelectorAll('#sec-preset-cards [data-preset]').forEach((card) => {
-  card.addEventListener('click', () => setActivePreset(card.getAttribute('data-preset')));
+  card.addEventListener('click', () => {
+    setActivePreset(card.getAttribute('data-preset'));
+    // Always saved: the popup may have changed the mode since it was shown here.
+    delete shown.security.preset;
+  });
 });
 
 document.querySelectorAll('#snd-tone-grid [data-tone]').forEach((card) => {
@@ -186,6 +190,12 @@ let shown = readForm();
 /** Only what the person has changed here: anything else may have been changed elsewhere since the page was opened. */
 const changed = <T extends object>(now: T, before: T) =>
   Object.fromEntries(Object.entries(now).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof T]))) as Partial<T>;
+
+/** The stored list with the lines the person has added or taken out here: an answer to a question adds sites too. */
+const withOwnLines = (stored: string[], now: string[] = [], before: string[] = []) => [
+  ...stored.filter((line) => now.includes(line) || !before.includes(line)),
+  ...now.filter((line) => !before.includes(line)),
+];
 
 /** Shows what is in force. What a person has typed and not saved is gone after it. */
 async function loadState() {
@@ -291,8 +301,13 @@ async function showLists(state: UiState) {
 wireLanguageSwitch(refreshLists);
 
 inputById('btn-save-all').addEventListener('click', async () => {
+  const state = await getState();
+  if (!state) return;
   const now = readForm();
-  const security = await ask({ type: 'UI_UPDATE_SECURITY', settings: changed(now.security, shown.security) });
+  const own = changed(now.security, shown.security);
+  if (own.allowedDomains) own.allowedDomains = withOwnLines(state.securitySettings.allowedDomains, own.allowedDomains, shown.security.allowedDomains);
+  if (own.blockedDomains) own.blockedDomains = withOwnLines(state.ownBlockedDomains, own.blockedDomains, shown.security.blockedDomains);
+  const security = await ask({ type: 'UI_UPDATE_SECURITY', settings: own });
   const sound = await ask({ type: 'UI_UPDATE_SOUND', settings: changed(now.sound, shown.sound) });
   const lifecycle = await ask({ type: 'UI_UPDATE_LIFECYCLE', settings: changed(now.lifecycle, shown.lifecycle) });
   const bridge = now.bridgeUrl === shown.bridgeUrl ? {} : await saveBridge();
