@@ -24,12 +24,12 @@ import {
 } from '../../protocol/messages.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { HOW_TO_PAIR, finishCall, mapCalls, prepareCall, readUpload, toolDef, uploadPathsOf, type Args } from './files.ts';
-import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing } from './state.ts';
+import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing, type Pairings } from './state.ts';
 
 const PING_EVERY_MS = 15_000;
 /** A browser that lost its hub needs a moment to find the new one. */
 const CONNECT_WAIT_MS = 2000;
-/** The same for a hub that has just started: a paired browser looks for it every 5 seconds. */
+/** The same for a hub that has just started: a browser looks for it every 5 seconds, one with an extension of 2.4 every 6.4. */
 const START_WAIT_MS = 8000;
 const CALL_TIMEOUT_MS = 95_000;
 const MAX_CALL_TIMEOUT_MS = 620_000;
@@ -84,6 +84,9 @@ const CODE_USED = 'This pairing code was already used. Get a new one in the exte
 const OLD_REFUSED = `An extension of version 2.4 or older asks to connect, and this hub takes only paired ones. ${HOW_TO_PAIR}`;
 const OLD_RETRY_MS = 30_000;
 
+const notSaved = (err: unknown) =>
+  new Error(`The pairing was not saved, try the same command again. Browsers paired before stay paired. (${messageOf(err)})`);
+
 const isOpen = (ws: WebSocket) => ws.readyState === WebSocket.OPEN;
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const named = (p: { browserId: string; label: string }) => `${p.browserId} (${p.label})`;
@@ -120,6 +123,7 @@ export class BrowserLinks {
   /** See HelloChallenge: there is one of these objects for each time a hub takes the port. */
   readonly listenId = newNonce();
   private readonly since = Date.now();
+  private closed = false;
   private readonly peers = new Map<string, Peer>();
   private readonly pending = new Map<string, PendingCall>();
   private readonly codes = new Map<string, PairingCode>();
@@ -141,6 +145,8 @@ export class BrowserLinks {
   // ─── connecting ─────────────────────────────────────────────────────────────
 
   async accept(ws: WebSocket, extensionId?: string): Promise<void> {
+    let codeId = '';
+    let code: PairingCode | undefined;
     try {
       const first = await nextFrame(ws);
       const hello = parseMessage(Hello, first);
@@ -150,8 +156,8 @@ export class BrowserLinks {
         return this.refuse(ws, 'version-mismatch', `The hub ${VERSION} speaks protocol ${PROTOCOL_VERSION}, the extension ${String(other.protocolVersion)}. Update the older one.`);
       }
 
-      const codeId = hello.mode === 'pairing' ? (hello.codeId ?? '') : '';
-      const code = this.findCode(codeId);
+      codeId = hello.mode === 'pairing' ? (hello.codeId ?? '') : '';
+      code = this.findCode(codeId);
       const pairings = loadPairings();
       if (codeId && pairings && Object.hasOwn(pairings.usedCodes, codeId)) return this.refuse(ws, 'code-used', CODE_USED);
       const known = pairings && Object.hasOwn(pairings.browsers, hello.browserId) ? pairings.browsers[hello.browserId] : undefined;
@@ -187,12 +193,7 @@ export class BrowserLinks {
         // One use: a second connection with the same code finds it gone.
         if (this.codes.get(codeId) !== code) return this.refuse(ws, 'code-used', CODE_USED);
         this.codes.delete(codeId);
-        try {
-          savePairing(hello.browserId, { key, label: hello.browserLabel, pairedAt: new Date().toISOString(), extensionId }, codeId);
-        } catch (err) {
-          code.failed(new Error(`The pairing was not saved, try the same command again. Browsers paired before stay paired. (${messageOf(err)})`));
-          throw err;
-        }
+        savePairing(hello.browserId, { key, label: hello.browserLabel, pairedAt: new Date().toISOString(), extensionId }, codeId);
         for (const peer of this.peers.values()) if (peer.legacy) peer.ws.close(1008, 'Pairing required');
         code.done({ browserId: hello.browserId, label: hello.browserLabel, extensionId });
         this.log(`Paired with ${hello.browserId}`);
@@ -204,6 +205,9 @@ export class BrowserLinks {
       );
     } catch (err) {
       this.log(`Browser connection refused: ${messageOf(err)}`);
+      // The person hears of it now, and the same command brings the code again.
+      if (code && this.codes.get(codeId) === code) this.codes.delete(codeId);
+      code?.failed(notSaved(err));
       ws.close(1011);
     }
   }
@@ -327,11 +331,16 @@ export class BrowserLinks {
 
   /** The browser a code has paired, null for a code that was not used yet. */
   async usedBy(code: string): Promise<PairedBrowser | null> {
-    const pairings = loadPairings();
-    const browserId = pairings?.usedCodes[await codeIdOf(code)];
-    if (!browserId || !pairings.browsers[browserId]) return null;
-    const { label, extensionId } = pairings.browsers[browserId];
-    return { browserId, label, extensionId };
+    const codeId = await codeIdOf(code);
+    let pairings: Pairings | null;
+    try {
+      pairings = loadPairings();
+    } catch (err) {
+      throw notSaved(err);
+    }
+    const browserId = pairings?.usedCodes[codeId] ?? '';
+    const browser = pairings?.browsers[browserId];
+    return browser ? { browserId, label: browser.label, extensionId: browser.extensionId } : null;
   }
 
   /** Resolves when a browser has paired with the code. */
@@ -412,15 +421,30 @@ export class BrowserLinks {
 
   // ─── calls ──────────────────────────────────────────────────────────────────
 
-  private async anyBrowser() {
-    if (this.connected().length > 0) return;
-    const comes = Object.keys(loadPairings()?.browsers ?? {}).length > 0;
-    const end = Math.max(Date.now() + CONNECT_WAIT_MS, comes ? this.since + START_WAIT_MS : 0);
-    while (this.connected().length === 0 && Date.now() < end) await sleep(50);
+  /** Whether a browser is paired or one with an extension of 2.4 may connect. A list that cannot be read now does not say no. */
+  private oneMayCome(): boolean {
+    try {
+      return legacyToken() !== null || Object.keys(loadPairings()?.browsers ?? {}).length > 0;
+    } catch {
+      return true;
+    }
   }
+
+  /** Waits for a browser, but not longer than somebody waits for the call. */
+  private async anyBrowser({ timeoutMs = Infinity, signal }: CallOptions = {}) {
+    if (this.connected().length > 0) return;
+    const now = Date.now();
+    const end = Math.min(now + timeoutMs, Math.max(now + CONNECT_WAIT_MS, this.oneMayCome() ? this.since + START_WAIT_MS : 0));
+    while (this.connected().length === 0 && Date.now() < end) {
+      if (this.closed) throw this.shuttingDown();
+      if (signal?.aborted) throw new NsmError('CANCELLED', 'The call was cancelled');
+      await sleep(50);
+    }
+  }
+
   async call(sessionId: string, tool: string, args: Args, { timeoutMs = callTimeoutMs(tool, args), signal }: CallOptions = {}): Promise<unknown> {
     for (const ended of this.away.values()) ended.delete(sessionId);
-    await this.anyBrowser();
+    await this.anyBrowser({ timeoutMs, signal });
     const peer = this.target(sessionId, args.browserId);
     const prepared = prepareCall(tool, args, { legacy: peer.legacy });
     const paths = new Set<string>();
@@ -474,10 +498,10 @@ export class BrowserLinks {
   }
 
   /** The browser_targets tool. */
-  async targets(sessionId: string, args: Args): Promise<unknown> {
+  async targets(sessionId: string, args: Args, options?: CallOptions): Promise<unknown> {
     const action = args.action || 'list';
     const label = String(args.label || '').trim();
-    await this.anyBrowser();
+    await this.anyBrowser(options);
     if (action === 'list') {
       const browsers = this.list(sessionId);
       return { connectedCount: browsers.length, selectedBrowserId: browsers.find((b) => b.selected)?.browserId ?? null, browsers };
@@ -515,11 +539,14 @@ export class BrowserLinks {
     this.sessionBrowser.delete(sessionId);
   }
 
+  private shuttingDown = () => new NsmError('CONNECTION_LOST', 'The hub is shutting down');
+
   close() {
+    this.closed = true;
     clearInterval(this.heartbeat);
     for (const [requestId, call] of [...this.pending]) {
       if (!call.legacy) this.send(call.ws, { type: 'CANCEL_CALL', requestId, reason: 'client-disconnected' });
-      call.reject(new NsmError('CONNECTION_LOST', 'The hub is shutting down'));
+      call.reject(this.shuttingDown());
     }
   }
 }

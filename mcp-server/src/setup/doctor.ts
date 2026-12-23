@@ -9,6 +9,7 @@ import { findAgents, messageOf, ourServers, programMissing, skillFile, slashes, 
 const PAIR_AGAIN = 'copy the prompt from the extension, it runs: not-simple-mcp setup --pair <code>';
 
 function pairingOf(status: HubStatus): { ok: boolean; text: string } {
+  if (!status.pairedBrowsers) return { ok: false, text: `UNKNOWN, the list of paired browsers cannot be read now (${status.pairingFileUnreadable}). Browsers paired before stay paired: run doctor again` };
   const labels = status.pairedBrowsers.map((b) => b.label).join(', ');
   const old = status.browsers.filter((b) => !b.paired).map((b) => b.label);
   if (status.pairingFileDamaged) return { ok: false, text: `DAMAGED (pair again: ${PAIR_AGAIN})` };
@@ -43,6 +44,15 @@ function agentState(agent: Agent) {
   }
 }
 
+function nativeHostState(): { registered: boolean | null; text: string } {
+  try {
+    const registered = isNativeHostRegistered();
+    return { registered, text: registered ? 'REGISTERED' : '' };
+  } catch (err) {
+    return { registered: null, text: `UNKNOWN, ${messageOf(err)}` };
+  }
+}
+
 interface Hub {
   status: HubStatus;
   http: Awaited<ReturnType<typeof checkHttp>>;
@@ -57,6 +67,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
   const { status, http, own } = hub instanceof Error ? { status: null, http: null, own: false } : hub;
   const pairing = status ? pairingOf(status) : { ok: false, text: 'UNKNOWN (no hub)' };
   const agents = findAgents().map(agentState);
+  const nativeHost = nativeHostState();
   const found = {
     ok: Boolean(status?.extensionConnected && http?.available && pairing.ok) && agents.every((agent) => agent.ok),
     version: VERSION,
@@ -71,7 +82,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
     pairing: pairing.text,
     extensionConnected: Boolean(status?.extensionConnected),
     browsers: status?.browsers ?? [],
-    nativeHost: isNativeHostRegistered(),
+    nativeHost: nativeHost.registered,
     agents,
   };
   if (json) {
@@ -98,7 +109,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
       ? `CONNECTED (${found.browsers.map((b) => b.label).join(', ')})`
       : 'DISCONNECTED (is Chrome open, and Not Simple MCP on in chrome://extensions?)'
   );
-  if (found.nativeHost) line('Native host', 'REGISTERED');
+  if (nativeHost.text) line('Native host', nativeHost.text);
   for (const { name, state, skill } of found.agents) line(name, `${state}${skill ? '' : ', no skill'}`);
   if (!found.agents.length) line('Agents', 'none found');
   return found.ok;

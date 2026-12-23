@@ -67,8 +67,12 @@ export async function runNativeHost(origin: string) {
 
 /** Chromium, Edge and other browsers built on it look here too when their own key has no such host. */
 export const CHROME_HOSTS_KEY = 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts';
-const reg = (...args: string[]) =>
-  spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), args, { encoding: 'utf8', windowsHide: true });
+/** Throws when it did not run: that is no answer, and most of all not "there is no such key". */
+function reg(...args: string[]) {
+  const result = spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), args, { encoding: 'utf8', windowsHide: true });
+  if (result.error) throw new Error(`Windows did not run reg.exe (${(result.error as NodeJS.ErrnoException).code}), nobody can say whether the native host is registered`);
+  return result;
+}
 
 const hostDir = () => path.join(stateDir(), 'native-host');
 const launcher = () => path.join(hostDir(), windows ? 'host.cmd' : 'host.sh');

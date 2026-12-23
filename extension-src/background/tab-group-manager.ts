@@ -771,9 +771,17 @@ export class TabGroupManager {
     try {
       return await askedInPage(tabId, answer);
     } finally {
-      await this.markRunning(sessionId);
-      this.scheduleIdle(sessionId);
+      await this.markAnswered(sessionId);
     }
+  }
+
+  /** The question has ended, whatever became of it. The call may end with it, so the way to idle is planned here. */
+  async markAnswered(sessionId: string) {
+    // "Stop all" ends the session before the question is put away.
+    if (this.sessions.get(sessionId)?.status === 'completed') return;
+    const shown = this.markRunning(sessionId);
+    this.scheduleIdle(sessionId);
+    await shown;
   }
 
   private reportFinished(sessionId: string) {
@@ -1011,7 +1019,7 @@ export class TabGroupManager {
       }
       await chrome.tabs.group({ tabIds: [tabId], groupId: ctx.groupId });
     } else if (action === 'close_tabs') {
-      const rawToClose = Array.isArray(tabIds) ? tabIds : typeof tabId === 'number' ? [tabId] : [];
+      const rawToClose = Array.isArray(tabIds) && tabIds.length ? tabIds : typeof tabId === 'number' ? [tabId] : [];
       if (!rawToClose.length) throw new NsmError('INVALID_ARGS', 'close_tabs needs tabId or tabIds. Nothing was closed.');
       const forceCloseShared = Boolean(actionParams.forceCloseShared);
       const toClose: number[] = [];

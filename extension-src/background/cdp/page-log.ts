@@ -78,6 +78,19 @@ interface ResponseInfo {
 /** An address as it is written down: without secrets and without the content of a data: address. */
 const cleanUrl = (url = '') => (url.startsWith('data:') && url.length > 200 ? `${url.slice(0, 200)}…` : redactSecrets(url));
 
+/** Control characters, without those that stand between messages or colour a log, and the first byte of MessagePack. */
+const NOT_TEXT_RE = /^[\x80-\x9f]|[\0-\x08\x0e-\x1a]/;
+/** Nothing in it says what is a secret, so the content stays closed. */
+const notText = (bytes: number) => `[not text, ${bytes} bytes]`;
+const bytesIn = (base64: string) => (base64.length * 3) / 4 - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
+
+/** What was sent, without secrets. Chrome gives a body that is not UTF-8 with a character for every byte. */
+const cleanSent = (sent: string, maxChars = sent.length) =>
+  NOT_TEXT_RE.test(sent) ? notText(/[^\0-\xff]/.test(sent) ? new Blob([sent]).size : sent.length) : redactSecrets(sent.slice(0, maxChars));
+
+/** `read_network_body` knows only the last address of a chain of redirects. */
+export const isRedirect = ({ status }: NetworkEntry) => status !== null && status >= 300 && status < 400 && status !== 304;
+
 /** A text body that Chrome gives as bytes, in the charset of the answer. */
 function decodeText(base64: string, headers: Headers = {}): string {
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -265,8 +278,8 @@ export class PageLog {
 
       const sent = request?.postData ?? '';
       // A secret that is cut in two is recognised by its name, so the text is cut again after the check.
-      const postData = redactSecrets(sent.slice(0, 2 * MAX_POST_CHARS));
-      const postDataTruncated = postData.length > MAX_POST_CHARS || sent.length > 2 * MAX_POST_CHARS || (!sent && request?.hasPostData);
+      const postData = cleanSent(sent, 2 * MAX_POST_CHARS);
+      const postDataTruncated = postData.length > MAX_POST_CHARS || (sent.length > 2 * MAX_POST_CHARS && !NOT_TEXT_RE.test(sent)) || (!sent && request?.hasPostData);
 
       const entry: NetworkEntry = {
         requestId,
@@ -355,7 +368,9 @@ export class PageLog {
   private async wholePostData(tabId: number, { requestId, requestHeaders }: NetworkEntry) {
     try {
       const sent = await this.session.sendCommand<{ postData: string; base64Encoded?: boolean }>(tabId, 'Network.getRequestPostData', { requestId });
-      return redactSecrets(sent.base64Encoded ? decodeText(sent.postData, requestHeaders) : sent.postData);
+      const text = sent.base64Encoded ? decodeText(sent.postData, requestHeaders) : sent.postData;
+      // The decoder puts this in place of bytes that are no letters.
+      return sent.base64Encoded && text.includes('\ufffd') ? notText(bytesIn(sent.postData)) : cleanSent(text);
     } catch {
       return null;
     }
@@ -380,18 +395,8 @@ export class PageLog {
     const whole = meta?.postDataTruncated ? await this.wholePostData(tabId, meta) : null;
     const postData = whole ?? meta?.postData;
     let body = res?.body || '';
-    if (res?.base64Encoded && !String(meta?.mimeType || '').includes('text') && !String(meta?.mimeType || '').includes('json')) {
-      return {
-        requestId,
-        base64Encoded: true,
-        mimeType: meta?.mimeType || 'application/octet-stream',
-        byteLength: Math.floor((body.length * 3) / 4),
-        bodyPreview: btoa(redactSecrets(atob(body.slice(0, 1024)))),
-        meta,
-      };
-    }
-    if (res?.base64Encoded) body = decodeText(body, meta?.responseHeaders);
-    body = redactSecrets(body);
+    if (res?.base64Encoded && !/text|json/.test(meta?.mimeType || '')) body = notText(bytesIn(body));
+    else body = redactSecrets(res?.base64Encoded ? decodeText(body, meta?.responseHeaders) : body);
     return {
       requestId,
       url: meta?.url || '',
@@ -426,7 +431,7 @@ export class PageLog {
               postData: {
                 mimeType: Object.entries(r.requestHeaders).find(([name]) => name.toLowerCase() === 'content-type')?.[1] || '',
                 text: r.postData || '',
-                ...(r.postDataTruncated ? { comment: `At most the first ${MAX_POST_CHARS} characters, read_network_body has all of it` } : {}),
+                ...(r.postDataTruncated ? { comment: `At most the first ${MAX_POST_CHARS} characters${isRedirect(r) ? '' : ', read_network_body has all of it'}` } : {}),
               },
             }
           : {}),

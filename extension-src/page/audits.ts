@@ -4,8 +4,8 @@ export function auditA11ySeo(limit: number) {
   type Rgb = { r: number; g: number; b: number; a: number };
   type Severity = 'critical' | 'serious' | 'moderate' | 'minor';
   const found: { severity: Severity; category: string; message: string; el: Element | null; tag: string | null }[] = [];
-  /** Text whose contrast is not known, because of these colours. */
-  const contrastNotChecked = { elements: 0, colors: [] as string[] };
+  /** Text whose contrast is not known, because of these colours or of a picture or a gradient behind it. */
+  const contrastNotChecked: { elements: number; colors: string[]; overPicture?: number } = { elements: 0, colors: [] };
   let critical = 0;
   let serious = 0;
   let moderate = 0;
@@ -191,6 +191,9 @@ export function auditA11ySeo(limit: number) {
       if (unread) {
         contrastNotChecked.elements++;
         if (!contrastNotChecked.colors.includes(unread) && contrastNotChecked.colors.length < 10) contrastNotChecked.colors.push(unread);
+      } else if (!bg) {
+        contrastNotChecked.elements++;
+        contrastNotChecked.overPicture = (contrastNotChecked.overPicture ?? 0) + 1;
       }
       if (fg && bg && fg.a > 0.2) {
         const l1 = relLuminance(fg);

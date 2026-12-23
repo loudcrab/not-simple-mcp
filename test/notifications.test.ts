@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseAgentNotification } from '../extension-src/background/notifications.ts';
+import { stopCalls } from '../extension-src/background/running-call.ts';
 import { TabGroupManager } from '../extension-src/background/tab-group-manager.ts';
 import { installFakeChrome } from './fake-chrome.ts';
 import { settle, startWorker } from './worker.ts';
@@ -224,6 +225,45 @@ test('"Show tab" and a question on the page only show the tab: the group of the 
   await ask({ type: 'TAB_UI_RESPONSE', requestId: requestTo(first, 'TAB_UI_SHOW_ASK'), payload: { status: 'submitted', values: {} } }, { tab: tabs.get(first) });
   await answer;
   assert.equal((await group('looked')).lifecycle, before.lifecycle);
+});
+
+test('a session does not go on looking busy after a question, whatever became of the question', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { answer, addTab, fake } = worker;
+  // The page puts the question away last: "stop all" does not wait for it, the call does.
+  const { sendMessage } = fake.tabs;
+  t.after(() => Object.assign(fake.tabs, { sendMessage }));
+  let putAway = () => {};
+  Object.assign(fake.tabs, {
+    sendMessage: async (...[id, message]: Parameters<typeof sendMessage>) => {
+      if (message.type === 'HIDE_PERMISSION_PROMPT') await new Promise<void>((done) => (putAway = done));
+      return sendMessage(id, message);
+    },
+  });
+  let asking = '';
+  const script = (tabId: number) => call(asking, 'javascript_tool', { tabId, text: '1' });
+  const plan = () => call(asking, 'update_plan', { domains: ['a.example'], approach: 'x' });
+  const ends: Record<string, [(tabId: number) => Promise<unknown>, () => unknown]> = {
+    refused: [script, () => answer('deny')],
+    cancelled: [script, () => stopCalls(new Error('The client cancelled the call.'))],
+    'allowed, for a tool without a tab': [plan, () => answer('allow_once')],
+    stopped: [script, () => ask({ type: 'UI_EMERGENCY_STOP' })],
+    'stopped, for a tab of the person': [() => call(asking, 'request_user_tab', { tabId: addTab({ url: 'https://a.example/' }).id }), () => ask({ type: 'UI_EMERGENCY_STOP' })],
+  };
+  const left: Record<string, unknown> = {};
+  for (asking of Object.keys(ends)) {
+    const [start, end] = ends[asking];
+    const done = start(await agent(asking)).catch(() => {});
+    while ((await statusOf(asking)) !== 'waiting') await settle();
+    await end();
+    await settle();
+    putAway();
+    await done;
+    t.mock.timers.tick(60_000);
+    await settle();
+    left[asking] = await statusOf(asking);
+  }
+  assert.deepEqual(left, { refused: 'idle', cancelled: 'idle', 'allowed, for a tool without a tab': 'idle', stopped: 'completed', 'stopped, for a tab of the person': 'completed' });
 });
 
 test('the id of a notification leads back to its tab and session', () => {

@@ -247,8 +247,8 @@ export class SecurityManager {
       .catch((stopped: unknown) => {
         logRefusal(asked, 'cancelled', summary);
         throw stopped;
-      });
-    await this.tabGroupManager?.markRunning(sessionId).catch(() => {});
+      })
+      .finally(() => this.tabGroupManager?.markAnswered(sessionId).catch(() => {}));
 
     const grant = { sessionId, subject };
     if (decision === 'allow_hour') await this.grants.add({ ...grant, expiresAt: Date.now() + HOUR_MS }, asked);
