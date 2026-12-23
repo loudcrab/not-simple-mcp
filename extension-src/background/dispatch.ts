@@ -8,6 +8,7 @@ import { dialogError, holdTab, type PageDialog, RunningCall } from './running-ca
 import { fullAddress, isHistoryStep, navigationTarget } from './security/address.ts';
 import { tabsOfBatch } from './tools/batch.ts';
 import type { Aim } from './tools/input.ts';
+import type { Userscript } from './userscript-manager.ts';
 
 interface Refusal {
   code: ErrorCode;
@@ -98,13 +99,15 @@ export type SessionHandlers = {
 export type TabHandlers = {
   [N in TabToolName]: (args: ToolArgs<N>, call: TabCall) => unknown;
 };
-/** Two tab tools have a part without a tab, see `needsNoTab`. */
+/** Two tab tools have a part without a tab, and a userscript runs in one, see `needsNoTab`. */
 export type ToolHandlers = {
   session: SessionHandlers & {
     wipe_logs: (args: ToolArgs<'wipe_logs'>, call: SessionCall) => unknown;
     pick_from_page: (args: ToolArgs<'pick_from_page'>, call: SessionCall) => unknown;
   };
-  tab: TabHandlers;
+  tab: TabHandlers & {
+    userscript_manager: (args: ToolArgs<'userscript_manager'>, call: TabCall) => unknown;
+  };
 };
 
 type RawArgs = Record<string, unknown>;
@@ -116,6 +119,7 @@ export interface PermissionContext {
   targetLabel?: string;
   isSensitiveField?: boolean;
   unseenIn?: string;
+  script?: Userscript;
   /** A question to the user ends with the call that asked it. */
   call?: RunningCall;
   note?: CallNote;
@@ -169,10 +173,16 @@ const MAY_START_DOWNLOAD = new Set<ToolName>([
   'form_input',
   'smart_act',
   'javascript_tool',
+  'userscript_manager',
   'browser_batch',
 ]);
 /** Runs code of the page: it may open a dialog, which only the debugger sees, or lead to another site. */
-const actsOnPage = (name: ToolName) => TOOLS[name].risk === 'acts_on_page' || TOOLS[name].risk === 'runs_code';
+const actsOnPage = (name: ToolName, args: RawArgs) =>
+  TOOLS[name].risk === 'acts_on_page' || TOOLS[name].risk === 'runs_code' || runsUserscript(name, args);
+
+/** Code of the agent in the page, as that of `javascript_tool` is. */
+const runsUserscript = (name: string, args: RawArgs) =>
+  name === 'userscript_manager' && args.action === 'run_now' && typeof args.tabId === 'number';
 
 /** Works while the page is stuck behind a dialog. */
 const WORKS_BEHIND_DIALOG = new Set<ToolName>(['handle_dialog', 'read_console_messages', 'read_network_requests']);
@@ -184,9 +194,11 @@ const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.m
 const skipsQueue = (name: string, args: RawArgs) =>
   name === 'handle_dialog' || (name === 'tab_ui_overlay' && (args.action === 'dismiss' || args.action === 'get_state'));
 
-/** The traces of the session, and what the person has picked. */
-const needsNoTab = (name: string, args: RawArgs) =>
-  (name === 'wipe_logs' && args.tabId === undefined) || (name === 'pick_from_page' && args.mode === 'get_last');
+/** Besides the tools of the session: its traces, and what the person has picked. */
+const needsNoTab = (name: ToolName, args: RawArgs) =>
+  (TOOLS[name].scope === 'session' && !runsUserscript(name, args)) ||
+  (name === 'wipe_logs' && args.tabId === undefined) ||
+  (name === 'pick_from_page' && args.mode === 'get_last');
 
 /** The two ways to ask the person for a tab. Every other call may only name a tab the session already has. */
 const asksForTab = (name: string, args: RawArgs) =>
@@ -308,7 +320,7 @@ export class ToolDispatcher {
   private async route(name: ToolName, args: RawArgs, info: SessionCall): Promise<unknown> {
     const { sessionId, call, skipLock } = info;
     const { session, tab } = this.deps.handlers;
-    if (TOOLS[name].scope === 'session' || needsNoTab(name, args)) {
+    if (needsNoTab(name, args)) {
       if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
       return (session as unknown as Record<string, SessionHandler>)[name](args, info);
     }
@@ -355,7 +367,7 @@ export class ToolDispatcher {
       name,
       goesTo ?? (tab.url || ''),
       args,
-      { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField, unseenIn: aim.unseenIn }
+      { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField, unseenIn: aim.unseenIn, script: aim.script }
     );
     assertAllowed(perm);
     if (perm.decision && perm.decision !== 'auto') {
@@ -378,14 +390,14 @@ export class ToolDispatcher {
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
       if (aim.error) throw aim.error;
-      if (actsOnPage(name)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
+      if (actsOnPage(name, args)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
       const out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
       // A new address has had its question; where it leads may be another site.
-      if (actsOnPage(name) || name === 'navigate') await
+      if (actsOnPage(name, args) || name === 'navigate') await
  this.checkDomainTransition(call, tabId, goesTo ?? urlBefore, agentName, out);
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       if (isObject(out)) {

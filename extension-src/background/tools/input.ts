@@ -27,6 +27,7 @@ import { assertNoQuestion } from '../page-questions.ts';
 import { holderOf, inTab, type RunningCall } from '../running-call.ts';
 import { hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
+import type { Userscript } from '../userscript-manager.ts';
 import { onlyForFile, screenshotForAgent, type ToolContext } from './context.ts';
 import { pickElement, TARGETS } from './find.ts';
 import { type Instruction, parseInstruction } from './instruction.ts';
@@ -54,6 +55,8 @@ export interface Aim {
   /** The page or frame of a field the extension cannot see. */
   unseenIn?: string;
   smartAct?: SmartAct;
+  /** The userscript to run. */
+  script?: Userscript;
   /** Why they were not found. It names what is on the page, so the permission check comes first. */
   error?: unknown;
 }

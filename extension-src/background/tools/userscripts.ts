@@ -2,6 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { formatUserScript, type SyntaxCheck, type Userscript } from '../userscript-manager.ts';
 import type { ToolContext } from './context.ts';
+import type { Aim } from './input.ts';
 
 export class UserscriptTools {
   constructor(private readonly ctx: ToolContext) {}
@@ -14,6 +15,13 @@ export class UserscriptTools {
     const script = userscripts.findScript(args.scriptId || args.name);
     if (!script) throw new Error(`Userscript '${args.scriptId || args.name || ''}' not found`);
     return script;
+  }
+
+  /** What `run_now` runs in a tab. */
+  async aim(args: Partial<ToolArgs<'userscript_manager'>>): Promise<Aim> {
+    await this.ctx.userscripts.init();
+    const script = this.scriptMeant(args);
+    return { args, script, targetLabel: script?.name };
   }
 
   async runUserscriptManager(rawArgs: ToolArgs<'userscript_manager'>, { sessionId, call, note }: SessionCall) {

@@ -112,7 +112,7 @@ export class BrowserToolExecutor {
       permissions: permissionManager,
       traceManager: ctx.traces,
       downloadTracker: ctx.downloads,
-      aim: (name, tabId, args) => this.input.aim(name, tabId, args),
+      aim: (name, tabId, args) => (name === 'userscript_manager' ? this.userscripts.aim(args) : this.input.aim(name, tabId, args)),
       openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
       attachDebugger: (tabId) => cdpManager.ensureAttached(tabId),
       guardForms,
@@ -239,6 +239,7 @@ export class BrowserToolExecutor {
         },
         pick_from_page: (args, { tabId, sessionId, call }) => this.picker.pick(tabId, args, sessionId, call),
         execute_page_tool: (args, { tabId }) => this.script.handleExecutePageTool(tabId, args),
+        userscript_manager: (args, { tab }) => this.userscripts.handleUserscriptManager(args, tab.url || null),
       },
     };
   }
