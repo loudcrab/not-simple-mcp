@@ -29,7 +29,7 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 - Set **`lifecycle`** in `tabs_context_mcp` / `tabs_create_mcp`:
   - **`ephemeral`**: Auto-closes temporary tabs/group immediately when finished.
   - **`keep`**: Pins group with `📌` and preserves tabs for the user (`present_result`).
-  - **`auto`**: Collapses after 18 s without a call (the group is idle, not finished), auto-cleans after idle timeout.
+  - **`auto`**: Collapses after 18 s without a call (the group is idle, not finished). Closes some minutes after you have finished; a group of a silent agent stays open.
 - Call `tabs_manage_mcp` with `action: "complete"` when the work is done: the group gets `✅` and the person is told that you finished. Silence never counts as finished.
 - A tab with unsaved changes is not closed: the answer names it. Ask the user before you discard them.
 

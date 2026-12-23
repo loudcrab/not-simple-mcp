@@ -174,7 +174,7 @@ for (const shell of ['powershell', 'pwsh']) {
       }
     });
 
-    test('a computer without Gemini gets nothing of Gemini', async () => {
+    test('a computer without Antigravity gets nothing of it', async () => {
       const s = await setup(`${shell}-no-gemini`, { [CURSOR]: '{}' });
       const res = install(shell, s);
       assert.equal(res.code, 0, res.out);
@@ -182,7 +182,7 @@ for (const shell of ['powershell', 'pwsh']) {
       assert.deepEqual(Object.keys(JSON.parse(read(s.home, CURSOR)).mcpServers), ['not-simple-mcp']);
     });
 
-    test('the rule for Gemini is written once, and one that a person has edited is kept as a copy', async () => {
+    test('the rule for Antigravity is written once, and one that a person has edited is kept as a copy', async () => {
       const s = await setup(`${shell}-rule`, { [RULE]: 'my own words' });
       const res = install(shell, s);
       assert.equal(res.code, 0, res.out);

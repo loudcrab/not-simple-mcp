@@ -36,8 +36,8 @@ try {
     Pop-Location
 }
 
-Write-Host "`n[2/3] The rule for Gemini to use your real Chrome..." -ForegroundColor Yellow
-# setup takes this folder as a sign that Gemini is here, so it is never made for a computer without it.
+Write-Host "`n[2/3] The rule for Antigravity to use your real Chrome..." -ForegroundColor Yellow
+# setup takes this folder as a sign that Antigravity is here, so it is never made for a computer without it.
 if (Test-Path (Join-Path $HomeDir ".gemini")) {
     $RulePath = Join-Path $HomeDir ".gemini\config\rules\real-chrome-browser.md"
     $RuleContent = @"
@@ -55,7 +55,7 @@ if (Test-Path (Join-Path $HomeDir ".gemini")) {
     }
     Write-Host "  $RulePath"
 } else {
-    Write-Host "  Gemini is not on this computer, nothing to write."
+    Write-Host "  Antigravity is not on this computer (there is no .gemini folder), nothing to write."
 }
 
 Write-Host "`n[3/3] Setting up the agents..." -ForegroundColor Yellow

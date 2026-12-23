@@ -37,6 +37,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 ## 🧑 What you see and decide
 
 - **Questions of agents** open in a small window of the extension, outside of every page. Answer once, for the session or for one hour. Closing the window refuses.
+- **Risky buttons** (pay, delete, send) are asked about by their words, and only English and Russian words are known. On a site in another language this question does not come. Strict Ask asks about every action.
 - **Blocked sites** can be whole sites or paths, such as `example.com/admin`.
 - **Passwords and codes** go from a window of the extension straight into the field of the page (`protected_input`). The agent only learns that the field is filled. What stays readable for an agent is listed in the [Privacy Policy](./PRIVACY.md).
 - **Pictures for agents**: a password, a card number or a code that is open in a field is drawn as dots in screenshots, GIFs and PDFs. Screen recordings show it; the limits are in the [Privacy Policy](./PRIVACY.md).
@@ -65,7 +66,7 @@ You need Node.js 18 or newer.
    ```
    npx -y not-simple-mcp@latest setup --pair <code from the extension>
    ```
-   It adds the server and the skill to Claude Code, Codex, Cursor and Gemini if they are here, and pairs the browser with this computer. The code works once and for 15 minutes.
+   It adds the server and the skill to Claude Code, Codex, Cursor and Antigravity if they are here, and pairs the browser with this computer. The code works once and for 15 minutes.
 3. Restart the agent and ask it to call `tabs_context_mcp`.
 
 If something does not work, `npx -y not-simple-mcp@latest doctor` checks every part and says what to fix.
