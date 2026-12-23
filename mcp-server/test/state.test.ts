@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, test, type TestContext } from 'node:test';
+import { describe, test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
@@ -11,13 +11,8 @@ import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFil
 const STATE = pathToFileURL(path.resolve(import.meta.dirname, '../src/state.ts')).href;
 /** What the module says in a process that has not seen this home yet. */
 const fresh = (n = Math.random()) => import(`${STATE}?${n}`) as Promise<typeof import('../src/state.ts')>;
-const homes: string[] = [];
-after(() => {
-  for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
-});
 function newHome(files: Record<string, string> = {}) {
   const home = tempHome({ oldToken: false });
-  homes.push(home);
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.join(home, '.not-simple-mcp'), { recursive: true });
     fs.writeFileSync(path.join(home, '.not-simple-mcp', name), text);

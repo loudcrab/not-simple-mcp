@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { after, afterEach, beforeEach, mock } from 'node:test';
+import { afterEach, beforeEach, mock } from 'node:test';
 import { WebSocket } from 'ws';
 import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, pairedKey } from '../../protocol/handshake.ts';
 import { PROTOCOL_VERSION } from '../../protocol/messages.ts';
@@ -14,9 +14,16 @@ export type Json = Record<string, unknown>;
 export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 const ORIGIN = `chrome-extension://${EXTENSION_ID}`;
 
+const homes: string[] = [];
+// At the end of the process, so that a test that fails leaves nothing either.
+process.once('exit', () => {
+  for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 /** Moves ~ for this process, and the folders of agents that do not go by ~. Nothing here sees the real ones. */
 export function tempHome({ oldToken = true } = {}): string {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-hub-')));
+  homes.push(home);
   process.env.HOME = process.env.USERPROFILE = home;
   process.env.CODEX_HOME = path.join(home, '.codex');
   delete process.env.CLAUDE_CONFIG_DIR;
@@ -126,18 +133,13 @@ export let hub: NotSimpleMcpCoordinator;
 export const open: { close(): unknown }[] = [];
 
 export function useHub() {
-  const homes: string[] = [];
   beforeEach(async () => {
     home = tempHome();
-    homes.push(home);
     port = await freePort();
     hub = await startHub();
   });
   afterEach(async () => {
     for (const item of open.splice(0).reverse()) await item.close();
-  });
-  after(() => {
-    for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
   });
 }
 

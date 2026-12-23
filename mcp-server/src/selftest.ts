@@ -1642,6 +1642,7 @@ async function testStreamableHttpMcpEndpoint() {
 async function runAll() {
   // Keys and tokens of the hub go to a home folder of their own; its old token lets the mock extensions in.
   const home = fs.mkdtempSync(path.join(TEMP, 'nsm-selftest-'));
+  process.once('exit', () => fs.rmSync(home, { recursive: true, force: true }));
   process.env.HOME = process.env.USERPROFILE = home;
   fs.mkdirSync(path.join(home, '.not-simple-mcp'));
   fs.writeFileSync(path.join(home, '.not-simple-mcp', 'bridge-token'), 'a'.repeat(32));
