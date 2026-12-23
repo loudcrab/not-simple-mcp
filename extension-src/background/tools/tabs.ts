@@ -1,5 +1,6 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import '../../shared/i18n.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { activeTab } from '../own-windows.ts';
 import { PendingAnswers } from '../pending-answers.ts';
@@ -7,6 +8,9 @@ import { fullAddress, hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
+
+const { t } = globalThis.NsmI18n;
+const adoptionAsked = ({ title, url = '' }: chrome.tabs.Tab) => t('ask_adopt', { title: title || url, site: hostOf(url) || url });
 
 export class TabTools {
   readonly tabAsks = new PendingAnswers<'allow' | 'deny' | 'timeout'>();
@@ -67,7 +71,7 @@ export class TabTools {
     if (args.action === 'adopt_tab') {
       const tab = await this.userTab(sessionId, args.tabId);
       if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
-      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call });
+      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, summary: adoptionAsked(tab) });
       assertAllowed(perm);
     }
     return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
@@ -139,7 +143,10 @@ export class TabTools {
       if (shown) return;
       // Chrome allows no banner on this page: the popup, the side panel and a notification ask instead.
       const ask = { action: 'adopt_tab', tabId: targetTabId };
-      const perm = await this.ctx.permissions.checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call }).catch(() => null);
+      const perm = await this.ctx.permissions
+        .checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call, summary: adoptionAsked(targetTab) })
+        .catch(() => null);
+
       this.tabAsks.answer(requestId, perm?.allowed ? 'allow' : 'deny');
     });
     const decision = await this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer);

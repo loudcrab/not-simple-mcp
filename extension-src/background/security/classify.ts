@@ -22,11 +22,14 @@ export interface ActionArgs {
   enabled?: boolean;
   engine?: string;
   expression?: string;
+  extraHeaders?: Record<string, unknown>;
   fields?: { selector?: string; value?: unknown }[];
   filename?: string;
+  headers?: Record<string, unknown>;
   imageId?: string;
   includeSecrets?: boolean;
   initScript?: string;
+  injectTraceparent?: boolean;
   instruction?: string;
   js?: string;
   key?: string;
@@ -111,6 +114,13 @@ const MAX_DETAIL = 600;
 const shorten = (text: string) =>
   text.length <= MAX_DETAIL ? text : `${text.slice(0, MAX_DETAIL)}\n… ${t('ask_more', { n: text.length - MAX_DETAIL })}`;
 
+/** Every argument on a line of its own, as the agent gave it: what has an effect must be in the question. */
+const listed = (args: ActionArgs) =>
+  Object.entries(args)
+    .filter(([name, value]) => name !== 'tabId' && name !== 'action' && value != null)
+    .map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join('\n');
+
 const blocked = (reason: string, detailPreview: string): Classification => ({ tier: 'blocked', reason, summary: reason, detailPreview });
 
 export function classify(settings: SecuritySettings, toolName: string, args: ActionArgs, context: ActionContext = {}): Classification {
@@ -171,15 +181,11 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   if (settings.confirmJsExecution) {
     if (toolName === 'execute_page_tool' && (act || 'call') === 'call') {
-      return ask(
-        'Invoking page-exposed WebMCP tool in MAIN world',
-        t('ask_page_tool', { tool: args.toolName, place }),
-        JSON.stringify({ toolName: args.toolName, arguments: args.arguments || {} })
-      );
+      return ask('Invoking page-exposed WebMCP tool in MAIN world', t('ask_page_tool', { tool: args.toolName, place }), listed(args));
     }
     if (toolName === 'set_logpoints' && (act || 'add') === 'add') {
       const at = `${args.urlPattern || ''}:${args.lineNumber || ''}`;
-      return ask('Setting live CDP logpoint expression', t('ask_logpoint', { at }), args.expression);
+      return ask('Setting live CDP logpoint expression', t('ask_logpoint', { at }), listed(args));
     }
     if (toolName === 'navigate' && args.initScript) {
       return ask('Injecting pre-document initScript on navigation', t('ask_init_script', { place }), args.initScript);
@@ -200,32 +206,35 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   }
 
   if (toolName === 'network_intercept' && settings.confirmNetworkMock && ['add', 'mock', 'block', 'set_extra_headers'].includes(String(act))) {
-    const kind = act === 'set_extra_headers' ? act : act === 'block' ? 'abort' : args.routeAction || 'fulfill';
-    const pattern = `${kind}: ${args.urlPattern || '*'}`;
-    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), JSON.stringify(args));
+    const names = [...Object.keys(args.headers || args.extraHeaders || {}), ...(args.injectTraceparent ? ['traceparent'] : [])];
+    const pattern =
+      act === 'set_extra_headers' ? `${act}: ${names.join(', ')}` : `${act === 'block' ? 'abort' : args.routeAction || 'fulfill'}: ${args.urlPattern || '*'}`;
+    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), listed(args));
   }
 
   if (toolName === 'storage_manager' && settings.confirmStorageAccess) {
     const summary = t('ask_storage', { act: args.includeSecrets ? `${act}, ${t('ask_secrets')}` : act, place });
-    return ask('Accessing or modifying browser cookies / web storage', summary, `${act} ${args.url || ''} ${args.name || args.key || ''}`.trim(), summary);
+    return ask('Accessing or modifying browser cookies / web storage', summary, listed(args), summary);
   }
 
   if (toolName === 'chrome_context' && settings.confirmWorkspaceRead) {
     const summary = context.summary || t('ask_context', { act });
     const isRead = /^(?:list|search)_/.test(act || 'list_all_tabs');
-    return ask('Reading browser-wide tabs, bookmarks, history or downloads', summary, isRead ? (args.query ? `query: ${args.query}` : act) : JSON.stringify(args), isRead ? summary : undefined);
+    return ask('Reading or changing browser-wide tabs, bookmarks, history, downloads or extensions', summary, listed(args), isRead ? summary : undefined);
   }
 
   if (toolName === 'tabs_manage_mcp' && act === 'adopt_tab' && settings.confirmAdoptTab) {
-    return ask('Adopting an existing user tab into agent session group', t('ask_adopt', { id: args.tabId }), `tabId=${args.tabId}`);
+    return ask('Adopting an existing user tab into agent session group', context.summary || toolName, `tabId=${args.tabId}`);
   }
 
   if (settings.confirmDangerousClicks && (INPUT_TOOLS.has(toolName) || context.targetLabel) && (toolName !== 'computer' || PRESSES.has(String(act)))) {
     const fields = Array.isArray(args.fields) ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`) : [];
     const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
     if (context.isSensitiveField || isDangerous(words)) {
-      const what = words.trim().slice(0, 60);
-      const detail = `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || args.instruction || args.ref || ''}"`;
+      // The value of a secret field is for that field alone, neither for the screen nor for the log.
+      const shown = context.isSensitiveField ? context.targetLabel || args.selector || args.ref || '' : words;
+      const what = shown.trim().slice(0, 60);
+      const detail = `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || (context.isSensitiveField ? shown : args.instruction || args.ref || '')}"`;
       return ask('Potentially irreversible or financial action detected', t('ask_risky', { place, what }), detail, `${detail}\n${words}`);
     }
   }

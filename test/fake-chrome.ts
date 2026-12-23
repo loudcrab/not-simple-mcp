@@ -178,7 +178,7 @@ export function installFakeChrome() {
     runtime: {
       sendMessage: async (message: (typeof toExtension)[number]): Promise<unknown> => void toExtension.push(message),
       getURL: (path: string) => `chrome-extension://self/${path}`,
-      getManifest: () => ({ version: '0.0.0' }),
+      getManifest: () => ({ name: 'Not Simple MCP', version: '0.0.0' }),
       getPlatformInfo: async () => ({ os: 'win' }),
       id: 'self',
       onMessage: event('runtime.onMessage'),

@@ -62,7 +62,7 @@ export class SecurityManager {
     this.approvals.addSurface({ show: showQueue, hide: showQueue });
     this.approvals.addSurface(pageBanner);
     this.approvals.addSurface({
-      show: ({ requestId, agentName, summary }) => notifyPermission(requestId, agentName, summary),
+      show: notifyPermission,
       hide: ({ requestId }) => clearNotification(requestId),
     });
   }
