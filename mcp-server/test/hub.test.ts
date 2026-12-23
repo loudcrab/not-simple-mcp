@@ -316,7 +316,7 @@ describe('routing', () => {
   test('a browser that was away learns which sessions ended, except those that are back', async () => {
     const ext = await pair();
     ext.close();
-    await until('the browser is gone', async () => ((await call('browser_targets')).connectedCount) === 0);
+    await until('the browser is gone', () => !hub.fullStatus().extensionConnected);
     for (const session of ['s_gone', 's_back']) {
       const second = new NotSimpleMcpCoordinator(port);
       second.setClientIdentity(session);
