@@ -84,7 +84,7 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 37. `page_annotate`: `{ tabId, action?: "show"|"clear"|"start_stickers"|"list_stickers"|"resolve_sticker"|"clear_stickers"|"freeze_animations"|"unfreeze_animations", maxBadges?, prompt?, freezeAnimations?, waitForDone?, timeoutSec?, stickerId?, status?, resolutionNote? }`
 38. `a11y_seo_audit`: `{ tabId, maxIssues? }`
 39. `performance_audit`: `{ tabId, action?: "snapshot"|"insights"|"start_trace"|"stop_trace", categories? }`
-40. `memory_diagnostics`: `{ tabId, action?: "snapshot"|"gc"|"diff"|"count_instances"|"detached_dom"|"heap_retainers", constructorName?, maxRetainers? }`
+40. `memory_diagnostics`: `{ tabId, action?: "snapshot"|"gc"|"diff"|"count_instances"|"detached_dom", constructorName?, targetFilter?, maxRetainers? }`
 41. `capture_page`: `{ tabId, mode?: "fullpage_screenshot"|"pdf"|"element"|"screencast_start"|"screencast_stop", ref?, selector?, omitBackground?, isolateElement?, padding?, format?, quality?, fps?, maxWidth?, maxHeight?, landscape?, printBackground?, savePath? }`
 42. `storage_manager`: `{ tabId, action: "get_cookies"|"set_cookie"|"delete_cookie"|"get_storage"|"set_storage"|"remove_storage"|"clear_storage"|"export_state"|"import_state", storageType?, url?, name?, key?, value?, includeSecrets?, cookies?, localStorage? }`
 43. `chrome_context`: `{ action: "list_all_tabs"|"search_history"|"search_bookmarks"|"add_bookmark"|"delete_bookmark"|"search_downloads"|"list_extensions"|"reload_extension", query?, title?, url?, bookmarkId?, extensionId?, limit? }`

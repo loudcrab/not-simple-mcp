@@ -1,3 +1,4 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { CdpSession } from './session.ts';
 
@@ -19,28 +20,69 @@ const VIEWPORT_PRESETS: Record<
   desktop_hd: { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false, touch: false },
 };
 
+const wrongArgument = (message: string) => new NsmError('INVALID_ARGS', message);
+
+/** Chrome may accept an override that the page does not show, so the page is asked. */
+async function confirm(session: CdpSession, tabId: number, setting: string, expression: string, wanted: string) {
+  const seen = await session.sendCommand<{ result?: { value?: unknown } }>(tabId, 'Runtime.evaluate', { expression, returnByValue: true });
+  if (seen?.result?.value !== wanted) {
+    throw new Error(`Chrome accepted ${setting}, but the page still answers ${JSON.stringify(seen?.result?.value)} instead of ${JSON.stringify(wanted)}`);
+  }
+}
+
+async function setTimezone(session: CdpSession, tabId: number, timezoneId: string) {
+  // The clock of a winter and of a summer day; Chrome has several names for one zone, so names are not compared.
+  const days = [Date.UTC(2024, 0, 1), Date.UTC(2024, 6, 1)];
+  let wanted: string;
+  try {
+    wanted = days.map((day) => new Date(day).toLocaleString('en-US', { timeZone: timezoneId })).join();
+  } catch {
+    throw wrongArgument(`timezone '${timezoneId}' is not known; use a name like Europe/Berlin`);
+  }
+  await session.sendCommand(tabId, 'Emulation.setTimezoneOverride', { timezoneId });
+  await confirm(session, tabId, `timezone '${timezoneId}'`, `[${days}].map((day) => new Date(day).toLocaleString('en-US')).join()`, wanted);
+}
+
+async function setLocale(session: CdpSession, tabId: number, locale: string) {
+  let known: string[] = [];
+  try {
+    known = Intl.DateTimeFormat.supportedLocalesOf(locale);
+  } catch {}
+  if (!known.length) throw wrongArgument(`locale '${locale}' is not known; use a name like de-DE`);
+  await session.sendCommand(tabId, 'Emulation.setLocaleOverride', { locale });
+  const { locale: wanted } = new Intl.DateTimeFormat(locale).resolvedOptions();
+  await confirm(session, tabId, `locale '${locale}'`, 'Intl.DateTimeFormat().resolvedOptions().locale', wanted);
+}
+
 export async function emulateEnvironment(session: CdpSession, tabId: number, opts: Partial<ToolArgs<'emulate_environment'>> = {}) {
   await session.ensureAttached(tabId);
   const applied: string[] = [];
 
   if (opts.preset === 'reset') {
-    await Promise.allSettled([
-      session.sendCommand(tabId, 'Emulation.clearDeviceMetricsOverride', {}),
-      session.sendCommand(tabId, 'Emulation.setTouchEmulationEnabled', { enabled: false }),
-      session.sendCommand(tabId, 'Network.emulateNetworkConditions', NETWORK_PRESETS.none),
-      session.sendCommand(tabId, 'Emulation.setCPUThrottlingRate', { rate: 1 }),
-      session.sendCommand(tabId, 'Emulation.setEmulatedMedia', { features: [] }),
-      session.sendCommand(tabId, 'Emulation.clearGeolocationOverride', {}),
-    ]);
+    const steps: [method: string, params: Record<string, unknown>][] = [
+      ['Emulation.clearDeviceMetricsOverride', {}],
+      ['Emulation.setTouchEmulationEnabled', { enabled: false }],
+      ['Network.emulateNetworkConditions', NETWORK_PRESETS.none],
+      ['Emulation.setCPUThrottlingRate', { rate: 1 }],
+      ['Emulation.setEmulatedMedia', { features: [] }],
+      ['Emulation.clearGeolocationOverride', {}],
+      ['Emulation.setTimezoneOverride', { timezoneId: '' }],
+      ['Emulation.setLocaleOverride', { locale: '' }],
+      ['Emulation.setUserAgentOverride', { userAgent: '' }],
+    ];
+    const failed: string[] = [];
+    await Promise.all(steps.map(([method, params]) => session.sendCommand(tabId, method, params).catch((err: Error) => failed.push(`${method}: ${err.message}`))));
+    if (failed.length) throw new Error(`Not everything was reset: ${failed.join('; ')}`);
     return { reset: true, tabId };
   }
 
   const vp = opts.preset ? VIEWPORT_PRESETS[opts.preset] : undefined;
-  if (vp || (typeof opts.width === 'number' && typeof opts.height === 'number')) {
-    const width = Number(opts.width || vp?.width || 1280);
-    const height = Number(opts.height || vp?.height || 800);
+  if (vp || opts.width || opts.height || opts.deviceScaleFactor || opts.mobile != null || opts.touch != null) {
+    // 0 leaves that side of the window as it is.
+    const width = Number(opts.width || vp?.width || 0);
+    const height = Number(opts.height || vp?.height || 0);
     const dsf = Number(opts.deviceScaleFactor || vp?.deviceScaleFactor || 1);
-    const mobile = opts.mobile !== undefined ? Boolean(opts.mobile) : Boolean(vp?.mobile);
+    const mobile = opts.mobile != null ? Boolean(opts.mobile) : Boolean(vp?.mobile);
     await session.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
       width,
       height,
@@ -48,54 +90,64 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
       mobile,
     });
     await session.sendCommand(tabId, 'Emulation.setTouchEmulationEnabled', {
-      enabled: opts.touch !== undefined ? Boolean(opts.touch) : Boolean(vp?.touch || mobile),
+      enabled: opts.touch != null ? Boolean(opts.touch) : Boolean(vp?.touch || mobile),
     });
-    applied.push(`viewport=${width}x${height}@${dsf}x`);
+    applied.push(`viewport=${width || 'auto'}x${height || 'auto'}@${dsf}x`);
   }
 
-  if (opts.network && NETWORK_PRESETS[opts.network]) {
+  if (opts.network) {
     await session.sendCommand(tabId, 'Network.emulateNetworkConditions', NETWORK_PRESETS[opts.network]);
     applied.push(`network=${opts.network}`);
   }
 
-  if (typeof opts.cpuThrottlingRate === 'number' && opts.cpuThrottlingRate >= 1) {
-    await session.sendCommand(tabId, 'Emulation.setCPUThrottlingRate', {
-      rate: opts.cpuThrottlingRate,
-    });
-    applied.push(`cpu=${opts.cpuThrottlingRate}x`);
+  if (opts.cpuThrottlingRate != null) {
+    const rate = Number(opts.cpuThrottlingRate);
+    if (!(rate >= 1)) throw wrongArgument('cpuThrottlingRate must be 1 (no slowdown) or more');
+    await session.sendCommand(tabId, 'Emulation.setCPUThrottlingRate', { rate });
+    applied.push(`cpu=${rate}x`);
   }
 
-  if (opts.colorScheme || opts.reducedMotion) {
+  if (opts.colorScheme || opts.reducedMotion != null) {
     const features: { name: string; value: string }[] = [];
     if (opts.colorScheme) features.push({ name: 'prefers-color-scheme', value: opts.colorScheme });
-    if (opts.reducedMotion) features.push({ name: 'prefers-reduced-motion', value: 'reduce' });
+    if (opts.reducedMotion != null) {
+      features.push({ name: 'prefers-reduced-motion', value: opts.reducedMotion ? 'reduce' : 'no-preference' });
+    }
     await session.sendCommand(tabId, 'Emulation.setEmulatedMedia', { features });
     applied.push(`media=${JSON.stringify(features)}`);
   }
 
-  if (opts.geolocation && typeof opts.geolocation.latitude === 'number') {
+  if (opts.geolocation) {
+    const { latitude, longitude, accuracy } = opts.geolocation;
+    // Chrome takes half a position for "no position" and says nothing.
+    if (latitude == null || longitude == null) throw wrongArgument('geolocation needs latitude and longitude');
     await session.sendCommand(tabId, 'Emulation.setGeolocationOverride', {
-      latitude: opts.geolocation.latitude,
-      longitude: opts.geolocation.longitude,
-      accuracy: opts.geolocation.accuracy || 50,
+      latitude: Number(latitude),
+      longitude: Number(longitude),
+      accuracy: Number(accuracy || 50),
     });
-    applied.push(`geo=${opts.geolocation.latitude},${opts.geolocation.longitude}`);
+    applied.push(`geo=${latitude},${longitude}`);
   }
 
   if (opts.timezone) {
-    await session.sendCommand(tabId, 'Emulation.setTimezoneOverride', { timezoneId: opts.timezone }).catch(() => {});
+    await setTimezone(session, tabId, opts.timezone);
     applied.push(`tz=${opts.timezone}`);
   }
 
-  if (opts.locale) {
-    await session.sendCommand(tabId, 'Emulation.setLocaleOverride', { locale: opts.locale }).catch(() => {});
-    applied.push(`locale=${opts.locale}`);
+  const locale = opts.locale?.replace(/_/g, '-');
+  if (locale) {
+    await setLocale(session, tabId, locale);
+    applied.push(`locale=${locale} (navigator.language and Accept-Language from the next page load)`);
   }
 
-  if (opts.userAgent) {
-    await session.sendCommand(tabId, 'Emulation.setUserAgentOverride', { userAgent: opts.userAgent });
-    applied.push('userAgent=custom');
+  if (opts.userAgent || locale) {
+    await session.sendCommand(tabId, 'Emulation.setUserAgentOverride', {
+      userAgent: opts.userAgent || '',
+      ...(locale ? { acceptLanguage: locale } : {}),
+    });
+    if (opts.userAgent) applied.push('userAgent=custom');
   }
 
+  if (!applied.length) throw wrongArgument('Nothing to emulate: pass a preset or at least one setting');
   return { tabId, applied };
 }
