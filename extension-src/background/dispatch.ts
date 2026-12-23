@@ -4,6 +4,7 @@ import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } fr
 import { findArgProblems } from '../../protocol/validate.ts';
 import type { HeldState } from './cdp/held-state.ts';
 import { KeyedLock } from './keyed-lock.ts';
+import { loadPageMarks } from './page-marks.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, isHistoryStep, navigationTarget } from './security/address.ts';
 import { tabsOfBatch } from './tools/batch.ts';
@@ -238,6 +239,7 @@ export class ToolDispatcher {
   private async dispatch(call: RunningCall, name: string, rawArgs: RawArgs, skipLock: boolean): Promise<unknown> {
     const { sessionId } = call;
     call.throwIfStopped();
+    await loadPageMarks();
     const startTs = Date.now();
     const def: ToolDef | undefined = isToolName(name) ? TOOLS[name] : undefined;
     if (!def || def.scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);

@@ -168,13 +168,12 @@ test('a dialog policy works from the moment it is set', async () => {
 
 test('a stop while the debugger attaches does not open the address', async () => {
   const tabId = await newTab('nav');
-  attach = async () => {
-    await new Promise((r) => setTimeout(r, 30));
-    throw new Error('No debugger on this page');
-  };
+  let refuse = () => {};
+  attach = () => new Promise((_, reject) => (refuse = () => reject(new Error('No debugger on this page'))));
   const running = assert.rejects(call('nav', 'navigate', { tabId, url: 'https://b.example/' }), /CancelledError/);
   await settle();
   await stopFromPage(tabId);
+  refuse();
   await running;
   assert.equal(tabs.get(tabId)?.url, 'about:blank');
 });

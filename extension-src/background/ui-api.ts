@@ -46,7 +46,7 @@ export function createUiApi(deps: UiApiDeps) {
   async function uiState() {
     const soundSettings = await loadSoundSettings();
     await securityManager.loadSettings();
-    await tabGroupManager.loadLifecycleSettings();
+    await tabGroupManager.init();
     await workflowManager.init();
     await userscriptManager.init();
     const [activeTab] = await chrome.tabs
@@ -219,7 +219,7 @@ export function createUiApi(deps: UiApiDeps) {
     }),
     async UI_SHARE_ACTIVE_TAB(msg) {
       const tab = await requireActiveTab();
-      const sessionId = msg.sessionId || tabGroupManager.latestSessionId() || 'nsm-default';
+      const sessionId = msg.sessionId || (await tabGroupManager.latestSessionId()) || 'nsm-default';
       await tabGroupManager.grantSharedTab(sessionId, tab.id);
       return { ok: true, tabId: tab.id, sessionId };
     },
