@@ -158,6 +158,7 @@ test('an agent fills ordinary fields on an allowed site without a question and r
       loadSettings: policy.loadSettings.bind(policy),
       checkToolPermission: policy.checkToolPermission.bind(policy),
       checkSiteInTab: policy.checkSiteInTab.bind(policy),
+      closedFor: policy.closedFor.bind(policy),
     };
     const { call } = openBrowser(html, { permissions });
     policy.own.allowedDomains = ['a.example'];

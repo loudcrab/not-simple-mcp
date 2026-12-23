@@ -147,6 +147,7 @@ export interface DispatcherDeps {
     ): Promise<PermissionResult>;
     checkSiteInTab(sessionId: string, tabId: number, url: string, context?: { agentName?: string; call?: RunningCall; cameFrom?: string }): Promise<TransitionResult>;
     settleSite(sessionId: string, tabId: number, url: string, options?: { leaving?: boolean }): void;
+    closedFor(toolName: string, url: string): string | null;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
   };
@@ -209,6 +210,8 @@ function withFullAddress(name: ToolName, args: RawArgs): RawArgs {
   if (name === 'storage_manager' && args.url) return { ...args, url: fullAddress(String(args.url)) };
   return args;
 }
+
+const addressIn = async (tabId: number) => (typeof chrome === 'undefined' ? null : await chrome.tabs?.get?.(tabId).catch(() => null))?.url;
 
 interface ExecuteOptions {
   skipLock?: boolean;
@@ -360,14 +363,22 @@ export class ToolDispatcher {
     const staysHere = !ASKS_ELSEWHERE.has(name) || wanted.url === 'reload';
     const led = staysHere && (await this.assertSite(call, tabId, tab.url || '', agentName));
 
+    const target = goesTo ?? (tab.url || '');
+    // A closed page that the permission check lets the tool stand on: the call is about another address.
+    const isElsewhere = permissions.closedFor(name, target) !== null;
+    const assertOpen = (url: string) => {
+      const reason = isElsewhere ? null : permissions.closedFor(name, url);
+      if (reason) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
+    };
+
     let aim = await this.deps.aim(name, tabId, wanted);
     const { args } = aim;
-    Object.assign(note, { url: goesTo ?? tab.url, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
+    Object.assign(note, { url: target, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
     const perm = await permissions.checkToolPermission(
       sessionId,
       tabId,
       name,
-      goesTo ?? (tab.url || ''),
+      target,
       args,
       { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField, unseenIn: aim.unseenIn, script: aim.script, answeredSite: led ? siteOf(tab.url) : undefined }
     );
@@ -387,19 +398,31 @@ export class ToolDispatcher {
     await tabGroupManager.markRunning(sessionId);
     downloadTracker.noteTabAction(tabId);
     held.recall(tabId, session.heldState?.[tabId]);
-    const outer = call.onlyLooks;
-    call.onlyLooks = staysHere && !actsOnPage(name, args);
+    const { onlyLooks, assertPage } = call;
+    const acts = actsOnPage(name, args);
+    call.onlyLooks = staysHere && !acts;
+    call.assertPage = async () => {
+      const url = goesTo ?? (await addressIn(tabId)) ?? target;
+      assertOpen(url);
+      const wasAsked = perm.decision !== undefined && perm.decision !== 'auto';
+      if ((!acts && !wasAsked) || siteOf(url) === siteOf(target)) return;
+      throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The tab went from '${hostOf(target) || 'a blank page'}' to '${hostOf(url) || 'a blank page'}' during the call, and nothing was done there. Look at the page before you go on.`);
+    };
 
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
+      if (acts && !aim.error) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
+      await call.assertPage();
       if (aim.error) throw aim.error;
-      if (actsOnPage(name, args)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
       const out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
-      if (name !== 'browser_batch') await this.checkDomainTransition(call, tabId, goesTo ?? (tab.url || ''), agentName, out);
+      if (name !== 'browser_batch') {
+        await this.checkDomainTransition(call, tabId, target, agentName, out);
+        assertOpen((await addressIn(tabId)) ?? target);
+      }
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       if (isObject(out)) {
         const lost = held.takeLost(tabId);
@@ -414,7 +437,7 @@ export class ToolDispatcher {
       note.about = [note.about, '(a dialog opened)'].filter(Boolean).join(' ');
       return { status: 'dialog_open', dialog: shownDialog(call.dialog) };
     } finally {
-      call.onlyLooks = outer;
+      Object.assign(call, { onlyLooks, assertPage });
       const kept = held.record(tabId);
       if (kept.length || session.heldState?.[tabId]) session.heldState = { ...session.heldState, [tabId]: kept };
       if (!info.skipLock) tabGroupManager.scheduleIdle(sessionId);
@@ -430,10 +453,9 @@ export class ToolDispatcher {
 
   /** Where the page has gone meanwhile may be another site, and what was read may be from it. */
   private async checkDomainTransition(call: RunningCall, tabId: number, urlBefore: string, agentName: string | undefined, out: unknown): Promise<void> {
-    if (typeof chrome === 'undefined') return;
-    const after = await chrome.tabs?.get?.(tabId).catch(() => null);
-    if (!after?.url) return;
-    await this.assertSite(call, tabId, after.url, agentName, urlBefore);
-    if (hostOf(after.url) && siteOf(after.url) !== siteOf(urlBefore) && isObject(out)) out.domainTransition = { from: hostOf(urlBefore), to: hostOf(after.url) };
+    const after = await addressIn(tabId);
+    if (!after) return;
+    await this.assertSite(call, tabId, after, agentName, urlBefore);
+    if (hostOf(after) && siteOf(after) !== siteOf(urlBefore) && isObject(out)) out.domainTransition = { from: hostOf(urlBefore), to: hostOf(after) };
   }
 }

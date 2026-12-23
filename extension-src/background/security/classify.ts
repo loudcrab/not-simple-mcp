@@ -6,7 +6,7 @@ import '../../shared/i18n.ts';
 import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
-import { blockedBy, siteRule } from './policy.ts';
+import { blockedBy, closedFor, siteRule } from './policy.ts';
 import { isDangerous } from './risky-words.ts';
 
 const { t } = globalThis.NsmI18n;
@@ -159,8 +159,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
         code: 'FEATURE_DISABLED',
       };
     }
-    // The person turned it on for every site but the ones they block; the page scheme still counts.
-    const refused = urls.map((url) => blockedBy({ ...settings, protectSensitiveSites: false }, url)).find(Boolean);
+    const refused = urls.map((url) => closedFor(settings, toolName, url)).find(Boolean);
     if (refused) return blocked(refused, site);
     return { tier: 'safe_read', reason: 'Opt-in interactive in-tab UI overlay enabled by user', summary: `tab_ui_overlay.${args.action || 'ask'}`, detailPreview: '' };
   }

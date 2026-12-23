@@ -945,6 +945,7 @@ async function testV22GuardFallbackAndTracing() {
       checkToolPermission: async () => ({ allowed: true, tier: 'interact', decision: 'auto' }),
       checkSiteInTab: async () => ({ ok: true }),
       settleSite: () => {},
+      closedFor: () => null,
       extractDomain: () => 'example.com',
       isUrlBlocked: () => false,
       recordAudit: () => {},

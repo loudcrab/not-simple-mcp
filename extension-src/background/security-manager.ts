@@ -12,7 +12,7 @@ import { type Answer, type ApprovalSurface, Approvals } from './security/approva
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
-import { blockedBy, blockedGlobs, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
+import { blockedBy, blockedGlobs, blockedMatchPatterns, closedFor, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
 import { localStore, managedRules, once } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -137,6 +137,10 @@ export class SecurityManager {
   /** Why no tool may touch this address, or null. Pass a full address: `fullAddress` makes one from what an agent typed. */
   blockedBy(url: string): string | null {
     return blockedBy(this.settings, url);
+  }
+
+  closedFor(toolName: string, url: string): string | null {
+    return closedFor(this.settings, toolName, url);
   }
 
   assertNotBlocked(url: string) {

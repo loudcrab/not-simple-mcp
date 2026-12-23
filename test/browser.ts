@@ -87,6 +87,7 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
       checkToolPermission: async () => ({ allowed: true }),
       checkSiteInTab: async () => ({ ok: true }),
       settleSite: () => {},
+      closedFor: () => null,
       extractDomain: () => 'a.example',
       blockedBy: () => null,
       assertNotBlocked: () => {},

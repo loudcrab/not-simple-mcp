@@ -38,6 +38,7 @@ function setup() {
       checkToolPermission: async () => ({ allowed: true }),
       checkSiteInTab: async () => ({ ok: true }),
       settleSite: () => {},
+      closedFor: () => null,
       extractDomain: () => 'a.example',
       recordAudit: () => {},
     },

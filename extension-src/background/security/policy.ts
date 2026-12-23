@@ -63,6 +63,10 @@ export function blockedBy(settings: SecuritySettings, url: string): string | nul
   return rule && `Domain '${hostOf(url)}' is blocked (${rule}).`;
 }
 
+/** The person turned the cards of agents on for every site but the ones they block. */
+export const closedFor = (settings: SecuritySettings, toolName: string, url: string) =>
+  blockedBy(toolName === 'tab_ui_overlay' ? { ...settings, protectSensitiveSites: false } : settings, url);
+
 /** The hosts and pages of the rules, as Chrome compares them. */
 function blockedPages(settings: SecuritySettings): { host: string; path: string }[] {
   const rules = [...settings.blockedDomains];

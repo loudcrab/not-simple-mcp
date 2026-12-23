@@ -24,7 +24,7 @@ import { forAgent, timesTooLarge } from '../cdp/image.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { assertNoQuestion } from '../page-questions.ts';
-import { holderOf, inTab, type RunningCall } from '../running-call.ts';
+import { assertPage, holderOf, inTab, type RunningCall } from '../running-call.ts';
 import { hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { Userscript } from '../userscript-manager.ts';
@@ -264,6 +264,7 @@ export class InputTools {
 
   private async fillSingleFormControl(session: SessionInfo, tabId: number, { ref, selector, value }: { ref?: string | null; selector?: string | null; value: unknown }) {
     if (value === undefined || value === null) throw new Error('value is required for form_input');
+    await assertPage(tabId);
     const res = await runInPage(tabId, fillControl, ref || null, selector || null, value);
     if (!res || res.error !== undefined) throw new Error(res?.error || 'form_input failed');
 
@@ -515,6 +516,7 @@ export class InputTools {
         // Once the button went down the page may have acted on it: a second click would repeat the action.
         // The page-side fallback presses and releases at once, which is not a long press.
         if (pressed || holdSec || err instanceof NsmError) throw err;
+        await assertPage(tabId);
         if (!(await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action))) throw err;
       }
 
@@ -689,6 +691,7 @@ export class InputTools {
     const method = 'Input.dispatchKeyEvent';
     const onMac = await isMac();
     for (const { text, ...key } of keys) {
+      await assertPage(tabId);
       assertNoQuestion(tabId);
       const command = onMac && macCommand(key);
       try {
@@ -729,6 +732,7 @@ export class InputTools {
 
   private async injectFilesIntoPage(tabId: number, files: PageFile[], { ref, coordinate }: { ref?: string; coordinate?: number[] }) {
     await ensureAccessibilityScript(tabId);
+    await assertPage(tabId);
     const out = await runInPage(tabId, putFiles, files, ref || null, coordinate || null);
     if (!out || out.error !== undefined) throw new Error(out?.error || 'Failed to upload file');
     return out;

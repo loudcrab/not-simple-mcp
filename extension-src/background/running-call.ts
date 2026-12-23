@@ -22,6 +22,8 @@ export class RunningCall {
   dialog: PageDialog | null = null;
   /** It reads or waits: what the page does now is not its work. */
   onlyLooks = false;
+  /** Fails when the page is no longer the one the permission is for. */
+  assertPage: () => Promise<void> = async () => {};
   /** The time ran out, and nothing else had stopped the call before. */
   expired = false;
   private reason: Error | null = null;
@@ -109,6 +111,9 @@ export function stopCalls(reason: Error, sessionId?: string) {
 export const hasRunningCall = (sessionId: string) => [...running].some((call) => call.sessionId === sessionId);
 
 export const holderOf = (tabId: number) => holders.get(tabId);
+
+/** Call right before something is done to the page: it may have gone on, and the person may have closed its site. */
+export const assertPage = async (tabId: number) => holders.get(tabId)?.assertPage();
 
 export async function holdTab<T>(tabId: number, call: RunningCall, work: () => Promise<T>): Promise<T> {
   const outer = holders.get(tabId);

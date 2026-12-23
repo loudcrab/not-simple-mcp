@@ -79,6 +79,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
       },
       checkSiteInTab: async () => ({ ok: true }),
       settleSite: () => {},
+      closedFor: () => null,
       extractDomain: () => 'a.example',
       recordAudit: ({ status }) => log.push(`audit ${status}`),
     },
