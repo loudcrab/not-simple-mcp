@@ -1,8 +1,10 @@
 import type { UiMessage } from './shared/messages.ts';
+import { mountSetupCard, showHealth } from './shared/setup-card.ts';
 import { ask, byId, getState, inputById, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
+const updateSetupCard = mountSetupCard(byId('setup-card'));
 
 const send = async (msg: UiMessage) => {
   await ask(msg);
@@ -39,8 +41,8 @@ async function refresh() {
   if (!state) return;
 
   showUpdate(state);
-  byId('sp-status').className = `nsm-status-pill ${state.bridgeConnected ? 'online' : 'offline'}`;
-  byId('sp-status-text').textContent = state.bridgeConnected ? t('bridge_connected') : t('bridge_waiting');
+  showHealth('sp-status', 'sp-status-text', state.bridge);
+  updateSetupCard(state);
   const modeKey = { smart_guard: 'preset_smart_guard', strict_ask: 'preset_strict_ask', autopilot: 'preset_autopilot' }[state.permissionMode];
   byId('sp-mode').textContent = modeKey ? t(modeKey) : state.permissionMode;
 

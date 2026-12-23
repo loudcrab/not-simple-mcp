@@ -1,8 +1,10 @@
 import type { PageMessage, SecurityPreset } from './shared/messages.ts';
-import { ask, byId, getState, inputById, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
+import { mountSetupCard, showHealth } from './shared/setup-card.ts';
+import { ask, byId, errorOf, getState, inputById, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
+const updateSetupCard = mountSetupCard(byId('setup-card'));
 
 let cachedWindowId: number | undefined;
 let cachedTabId: number | undefined;
@@ -15,18 +17,6 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   if (tabs?.[0]?.windowId) cachedWindowId = tabs[0].windowId;
   if (tabs?.[0]?.id) cachedTabId = tabs[0].id;
 });
-
-function buildSetupPrompt(state: UiState) {
-  const platform = (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || 'unknown OS';
-  return [
-    'Set up Not Simple MCP for yourself, so you can control my real Chrome browser.',
-    `The Chrome extension ${state.version} is installed on ${platform}. It waits for its local hub at ${state.bridgeUrl}.`,
-    '',
-    '1. Follow option 2 (manual setup) of https://github.com/loudcrab/not-simple-mcp/blob/main/INSTALL.md on this computer.',
-    '2. Add the not-simple-mcp server to your own MCP config. Back up the file first and keep every other entry in it.',
-    '3. Start the hub, call the tabs_context_mcp tool and show me the result.',
-  ].join('\n');
-}
 
 function updateSoundIcons(enabled: boolean) {
   const icoOn = byId('ico-sound-on');
@@ -47,18 +37,8 @@ async function refreshState() {
   const activeOnTab = state.userscripts.filter((s) => s.enabled && s.matchesCurrentTab).length;
   usBtn.textContent = activeOnTab > 0 ? `${t('popup_userscripts_btn')} (${activeOnTab})` : t('popup_userscripts_btn');
 
-  const badge = byId('bridge-badge');
-  const badgeText = byId('bridge-badge-text');
-  badge.className = `nsm-status-pill ${state.bridgeConnected ? 'online' : 'offline'}`;
-  badgeText.textContent = state.bridgeConnected ? t('bridge_connected') : t('bridge_waiting');
-
-  const setupCard = byId('setup-card');
-  setupCard.hidden = state.bridgeConnected;
-  if (!state.bridgeConnected) {
-    const prompt = inputById('setup-prompt');
-    const next = buildSetupPrompt(state);
-    if (prompt.value !== next) prompt.value = next;
-  }
+  showHealth('bridge-badge', 'bridge-badge-text', state.bridge);
+  updateSetupCard(state);
 
   const { presets, switches } = state.lockedSettings;
   const lock = (control: HTMLInputElement | HTMLButtonElement, isLocked: boolean) => {
@@ -78,9 +58,7 @@ async function refreshState() {
   updateSoundIcons(state.soundSettings.enabled);
 
   const urlInput = inputById('bridge-url');
-  if (state.bridgeUrl && document.activeElement !== urlInput) {
-    urlInput.value = state.bridgeUrl;
-  }
+  if (document.activeElement !== urlInput) urlInput.value = state.bridge.url;
 
   ui.renderApprovals(byId('approvals-container'), state.pendingApprovals, t, async (requestId, decision) => {
     await ask({ type: 'UI_RESOLVE_APPROVAL', requestId, decision });
@@ -181,11 +159,6 @@ inputById('btn-cleanup').addEventListener('click', async () => {
   await refreshState();
 });
 
-inputById('btn-pair').addEventListener('click', async () => {
-  await ask({ type: 'UI_PAIR_BRIDGE' });
-  setTimeout(refreshState, 320);
-});
-
 inputById('btn-create-group').addEventListener('click', async () => {
   const sessionId = `session_${Math.random().toString(36).slice(2, 6)}`;
   await ask({
@@ -211,18 +184,9 @@ inputById('btn-test-cursor').addEventListener('click', async () => {
     .catch(() => {});
 });
 
-inputById('btn-copy-setup').addEventListener('click', async () => {
-  const btn = byId('btn-copy-setup');
-  await navigator.clipboard.writeText(inputById('setup-prompt').value).catch(() => {});
-  btn.textContent = t('setup_copied');
-  setTimeout(() => {
-    btn.textContent = t('setup_copy');
-  }, 2000);
-});
-
 inputById('btn-reconnect').addEventListener('click', async () => {
-  const bridgeUrl = inputById('bridge-url').value.trim();
-  await ask({ type: 'UI_SAVE_BRIDGE', bridgeUrl });
+  const reply = await ask({ type: 'UI_SAVE_BRIDGE', bridgeUrl: inputById('bridge-url').value.trim() });
+  byId('bridge-error').textContent = errorOf(reply);
   setTimeout(refreshState, 350);
 });
 

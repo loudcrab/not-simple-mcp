@@ -10,7 +10,7 @@ export async function settle(rounds = 40) {
 }
 
 /** The hub is never contacted: a test must not reach the one the developer uses. */
-class NoSocket {
+export class NoSocket {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSING = 2;

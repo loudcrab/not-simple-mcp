@@ -3,9 +3,11 @@ import type { AuditItem } from './background/security-manager.ts';
 import type { UserscriptTools } from './background/tools/userscripts.ts';
 import type { Userscript } from './background/userscript-manager.ts';
 import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind } from './shared/messages.ts';
+import { mountSetupCard, showHealth } from './shared/setup-card.ts';
 import { ask, byId, errorOf, getState, inputById, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const i18n = globalThis.NsmI18n;
+const updateSetupCard = mountSetupCard(byId('setup-card'));
 
 let currentAuditLog: AuditItem[] = [];
 let selectedPreset: SecurityPreset = 'smart_guard';
@@ -123,6 +125,11 @@ inputById('btn-prev-action').addEventListener('click', () => previewSound('actio
 inputById('btn-prev-complete').addEventListener('click', () => previewSound('complete'));
 inputById('btn-prev-error').addEventListener('click', () => previewSound('error'));
 
+function showBridge(state: UiState) {
+  showHealth('opt-bridge-status', 'opt-bridge-status-text', state.bridge);
+  updateSetupCard(state);
+}
+
 async function loadState() {
   const state = await getState();
   if (!state) return;
@@ -161,7 +168,8 @@ async function loadState() {
   inputById('life-close-disconnect').checked = Boolean(life.closeAutoGroupsOnDisconnect);
   inputById('life-isolated-win').checked = Boolean(life.defaultIsolatedWindow);
 
-  inputById('opt-bridge-url').value = state.bridgeUrl || 'ws://127.0.0.1:18991/extension';
+  inputById('opt-bridge-url').value = state.bridge.url;
+  showBridge(state);
 
   const mgmtBtn = inputById('opt-grant-mgmt-btn');
   if (mgmtBtn) {
@@ -246,31 +254,18 @@ inputById('btn-save-all').addEventListener('click', async () => {
     },
   });
 
-  await ask({
-    type: 'UI_SAVE_BRIDGE',
-    bridgeUrl: inputById('opt-bridge-url').value.trim(),
-    bridgeToken: inputById('opt-bridge-token').value.trim(),
-  });
-
-  showToast(t('toast_saved'));
+  if (await saveBridge()) showToast(t('toast_saved'));
 });
 
-inputById('opt-pair-btn').addEventListener('click', async () => {
-  const res = await ask({ type: 'UI_PAIR_BRIDGE' });
-  if ('tokenPreview' in res) {
-    showToast(t('toast_paired', { preview: res.tokenPreview }));
-    await loadState();
-  } else {
-    showToast(t('toast_pair_error', { error: errorOf(res) || 'Hub offline' }));
-  }
-});
+/** The settings in the other cards are saved by now, so only the address is reported as wrong. */
+async function saveBridge(): Promise<boolean> {
+  const error = errorOf(await ask({ type: 'UI_SAVE_BRIDGE', bridgeUrl: inputById('opt-bridge-url').value.trim() }));
+  if (error) showToast(error);
+  return !error;
+}
 
 inputById('opt-reconnect-btn').addEventListener('click', async () => {
-  await ask({
-    type: 'UI_SAVE_BRIDGE',
-    bridgeUrl: inputById('opt-bridge-url').value.trim(),
-  });
-  showToast(t('toast_reconnecting'));
+  if (await saveBridge()) showToast(t('toast_reconnecting'));
 });
 
 inputById('opt-clear-audit').addEventListener('click', async () => {
@@ -496,4 +491,9 @@ inputById('opt-grant-mgmt-btn').addEventListener('click', () => {
   }
   await i18n.init();
   await loadState();
+  // Only the connection changes by itself. The fields belong to the person who edits them.
+  setInterval(async () => {
+    const state = await getState();
+    if (state) showBridge(state);
+  }, 1800);
 })();

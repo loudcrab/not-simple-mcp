@@ -182,7 +182,8 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   }
 
   if ((toolName === 'file_upload' || toolName === 'upload_image') && settings.confirmFileUpload) {
-    const files = Array.isArray(args.paths) ? args.paths.join(', ') : args.filename || args.imageId || 'image';
+    const { files: contents, paths } = args as { files?: { name?: string }[]; paths?: string[] };
+    const files = contents?.map((f) => f.name).join(', ') || paths?.join(', ') || args.filename || args.imageId || 'image';
     return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place }), files);
   }
 

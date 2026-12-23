@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Not Simple MCP</title>
+    <link rel="stylesheet" href="shared/design-system.css" />
+    <style>
+      main {
+        max-width: 640px;
+        margin: 48px auto;
+      }
+      .nsm-setup {
+        border-bottom: 0;
+      }
+      .nsm-setup-prompt {
+        min-height: 280px;
+      }
+      .w-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px;
+        border-top: 1px solid var(--line);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="nsm-header">
+        <div class="nsm-header-title">
+          <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="" width="28" height="28" />
+          <span data-i18n="app_name">Not Simple MCP</span>
+        </div>
+        <div id="w-status" class="nsm-status-pill offline">
+          <span class="nsm-status-dot"></span>
+          <span id="w-status-text"></span>
+        </div>
+      </header>
+      <section id="setup-card" class="nsm-setup" hidden></section>
+      <section id="w-done" class="nsm-setup" role="status" hidden>
+        <h2 class="nsm-setup-title" data-i18n="welcome_done_title">Your browser is connected</h2>
+        <p class="nsm-setup-text" data-i18n="welcome_done_text">Ask your agent to open a page in Chrome.</p>
+      </section>
+      <footer class="w-footer">
+        <select id="lang" class="nsm-select nsm-lang" data-lang-select data-i18n-title="lang_toggle_title" title="Interface language"></select>
+        <button id="w-options" type="button" class="nsm-btn sm" data-i18n="open_options_title">Settings</button>
+      </footer>
+    </main>
+    <script src="shared/i18n.js"></script>
+    <script src="shared/ui-parts.js"></script>
+    <script src="welcome.js"></script>
+  </body>
+</html>

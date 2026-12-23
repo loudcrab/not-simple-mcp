@@ -632,12 +632,14 @@
             <h2 data-i18n="opt_bridge_title">Local MCP Hub Connection</h2>
             <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_bridge_url_label">WebSocket Endpoint</label>
             <input id="opt-bridge-url" class="nsm-input nsm-mono" type="text" value="ws://127.0.0.1:18991/extension" style="margin: 6px 0 12px" />
-            <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_bridge_token_label">Local Pairing Token</label>
-            <input id="opt-bridge-token" class="nsm-input nsm-mono" type="text" data-i18n-placeholder="opt_bridge_token_placeholder" placeholder="Leave blank or click Auto-Pair Local Hub" style="margin-top: 6px" />
-            <div style="margin-top: 14px; display: flex; gap: 8px">
-              <button id="opt-pair-btn" type="button" class="nsm-btn accent" data-i18n="opt_pair_full">Auto-Pair with Local Hub (:18991)</button>
+            <div style="display: flex; gap: 12px; align-items: center">
               <button id="opt-reconnect-btn" type="button" class="nsm-btn" data-i18n="reconnect_btn">Reconnect</button>
+              <div id="opt-bridge-status" class="nsm-status-pill offline">
+                <span class="nsm-status-dot"></span>
+                <span id="opt-bridge-status-text"></span>
+              </div>
             </div>
+            <section id="setup-card" class="nsm-setup" style="padding: 16px 0 0; border-bottom: 0" hidden></section>
           </section>
 
           <section class="studio-card">
@@ -679,6 +681,7 @@
 
     <div id="saved-toast" class="saved-toast"></div>
     <script src="shared/i18n.js"></script>
+    <script src="shared/ui-parts.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

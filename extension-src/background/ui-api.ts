@@ -1,4 +1,5 @@
 import type { RuntimeMessage } from '../shared/messages.ts';
+import type { HubBridge } from './bridge.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
@@ -9,7 +10,6 @@ import type { TabUiOverlayManager } from './tab-ui-manager.ts';
 import type { BrowserToolExecutor } from './tools.ts';
 import type { UserscriptManager } from './userscript-manager.ts';
 import type { SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
-import type { WebSocketBridge } from './ws-bridge.ts';
 
 interface UiApiDeps {
   tabGroupManager: TabGroupManager;
@@ -20,7 +20,7 @@ interface UiApiDeps {
   workflowManager: WorkflowManager;
   userscriptManager: UserscriptManager;
   toolExecutor: BrowserToolExecutor;
-  wsBridge: WebSocketBridge;
+  bridge: HubBridge;
   emergencyStopAll(): Promise<{ stopped: true; ts: number }>;
 }
 
@@ -39,7 +39,7 @@ async function requireActiveTab() {
 
 export function createUiApi(deps: UiApiDeps) {
   const { tabGroupManager, cdpManager, securityManager, tabUiManager, traceManager } = deps;
-  const { workflowManager, userscriptManager, toolExecutor, wsBridge, emergencyStopAll } = deps;
+  const { workflowManager, userscriptManager, toolExecutor, bridge, emergencyStopAll } = deps;
 
   async function uiState() {
     const soundSettings = await loadSoundSettings();
@@ -60,11 +60,7 @@ export function createUiApi(deps: UiApiDeps) {
       version: chrome.runtime.getManifest().version,
       updateVersion: (await sessionStore.get('nsmUpdateVersion')).nsmUpdateVersion,
       extensionId: chrome.runtime.id,
-      bridgeConnected: wsBridge.connected,
-      bridgeUrl: wsBridge.bridgeUrl,
-      browserId: wsBridge.browserId,
-      browserLabel: wsBridge.browserLabel,
-      hasToken: Boolean(wsBridge.bridgeToken),
+      bridge: bridge.view(),
       securitySettings: securityManager.getSettings(),
       ownBlockedDomains: securityManager.own.blockedDomains,
       lockedSettings: securityManager.locked,
@@ -107,17 +103,12 @@ export function createUiApi(deps: UiApiDeps) {
     return { ok: true as const, ...exported };
   }
 
-  async function saveBridge(msg: { bridgeUrl?: string; bridgeToken?: string }) {
-    await wsBridge.saveEndpoint(msg);
-    return { ok: true as const };
-  }
-
   const pageTab = (msg: { tabId?: number }, sender: Sender) => (msg.tabId || sender.tab?.id) as number;
 
   return {
     KEEPALIVE_PING() {
-      wsBridge.ensureConnected();
-      return { alive: true, bridgeConnected: wsBridge.connected };
+      bridge.ensureConnected();
+      return { alive: true };
     },
 
     // ---- from content scripts
@@ -280,7 +271,10 @@ export function createUiApi(deps: UiApiDeps) {
       await securityManager.clearAuditLog();
       return { ok: true };
     },
-    UI_PAIR_BRIDGE: async () => ({ ok: true as const, ...(await wsBridge.pairWithLocalHub()) }),
+    async UI_NEW_PAIRING_CODE() {
+      await bridge.newCode();
+      return { ok: true as const };
+    },
     async UI_OPEN_SIDEPANEL() {
       const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
       if (win?.id) await chrome.sidePanel.open({ windowId: win.id }).catch(() => {});
@@ -298,8 +292,10 @@ export function createUiApi(deps: UiApiDeps) {
       ok: true,
       result: await toolExecutor.executeTool(msg.sessionId || 'popup-demo', msg.tool, msg.arguments || {}),
     }),
-    POPUP_RECONNECT_BRIDGE: saveBridge,
-    UI_SAVE_BRIDGE: saveBridge,
+    async UI_SAVE_BRIDGE(msg) {
+      await bridge.setUrl(msg.bridgeUrl);
+      return { ok: true as const };
+    },
   } satisfies Handlers;
 }
 

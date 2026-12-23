@@ -1,4 +1,5 @@
 import type { LifecycleSettings, SecuritySettings, SoundSettings } from '../shared/messages.ts';
+import type { PairingCode } from './bridge.ts';
 import type { AuditItem } from './security-manager.ts';
 import type { PageMarks } from './page-marks.ts';
 import type { Grant } from './security/grants.ts';
@@ -18,7 +19,10 @@ interface LocalKeys {
   nsmUserscripts: Userscript[];
   nsmUserscriptValues: GmValues;
   nsmBridgeUrl: string;
+  /** Before protocol 2. Removed at the first pairing. */
   nsmBridgeToken: string;
+  /** Shared with the hub at pairing, see protocol/handshake.ts. */
+  nsmHubKey: string;
   nsmBrowserId: string;
   nsmBrowserLabel: string;
   [gif: `nsmGif_${string}`]: { base64: string; filename: string; timestamp: number };
@@ -31,6 +35,7 @@ interface SessionKeys {
   nsmPageMarks: PageMarks;
   /** A version Chrome has downloaded and not installed yet. */
   nsmUpdateVersion: string;
+  nsmPairingCode: PairingCode;
   [openedByAgent: `sessionOpenedTab.${number}`]: true;
 }
 

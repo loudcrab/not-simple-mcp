@@ -118,15 +118,7 @@
       </button>
     </div>
 
-    <section id="setup-card" class="nsm-setup" hidden>
-      <h2 class="nsm-setup-title" data-i18n="setup_title">Connect your agent</h2>
-      <p class="nsm-setup-text" data-i18n="setup_text">Copy this and send it to your AI agent. It sets everything up.</p>
-      <textarea id="setup-prompt" class="nsm-setup-prompt" readonly spellcheck="false" data-i18n-title="setup_title"></textarea>
-      <div class="nsm-setup-actions">
-        <button id="btn-copy-setup" type="button" class="nsm-btn accent" data-i18n="setup_copy">Copy</button>
-        <button id="btn-pair" type="button" class="nsm-btn" data-i18n="pair_btn">Pair with hub</button>
-      </div>
-    </section>
+    <section id="setup-card" class="nsm-setup" hidden></section>
 
     <div id="approvals-container"></div>
 
@@ -174,6 +166,7 @@
           <input id="bridge-url" class="nsm-input nsm-mono" type="text" value="ws://127.0.0.1:18991/extension" />
           <button id="btn-reconnect" type="button" class="nsm-btn sm" data-i18n="reconnect_btn">Reconnect</button>
         </div>
+        <div id="bridge-error" class="nsm-attention" role="alert"></div>
       </div>
       <div class="p-meta">
         <select id="lang" class="nsm-select nsm-lang" data-lang-select data-i18n-title="lang_toggle_title" title="Interface language"></select>

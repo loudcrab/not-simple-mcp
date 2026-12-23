@@ -333,12 +333,12 @@ export type UiMessage =
   | { type: 'UI_EMERGENCY_STOP' }
   | { type: 'UI_GET_AUDIT_LOG'; limit?: number; sessionId?: string; riskTier?: string }
   | { type: 'UI_CLEAR_AUDIT_LOG' }
-  | { type: 'UI_PAIR_BRIDGE' }
+  | { type: 'UI_NEW_PAIRING_CODE' }
   | { type: 'UI_OPEN_SIDEPANEL' }
   | { type: 'UI_OPEN_OPTIONS' }
   | { type: 'UI_INSTALL_UPDATE' }
   | { type: 'POPUP_EXECUTE_TOOL'; tool: string; sessionId?: string; arguments?: Record<string, unknown> }
-  | { type: 'UI_SAVE_BRIDGE' | 'POPUP_RECONNECT_BRIDGE'; bridgeUrl?: string; bridgeToken?: string };
+  | { type: 'UI_SAVE_BRIDGE'; bridgeUrl: string };
 
 export interface DevToolsSelection {
   ref?: string | null;
