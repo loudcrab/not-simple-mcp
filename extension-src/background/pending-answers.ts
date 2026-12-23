@@ -1,14 +1,20 @@
+import type { RunningCall } from './running-call.ts';
+
 /** Questions shown to the user, each waiting for its answer or its timeout. */
 export class PendingAnswers<T> {
   private readonly waiting = new Map<string, (answer: T) => void>();
 
-  wait(requestId: string, timeoutMs: number, onTimeout: T): Promise<T> {
+  /** `onTimeout` is also the answer when the call that asks is stopped. */
+  wait(requestId: string, timeoutMs: number, onTimeout: T, call?: RunningCall): Promise<T> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.answer(requestId, onTimeout), timeoutMs);
+      const giveUp = () => this.answer(requestId, onTimeout);
+      const timer = setTimeout(giveUp, timeoutMs);
       this.waiting.set(requestId, (answer) => {
         clearTimeout(timer);
+        unsubscribe?.();
         resolve(answer);
       });
+      const unsubscribe = call?.onStop(giveUp);
     });
   }
 

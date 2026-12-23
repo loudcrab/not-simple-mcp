@@ -4,6 +4,7 @@ import { meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
+import { holderOf } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { waitForTabLoad } from './page-scripts.ts';
@@ -155,6 +156,7 @@ export class NavigationTools {
     let idleSince: number | null = null;
 
     while (Date.now() - startedAt < timeoutMs) {
+      holderOf(tabId)?.throwIfStopped();
       let ok = true;
 
       if (urlPattern) {

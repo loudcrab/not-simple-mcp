@@ -182,7 +182,7 @@ export class Heap {
       await this.session.sendCommand(tabId, 'HeapProfiler.takeHeapSnapshot', {
         reportProgress: false,
         captureNumericValue: false,
-      });
+      }, 120_000);
       const hc = this.heapChunks.get(tabId);
       if (!hc || hc.chunks.length === 0) {
         throw new Error('Empty V8 heap snapshot received');

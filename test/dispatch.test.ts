@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ToolDispatcher, type DispatcherDeps, type ToolHandlers } from '../extension-src/background/dispatch.ts';
+import { inTab, type PageDialog, RunningCall, stopCalls, stoppedByUser } from '../extension-src/background/running-call.ts';
 import { TOOLS, type ToolName } from '../protocol/tools/index.ts';
 import { findArgProblems } from '../protocol/validate.ts';
 
@@ -30,7 +31,7 @@ test('validation names what is missing or of the wrong type', () => {
   assert.match(problems('file_upload', { tabId: 1, paths: 'a.txt' })[0] ?? '', /^paths: /);
 });
 
-function harness({ allowed = true, handler = async (): Promise<unknown> => ({ ok: true }) } = {}) {
+function harness({ allowed = true, handler = async (_args?: { tabId: number }): Promise<unknown> => ({ ok: true }), extra = {} as Record<string, unknown>, openDialog = (): PageDialog | null => null } = {}) {
   const log: string[] = [];
   const deps: DispatcherDeps = {
     tabGroupManager: {
@@ -53,7 +54,8 @@ function harness({ allowed = true, handler = async (): Promise<unknown> => ({ ok
     traceManager: { recordSpan: ({ status }) => log.push(`trace ${status}`) },
     downloadTracker: { noteTabAction: () => {}, getRecentForTab: () => [] },
     resolveTargetLabel: async () => ({}),
-    handlers: { session: {}, tab: { navigate: handler, read_page: handler } } as unknown as ToolHandlers,
+    openDialog,
+    handlers: { session: {}, tab: { navigate: handler, read_page: handler, ...extra } } as unknown as ToolHandlers,
   };
   return { log, dispatcher: new ToolDispatcher(deps) };
 }
@@ -105,4 +107,66 @@ test('a call with bad arguments is refused before anything runs and says what is
   });
   await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 'first' }), { code: 'INVALID_ARGS' });
   assert.deepEqual(log, []);
+});
+
+const alertBox: PageDialog = { type: 'alert', message: 'Saved!', defaultPrompt: '', url: 'https://a.example/' };
+const never = () => new Promise<never>(() => {});
+
+test('a dialog that opens during a call ends the call with its text, and handle_dialog does not wait in the queue', async () => {
+  const call = new RunningCall('s');
+  const { dispatcher } = harness({
+    handler: () => inTab(7, 'click', never),
+    extra: { handle_dialog: async () => ({ responded: true }) },
+  });
+  const click = dispatcher.execute('s', 'read_page', { tabId: 7 }, { call });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(await dispatcher.execute('s', 'handle_dialog', { tabId: 7, action: 'respond' }), { responded: true });
+  call.stopForDialog(alertBox);
+  const out = (await click) as { status: string; dialog: PageDialog };
+  assert.equal(out.status, 'dialog_open');
+  assert.equal(out.dialog.type, 'alert');
+  assert.equal(out.dialog.message, 'Saved!');
+});
+
+test('while a dialog is open other tools say so instead of hanging', async () => {
+  const { dispatcher } = harness({ openDialog: () => alertBox });
+  await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 7 }), { code: 'DIALOG_OPEN', message: /alert.*Saved!/ });
+});
+
+test('a page command that never answers ends in time and frees the tab', async () => {
+  let n = 0;
+  const { dispatcher } = harness({ handler: async () => (++n === 1 ? inTab(7, 'Runtime.evaluate', never, 20) : 'next') });
+  const first = dispatcher.execute('s', 'read_page', { tabId: 7 });
+  const second = dispatcher.execute('s', 'read_page', { tabId: 7 });
+  await assert.rejects(first, { code: 'TIMEOUT' });
+  assert.equal(await second, 'next');
+});
+
+test('stop ends the running call and nothing it had left to do starts', async () => {
+  const steps: Record<number, number> = { 7: 0, 8: 0 };
+  const { dispatcher } = harness({
+    handler: async ({ tabId } = { tabId: 0 }) => {
+      for (let i = 0; i < 5; i++) await inTab(tabId, 'step', async () => (steps[tabId]++, new Promise((r) => setTimeout(r, 10))));
+    },
+  });
+  const batch = dispatcher.execute('s', 'read_page', { tabId: 7 });
+  const queued = dispatcher.execute('s', 'read_page', { tabId: 7 });
+  const other = dispatcher.execute('other', 'read_page', { tabId: 8 });
+  await new Promise((r) => setTimeout(r, 15));
+  stopCalls(stoppedByUser(), 's');
+  await Promise.all([batch, queued].map((call) => assert.rejects(call, { code: 'CANCELLED' })));
+  await other;
+  assert.ok(steps[7] < 5, 'the stopped batch did not finish');
+  assert.equal(steps[8], 5, 'another session goes on');
+});
+
+test('nothing starts after the deadline of the call, a late permission included', async () => {
+  let ran = false;
+  const { dispatcher } = harness({ handler: async () => (ran = true) });
+  await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 7 }, { call: new RunningCall('s', { expiresAt: Date.now() - 1 }) }), {
+    code: 'TIMEOUT',
+  });
+  const call = new RunningCall('s', { expiresAt: Date.now() + 20 });
+  await assert.rejects(call.race(new Promise((r) => setTimeout(r, 60))), { code: 'TIMEOUT' });
+  assert.equal(ran, false);
 });

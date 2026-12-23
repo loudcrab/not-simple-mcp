@@ -233,7 +233,7 @@ export class Screenshots {
       printBackground: options.printBackground !== false,
       scale: typeof options.scale === 'number' ? options.scale : 1,
       preferCSSPageSize: true,
-    });
+    }, 60_000);
     return {
       base64: pdf.data,
       mimeType: 'application/pdf',
