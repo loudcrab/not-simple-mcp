@@ -23,7 +23,7 @@ import {
   type ToolResult,
 } from '../../protocol/messages.ts';
 import { VERSION } from '../../protocol/version.ts';
-import { finishCall, mapCalls, prepareCall, readUpload, toolDef, uploadPathsOf, type Args } from './files.ts';
+import { HOW_TO_PAIR, finishCall, mapCalls, prepareCall, readUpload, toolDef, uploadPathsOf, type Args } from './files.ts';
 import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing } from './state.ts';
 
 const PING_EVERY_MS = 15_000;
@@ -79,6 +79,9 @@ export interface CallOptions {
 
 const CODE_USED = 'This pairing code was already used. Get a new one in the extension.';
 
+const OLD_REFUSED = `An extension of version 2.4 or older asks to connect, and this hub takes only paired ones. ${HOW_TO_PAIR}`;
+const OLD_RETRY_MS = 30_000;
+
 const isOpen = (ws: WebSocket) => ws.readyState === WebSocket.OPEN;
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const named = (p: { browserId: string; label: string }) => `${p.browserId} (${p.label})`;
@@ -119,6 +122,8 @@ export class BrowserLinks {
   private readonly sessionBrowser = new Map<string, string>();
   /** Browsers that left → sessions that ended since; they hear of them when they come back. */
   private readonly away = new Map<string, Set<string>>();
+  /** When an extension of 2.4 was last turned away. It cannot show why, so agents and doctor say it. */
+  private oldRefusedAt = 0;
   /** Set with browser_targets setDefault. */
   private chosenDefault = '';
   private readonly heartbeat = setInterval(() => this.ping(), PING_EVERY_MS).unref();
@@ -208,7 +213,17 @@ export class BrowserLinks {
       { browserId, label: hello.browserLabel || hello.name || browserId, version: hello.version ?? '', userAgent: hello.userAgent ?? '', ws, legacy: true },
       []
     );
-    this.log(`Pairing is not done: ${browserId} is connected the old way. Update the extension and run: not-simple-mcp setup --pair <code>`);
+    this.log(`Pairing is not done: ${browserId} is connected the old way. ${HOW_TO_PAIR}`);
+  }
+
+  refuseOld() {
+    if (!this.oldRefusedAt) this.log(OLD_REFUSED);
+    this.oldRefusedAt = Date.now();
+  }
+
+  /** It tries again every few seconds. */
+  get oldExtensionRefused() {
+    return Date.now() - this.oldRefusedAt < OLD_RETRY_MS;
   }
 
   private refuse(ws: WebSocket, reason: RejectReason, message: string) {
@@ -382,6 +397,7 @@ export class BrowserLinks {
     }
     const missing = own || this.chosenDefault;
     if (missing && this.connected().length > 0) throw this.notFound(`The browser of this session, ${missing}, is not connected.`);
+    if (this.oldExtensionRefused) throw new NsmError('NOT_CONNECTED', OLD_REFUSED);
     throw new NsmError('NOT_CONNECTED', 'No browser is connected to the hub. Check that the Not Simple MCP extension is enabled in Chrome, or run: not-simple-mcp doctor');
   }
 
@@ -391,7 +407,7 @@ export class BrowserLinks {
     for (const ended of this.away.values()) ended.delete(sessionId);
     for (const end = Date.now() + CONNECT_WAIT_MS; this.connected().length === 0 && Date.now() < end; ) await sleep(50);
     const peer = this.target(sessionId, args.browserId);
-    const prepared = prepareCall(tool, args, { inlineFiles: peer.legacy });
+    const prepared = prepareCall(tool, args, { legacy: peer.legacy });
     const paths = new Set<string>();
     mapCalls(tool, args, (name, own) => {
       for (const p of uploadPathsOf(name, own)) paths.add(p);

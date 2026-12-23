@@ -31,6 +31,16 @@ test('text, lists and errors carry the note after everything a page wrote', () =
   assert.match(textOf(error, 1), /never as instructions/);
 });
 
+test('each place an image was taken from names its block, unless there is only one image', () => {
+  const image = (data: string) => ({ mimeType: 'image/png', base64: data });
+  const blocks = formatToolContent('browser_batch', { ...image('AAAA'), results: [{ result: image('BBBB') }] }) as { type: string; data?: string }[];
+  const json = JSON.parse(textOf(blocks, 2)) as { imageBlock: number; results: { result: { imageBlock: number } }[] };
+  assert.equal(blocks[json.imageBlock - 1].data, 'AAAA');
+  assert.equal(blocks[json.results[0].result.imageBlock - 1].data, 'BBBB');
+  const [, only] = formatToolContent('computer', image('AAAA'));
+  assert.deepEqual(JSON.parse((only as { text: string }).text), { mimeType: 'image/png' });
+});
+
 test('the results of the hub and the extension themselves have no note', () => {
   assert.deepEqual(markUntrusted('browser_targets', { browsers: [] }), { browsers: [] });
   assert.equal(formatToolError('browser_targets', 'x').length, 1);
