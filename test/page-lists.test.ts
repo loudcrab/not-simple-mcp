@@ -75,7 +75,7 @@ test('side panel: the workflows, the userscripts and the log keep their elements
   page.state.auditLog = [entry('2', 'navigate'), entry('1', 'read_page')];
   await page.tick();
   assert.equal(document.activeElement, run);
-  assert.match(document.getElementById('sp-workflows')!.textContent!, /3 steps · secrets left out: 1/);
+  assert.match(document.getElementById('sp-workflows')!.textContent!, /Steps: 3 · secrets left out: 1/);
   assert.ok(box.isConnected);
   assert.equal(box.checked, true);
   assert.equal(document.querySelectorAll('#sp-audit .nsm-row')[1], line);
@@ -160,3 +160,48 @@ for (const [name, button] of [['popup', '#btn-kill-all'], ['sidepanel', '#sp-kil
     assert.equal(await press(), '');
   });
 }
+
+test('popup: "New group" and "Test cursor" do what they say or tell why not', async () => {
+  const page = await openPage('popup', { health: 'connected', paired: true });
+  const { document, chrome } = page.window as unknown as { document: Document; chrome: { tabs: object } };
+  const press = async (id: string) => {
+    document.getElementById(id)!.click();
+    await page.settle();
+    return document.getElementById('page-error')!.textContent;
+  };
+  assert.equal(await press('btn-create-group'), '');
+  assert.ok(page.sent.some(({ type }) => type === 'UI_NEW_GROUP'));
+
+  const shown: { label: string }[] = [];
+  Object.assign(chrome.tabs, { query: async () => [{ id: 1 }], sendMessage: async () => Promise.reject(new Error('Could not establish connection.')) });
+  assert.match((await press('btn-test-cursor'))!, /does not reach this page/);
+  Object.assign(chrome.tabs, { sendMessage: async (_: number, message: { label: string }) => void shown.push(message) });
+  assert.equal(await press('btn-test-cursor'), '');
+  assert.equal(shown[0].label, 'Test cursor');
+});
+
+for (const name of ['popup', 'sidepanel'] as const) {
+  test(`${name}: says when the extension does not answer, until it does`, async () => {
+    const page = await openPage(name, { health: 'connected', paired: true });
+    const { document, chrome } = page.window as unknown as { document: Document; chrome: { runtime: { sendMessage: unknown } } };
+    const real = chrome.runtime.sendMessage;
+    const error = async (sendMessage: unknown) => {
+      chrome.runtime.sendMessage = sendMessage;
+      await page.tick();
+      return document.getElementById('page-error')!.textContent;
+    };
+    assert.match((await error(() => Promise.reject(new Error('Receiving end does not exist'))))!, /does not answer.*chrome:\/\/extensions/);
+    assert.equal(await error(real), '');
+  });
+}
+
+test('popup: each mode says what it allows, also after a redraw, and a screen reader hears which one is chosen', async () => {
+  const page = await openPage('popup', { health: 'connected', paired: true });
+  const modes = () => [...page.window.document.querySelectorAll<HTMLElement>('#perm-segmented [data-preset]')];
+  await page.tick();
+  assert.match(modes()[2].title, /banks are open/);
+  assert.deepEqual(modes().map((b) => b.getAttribute('aria-pressed')), ['true', 'false', 'false']);
+  Object.assign(page.state, { permissionMode: 'autopilot' });
+  await page.tick();
+  assert.deepEqual(modes().map((b) => b.getAttribute('aria-pressed')), ['false', 'false', 'true']);
+});

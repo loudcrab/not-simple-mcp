@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { globSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { buildSync } from 'esbuild';
 import { languagePack, openExtensionPage } from './extension-page.ts';
+import { openPage } from './page.ts';
 import { settle, startWorker } from './worker.ts';
 
 const menus: string[] = [];
@@ -11,6 +13,7 @@ const { ask, call, answer, areas, fire } = await startWorker(({ fake, areas: sto
 });
 const { DICT, LANGUAGES, t } = globalThis.NsmI18n;
 const loaded = readdirSync('extension-src/shared/locales').map((file) => file.replace('.json', ''));
+const i18nSource = buildSync({ entryPoints: ['extension-src/shared/i18n.ts'], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
 const placeholders = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
 
 test('every language is offered and has every text with its placeholders', () => {
@@ -20,9 +23,11 @@ test('every language is offered and has every text with its placeholders', () =>
     for (const [key, text] of Object.entries(texts)) {
       assert.ok(text.trim(), `${lang} ${key} is empty`);
       assert.deepEqual(placeholders(text), placeholders(DICT.en[key]), `${lang} ${key}`);
-      // The name of a tool, a setting of Chrome or a key is the same everywhere.
-      for (const name of DICT.en[key].match(/\w+_\w+|chrome:\/\/\w*|Ctrl\+Shift\+\w|2FA/g) ?? []) assert.ok(text.includes(name), `${lang} ${key}: ${name}`);
+      // The name of a tool, a setting of Chrome or a key is the same everywhere, and so is a number.
+      for (const name of DICT.en[key].match(/\w+_\w+|chrome:\/\/\w*|Ctrl\+Shift\+\w|2FA|\d{2,}/g) ?? []) assert.ok(text.includes(name), `${lang} ${key}: ${name}`);
     }
+    // The settings put a full stop after it.
+    assert.doesNotMatch(texts.sched_every + texts.sched_daily, /[.。]/, lang);
     const untranslated = Object.keys(texts).filter((key) => texts[key] === DICT.en[key]);
     assert.ok(untranslated.length < 15, `${lang} repeats English in ${untranslated.join(', ')}`);
   }
@@ -61,13 +66,14 @@ test('questions and the context menu speak the chosen language, also after it ch
     await asked;
     return summary;
   };
-  assert.equal(await question(), 'JavaScript ausführen auf dieser Seite');
+  assert.equal(await question(), 'JavaScript ausführen auf dieser Seite. Ein Skript kann dort alles, was Sie können, und eine längere Erlaubnis gilt für jedes Skript.');
   assert.ok(menus.includes('Diesen Tab mit dem Agenten teilen'));
 
   const nsmUiPack = languagePack('fr');
   Object.assign(areas.local, { nsmUiLang: 'fr', nsmUiPack });
   await fire('storage.onChanged', { nsmUiLang: { oldValue: 'de', newValue: 'fr' }, nsmUiPack: { newValue: nsmUiPack } }, 'local');
-  assert.equal(await question(), 'Exécuter du JavaScript sur cette page');
+  assert.equal(await question(), 'Exécuter du JavaScript sur cette page. Un script peut y faire tout ce que vous pouvez faire, et une autorisation plus longue vaut pour tous les scripts.');
+
   assert.ok(menus.includes('Partager cet onglet avec l’agent'));
   assert.equal(menus.length, 6);
 });
@@ -84,4 +90,51 @@ test('a new version brings its own texts in the chosen language', async () => {
 
 test('a value is shown as it is, also when it looks like a placeholder or a pattern', () => {
   assert.equal(t('ask_risky', { place: '{what}', what: '$& {place}' }), 'Action risquée sur {what} : « $& {place} »');
+});
+
+test('a site keeps its own texts and language, also when it uses data-i18n itself', async () => {
+  const { window } = openPage('<p data-i18n="app_name">Bonjour</p><input data-i18n-placeholder="app_name" placeholder="Nom">');
+  const { document } = window;
+  document.documentElement.lang = 'fr';
+  Object.assign(window, {
+    chrome: { runtime: { id: 'self', getURL: (file: string) => `chrome-extension://self/${file}` }, storage: { local: { get: async () => ({ nsmUiLang: 'ru' }) }, onChanged: { addListener() {} } } },
+  });
+  window.eval(i18nSource);
+  const { NsmI18n } = window as unknown as { NsmI18n: typeof globalThis.NsmI18n };
+  await NsmI18n.init();
+  assert.equal(NsmI18n.t('app_name'), DICT.ru.app_name);
+  assert.deepEqual([document.documentElement.lang, document.querySelector('p')!.textContent, document.querySelector('input')!.placeholder], ['fr', 'Bonjour', 'Nom']);
+});
+
+test('on a Mac the hints name the keys that work there', async () => {
+  const title = async (platform: string, lang: string) => {
+    const { window } = openPage('<p>page</p>');
+    Object.defineProperty(window.navigator, 'platform', { value: platform });
+    Object.assign(window, { chrome: { storage: { local: { get: async () => ({ nsmUiLang: lang }) } } } });
+    window.eval(i18nSource);
+    const { NsmI18n } = window as unknown as { NsmI18n: typeof globalThis.NsmI18n };
+    await NsmI18n.init();
+    return NsmI18n.t('emergency_stop_title');
+  };
+  assert.match(await title('MacIntel', 'en'), /\(Cmd\+Shift\+X\)/);
+  assert.match(await title('MacIntel', 'ru'), /\(Cmd\+Shift\+X\)/);
+  assert.match(await title('Win32', 'en'), /\(Ctrl\+Shift\+X\)/);
+});
+
+test('the first start speaks the language of the browser, an update keeps the chosen one', async () => {
+  globalThis.fetch = (async (url: string) => ({ json: async () => languagePack(/(\S+)\.json/.exec(url.split('/').at(-1)!)![1]) })) as never;
+  const start = async (browser: string, reason = 'install') => {
+    chrome.i18n.getUILanguage = () => browser;
+    await fire('runtime.onInstalled', { reason, previousVersion: '3.0.0' });
+    await settle();
+    return areas.local.nsmUiLang;
+  };
+  assert.equal(await start('ru'), 'ru');
+  assert.equal(await start('de', 'update'), 'ru');
+  assert.equal(await start('de'), 'de');
+  assert.deepEqual(areas.local.nsmUiPack, languagePack('de'));
+  assert.equal(await start('es-419'), 'es-419');
+  assert.equal(await start('pt-PT'), 'pt-BR', 'the nearest one');
+  assert.equal(await start('en-GB'), 'en');
+  assert.equal(await start('nb'), 'en');
 });

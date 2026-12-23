@@ -42,6 +42,7 @@ export class BatchTools {
     // An address, a picture or a message is only for a tab the session may use at that moment.
     const ownTab = (tabId: number) =>
       this.ctx.tabGroups.assertTabConfinement(sessionId, tabId).then(({ tab }) => tab, () => null);
+    const addressOf = (tab: chrome.tabs.Tab | null) => (this.ctx.permissions.isUrlBlocked(tab?.url) ? 'a closed site' : tab?.url || '');
     const told = new Set<number>();
     const results: object[] = [];
     let failureShot: { about: object; base64: string; mimeType: string } | null = null;
@@ -56,7 +57,7 @@ export class BatchTools {
         const stepArgs = { ...argsOf(step), tabId: namedTab(step) == null && NOT_ON_BATCH_TAB.has(stepTool) ? undefined : tabId };
         const where = tabId === batchTabId ? {} : { tabId };
         const beforeTab = await ownTab(tabId);
-        const urlBefore = beforeTab?.url || '';
+        const urlBefore = addressOf(beforeTab);
 
         if (beforeTab) {
           told.add(tabId);
@@ -77,7 +78,8 @@ export class BatchTools {
           if (call?.dialog) break;
           call?.throwIfStopped();
           const afterTab = await ownTab(tabId);
-          const urlAfter = afterTab?.url || '';
+          const urlAfter = addressOf(afterTab);
+
           const redirected = Boolean(urlBefore && urlAfter && urlBefore !== urlAfter && stepTool !== 'navigate');
           const msg = messageOf(err);
           const stepErr: Record<string, unknown> = {

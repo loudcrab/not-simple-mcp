@@ -31,6 +31,11 @@ export function hostOf(url?: string | null): string {
   return url && URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/\.$/, '') : '';
 }
 
+/** `www.example.com` is the same site as `example.com`. */
+export const withoutWww = (host: string) => host.replace(/^www\.(?=[^.]+\.)/, '');
+/** What a permission holds for. */
+export const siteOf = (url?: string | null) => withoutWww(hostOf(url));
+
 /** Whether the page comes from this computer. */
 export const isLocalPage = (url: string) => LOOPBACK.test(hostOf(url)) || hostOf(url).endsWith('.localhost');
 
@@ -49,8 +54,8 @@ export function closedScheme(url: string, allowFileUrls: boolean): string | null
 }
 
 export function matchDomainPattern(domain: string, pattern: string) {
-  const cleanDomain = String(domain || '').toLowerCase().trim();
-  const cleanPattern = asciiHost(String(pattern || '').toLowerCase().trim());
+  const cleanDomain = withoutWww(String(domain || '').toLowerCase().trim());
+  const cleanPattern = withoutWww(asciiHost(String(pattern || '').toLowerCase().trim()));
   if (!cleanDomain || !cleanPattern) return false;
   if (cleanDomain === cleanPattern) return true;
   if (cleanPattern.startsWith('*.')) {

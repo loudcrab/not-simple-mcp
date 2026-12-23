@@ -61,7 +61,7 @@ test('a GIF goes to its page through memory, once, and takes no room in the stor
   const source = path.join(import.meta.dirname, '../extension-src/gif_viewer.ts');
   const code = buildSync({ entryPoints: [source], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
   const show = async () => {
-    const { window } = new JSDOM('<div id="content"></div>', { runScripts: 'outside-only', url: `https://extension.test/gif_viewer.html${search}` });
+    const { window } = new JSDOM('<p id="hint"></p><div id="content"></div>', { runScripts: 'outside-only', url: `https://extension.test/gif_viewer.html${search}` });
     Object.assign(window, { chrome: { runtime: { sendMessage: askFrom('chrome-extension://self/gif_viewer.html') } }, NsmI18n: { init: async () => {}, t: (key: string) => key } });
     window.URL.createObjectURL = () => 'blob:gif';
     window.eval(code);
@@ -70,7 +70,10 @@ test('a GIF goes to its page through memory, once, and takes no room in the stor
   };
   const page = await show();
   assert.deepEqual([page.title, page.querySelector('a')?.download, page.querySelector('img')?.src], ['flow.gif', 'flow.gif', 'blob:gif']);
-  assert.equal((await show()).querySelector('.error')?.textContent, 'gif_not_found');
+  assert.equal(page.getElementById('hint')!.hidden, false);
+  const again = await show();
+  assert.equal(again.querySelector('.error')?.textContent, 'gif_not_found');
+  assert.equal(again.getElementById('hint')!.hidden, true, 'there is no picture to click');
 });
 
 test('a second start of a trace or of a video is an error, and the first one goes on', async () => {

@@ -64,7 +64,7 @@ test('a label names what it belongs to, however it is tied to it', async () => {
 });
 
 test('labels are looked up once for a page, and the text of a container is read once, however many elements it has', async () => {
-  const work = async (rows: number) => {
+  const work = async (tool: 'find' | 'extract_markdown', rows: number) => {
     const { page, call } = openBrowser(`<section>${'<div><label>Open <input value="1"></label><button id="b">Buy</button></div>'.repeat(rows)}</section>`);
     const { Element, Document, Node, HTMLInputElement, HTMLButtonElement } = page.window;
     const count = { labels: 0, container: 0 };
@@ -79,10 +79,10 @@ test('labels are looked up once for a page, and the text of a container is read 
     }
     const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!;
     Object.defineProperty(Node.prototype, 'textContent', { ...text, get(this: Element) { if (this.tagName === 'SECTION') count.container++; return text.get!.call(this); } });
-    assert.ok((await call('find', { query: 'Buy' })).matches.length > 0);
+    assert.match(JSON.stringify(await call(tool, tool === 'find' ? { query: 'Buy' } : { mode: 'markdown' })), /Open/);
     return count;
   };
-  assert.deepEqual(await work(5), await work(20));
+  for (const tool of ['find', 'extract_markdown'] as const) assert.deepEqual(await work(tool, 5), await work(tool, 20), tool);
 });
 
 test('an element that web components show through slots is there once, however deep they lie in each other', async () => {
@@ -158,6 +158,8 @@ function withShadow() {
   const browser = openBrowser(`<p>Outside</p><my-card><b slot="name">Slotted name</b></my-card><div style="display:none"><x-gone></x-gone></div>
     <table><tr><td>Cup</td><td><x-price></x-price></td></tr></table>`);
   const { document } = browser.page;
+  // A closed root is read in a component of the page only.
+  browser.page.window.eval(`customElements.define('my-card', class extends HTMLElement {})`);
   const fill = (selector: string, html: string, mode: ShadowRootMode = 'open', root: ParentNode = document) => {
     const shadow = (root.querySelector(selector) as Element).attachShadow({ mode });
     shadow.innerHTML = html;
@@ -170,8 +172,8 @@ function withShadow() {
   fill('x-in', '<p>Deep text</p><table><tr><td>Deep cell</td></tr></table>', 'open', card);
   fill('x-price', '<span>12 EUR</span>');
   const gone = fill('x-gone', 'hidden 3<p>hidden 4</p>');
-  // jsdom has no layout: nothing in a part that is not shown has a size.
-  for (const el of [gone.host, ...gone.children]) Object.defineProperties(el, { offsetWidth: { value: 0 }, offsetHeight: { value: 0 } });
+  // jsdom has no layout: what is not shown has no size, and what only holds others has none of its own.
+  for (const el of [gone.host, ...gone.children, card.querySelector('[style*=contents]') as Element]) Object.defineProperties(el, { offsetWidth: { value: 0 }, offsetHeight: { value: 0 } });
   return browser;
 }
 

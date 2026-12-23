@@ -1,6 +1,6 @@
 // Which sites tools may touch. Pure: the settings come in as arguments.
 import type { SecuritySettings } from '../../shared/messages.ts';
-import { closedScheme, hostOf, matchDomainPattern, matchSitePattern, splitSitePattern } from './address.ts';
+import { closedScheme, hostOf, matchDomainPattern, matchSitePattern, splitSitePattern, withoutWww } from './address.ts';
 
 export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   preset: 'smart_guard',
@@ -21,7 +21,7 @@ export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   blockedDomains: [],
 };
 
-const SENSITIVE_SITES = [
+export const SENSITIVE_SITES = [
   '*.chase.com',
   '*.bankofamerica.com',
   '*.sberbank.ru',
@@ -75,7 +75,7 @@ export function blockedMatchPatterns(settings: SecuritySettings): string[] {
     if (!host) continue;
     // Chrome compares with the encoded address and minds the case.
     const base = encodeURI(path);
-    for (const h of host.startsWith('*.') ? [host.slice(2), host] : [host]) {
+    for (const h of host.startsWith('*.') ? [host.slice(2), host] : [withoutWww(host), `www.${withoutWww(host)}`]) {
       // A match pattern ends where it ends, so the page itself and what is below it are two patterns.
       if (path) for (const end of ['', '/*', '?*', ';*']) patterns.add(`*://${h}${base}${end}`);
       else patterns.add(`*://${h}/*`);

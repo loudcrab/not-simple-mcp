@@ -20,7 +20,7 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 6. **Single-Call Form Batching, `start_ref -> ref` Drag & Occlusion Hit-Testing (`form_input`, `computer`)**
    - Fill an entire form (`fields[]` + `submitRef`/`submitKey`) in one tool call; drag between `[ref_N]` elements (`start_ref` -> `ref`); detect modals/sticky headers intercepting clicks (`occlusionWarning` via `elementsFromPoint`).
 7. **Pre-Hydration `initScript`, Hard Cache Reload & W3C `traceparent` Correlation (`navigate`, `network_intercept`)**
-   - Persistent `Page.addScriptToEvaluateOnNewDocument` (`initScript`), hard `ignoreCache: true` reload, and extra HTTP headers with automatic `traceparent` distributed tracing (`set_extra_headers`).
+   - Persistent `Page.addScriptToEvaluateOnNewDocument` (`initScript`, for the site it was allowed on), hard `ignoreCache: true` reload, and extra HTTP headers with automatic `traceparent` distributed tracing (`set_extra_headers`).
 8. **Detached DOM Leak Hunt & Live Instance Counter (`memory_diagnostics`)**
    - Collect garbage, compare heap and DOM counters, count live constructor/prototype instances, and list DOM trees that left the page but are still held by its scripts (`Runtime.queryObjects`). Retaining paths need the V8 heap profiler, which Chrome does not open to extensions.
 9. **Transparent Element Cutouts & WebM Video Screencast (`capture_page`)**
@@ -36,8 +36,8 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 
 ## 🧑 What you see and decide
 
-- **Questions of agents** open in a small window of the extension, outside of every page. Answer once, for the session or for one hour. Closing the window refuses.
-- **Risky buttons** (pay, delete, send) are asked about by their words, and only English and Russian words are known. On a site in another language this question does not come. Strict Ask asks about every action.
+- **Questions of agents** open in a small window of the extension, outside of every page. The panel in the page only points to it: there you can refuse or bring the window to the front. Answer once, for the session or for one hour. Closing the window refuses.
+- **Risky words**: before an agent presses a button or fills a field with a word such as Pay, Send, Delete, Publish or Sign, you are asked. The list covers the twelve languages of the extension. It is a help and not complete, and a page can name its buttons as it likes. Strict Ask asks about every action.
 - **Blocked sites** can be whole sites or paths, such as `example.com/admin`.
 - **Passwords and codes** go from a window of the extension straight into the field of the page (`protected_input`). The agent only learns that the field is filled. What stays readable for an agent is listed in the [Privacy Policy](./PRIVACY.md).
 - **Pictures for agents**: a password, a card number or a code that is open in a field is drawn as dots in screenshots, GIFs and PDFs. Screen recordings show it; the limits are in the [Privacy Policy](./PRIVACY.md).

@@ -70,8 +70,44 @@ test('closing the window refuses what is in it, and the next question opens a ne
   assert.equal(await next, 'allowed');
 });
 
+/** What a script in the page sends. */
+const fromPage = (message: { type: string; [field: string]: unknown }) =>
+  Promise.race([ask(message, { url: 'https://a.example/', tab: tabs.get(mine) }), settle().then(() => 'no handler')]);
+
+test('from a page a question can be refused and its window brought to the front, never allowed', async () => {
+  const waiting = risky();
+  await asked(1);
+  const [{ requestId }] = questions();
+  for (const type of ['PERMISSION_PROMPT_RESPONSE', 'UI_RESOLVE_APPROVAL'])
+    for (const decision of ['allow_once', 'allow_hour', 'allow_session', 'allow_domain']) await fromPage({ type, requestId, decision });
+  assert.equal(questions().length, 1, 'still open');
+
+  const [{ windowId }] = windows();
+  await worker.fake.windows.update(1, { focused: true });
+  await fromPage({ type: 'PERMISSION_PROMPT_SHOW' });
+  assert.equal((await worker.fake.windows.get(windowId)).focused, true);
+  assert.equal(windows().length, 1, 'the same window');
+
+  assert.deepEqual(await fromPage({ type: 'PERMISSION_PROMPT_DENY', requestId, decision: 'allow_once' }), { ok: true });
+  assert.match(await waiting, /User denied/);
+  await fromPage({ type: 'PERMISSION_PROMPT_SHOW' });
+  assert.equal(windows().length, 0, 'no question, no window');
+});
+
+test('the panel in the page opens the window that could not open with the question', async () => {
+  const { create } = worker.fake.windows;
+  worker.fake.windows.create = async () => { throw new Error('No window'); };
+  const waiting = risky();
+  await asked(1);
+  worker.fake.windows.create = create;
+  await fromPage({ type: 'PERMISSION_PROMPT_SHOW' });
+  assert.equal(windows().length, 1);
+  await answer('allow_once');
+  assert.equal(await waiting, 'allowed');
+});
+
 test('an answer in the page or the popup closes the window, and a second answer changes nothing', async () => {
-  for (const type of ['PERMISSION_PROMPT_RESPONSE', 'UI_RESOLVE_APPROVAL']) {
+  for (const type of ['PERMISSION_PROMPT_DENY', 'UI_RESOLVE_APPROVAL']) {
     const waiting = risky();
     await asked(1);
     const [{ requestId }] = questions();
@@ -200,10 +236,10 @@ test('the page says who wants what where, ignores a click that was meant for som
   assert.deepEqual(answers(), []);
 
   now.mock.mockImplementation(() => 10_600);
-  buttons()[1].focus();
+  buttons().at(-1)!.focus();
   await page.tick();
   assert.equal(page.document.activeElement?.textContent, 'Deny', 'an unchanged queue keeps the focus');
-  buttons()[1].click();
+  buttons().at(-1)!.click();
   await page.settle();
   assert.deepEqual(answers(), [['r2', 'deny']]);
 

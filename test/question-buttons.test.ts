@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PageMessage } from '../extension-src/shared/messages.ts';
 import { openCards } from './cards.ts';
-import { openExtensionPage, stateOf } from './extension-page.ts';
+import '../extension-src/shared/i18n.ts';
+import { languagePack, openExtensionPage, stateOf } from './extension-page.ts';
 
 const who = { agentName: 'agent', accentColor: '#1d9bf0' };
-const permission = (requestId: string) => ({ type: 'SHOW_PERMISSION_PROMPT', requestId, ...who, toolName: 'computer', domain: 'shop.example', riskTier: 'sensitive', summary: 'Pay', detailPreview: '' }) as PageMessage;
+const permission = (requestId: string) => ({ type: 'SHOW_PERMISSION_PROMPT', requestId, agentName: 'agent', toolName: 'computer' }) as PageMessage;
 const tabAsk = (requestId: string) => ({ type: 'SHOW_TAB_ASK', requestId, ...who, hint: '', position: 'top' }) as PageMessage;
 const choice = { id: 'size', type: 'buttons', label: 'Size', placeholder: '', defaultValue: '', required: true, options: [{ value: 's', label: 'Small' }] };
 const cardAsk = (requestId: string) => ({ type: 'TAB_UI_SHOW_ASK', requestId, ...who, title: 'Size', description: '', fields: [choice], submitLabel: '', cancelLabel: '', position: 'center' }) as PageMessage;
@@ -18,12 +19,12 @@ async function openPageWithClock() {
   const cards = await openCards({ trusted: true });
   let now = 10_000;
   cards.window.performance.now = () => now;
-  const answers = () => cards.sent.flatMap((m) => (/PROMPT_RESPONSE|ASK_RESPONSE|UI_RESPONSE/.test(m.type) ? [(m as { requestId: string }).requestId] : []));
+  const answers = () => cards.sent.flatMap((m) => (/PROMPT_DENY|ASK_RESPONSE|UI_RESPONSE/.test(m.type) ? [(m as { requestId: string }).requestId] : []));
   return { ...cards, answers, pass: (ms: number) => void (now += ms) };
 }
 
 for (const [name, question, label] of [
-  ['permission', permission, 'Allow once'],
+  ['permission, refused', permission, 'Deny'],
   ['request for a tab', tabAsk, 'Share tab'],
   ['request for a tab, refused', tabAsk, 'Decline'],
   ['choice of the agent', cardAsk, 'Small'],
@@ -58,6 +59,18 @@ test('page: the second click does not answer the question that was behind the fi
   assert.deepEqual(page.answers(), ['front']);
 });
 
+test('the panel in the page says that a question waits in its own window; it has no button that allows', async () => {
+  const page = await openPageWithClock();
+  await page.show(permission('p'));
+  const panel = page.find('#nsm-permission-banner');
+  assert.deepEqual([...panel.querySelectorAll('button')].map((b) => b.textContent), ['Show the question', 'Deny']);
+  assert.match(panel.textContent ?? '', /agent · computer.*in the window of the extension/s);
+  page.pass(600);
+  page.button('Show the question').click();
+  assert.deepEqual(page.sent.at(-1), { type: 'PERMISSION_PROMPT_SHOW' });
+  assert.ok(panel.classList.contains('visible'), 'the question is still open');
+});
+
 const ask = (requestId: string) => ({ requestId, agentName: 'agent', toolName: 'computer', domain: 'shop.example', riskTier: 'sensitive', summary: `Question ${requestId}` });
 
 for (const name of ['approval', 'popup', 'sidepanel'])
@@ -87,3 +100,26 @@ for (const name of ['approval', 'popup', 'sidepanel'])
     await press();
     assert.deepEqual(answered(), ['r1', 'r2']);
   });
+
+test('the answers stand in one order with the refusal at the end, and both places say when the time is over', async () => {
+  const page = await openPageWithClock();
+  await page.show(permission('r1'));
+  const window = await openExtensionPage('approval', { reply: () => ({ ...stateOf({}), pendingApprovals: [{ requestId: 'r1', agentName: 'agent', toolName: 'computer', domain: 'shop.example', riskTier: 'sensitive' }] }) });
+  const texts = (buttons: Iterable<Element>) => [...buttons].map((b) => b.textContent);
+  const inWindow = texts(window.document.querySelectorAll('.nsm-approval-btns button'));
+  assert.deepEqual(texts(page.all('.nsm-perm-actions button')), ['Show the question', 'Deny']);
+  assert.deepEqual(inWindow, ['Allow once', 'Allow for 1 hour', 'Allow for this session', 'Always allow on this site', 'Deny']);
+  for (const place of [window.document.querySelector('.nsm-approval-card'), page.all('.nsm-perm-actions')[0].parentElement]) assert.match(place!.textContent!, /refused after 90 seconds/);
+});
+
+test('every answer that allows says so in every language', () => {
+  const verbs = {
+    en: 'allow', ru: 'разреш', de: 'erlaub', es: 'permitir', 'es-419': 'permitir', fr: 'autoriser', hi: 'अनुमति', id: 'izinkan', it: 'consenti', ja: '許可', ko: '허용', 'pt-BR': 'permitir',
+  };
+  for (const [lang, verb] of Object.entries(verbs)) {
+    const pack = languagePack(lang) ?? (globalThis.NsmI18n.DICT as Record<string, Record<string, string>>)[lang];
+    for (const key of ['allow_once', 'allow_hour', 'allow_session', 'allow_domain']) assert.ok(pack[key].toLowerCase().includes(verb), `${lang} ${key}: ${pack[key]}`);
+    assert.equal(new Set(['allow_once', 'allow_hour', 'allow_session', 'allow_domain'].map((key) => pack[key])).size, 4, lang);
+    assert.ok(!pack.deny_btn.toLowerCase().includes(verb), `${lang}: ${pack.deny_btn}`);
+  }
+});

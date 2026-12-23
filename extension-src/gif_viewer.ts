@@ -30,6 +30,7 @@ import { ask, byId, t } from './shared/ui-client.ts';
     content.append(link);
     document.title = data.filename;
   } catch (error) {
+    byId('hint').hidden = true;
     const errorDiv = document.createElement('div');
     errorDiv.className = 'error';
     errorDiv.textContent = error instanceof Error ? error.message : String(error);

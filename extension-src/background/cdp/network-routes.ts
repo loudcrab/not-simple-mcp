@@ -1,10 +1,14 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { beforeAgentCode, noteAgentCode } from '../page-marks.ts';
+import { siteOf } from '../security/address.ts';
+import { siteInTab } from './on-site.ts';
 import { redactHeaders } from './secrets.ts';
 import type { CdpSession } from './session.ts';
 
 interface Route {
   id: string;
+  /** It answers for the pages of this site only. */
+  site: string;
   urlPattern: string;
   regex: RegExp;
   method: string | null;
@@ -23,6 +27,7 @@ type RouteConfig = Omit<Partial<ToolArgs<'network_intercept'>>, 'action' | 'tabI
 
 interface PausedRequest {
   requestId: string;
+  resourceType?: string;
   request?: { url?: string; method?: string; headers?: Record<string, string> };
 }
 
@@ -49,7 +54,11 @@ function toBase64Utf8(str: string) {
 export class NetworkRoutes {
   private readonly session: CdpSession;
   private readonly networkRoutes = new Map<number, Route[]>();
-  readonly extraHttpHeaders = new Map<number, Record<string, string>>();
+  /**
+   * Added request by request: what Chrome is told to send with every request goes to the next site too.
+   * shortcut: the handshake of a WebSocket does not get them, Chrome does not hold it. Another way when somebody needs it.
+   */
+  readonly extraHttpHeaders = new Map<number, { site: string; headers: Record<string, string>; refused?: string }>();
   private routeCounter = 0;
 
   constructor(session: CdpSession) {
@@ -63,12 +72,12 @@ export class NetworkRoutes {
   }
 
   /** A request that Chrome refuses to answer this way would wait for ever, so it ends as failed. */
-  private async answer(tabId: number, route: Route, method: string, params: { requestId: string } & Record<string, unknown>) {
+  private async answer(tabId: number, by: { refused?: string }, method: string, params: { requestId: string } & Record<string, unknown>) {
     try {
       await chrome.debugger.sendCommand({ tabId }, method, params);
-      delete route.refused;
+      delete by.refused;
     } catch (err) {
-      route.refused = err instanceof Error ? err.message : String(err);
+      by.refused = err instanceof Error ? err.message : String(err);
       await chrome.debugger.sendCommand({ tabId }, 'Fetch.failRequest', { requestId: params.requestId, errorReason: 'Failed' }).catch(() => {});
     }
   }
@@ -76,9 +85,13 @@ export class NetworkRoutes {
   private async handleFetchPaused(tabId: number, params: PausedRequest) {
     const requestId = params.requestId;
     const req = params.request || {};
-    const routes = this.networkRoutes.get(tabId) || [];
+    // A document is the next page itself, everything else belongs to the page that is open.
+    const site = params.resourceType === 'Document' ? siteOf(req.url) : await siteInTab(tabId).catch(() => null);
+    const extra = this.extraHttpHeaders.get(tabId);
+    const added = extra?.site === site ? extra?.headers : undefined;
 
-    const matched = routes.findLast((r) => {
+    const matched = (this.networkRoutes.get(tabId) || []).findLast((r) => {
+      if (r.site !== site) return false;
       if (r.method && r.method.toUpperCase() !== (req.method || 'GET').toUpperCase()) {
         return false;
       }
@@ -86,7 +99,8 @@ export class NetworkRoutes {
     });
 
     if (!matched) {
-      await chrome.debugger.sendCommand({ tabId }, 'Fetch.continueRequest', { requestId }).catch(() => {});
+      if (extra && added) await this.answer(tabId, extra, 'Fetch.continueRequest', { requestId, headers: mergeHeaders(req.headers || {}, added) });
+      else await chrome.debugger.sendCommand({ tabId }, 'Fetch.continueRequest', { requestId }).catch(() => {});
       return;
     }
 
@@ -106,7 +120,7 @@ export class NetworkRoutes {
     }
 
     if (matched.action === 'modify_headers') {
-      await this.answer(tabId, matched, 'Fetch.continueRequest', { requestId, headers: mergeHeaders(req.headers || {}, matched.headers) });
+      await this.answer(tabId, matched, 'Fetch.continueRequest', { requestId, headers: mergeHeaders(req.headers || {}, added || {}, matched.headers) });
       return;
     }
 
@@ -132,6 +146,7 @@ export class NetworkRoutes {
     const routeId = `route_${++this.routeCounter}`;
     const route: Route = {
       id: routeId,
+      site: await siteInTab(tabId),
       urlPattern: routeConfig.urlPattern || '*',
       regex: globToRegex(routeConfig.urlPattern || '*'),
       method: routeConfig.method || null,
@@ -145,19 +160,27 @@ export class NetworkRoutes {
     };
 
     // First, or a route that Chrome has not taken would be listed.
-    await this.session.sendCommand(tabId, 'Fetch.enable', {
-      patterns: [{ urlPattern: '*' }],
-    });
+    await this.holdRequests(tabId);
     const routes = this.networkRoutes.get(tabId) || [];
     routes.push(route);
     this.networkRoutes.set(tabId, routes);
 
     return {
       routeId: route.id,
+      site: route.site,
       urlPattern: route.urlPattern,
       action: route.action,
       activeRoutes: routes.length,
     };
+  }
+
+  private async holdRequests(tabId: number) {
+    await this.session.sendCommand(tabId, 'Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  }
+
+  private async letRequestsGo(tabId: number) {
+    if (this.networkRoutes.has(tabId) || this.extraHttpHeaders.has(tabId) || !this.session.attachedTabs.has(tabId)) return;
+    await this.session.sendCommand(tabId, 'Fetch.disable', {}).catch(() => {});
   }
 
   listNetworkRoutes(tabId: number) {
@@ -174,9 +197,7 @@ export class NetworkRoutes {
       this.networkRoutes.set(tabId, next);
     } else {
       this.networkRoutes.delete(tabId);
-      if (this.session.attachedTabs.has(tabId)) {
-        await this.session.sendCommand(tabId, 'Fetch.disable', {}).catch(() => {});
-      }
+      await this.letRequestsGo(tabId);
     }
     return { removed: routeId || 'all', remaining: next.length };
   }
@@ -194,12 +215,14 @@ export class NetworkRoutes {
       traceparent = `00-${randHex(32)}-${randHex(16)}-01`;
       cleanHeaders.traceparent = traceparent;
     }
-    await this.session.sendCommand(tabId, 'Network.setExtraHTTPHeaders', { headers: cleanHeaders });
+    const site = await siteInTab(tabId);
     if (Object.keys(cleanHeaders).length === 0) {
       this.extraHttpHeaders.delete(tabId);
+      await this.letRequestsGo(tabId);
     } else {
-      this.extraHttpHeaders.set(tabId, cleanHeaders);
+      await this.holdRequests(tabId);
+      this.extraHttpHeaders.set(tabId, { site, headers: cleanHeaders });
     }
-    return { tabId, headers: redactHeaders(cleanHeaders), traceparent };
+    return { tabId, site, headers: redactHeaders(cleanHeaders), traceparent };
   }
 }

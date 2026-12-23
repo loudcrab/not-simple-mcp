@@ -115,7 +115,7 @@ declare global {
     __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
-    /** Every shadow root of the page, closed ones too, each before those inside it. */
+    /** The shadow roots an agent may read, see `pageShadowRootOf`, each before those inside it. */
     __nsmShadowRoots: () => ShadowRoot[];
     /** What is written in an element: its innerText, and after it the text in the shadow roots inside, each with the element it was read from. Secrets are in it. */
     __nsmTexts: (el: HTMLElement) => [Element, string][];

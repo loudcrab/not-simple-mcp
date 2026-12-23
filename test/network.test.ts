@@ -81,13 +81,16 @@ test('passwords, tokens and Authorization do not reach a list, a body or a HAR f
 });
 
 test('own extra headers are listed without their secrets', async () => {
-  const { call, tabId, commands } = await shop();
+  const { call, tabId, commands, emit } = await shop();
   const headers = { Authorization: 'Bearer opaque-77', 'X-Mode': 'test' };
   const set = await call('network_intercept', { tabId, action: 'set_extra_headers', headers });
   const list = await call('network_intercept', { tabId, action: 'list' });
   assert.ok(!JSON.stringify([set, list]).includes('opaque-77'));
   assert.equal((list.extraHeaders as typeof headers)['X-Mode'], 'test');
-  assert.deepEqual(commands.find((c) => c.method === 'Network.setExtraHTTPHeaders')?.params, { headers });
+  emit(tabId, 'Fetch.requestPaused', { requestId: 'p', request: { url: SHOP, method: 'GET' } });
+  await new Promise((r) => setImmediate(r));
+  const sent = Object.entries(headers).map(([name, value]) => ({ name, value }));
+  assert.deepEqual(commands.find((c) => c.method === 'Fetch.continueRequest')?.params, { requestId: 'p', headers: sent });
 });
 
 test('reading the log of a tab starts its recording and says that it only starts', async () => {
@@ -214,6 +217,24 @@ test('a request that Chrome does not let a rule answer ends as failed, and the l
   assert.deepEqual((await list()).map((r) => [r.hitCount, r.refused]), [
     [1, 'Invalid http status code or phrase'], [1, 'Unsafe header: Connection'], [1, undefined],
   ]);
+});
+
+test('extra headers replace those of the same name, a rule replaces them, and one that Chrome refuses does not leave the page waiting', async () => {
+  const { rule, ask, call, tabId } = await mocked((method, params) =>
+    method === 'Fetch.continueRequest' && params.headers?.some((h: { name: string }) => h.name === 'Connection') ? 'Unsafe header: Connection' : undefined
+  );
+  const set = (headers: object) => call('network_intercept', { tabId, action: 'set_extra_headers', headers });
+  const refused = async () => (await call('network_intercept', { tabId, action: 'list' })).extraHeadersRefused;
+  const names = (headers: { name: string; value: string }[]) => headers.map(({ name, value }) => `${name}: ${value}`).sort();
+  await set({ accept: 'text/csv', 'X-Mode': 'extra' });
+  await rule({ urlPattern: '*change*', routeAction: 'modify_headers', headers: { 'x-mode': 'rule' } });
+  assert.deepEqual(names((await ask('any', { Accept: '*/*' }))[0].params.headers), ['X-Mode: extra', 'accept: text/csv']);
+  assert.deepEqual(names((await ask('change', { Accept: '*/*' }))[0].params.headers), ['accept: text/csv', 'x-mode: rule']);
+  assert.equal(await refused(), undefined);
+
+  await set({ Connection: 'close' });
+  assert.deepEqual((await ask('any')).map((c) => c.method), ['continueRequest', 'failRequest']);
+  assert.equal(await refused(), 'Unsafe header: Connection');
 });
 
 test('of several rules for one address the last one answers', async () => {

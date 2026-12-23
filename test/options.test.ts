@@ -1,6 +1,7 @@
 // The settings page over the real service worker: while something else changes the settings, or a person has not saved yet.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { SENSITIVE_SITES } from '../extension-src/background/security/policy.ts';
 import { openExtensionPage } from './extension-page.ts';
 import { startWorker } from './worker.ts';
 
@@ -83,7 +84,12 @@ type Flows = { schedules: Schedule[]; workflows: { id: string; name: string }[] 
 const flows = async () => (await ask({ type: 'UI_GET_STATE' })) as unknown as Flows;
 async function schedule(name: string, when: object) {
   const { workflow } = await call('me', 'workflow_recorder', { action: 'save', name, steps: [{ type: 'navigate', url: 'https://shop.example/' }] });
-  return (await call('me', 'workflow_recorder', { action: 'schedule', workflowId: (workflow as { id: string }).id, ...when })) as unknown as Schedule;
+  return (await allowed({ action: 'schedule', workflowId: (workflow as { id: string }).id, ...when })) as unknown as Schedule;
+}
+/** An agent asks before it changes a saved flow or a schedule. */
+async function allowed(args: object) {
+  const [result] = await Promise.all([call('me', 'workflow_recorder', args), answer('allow_once')]);
+  return result;
 }
 
 test('a schedule is in the settings: when it runs, a switch and a button that deletes it', async () => {
@@ -143,7 +149,8 @@ test('a recorded flow is in the settings, and deleting it says that its schedule
 test('a schedule that could not be saved keeps its switch and says why', async () => {
   const sc = await schedule('Check the cart', { intervalMinutes: 45 });
   const { document, settle, toast } = await openSettings();
-  await call('me', 'workflow_recorder', { action: 'unschedule', scheduleId: sc.id });
+  await allowed({ action: 'unschedule', scheduleId: sc.id });
+
   document.querySelector<HTMLInputElement>('#opt-schedules input[type=checkbox]')!.click();
   await settle();
   assert.match(toast()!, /not found/);
@@ -171,4 +178,27 @@ test('a userscript and the history are deleted only after a question', async () 
   await settle();
   assert.ok(!(await scripts()).includes('Dark shop'));
   assert.equal(await history(), 0);
+});
+
+test('the settings name the protected sites, what an answer counts for and what Autopilot opens, in the chosen language', async () => {
+  const { field, document, settle } = await openSettings();
+  const note = () => field('sec-sensitive-note').textContent!;
+  for (const site of SENSITIVE_SITES) assert.ok(note().includes(site), site);
+  assert.match(note(), /unless you allow one yourself or choose "Autopilot"/);
+  assert.match(field('sec-allowlist-note').textContent!, /"Always allow on this site".*every agent.*"Allow for this session".*Chrome closes.*"Stop all"/);
+  assert.match(document.querySelector('[data-preset=autopilot]')!.textContent!, /banks are open/);
+  field('lang').value = 'de';
+  field('lang').dispatchEvent(new (document.defaultView as unknown as { Event: typeof Event }).Event('change'));
+  await settle();
+  assert.match(note(), /Agenten und Skripte.*\*\.chase\.com/);
+});
+
+test('a screen reader hears which part, mode and sound of the settings is chosen', async () => {
+  const { document } = await openSettings();
+  const chosen = (group: string) => [...document.querySelectorAll<HTMLElement>(group)].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.tab ?? b.dataset.preset ?? b.dataset.tone);
+  assert.deepEqual([chosen('.rail-item'), chosen('.preset-card'), chosen('.tone-card')], [['security'], ['smart_guard'], ['chime']]);
+  document.querySelector<HTMLElement>('[data-tab=audit]')!.click();
+  document.querySelector<HTMLElement>('[data-preset=strict_ask]')!.click();
+  document.querySelector<HTMLElement>('[data-tone=bell]')!.click();
+  assert.deepEqual([chosen('.rail-item'), chosen('.preset-card'), chosen('.tone-card')], [['audit'], ['strict_ask'], ['bell']]);
 });

@@ -2,6 +2,8 @@ import type { RuntimeMessage } from '../shared/messages.ts';
 import type { HubBridge } from './bridge.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { nativeAllowed } from './hub-link.ts';
+import { showSession } from './notifications.ts';
+import type { ApprovalWindow } from './own-windows.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
@@ -22,6 +24,7 @@ interface UiApiDeps {
   userscriptManager: UserscriptManager;
   toolExecutor: BrowserToolExecutor;
   bridge: HubBridge;
+  approvalWindow: ApprovalWindow;
   emergencyStopAll(): Promise<{ stopped: true; ts: number; note: string; error: string }>;
 }
 
@@ -40,7 +43,7 @@ async function requireActiveTab() {
 
 export function createUiApi(deps: UiApiDeps) {
   const { tabGroupManager, cdpManager, securityManager, tabUiManager, traceManager } = deps;
-  const { workflowManager, userscriptManager, toolExecutor, bridge, emergencyStopAll } = deps;
+  const { workflowManager, userscriptManager, toolExecutor, bridge, approvalWindow, emergencyStopAll } = deps;
 
   async function uiState() {
     const soundSettings = await loadSoundSettings();
@@ -141,7 +144,11 @@ export function createUiApi(deps: UiApiDeps) {
       }
       return { ok: true };
     },
-    PERMISSION_PROMPT_RESPONSE: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
+    PERMISSION_PROMPT_DENY: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, 'deny') }),
+    async PERMISSION_PROMPT_SHOW() {
+      await approvalWindow.bringToFront();
+      return { ok: true };
+    },
     TAB_ASK_RESPONSE: (msg) => ({ ok: toolExecutor.tabs.tabAsks.answer(msg.requestId, msg.decision) }),
     NSM_PICKER_RESULT: (msg) => ({ ok: toolExecutor.picker.pickers.answer(msg.requestId, msg) }),
     async NSM_STICKER_ADDED(msg, sender) {
@@ -259,10 +266,15 @@ export function createUiApi(deps: UiApiDeps) {
       await tabGroupManager.manageSessionGroup(msg.sessionId, { action: 'set_lifecycle', lifecycle });
       return { ok: true, lifecycle };
     },
-    UI_FOCUS_SESSION: async (msg) => ({
-      ok: true,
-      res: await tabGroupManager.manageSessionGroup(msg.sessionId, { action: 'present_result', focusWindow: true }),
-    }),
+    async UI_FOCUS_SESSION(msg) {
+      if (!(await showSession(tabGroupManager, msg.sessionId))) throw new Error('This agent has no open tab');
+      return { ok: true };
+    },
+    async UI_NEW_GROUP() {
+      const sessionId = `session_${Math.random().toString(36).slice(2, 6)}`;
+      await tabGroupManager.createTabInSession(sessionId, { url: 'https://example.com', displayName: 'Not Simple', active: true });
+      return { ok: true };
+    },
     async UI_CLOSE_SESSION_GROUP(msg) {
       stopCalls(stoppedByUser(), msg.sessionId);
       return { ok: true, res: await tabGroupManager.closeSessionGroup(msg.sessionId) };

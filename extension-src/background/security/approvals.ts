@@ -1,11 +1,17 @@
 // Questions to the person: one queue, shown in several places at once and answered in any of them.
-import type { ApprovalDecision, PermissionPromptPayload } from '../../shared/messages.ts';
+import type { ApprovalDecision } from '../../shared/messages.ts';
 import type { RunningCall } from '../running-call.ts';
 
-export type Question = Omit<PermissionPromptPayload, 'type' | 'requestId'> & {
+export interface Question {
+  agentName: string;
+  toolName: string;
+  domain: string;
+  riskTier: string;
+  summary: string;
+  detailPreview: string;
   sessionId: string;
   tabId: number | null | undefined;
-};
+}
 export type Approval = Question & { requestId: string; createdAt: number };
 export type Answer = ApprovalDecision | 'deny_timeout' | 'emergency_stop';
 

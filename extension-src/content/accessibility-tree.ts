@@ -2,7 +2,7 @@
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
 import { labelsIn, textWithout, withLabels } from '../shared/labels.ts';
 import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
-import { shadowRootOf } from '../shared/shadow-root.ts';
+import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
 (function () {
   if (!window.__nsmElementMap) {
@@ -85,7 +85,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
   function* shadowRootsIn(root: Document | ShadowRoot | Element): Generator<ShadowRoot> {
     const own = root.nodeType === Node.ELEMENT_NODE ? [root as Element] : [];
     for (const el of [...own, ...root.querySelectorAll('*')]) {
-      const shadow = shadowRootOf(el);
+      const shadow = pageShadowRootOf(el);
       if (!shadow) continue;
       yield shadow;
       yield* shadowRootsIn(shadow);
@@ -107,7 +107,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
   window.__nsmDrawnNodes = (el) => {
     const inSlot = el.tagName === 'SLOT' ? (el as HTMLSlotElement).assignedNodes() : [];
     if (inSlot.length) return inSlot;
-    const shadow = shadowRootOf(el);
+    const shadow = pageShadowRootOf(el);
     return shadow ? drawnIn(shadow) : [...el.childNodes];
   };
 
@@ -389,7 +389,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     let hit = document.elementFromPoint(x, y);
     let guard = 0;
     while (hit && guard++ < 10) {
-      const sr = shadowRootOf(hit);
+      const sr = pageShadowRootOf(hit);
       if (!sr || typeof sr.elementFromPoint !== 'function') break;
       const inner = sr.elementFromPoint(x, y);
       if (!inner || inner === hit) break;
@@ -500,7 +500,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
           if (assigned && assigned.length > 0) return assigned;
         }
         if (readShadowRoots) {
-          const sr = shadowRootOf(el);
+          const sr = pageShadowRootOf(el);
           if (sr && sr.children && sr.children.length > 0) {
             if (visitedNodes > MAX_TRAVERSE_NODES || Date.now() > shadowDeadline) {
               shadowTruncated = true;
