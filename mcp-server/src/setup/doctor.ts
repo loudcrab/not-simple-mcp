@@ -4,7 +4,7 @@ import { VERSION } from '../../../protocol/version.ts';
 import { api, browserStatus, withHub } from '../hub-client.ts';
 import { hubPort, type HubStatus } from '../hub.ts';
 import { isNativeHostRegistered } from '../native-host.ts';
-import { findAgents, messageOf, ourServers, programMissing, skillFile, slashes, type Agent } from './agents.ts';
+import { findAgents, messageOf, offIn, ourServers, programMissing, skillFile, slashes, type Agent } from './agents.ts';
 
 const PAIR_AGAIN = 'copy the prompt from the extension, it runs: not-simple-mcp setup --pair <code>';
 
@@ -37,7 +37,15 @@ function agentState(agent: Agent) {
   try {
     const servers = ourServers(agent.read());
     const broken = servers.filter(([, server]) => programMissing(server)).map(([name]) => name);
-    const state = !servers.length ? 'NOT SET UP' : broken.length ? `BROKEN, the program of ${broken.join(', ')} is gone` : 'OK';
+    // Not an error: a person has switched it off.
+    const off = offIn(agent, servers);
+    const state = !servers.length
+      ? 'NOT SET UP'
+      : broken.length
+        ? `BROKEN, the program of ${broken.join(', ')} is gone`
+        : off.length
+          ? `SWITCHED OFF, ${agent.name} does not start ${off.join(', ')}`
+          : 'OK';
     return { name: agent.name, config: agent.config, ok: !broken.length, state, skill };
   } catch (err) {
     return { name: agent.name, config: agent.config, ok: false, state: `UNREADABLE, ${messageOf(err)}`, skill };

@@ -40,10 +40,10 @@ export async function setup(entry: string, { code, nativeHost = false, hostsKey 
   const restart: string[] = [];
   for (const agent of agents) {
     await step(agent.name, () => {
-      const { changed, copy } = register(agent, entry);
-      if (!changed) return `unchanged, ${agent.config}`;
-      restart.push(agent.name);
-      return `added to ${agent.config}${copy ? `, the old file is ${copy}` : ''}`;
+      const { changed, copy, off } = register(agent, entry);
+      if (changed) restart.push(agent.name);
+      const done = changed ? `added to ${agent.config}${copy ? `, the old file is ${copy}` : ''}` : `unchanged, ${agent.config}`;
+      return off.length ? `${done}. ${off.join(' and ')} is switched off there, so ${agent.name} does not start it until you switch it on` : done;
     });
     await step(`${agent.name} skill`, () => `${installSkill(agent, entry) ? 'installed' : 'unchanged'}, ${skillFile(agent)}`);
   }

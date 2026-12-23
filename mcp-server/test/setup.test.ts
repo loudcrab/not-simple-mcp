@@ -57,7 +57,7 @@ const servers = (all.mcpServers ??= {});
 const fail = (why) => (console.error(why), process.exit(1));
 if (action === 'list') {
   if (Object.values(servers).some((server) => server.command && server.http_headers)) fail('http_headers is not supported for stdio');
-  console.log(JSON.stringify(Object.entries(servers).map(([name, { command, args = [], env = null, url }]) => ({ name, transport: url ? { url } : { command, args, env, cwd: null } }))));
+  console.log(JSON.stringify(Object.entries(servers).map(([name, { command, args = [], env = null, url, enabled = true }]) => ({ name, enabled, transport: url ? { url } : { command, args, env, cwd: null } }))));
   process.exit();
 }
 const words = rest.filter((word, i) => word !== '--scope' && rest[i - 1] !== '--scope');
@@ -169,8 +169,9 @@ describe('setup', () => {
     assert.equal(ok, false);
     for (const file of ['.cursor/mcp.json', '.claude.json']) {
       assert.equal(fs.readFileSync(at(file), 'utf8'), broken);
-      assert.ok(out.includes(`${at(file)} is not changed`), out);
+      assert.ok(out.includes(`${at(file)} is not changed: it is not plain JSON (`), out);
     }
+    assert.match(out, /✖ Cursor: .*\)\. Take out the comments and spare commas and run setup again, or add the entry that setup prints yourself$/m);
     assert.deepEqual([...copies('.cursor'), ...copies('.')], []);
     assert.deepEqual(Object.keys(read('.codex/config.toml').mcpServers), ['not-simple-mcp']);
     assert.doesNotMatch(fs.readFileSync(at('commands.log'), 'utf8'), /claude/);
@@ -246,7 +247,7 @@ describe('setup', () => {
   });
 
   test('the other settings of an entry stay, also when it was an address', async (t) => {
-    const [program, address] = [{ command: 'node', args: ['C:/old/dist/index.js'], env: {} }, { type: 'http', url: 'http://127.0.0.1:18991/mcp', headers: { A: 'b' } }];
+    const [program, address] = [{ command: 'node', args: ['C:/old/dist/index.js'], env: {} }, { type: 'http', url: 'http://127.0.0.1:18991/mcp', httpUrl: 'http://127.0.0.1:18991/mcp', serverUrl: 'http://127.0.0.1:18991/mcp', headers: { A: 'b' } }];
     const settings = { timeout: 600_000, disabled: true };
     fs.mkdirSync(at('.cursor'));
     for (const old of [program, address]) {
@@ -313,12 +314,49 @@ describe('setup', () => {
       toml(...lines);
       const { ok, out } = await run(t);
       assert.equal(ok, false, what);
-      const [, said, copy] = /✖ Codex: .*config\.toml is not changed: \[mcp_servers\.not-simple-mcp\] has settings of yours.* (Change it yourself: .*)\. The file as it was: (.*\.bak)$/m.exec(out) ?? [];
+      const [, said, copy] = /✖ Codex: .*config\.toml is not changed: \[mcp_servers\.not-simple-mcp\] has settings of yours.* (Change it yourself: .*[^.])\. The file as it was: (.*\.bak)$/m.exec(out) ?? [];
       assert.ok(said?.startsWith(`Change it yourself: command = "node", args = ${JSON.stringify([ENTRY_IN_CONFIG])}, and in env NSM_PORT = "${port}"`), out);
       assert.deepEqual(tomlLines(), lines, what);
       assert.equal(fs.readFileSync(copy, 'utf8'), fs.readFileSync(at('.codex/config.toml'), 'utf8'));
       assert.match(out, /✔ Claude Code: /);
     }
+  });
+
+  test('an entry of Codex in one line that holds only the program is given to its command', async (t) => {
+    toml('[mcp_servers]', 'not-simple-mcp = { command = "npx", args = ["not-simple-mcp"], env = { A = "b" } }');
+    const known = '[{"name":"not-simple-mcp","transport":{"command":"npx","args":["not-simple-mcp"],"env":{"A":"b"}}}]';
+    fs.writeFileSync(at('bin/agent.mjs'), AGENT.replace("if (action === 'list') {", `if (action === 'list') {\n  if (!claude && !text.includes('command = "node"')) process.exit(console.log(${JSON.stringify(known)}));`));
+    assert.match((await run(t)).out, /✔ Codex: added/);
+    assert.match(fs.readFileSync(at('commands.log'), 'utf8'), /^codex add not-simple-mcp --env A=b --env NSM_PORT=\d+ -- node /m);
+  });
+
+  test('an entry that is switched off stays so, and setup and doctor say it for the agents that go by it', async (t) => {
+    const old = { command: 'npx', args: ['not-simple-mcp'] };
+    toml('[mcp_servers.not-simple-mcp]', 'command = "npx"', 'args = ["not-simple-mcp"]', 'enabled = false');
+    fs.mkdirSync(at('.gemini/config'), { recursive: true });
+    fs.mkdirSync(at('.cursor'));
+    // Claude Code and Cursor do not know this word and start the server.
+    for (const file of ['.gemini/config/mcp_config.json', '.cursor/mcp.json', '.claude.json']) fs.writeFileSync(at(file), JSON.stringify({ mcpServers: { 'not-simple-mcp': { ...old, disabled: true } } }));
+    const { out } = await run(t);
+    for (const name of ['Codex', 'Gemini']) assert.match(out, new RegExp(`✔ ${name}: added to .*\\.bak\\. not-simple-mcp is switched off there, so ${name} does not start it until you switch it on$`, 'm'));
+    for (const name of ['Claude Code', 'Cursor']) assert.match(out, new RegExp(`✔ ${name}: added to .*\\.bak$`, 'm'));
+    assert.ok(tomlLines().includes('enabled = false'));
+    assert.equal(read('.gemini/config/mcp_config.json').mcpServers['not-simple-mcp'].disabled, true);
+
+    const again = await run(t);
+    assert.match(again.out, /✔ Codex: unchanged, .*config\.toml\. not-simple-mcp is switched off there/);
+    // setup ends with what doctor says.
+    for (const name of ['Codex', 'Gemini']) assert.match(again.out, new RegExp(`^ +${name} +: SWITCHED OFF, ${name} does not start not-simple-mcp$`, 'm'));
+    for (const name of ['Claude Code', 'Cursor']) assert.match(again.out, new RegExp(`^ +${name} +: OK$`, 'm'));
+  });
+
+  test('the reason why the command of an agent failed comes before its warnings', async (t) => {
+    fs.writeFileSync(at('bin/agent.mjs'), 'console.error("WARNING: a long one.\\nError: the table has no end\\n"); process.exit(1);');
+    assert.match((await run(t)).out, /✖ Codex: .* is not changed: ".* mcp list --json" failed: Error: the table has no end\nWARNING: a long one\.$/m);
+    fs.writeFileSync(at('bin/agent.mjs'), AGENT.replace('console.error(why)', "console.error('WARNING: a long one.\\nError: ' + why)"));
+    fs.writeFileSync(at('add-fails'), '');
+    toml('model = "x"');
+    assert.match((await run(t)).out, /✖ Codex: .* failed: Error: EBUSY: the file is held\nWARNING: a long one\. The file as it was: /);
   });
 
   test('when an agent takes the old entry out and then fails, or only the second of two entries fails, all are there as before', async (t) => {
