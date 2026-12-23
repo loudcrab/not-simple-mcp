@@ -81,6 +81,22 @@ A command uses the hub that is running. If there is none, the command is the hub
 Authorization: Bearer <key>
 ```
 
+An MCP client takes it as a header of its server entry. The names of the fields differ from client to client, most use these:
+
+```json
+{
+  "mcpServers": {
+    "not-simple-mcp": {
+      "type": "http",
+      "url": "http://127.0.0.1:18991/mcp",
+      "headers": { "Authorization": "Bearer <key>" }
+    }
+  }
+}
+```
+
+Up to version 2.4 `/mcp` and `/api/tool` worked without a key. **A client that you set up by hand then gets the answer 401 now**, until you add this header. The hub no longer reads `NSM_BRIDGE_TOKEN`: there is only the hub key. Deleting `~/.not-simple-mcp` makes a new key, and then these clients need the new one.
+
 ---
 
 ## Security: the key and pairing
@@ -122,6 +138,7 @@ Pair the browser first: only paired extensions may start the host. It is registe
 3. Reload the extension in `chrome://extensions/` with its new files.
 4. If the extension asks for pairing, send its prompt to your agent.
 5. Start the agents again.
+6. From version 2.4 or older: a client that you connected to `/mcp` or `/api/tool` by hand now needs the hub key, see [Streamable HTTP and the local API](#streamable-http-and-the-local-api). `setup` changes such entries only for the agents it finds.
 
 If an agent says that the port is held by an older version, some process of it still runs. The message names the process and the command that ends it.
 
