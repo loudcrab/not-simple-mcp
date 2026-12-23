@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
+import type { Answer } from '../extension-src/background/security/approvals.ts';
 import { installFakeChrome } from './fake-chrome.ts';
 
 const HOUR = 60 * 60_000;
 const SITE = 'https://a.test/';
 
 /** Runs a call; when it asks, answers with `decision`. Returns whether it asked. */
-async function call(mgr: SecurityManager, tool: string, decision = 'deny', url = SITE, sessionId = 's') {
+async function call(mgr: SecurityManager, tool: string, decision: Answer = 'deny', url = SITE, sessionId = 's') {
   const pending = mgr.checkToolPermission(sessionId, null, tool, url, { url });
   await new Promise((r) => setImmediate(r));
   const [asked] = mgr.listPendingApprovals();

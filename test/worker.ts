@@ -29,7 +29,7 @@ export async function startWorker(prepare: (browser: ReturnType<typeof installFa
   const ask = (message: { type: string; [field: string]: unknown }, sender: object = {}) =>
     new Promise<Record<string, unknown>>((resolve) => {
       for (const listener of browser.listeners.get('runtime.onMessage') || []) {
-        (listener as (m: unknown, s: unknown, reply: (r: never) => void) => unknown)(message, { id: 'self', ...sender }, resolve);
+        (listener as (m: unknown, s: unknown, reply: (r: never) => void) => unknown)(message, { id: 'self', url: 'chrome-extension://self/popup.html', ...sender }, resolve);
       }
     });
   // Ends the sessions, or their timers would keep the test process alive.

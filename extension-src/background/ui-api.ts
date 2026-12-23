@@ -298,17 +298,21 @@ export function createUiApi(deps: UiApiDeps) {
   } satisfies Handlers;
 }
 
-/** Only the extension's own pages may send these; a content script has a tab. */
+/** Only the extension's own pages may send these. */
 const isPrivileged = (type: string) =>
   (type.startsWith('UI_') && type !== 'UI_DOWNLOAD_TRACE_FROM_PILL') ||
   type.startsWith('POPUP_') ||
   type === 'DEVTOOLS_SELECTION_UPDATED';
 
+/** Not by `sender.tab`: the settings are open in a tab too. A content script has the address of the page it runs in. */
+const isOwnPage = (sender: Sender) =>
+  sender.id === chrome.runtime.id && Boolean(sender.url?.startsWith(chrome.runtime.getURL('')));
+
 export function routeMessages(api: UiApi) {
   return (msg: unknown, sender: Sender, sendResponse: (reply: unknown) => void): boolean => {
     const type = (msg as { type?: unknown } | null)?.type;
     if (typeof type !== 'string' || !Object.hasOwn(api, type)) return false;
-    if (isPrivileged(type) && (sender.id !== chrome.runtime.id || sender.tab)) {
+    if (isPrivileged(type) && !isOwnPage(sender)) {
       sendResponse({ ok: false, error: 'Unauthorized message sender' });
       return false;
     }

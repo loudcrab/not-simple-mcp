@@ -1,10 +1,11 @@
 // Not Simple MCP — Enterprise Security, Action Risk Confirmation Queue & Audit Log Engine
 
 import type { ErrorCode } from '../../protocol/errors.ts';
-import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
+import type { PageMessage, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult } from './dispatch.ts';
 import { clearNotification, notifyPermission } from './notifications.ts';
 import type { RunningCall } from './running-call.ts';
+import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
 import { localStore, sessionStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -57,12 +58,6 @@ interface Classification {
   summary: string;
   detailPreview: string;
 }
-
-type Approval = Omit<PermissionPromptPayload, 'type'> & {
-  sessionId: string;
-  tabId: number | null | undefined;
-  createdAt: number;
-};
 
 export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
 
@@ -169,6 +164,13 @@ function matchSitePattern(url: string, pattern: string): boolean {
   return new RegExp(`^${wanted}(?:[/?#].*)?$`, 's').test(normalizedPath(target));
 }
 
+/** Without a content script on the page the question is still in the popup, the side panel and a notification. */
+const pageBanner: ApprovalSurface = {
+  show: ({ tabId, sessionId: _session, createdAt: _asked, ...question }) =>
+    typeof tabId === 'number' && chrome.tabs?.sendMessage(tabId, { type: 'SHOW_PERMISSION_PROMPT', ...question } satisfies PageMessage),
+  hide: ({ tabId, requestId }) => typeof tabId === 'number' && tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId }),
+};
+
 export class SecurityManager {
   private readonly tabGroupManager: TabGroupManager | null;
   private readonly playOffscreenSound: (kind: SoundKind) => unknown;
@@ -177,7 +179,7 @@ export class SecurityManager {
   private readonly sessionPlans = new Map<string, { domains: string[]; approach: string; approvedAt: number }>();
   private readonly sessionAllowedTools = new Map<string, Set<string>>();
   private timedPermissions: TimedPermission[] = [];
-  private readonly pendingApprovals = new Map<string, Approval & { resolve(decision: string): void }>();
+  readonly approvals = new Approvals();
   auditLog: AuditItem[] = [];
   uiLang: 'en' | 'ru' = 'en';
   loaded = false;
@@ -190,6 +192,13 @@ export class SecurityManager {
   }: { tabGroupManager?: TabGroupManager; playOffscreenSound?: (kind: SoundKind) => unknown } = {}) {
     this.tabGroupManager = tabGroupManager || null;
     this.playOffscreenSound = playOffscreenSound || (() => {});
+    const showQueue = () => this.broadcastApprovalQueue();
+    this.approvals.addSurface({ show: showQueue, hide: showQueue });
+    this.approvals.addSurface(pageBanner);
+    this.approvals.addSurface({
+      show: ({ requestId, agentName, summary }) => notifyPermission(requestId, agentName, summary),
+      hide: ({ requestId }) => clearNotification(requestId),
+    });
     this.settings = {
       ...DEFAULT_SECURITY_SETTINGS,
       allowedDomains: [...DEFAULT_SECURITY_SETTINGS.allowedDomains],
@@ -904,17 +913,8 @@ export class SecurityManager {
     }
     this.playOffscreenSound('action_required');
 
-    const requestId = `perm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-
-    const answer = new Promise<string>((resolve) => {
-      const timeout = setTimeout(() => {
-        this.pendingApprovals.delete(requestId);
-        this.broadcastApprovalQueue();
-        resolve('deny_timeout');
-      }, 90000);
-
-      this.pendingApprovals.set(requestId, {
-        requestId,
+    const decision = await this.approvals.ask(
+      {
         sessionId,
         agentName,
         tabId,
@@ -923,47 +923,9 @@ export class SecurityManager {
         riskTier: classification.tier,
         summary: classification.summary,
         detailPreview: classification.detailPreview || '',
-        createdAt: Date.now(),
-        resolve: (ans) => {
-          clearTimeout(timeout);
-          this.pendingApprovals.delete(requestId);
-          this.broadcastApprovalQueue();
-          resolve(ans);
-        },
-      });
-
-      this.broadcastApprovalQueue();
-
-      if (typeof tabId === 'number' && typeof chrome !== 'undefined' && chrome.tabs?.sendMessage) {
-        chrome.tabs
-          .sendMessage(tabId, {
-            type: 'SHOW_PERMISSION_PROMPT',
-            requestId,
-            agentName,
-            toolName,
-            domain: domain || '(browser)',
-            riskTier: classification.tier,
-            summary: classification.summary,
-            detailPreview: classification.detailPreview || '',
-          })
-          .catch(() => {
-            // Do NOT auto-allow! User can approve from Popup, Side Panel, or OS Notification.
-          });
-      }
-
-      notifyPermission(requestId, agentName, classification.summary);
-    });
-
-    let decision: string;
-    try {
-      decision = await (context.call?.race(answer) ?? answer);
-    } finally {
-      this.pendingApprovals.get(requestId)?.resolve('cancelled');
-      clearNotification(requestId);
-      if (typeof tabId === 'number' && typeof chrome !== 'undefined' && chrome.tabs) {
-        await tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId });
-      }
-    }
+      },
+      context.call
+    );
 
     if (this.tabGroupManager) {
       await this.tabGroupManager.markRunning(sessionId).catch(() => {});
@@ -1008,36 +970,16 @@ export class SecurityManager {
     };
   }
 
-  handlePromptResponse(requestId: string, decision: string) {
-    const pending = this.pendingApprovals.get(requestId);
-    if (!pending) return false;
-    pending.resolve(decision);
-    return true;
+  handlePromptResponse(requestId: string, decision: Answer) {
+    return this.approvals.answer(requestId, decision);
   }
 
-  cancelAllPending(reason = 'emergency_stop') {
-    for (const pending of Array.from(this.pendingApprovals.values())) {
-      pending.resolve(reason);
-    }
-    this.pendingApprovals.clear();
-    this.broadcastApprovalQueue();
+  cancelAllPending() {
+    this.approvals.answerAll('emergency_stop');
   }
 
-  listPendingApprovals(): Approval[] {
-    return Array.from(this.pendingApprovals.values()).map(
-      ({ requestId, sessionId, agentName, tabId, toolName, domain, riskTier, summary, detailPreview, createdAt }) => ({
-        requestId,
-        sessionId,
-        agentName,
-        tabId,
-        toolName,
-        domain,
-        riskTier,
-        summary,
-        detailPreview,
-        createdAt,
-      })
-    );
+  listPendingApprovals() {
+    return this.approvals.list();
   }
 
   broadcastApprovalQueue() {
