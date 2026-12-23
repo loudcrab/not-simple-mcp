@@ -133,6 +133,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     if (hostEl && document.documentElement.contains(hostEl)) return;
 
     hostEl = document.createElement('div');
+    window.__nsmPanels = hostEl;
     hostEl.id = 'nsm-agent-shadow-host';
     hostEl.style.cssText =
       'position:fixed;inset:0;pointer-events:none;z-index:2147483646;border:0;margin:0;padding:0;transition:none !important;';
@@ -1392,7 +1393,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
 
   function pageElementAt(e: MouseEvent) {
     const path = (e.composedPath ? e.composedPath() : [e.target]) as (HTMLElement | null)[];
-    return path.find((n) => n && n.nodeType === 1 && n !== hostEl && !String(n.id || '').startsWith('nsm-'));
+    return path.find((n) => n && n.nodeType === 1 && n !== hostEl);
   }
 
   function buildCssPath(node: Element) {
@@ -1921,13 +1922,6 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       if (cursorBadge && batchStepLabel) {
         cursorBadge.textContent = `[${batchStepLabel}] ${msg.tool || 'Batch'}`;
       }
-      sendResponse({ success: true });
-      return false;
-    }
-
-    if (msg.type === 'UPDATE_TAB_ICON') {
-      if (msg.active === false) restoreTabFavicon();
-      else updateTabFavicon(msg.accentColor || currentAccent);
       sendResponse({ success: true });
       return false;
     }

@@ -7,6 +7,8 @@
     <style>
       body {
         width: 400px;
+        /* The scroll bar of a long popup takes a part of the window. */
+        max-width: 100%;
       }
       .p-status {
         justify-content: space-between;
@@ -70,7 +72,7 @@
         <span data-i18n="app_name">Not Simple MCP</span>
       </div>
       <div class="nsm-header-tools">
-        <button id="btn-sound-mute" type="button" class="nsm-btn icon" data-i18n-title="sound_mute_title" title="Mute sound alerts">
+        <button id="btn-sound-mute" type="button" class="nsm-btn icon" disabled data-i18n-title="sound_mute_title" title="Mute sound alerts">
           <svg id="ico-sound-on" class="nsm-ico" viewBox="0 0 24 24" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
@@ -103,9 +105,9 @@
     </div>
 
     <nav class="nsm-tabs" id="perm-segmented" data-i18n-title="sec_mode_label" title="Security mode">
-      <button type="button" class="nsm-tab active" data-preset="smart_guard" data-i18n="preset_smart_guard" data-i18n-title="opt_preset_smart_desc">Smart guard</button>
-      <button type="button" class="nsm-tab" data-preset="strict_ask" data-i18n="preset_strict_ask" data-i18n-title="opt_preset_strict_desc">Strict ask</button>
-      <button type="button" class="nsm-tab" data-preset="autopilot" data-i18n="preset_autopilot" data-i18n-title="opt_preset_auto_desc">Autopilot</button>
+      <button type="button" class="nsm-tab" disabled data-preset="smart_guard" data-i18n="preset_smart_guard" data-i18n-title="opt_preset_smart_desc">Smart guard</button>
+      <button type="button" class="nsm-tab" disabled data-preset="strict_ask" data-i18n="preset_strict_ask" data-i18n-title="opt_preset_strict_desc">Strict ask</button>
+      <button type="button" class="nsm-tab" disabled data-preset="autopilot" data-i18n="preset_autopilot" data-i18n-title="opt_preset_auto_desc">Autopilot</button>
     </nav>
 
     <div class="nsm-row p-status">
@@ -143,7 +145,7 @@
           <span class="nsm-switch-desc" data-i18n="toggle_tab_ui_desc">Choice cards and handoff bars on pages</span>
         </label>
         <label class="nsm-switch">
-          <input id="chk-popup-tab-ui" type="checkbox" />
+          <input id="chk-popup-tab-ui" type="checkbox" disabled />
           <span class="nsm-switch-track"></span>
         </label>
       </div>
@@ -155,7 +157,7 @@
         <div class="p-switch-side">
           <button id="btn-test-sound" type="button" class="nsm-btn sm" data-i18n="test_sound_btn">Play</button>
           <label class="nsm-switch">
-            <input id="chk-popup-sound" type="checkbox" />
+            <input id="chk-popup-sound" type="checkbox" disabled />
             <span class="nsm-switch-track"></span>
           </label>
         </div>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { type BrowserOptions, openBrowser } from './browser.ts';
+import { openPage } from './page.ts';
 
 const lines = (out: { pageContent: string }) => out.pageContent.split('\n').map((line) => line.trim().replace(/ \[ref_\d+\]/, ''));
 const read = async (html: string, args: object = {}, options?: BrowserOptions) => lines(await openBrowser(html, options).call('read_page', args));
@@ -41,6 +42,94 @@ test('a list shows what is chosen now, and controls show their state', async () 
     'button "Bold" pressed=true',
     'switch "Dark" disabled checked=false',
   ]);
+});
+
+test('a label names what it belongs to, however it is tied to it', async () => {
+  const { page, call } = openBrowser(`<label for="twice">First</label><label for="twice">Second</label><input id="twice"><input id="twice">
+    <label for="box">Custom</label><div id="box" role="checkbox"></div><label for="in">From outside</label><x-in></x-in>
+    <label>Around <select><option>One</option></select></label><label for="">Nobody</label><input id="">
+    <label for="mail">Mail <a href="#">why?</a><button>Help</button></label><input id="mail">`);
+  const root = page.document.querySelector('x-in')!.attachShadow({ mode: 'open' });
+  root.innerHTML = '<input id="in"><label for="own">Own</label><input id="own">';
+  const controls = lines(await call('read_page', { filter: 'interactive' })).filter((line) => /^(?:textbox|combobox|checkbox)/.test(line));
+  assert.deepEqual(controls, [
+    'textbox "First Second"',
+    'textbox "First"',
+    'checkbox "Custom"',
+    'textbox "From outside"',
+    'textbox "Own"',
+    'combobox "Around" value="One"',
+    'textbox',
+    'textbox "Mail why?"',
+  ]);
+});
+
+test('labels are looked up once for a page, and the text of a container is read once, however many elements it has', async () => {
+  const work = async (tool: 'find' | 'extract_markdown', rows: number) => {
+    const { page, call } = openBrowser(`<section>${'<div><label>Open <input value="1"></label><button id="b">Buy</button></div>'.repeat(rows)}</section>`);
+    const { Element, Document, Node, HTMLInputElement, HTMLButtonElement } = page.window;
+    const count = { labels: 0, container: 0 };
+    for (const proto of [HTMLInputElement.prototype, HTMLButtonElement.prototype]) {
+      Object.defineProperty(proto, 'labels', { get: () => void count.labels++ });
+    }
+    for (const proto of [Element.prototype, Document.prototype]) {
+      for (const name of ['querySelector', 'querySelectorAll'] as const) {
+        const own = proto[name] as (selector: string) => unknown;
+        Object.assign(proto, { [name](this: object, selector: string) { if (/^label/.test(selector)) count.labels++; return own.call(this, selector); } });
+      }
+    }
+    const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!;
+    Object.defineProperty(Node.prototype, 'textContent', { ...text, get(this: Element) { if (this.tagName === 'SECTION') count.container++; return text.get!.call(this); } });
+    assert.match(JSON.stringify(await call(tool, tool === 'find' ? { query: 'Buy' } : { mode: 'markdown' })), /Open|Buy/);
+    return count;
+  };
+  for (const tool of ['find', 'extract_markdown'] as const) assert.deepEqual(await work(tool, 5), await work(tool, 20), tool);
+});
+
+test('labels in a shadow root are found in one pass too, and what changes there counts at once', async () => {
+  const page = openPage('<x-form></x-form>');
+  const root = page.document.querySelector('x-form')!.attachShadow({ mode: 'open' });
+  root.innerHTML = `<label for="f0">Password</label>${Array.from({ length: 20 }, (_, i) => `<input id="f${i}">`).join('')}`;
+  let passes = 0;
+  const own = root.querySelectorAll;
+  root.querySelectorAll = (selector: string) => (passes++, own.call(root, selector) as never);
+  const run = () =>
+    page.run(() => {
+      const { shadowRoot } = document.querySelector('x-form')!;
+      const label = shadowRoot!.querySelector('label')!;
+      const secret = () => [...shadowRoot!.children].filter((el) => window.__nsmIsSensitive?.(el)).map((el) => el.id);
+      const watch = (then: () => void) => new MutationObserver(then).observe(shadowRoot!, { subtree: true, attributes: true });
+      watch(() => {});
+      label.title = 'x';
+      const seen = [secret()];
+      label.htmlFor = 'f7';
+      seen.push(secret());
+      // Told after the helper itself has been told of the change.
+      watch(() => seen.push(secret()));
+      label.htmlFor = 'f9';
+      return seen;
+    });
+  const first = run();
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual([first.join(), passes], ['f0,f7,f9', 3]);
+  root.querySelector('label')!.htmlFor = 'f3';
+  assert.equal(run()[0]!.join(), 'f3', 'nothing is kept for the next script');
+});
+
+test('an element that web components show through slots is there once, however deep they lie in each other', async () => {
+  const { page, call } = openBrowser('<x-0></x-0><x-named><button slot="end">Close</button></x-named><x-own></x-own>');
+  let host = page.document.querySelector('x-0') as Element;
+  for (let depth = 1; depth <= 4; depth++) {
+    host.attachShadow({ mode: depth % 2 ? 'open' : 'closed' }).innerHTML = '<section><slot></slot></section>';
+    host = host.appendChild(page.document.createElement(depth < 4 ? `x-${depth}` : 'p'));
+  }
+  host.innerHTML = '<button>Buy</button>';
+  page.document.querySelector('x-named')!.attachShadow({ mode: 'open' }).innerHTML = '<slot name="end"></slot>';
+  page.document.querySelector('x-own')!.attachShadow({ mode: 'open' }).innerHTML = '<slot><button>Help</button></slot>';
+
+  const buttons = lines(await call('read_page', {})).filter((line) => line.startsWith('button'));
+  assert.deepEqual(buttons, ['button "Buy"', 'button "Close"', 'button "Help"']);
+  assert.equal((await call('find', { query: 'Buy' })).matches.length, 1);
 });
 
 test('a diff shows changes of the page only, whatever was read in between', async () => {
@@ -86,6 +175,15 @@ test('reading says what it left out, and nothing when it read everything', async
   for (const tool of ['read_page', 'get_page_text'] as const) assert.equal('notShown' in (await nested.call(tool, {})), false, tool);
 });
 
+test('a number in quotes counts as the number', async () => {
+  const html = `<main><section aria-label="A"><nav aria-label="B"><button>Deep</button></nav></section>${'<p>word</p>'.repeat(50)}</main>`;
+  for (const [key, number] of [['depth', 2], ['max_chars', 60]] as const) {
+    const [quoted, plain, without] = await Promise.all([{ [key]: `${number}` }, { [key]: number }, {}].map((args) => read(html, args)));
+    assert.deepEqual(quoted, plain, key);
+    assert.notDeepEqual(plain, without, key);
+  }
+});
+
 test('get_page_text reads all articles of a list, and says what is outside the one it read', async () => {
   const list = openBrowser('<article>First</article><article>Second</article>');
   assert.match((await list.call('get_page_text', {})).text, /First\s*Second/);
@@ -93,6 +191,81 @@ test('get_page_text reads all articles of a list, and says what is outside the o
   const out = await one.call('get_page_text', {});
   assert.equal(out.text, 'Story');
   assert.match(out.notShown, /Only <article> was read: about 16 characters/);
+});
+
+/** A closed root with everything that can stand in one, an open one inside it, and one that is not shown. */
+function withShadow() {
+  const browser = openBrowser(`<p>Outside</p><my-card><b slot="name">Slotted name</b></my-card><div style="display:none"><x-gone></x-gone></div><other-panel></other-panel>
+    <table><tr><td>Cup</td><td><x-price></x-price></td></tr></table>`);
+  const { document } = browser.page;
+  // A closed root is read in a component of the page only: a panel of another extension is not one.
+  browser.page.window.eval(`customElements.define('my-card', class extends HTMLElement {})`);
+  const fill = (selector: string, html: string, mode: ShadowRootMode = 'open', root: ParentNode = document) => {
+    const shadow = (root.querySelector(selector) as Element).attachShadow({ mode });
+    shadow.innerHTML = html;
+    return shadow;
+  };
+  const card = fill('my-card', `Direct text<h2>Card head</h2><p>Total 42 EUR</p><slot name="name"></slot>
+    <p style="display:none">hidden 1</p><div style="opacity:0">hidden 2</div><div style="display:contents"><p>In contents</p></div>
+    <p style="font-family: text-security-disc">secret-1</p><p>Code <b style="font-family: text-security-disc">secret-2</b></p>
+    <a href="/more">More of it</a><x-in></x-in>`, 'closed');
+  fill('x-in', '<p>Deep text</p><table><tr><td>Deep cell</td></tr></table>', 'open', card);
+  fill('other-panel', '<h2>hidden 5</h2><a href="/panel">hidden 5</a><p>hidden 5</p>', 'closed');
+  fill('x-price', '<span>12 EUR</span>');
+  const gone = fill('x-gone', 'hidden 3<p>hidden 4</p>');
+  // jsdom has no layout: what is not shown has no size, and what only holds others has none of its own.
+  for (const el of [gone.host, ...gone.children, card.querySelector('[style*=contents]') as Element]) Object.defineProperties(el, { offsetWidth: { value: 0 }, offsetHeight: { value: 0 } });
+  return browser;
+}
+
+test('text in shadow roots is read, without what is masked or not shown there', async () => {
+  const { call } = withShadow();
+  const seen = ['Outside', 'Slotted name', 'Direct text', 'Card head', 'Total 42 EUR', 'In contents', 'More of it', 'Deep text', 'Deep cell', '12 EUR'];
+  const extract = (mode: 'markdown' | 'text' | 'all', more: object = {}) => call('extract_markdown', { mode, ...more });
+  const texts: Record<string, string> = { get_page_text: (await call('get_page_text', {})).text, markdown: (await extract('markdown')).markdown, text: (await extract('text')).markdown };
+  for (const [way, text] of Object.entries(texts)) {
+    assert.deepEqual(seen.filter((part) => !text.includes(part)), [], way);
+    assert.equal(text.split('Slotted name').length, 2, `${way}: what is shown through a slot is there once`);
+    assert.doesNotMatch(text, /hidden \d|secret-\d/, way);
+    assert.match(text, /Code +\[REDACTED\]/, way);
+  }
+  assert.match(texts.markdown, /## Card head[\s\S]*\| Cup \| 12 EUR \|/);
+
+  const { links, tables, metadata, extractedFields } = await extract('all', { cssSelectors: { card: 'my-card', head: 'h2', price: 'td:last-child' } });
+  assert.deepEqual(links, [{ text: 'More of it', url: 'https://a.example/more' }]);
+  assert.deepEqual(tables, [[['Cup', '12 EUR']], [['Deep cell']]]);
+  assert.deepEqual(metadata.headings, [{ level: 'h2', text: 'Card head' }]);
+  assert.match(extractedFields.card, /Total 42 EUR[\s\S]*Deep text/);
+  assert.deepEqual([extractedFields.head, extractedFields.price], ['Card head', '12 EUR']);
+});
+
+test('wait_for finds text in shadow roots, and does not confirm what is masked or not shown there', async () => {
+  const { call } = withShadow();
+  const wait = (text: string) => call('wait_for', { text, timeoutMs: 200 }).then((out) => out.matched, () => false);
+  for (const text of ['Total 42', 'Direct text', 'Deep text', 'Outside']) assert.equal(await wait(text), true, text);
+  for (const text of ['secret-1', 'secret-2', 'hidden 1', 'hidden 3', 'hidden 4', 'hidden 5']) assert.equal(await wait(text), false, text);
+});
+
+test('a page that is written in shadow roots alone gives their text', async () => {
+  const { call, page } = openBrowser('<my-app></my-app>');
+  (page.document.querySelector('my-app') as Element).attachShadow({ mode: 'open' }).innerHTML = '<main>The whole app</main>';
+  assert.equal((await call('get_page_text', {})).text, 'The whole app');
+  assert.equal((await call('extract_markdown', { mode: 'markdown' })).markdown, 'The whole app');
+});
+
+test('a list of articles is read whole, and an article with its comments is one article', async () => {
+  const read = async (html: string) => {
+    const { call } = openBrowser(html);
+    return [(await call('get_page_text', {})).text, (await call('extract_markdown', { mode: 'markdown' })).markdown, (await call('extract_markdown', { mode: 'text' })).markdown] as string[];
+  };
+  for (const text of await read('<article>About cats</article><article>About dogs</article>')) assert.match(text, /cats[\s\S]*dogs/);
+  const [, markdown] = await read('<main><article>About cats</article><article>About dogs</article></main>');
+  assert.equal(markdown, 'About cats\n\nAbout dogs');
+  const post = '<header>Menu</header><div>Cookies</div><article><h1>Post</h1><section><article>First comment</article><article>Second comment</article></section></article><div>Ads</div>';
+  for (const text of await read(post)) {
+    assert.match(text, /Post[\s\S]*First comment[\s\S]*Second comment/);
+    assert.doesNotMatch(text, /Menu|Cookies|Ads/);
+  }
 });
 
 test('find looks at the whole page, but not at what cannot be scrolled to', async () => {

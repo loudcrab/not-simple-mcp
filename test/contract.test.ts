@@ -22,11 +22,12 @@ test('tools/list changes only together with its golden file', () => {
 
 test('every tool is handled by the extension or lives in the hub', () => {
   const { session, tab } = new BrowserToolExecutor({ cdpManager: {} } as never).buildHandlers();
-  // Two tab tools have a part without a tab.
+  // Two tab tools have a part without a tab, and a userscript that is run by hand runs in one.
   const { wipe_logs: _logs, pick_from_page: _pick, ...sessionOnly } = session;
+  const { userscript_manager: _run, ...tabOnly } = tab;
   const named = (scope: string) => (Object.values(TOOLS) as ToolDef[]).filter((d) => d.scope === scope).map((d) => d.name);
   assert.deepEqual(Object.keys(sessionOnly).sort(), named('session').sort());
-  assert.deepEqual(Object.keys(tab).sort(), named('tab').sort());
+  assert.deepEqual(Object.keys(tabOnly).sort(), named('tab').sort());
   assert.deepEqual(named('hub'), ['browser_targets']);
 });
 

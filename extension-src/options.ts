@@ -228,6 +228,9 @@ async function loadState() {
   inputById('opt-bridge-url').value = state.bridge.url;
   inputById('opt-native-host').checked = state.nativeHostAllowed;
   shown = readForm();
+  // Not before: the empty fields would be saved over what is stored.
+  inputById('btn-save-all').disabled = false;
+  byId('studio-main').hidden = false;
   await showLists(state);
 }
 
@@ -271,7 +274,7 @@ async function showLists(state: UiState) {
     const c3 = document.createElement('td');
     const code = document.createElement('code');
     code.className = 'nsm-mono';
-    code.textContent = row.tool;
+    code.textContent = row.summary.startsWith(row.tool) ? row.summary : `${row.tool}: ${row.summary}`;
     c3.append(code);
     const c4 = document.createElement('td');
     c4.textContent = row.domain || '—';
@@ -505,6 +508,7 @@ inputById('opt-native-host').addEventListener('change', async (e) => {
   await loadState();
   // The connection and the schedules change by themselves. The fields belong to the person who edits them.
   setInterval(async () => {
+    if (inputById('btn-save-all').disabled) return loadState();
     const state = await getState();
     if (!state) return;
     showBridge(state);

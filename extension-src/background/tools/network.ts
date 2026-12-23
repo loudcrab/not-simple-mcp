@@ -74,7 +74,7 @@ export class NetworkTools {
       return {
         tabId,
         routes: this.ctx.cdp.listNetworkRoutes(tabId),
-        ...(extra ? { extraHeaders: redactHeaders(extra.headers), extraHeadersSite: extra.site } : {}),
+        ...(extra ? { extraHeaders: redactHeaders(extra.headers), extraHeadersSite: extra.site, extraHeadersRefused: extra.refused } : {}),
       };
     }
     if (action === 'remove' || action === 'clear') {

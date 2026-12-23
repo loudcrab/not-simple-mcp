@@ -19,7 +19,8 @@ export const userscript_manager = defineTool({
   description:
     'Persistent MCP & QA Automation Userscripts manager (.user.js / GM_* API): create, update, toggle (enable/disable), list, test-run (run_now), export (.user.js), or delete persistent developer automation scripts (with // ==UserScript== header & GM_* APIs), Custom CSS overrides, and Declarative DOM test rules that automatically execute on matching URLs.',
   scope: 'session',
-  risk: 'safe_read',
+  risk: 'interact',
+  harmless: ['list', 'get', 'export_userjs', 'check_api'],
   params: {
     action: userscriptAction,
     scriptId: z.string().describe('Userscript ID (us_...) or exact name.').optional(),

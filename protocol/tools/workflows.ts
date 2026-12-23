@@ -24,7 +24,8 @@ export const workflow_recorder = defineTool({
   description:
     'Human Workflow Recorder, Macro Replay, Playwright Codegen & Chrome Alarm Scheduler: record human clicks/inputs/navigations (skipping passwords/secrets), export ready-to-run Playwright .spec.ts tests (export_playwright), convert to browser_batch, replay with {{var}} templates, or schedule via chrome.alarms.',
   scope: 'session',
-  risk: ({ action }) => (['run', 'schedule'].includes(String(action)) ? 'interact' : 'safe_read'),
+  risk: 'interact',
+  harmless: ['start', 'pause', 'resume', 'stop', 'list', 'get', 'save', 'to_batch', 'export_playwright', 'list_schedules'],
   params: {
     action: recorderAction,
     tabId: z.number().optional(),

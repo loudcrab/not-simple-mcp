@@ -87,7 +87,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
     const from = e.target as HTMLElement | null;
     const target =
       from?.closest?.<HTMLElement>('button, a, input, select, textarea, [role="button"], [onclick]') || from;
-    if (!target || target.getAttribute?.('id')?.startsWith('nsm-')) return;
+    if (!target || target === window.__nsmPanels) return;
     // Enter in a form or on a button "clicks" it, and Enter itself is already recorded.
     if (enterDown && e.detail === 0) return;
     const rect = target.getBoundingClientRect();

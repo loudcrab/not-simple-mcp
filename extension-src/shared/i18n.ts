@@ -79,6 +79,7 @@ declare global {
       emergency_stop_btn: 'Stop all',
       schedules_paused: 'Schedules paused: {n}. Turn them on again in the settings, under "{tab}".',
       schedules_not_paused: 'The schedules are still on: {reason}',
+      permissions_not_ended: 'The permissions given to agents may come back: {reason}',
       lang_toggle_title: 'Interface language',
 
       // Popup & Quick Controls
@@ -100,6 +101,7 @@ declare global {
       test_cursor_btn: 'Test cursor',
       test_cursor_failed: 'The test cursor does not reach this page. Open an ordinary web page, or reload this one.',
       no_answer: 'The extension does not answer. Reload it at chrome://extensions.',
+      settings_not_read: 'The settings could not be read, so none are shown here. {error}',
       hub_label: 'Hub address',
       reconnect_btn: 'Reconnect',
       pin_title: 'Keep this group',
@@ -346,8 +348,10 @@ declare global {
       ask_bookmark_delete: 'Delete bookmark: {what}',
       ask_extension_reload: 'Reload extension: {what}',
       ask_adopt: 'Give the agent your tab "{title}" ({site})',
+      ask_close_tab: 'Close your tab "{title}" ({site})',
       ask_risky: 'Sensitive action on {place}: "{what}"',
       ask_input: 'Input ({act}) on {place}',
+      ask_unseen_field: 'typing, Enter and Space in a field the extension cannot see ({site})',
       ask_every_site: 'every site',
       ask_script_create: 'Add userscript "{name}": {scope}',
       ask_script_update: 'Change userscript "{name}": {scope}',
@@ -415,6 +419,7 @@ declare global {
       emergency_stop_btn: 'Остановить всех',
       schedules_paused: 'Расписаний на паузе: {n}. Включить их снова можно в настройках, в разделе «{tab}».',
       schedules_not_paused: 'Расписания остались включены: {reason}',
+      permissions_not_ended: 'Разрешения, выданные агентам, могут вернуться: {reason}',
       lang_toggle_title: 'Язык интерфейса',
 
       // Popup & Quick Controls
@@ -436,6 +441,7 @@ declare global {
       test_cursor_btn: 'Тест курсора',
       test_cursor_failed: 'Тест курсора на этой странице не работает. Откройте обычный сайт или обновите эту страницу.',
       no_answer: 'Расширение не отвечает. Перезагрузите его на chrome://extensions.',
+      settings_not_read: 'Настройки не удалось прочитать, поэтому здесь их нет. {error}',
       hub_label: 'Адрес хаба',
       reconnect_btn: 'Подключить',
       pin_title: 'Оставить группу',
@@ -682,8 +688,10 @@ declare global {
       ask_bookmark_delete: 'Удалить закладку: {what}',
       ask_extension_reload: 'Перезагрузить расширение: {what}',
       ask_adopt: 'Отдать агенту вашу вкладку «{title}» ({site})',
+      ask_close_tab: 'Закрыть вашу вкладку «{title}» ({site})',
       ask_risky: 'Опасное действие на {place}: "{what}"',
       ask_input: 'Ввод ({act}) на {place}',
+      ask_unseen_field: 'ввод, Enter и пробел в поле, которое расширению не видно ({site})',
       ask_every_site: 'все сайты',
       ask_script_create: 'Добавить скрипт «{name}»: {scope}',
       ask_script_update: 'Изменить скрипт «{name}»: {scope}',

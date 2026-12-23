@@ -5,7 +5,7 @@ import type { SessionInfo } from '../dispatch.ts';
 import { withoutSecret } from '../in-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { holderOf, inTab } from '../running-call.ts';
-import { sessionStore } from '../storage.ts';
+import { once, sessionStore } from '../storage.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { describePicked, ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
@@ -13,17 +13,14 @@ import { describePicked, ensureAccessibilityScript, ensureVisualIndicator } from
 /** Notes the user pins to elements for the agent. */
 export class Stickers {
   private readonly tabStickers = new Map<number, Sticker[]>();
-  private loading?: Promise<void>;
   readonly sessions = new PendingAnswers<StickerSessionResult>();
 
   constructor(private readonly ctx: ToolContext) {}
 
-  private load() {
-    this.loading ??= sessionStore.get('nsmStickers').then(({ nsmStickers = [] }) => {
-      for (const [tabId, list] of nsmStickers) this.tabStickers.set(tabId, list);
-    });
-    return this.loading;
-  }
+  private readonly load = once(async () => {
+    const { nsmStickers = [] } = await sessionStore.get('nsmStickers');
+    for (const [tabId, list] of nsmStickers) this.tabStickers.set(tabId, list);
+  });
 
   private async keep() {
     await sessionStore.set({ nsmStickers: [...this.tabStickers] }).catch(console.error);

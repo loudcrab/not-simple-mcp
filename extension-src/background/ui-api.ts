@@ -5,7 +5,7 @@ import { nativeAllowed } from './hub-link.ts';
 import { showSession } from './notifications.ts';
 import type { ApprovalWindow } from './own-windows.ts';
 import type { SecurityManager } from './security-manager.ts';
-import { stopCalls, stoppedByUser } from './running-call.ts';
+import { holderOf, stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
 import { sessionStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -48,7 +48,7 @@ export function createUiApi(deps: UiApiDeps) {
   async function uiState() {
     const soundSettings = await loadSoundSettings();
     await securityManager.loadSettings();
-    await tabGroupManager.loadLifecycleSettings();
+    await tabGroupManager.init();
     await workflowManager.init();
     await userscriptManager.init();
     const [activeTab] = await chrome.tabs
@@ -122,7 +122,9 @@ export function createUiApi(deps: UiApiDeps) {
     async OPEN_BG_TAB_FROM_GUARD(msg, sender) {
       const srcTab = sender.tab;
       const targetUrl = String(msg.url || '');
-      if (!srcTab || !srcTab.groupId || srcTab.groupId === -1 || !/^https?:/i.test(targetUrl)) return { ok: false };
+      // Only what a call clicked: scripts of the page click links as well.
+      if (!srcTab?.id || !holderOf(srcTab.id)) return { ok: false };
+      if (!srcTab.groupId || srcTab.groupId === -1 || !/^https?:/i.test(targetUrl)) return { ok: false };
       await securityManager.loadSettings();
       if (securityManager.blockedBy(targetUrl)) {
         return { ok: false, error: 'Blocked destination URL' };
@@ -136,6 +138,7 @@ export function createUiApi(deps: UiApiDeps) {
     async STOP_AGENT_FROM_PAGE(_msg, sender) {
       const srcTab = sender.tab;
       if (srcTab?.id) {
+        await tabGroupManager.init();
         const session = tabGroupManager.findSessionByTab(srcTab);
         if (session) stopCalls(stoppedByUser(), session.sessionId);
         if (session) await tabGroupManager.markCompletedNow(session.sessionId, { collapseIfInactive: false });
@@ -188,7 +191,6 @@ export function createUiApi(deps: UiApiDeps) {
 
     // ---- from the extension's own pages
     UI_GET_STATE: uiState,
-    POPUP_GET_STATE: uiState,
     UI_RESOLVE_APPROVAL: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
     UI_GET_PROTECTED_INPUT: (msg) => ({ form: toolExecutor.protectedInput.formOf(msg.requestId) }),
     UI_PROTECTED_INPUT_DONE: (msg) => ({ ok: toolExecutor.protectedInput.done(msg.requestId, msg.filled) }),
@@ -225,7 +227,7 @@ export function createUiApi(deps: UiApiDeps) {
     }),
     async UI_SHARE_ACTIVE_TAB(msg) {
       const tab = await requireActiveTab();
-      const sessionId = msg.sessionId || tabGroupManager.latestSessionId() || 'nsm-default';
+      const sessionId = msg.sessionId || (await tabGroupManager.latestSessionId()) || 'nsm-default';
       await tabGroupManager.grantSharedTab(sessionId, tab.id);
       return { ok: true, tabId: tab.id, sessionId };
     },
@@ -307,10 +309,6 @@ export function createUiApi(deps: UiApiDeps) {
     },
     UI_INSTALL_UPDATE() {
       chrome.runtime.reload();
-      return { ok: true };
-    },
-    UI_OPEN_OPTIONS() {
-      chrome.runtime.openOptionsPage();
       return { ok: true };
     },
     POPUP_EXECUTE_TOOL: async (msg) => ({

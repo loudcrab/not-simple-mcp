@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach } from 'node:test';
+import { holdTab, RunningCall } from '../extension-src/background/running-call.ts';
 import { settle, startWorker } from './worker.ts';
 
 /** Addresses that lead somewhere else. */
@@ -163,9 +164,14 @@ test('a link of a page does not open a blocked site in the group of the agent', 
   await ask({ type: 'UI_UPDATE_SECURITY', settings: { blockedDomains: ['blocked.example'] } });
   const open = async (url: string) => (await ask({ type: 'OPEN_BG_TAB_FROM_GUARD', url }, { tab: tabs.get(tabId), url: 'https://shop.example/' })).ok;
   const before = openUrls();
-  for (const url of ['https://blocked.example/x', 'https://accounts.google.com/', 'javascript:alert(1)']) assert.equal(await open(url), false, url);
-  assert.deepEqual(openUrls(), before);
-  assert.equal(await open('https://shop.example/next'), true);
+  // Scripts of the page click links too, so without a call of an agent nothing opens.
+  assert.equal(await open('https://shop.example/ad'), false);
+  await holdTab(tabId, new RunningCall(session), async () => {
+    for (const url of ['https://blocked.example/x', 'https://accounts.google.com/', 'javascript:alert(1)']) assert.equal(await open(url), false, url);
+    assert.deepEqual(openUrls(), before);
+    assert.equal(await open('https://shop.example/next'), true);
+  });
+  assert.deepEqual(openUrls(), [...before, 'https://shop.example/next']);
 });
 
 test('"New group" of the popup opens a group and asks nobody: the person has just pressed it', async () => {

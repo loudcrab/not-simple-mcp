@@ -150,6 +150,50 @@ test('a tab taken over from the person is not closed by the agent on its own', a
   assert.ok(tabs.has(theirs));
 });
 
+test('a tab the person takes back while they are asked is not touched after their answer', async () => {
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'smart_guard' });
+  const opening = newTab('taken-back');
+  await answer('allow_session');
+  const tabId = await opening;
+  const sent: string[] = [];
+  const { sendCommand } = fake.debugger;
+  fake.debugger.sendCommand = (async (_target: object, method: string) => void sent.push(method)) as never;
+  const running = call('taken-back', 'javascript_tool', { tabId, text: 'document.title' });
+  await settle();
+  Object.assign(tabs.get(tabId) as object, { groupId: -1 });
+  await fire('tabs.onUpdated', tabId, { groupId: -1 }, tabs.get(tabId));
+  await answer('allow_once');
+  await assert.rejects(running, /TabConfinementError/);
+  assert.ok(!sent.includes('Runtime.evaluate'));
+  fake.debugger.sendCommand = sendCommand;
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'autopilot' });
+});
+
+test('a tab of the person is closed only when they say so, in every mode', async () => {
+  const own = await newTab('closer');
+  const taken = addTab({ url: 'https://notes.example/', title: 'Notes' }).id as number;
+  const given = addTab({ url: 'https://wiki.example/', title: 'Wiki' }).id as number;
+  const adopting = call('closer', 'tabs_manage_mcp', { action: 'adopt_tab', tabId: taken });
+  await answer('allow_session');
+  await adopting;
+  const shared = call('closer', 'request_user_tab', { tabId: given });
+  await reply(given, 'allow');
+  await shared;
+
+  const close = () => call('closer', 'tabs_manage_mcp', { action: 'close_tabs', tabIds: [own, taken, given], forceCloseShared: true });
+  const refused = close();
+  assert.equal((await answer('allow_once')).summary, 'Close your tab "Notes" (notes.example)');
+  assert.equal((await answer('deny')).summary, 'Close your tab "Wiki" (wiki.example)');
+  await assert.rejects(refused, /User denied/);
+  assert.deepEqual([own, taken, given].map((id) => tabs.has(id)), [true, true, true]);
+
+  const closed = close();
+  await answer('allow_once');
+  await answer('allow_once');
+  await closed;
+  assert.deepEqual([own, taken, given].map((id) => tabs.has(id)), [false, false, false]);
+});
+
 test('a tab shared from the menu goes to the agent that worked last', async () => {
   const [early, late] = [await newTab('early'), await newTab('late')];
   await has('late', late);

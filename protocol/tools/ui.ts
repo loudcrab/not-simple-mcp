@@ -94,7 +94,8 @@ export const execute_page_tool = defineTool({
   description:
     'Discover (action="list") or invoke (action="call") structured WebMCP tools exposed directly by a web application via navigator.modelContext, window.__webMcpTools, window.__mcpTools, or <script type="application/mcp+json">.',
   scope: 'tab',
-  risk: ({ action }) => ((action || 'call') === 'call' ? 'interact' : 'safe_read'),
+  risk: 'acts_on_page',
+  harmless: ['list'],
   params: {
     tabId: z.number(),
     action: z.enum(['list', 'call']).optional(),

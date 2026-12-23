@@ -90,7 +90,7 @@ test('the debugger of a silent agent goes after the limit, its tabs stay, and it
 });
 
 test('the mock switcher shows that its mocks are gone, and a person can turn them on again for a while', async () => {
-  const tabId = await newTab('switcher');
+  const tabId = await newTab('switcher', { url: SITE });
   await call('switcher', 'tab_ui_overlay', { tabId, action: 'mock_switcher', applyPresetId: 'server_500' });
   const shown = () => toPages.findLast((m) => m.tabId === tabId && m.message.type === 'TAB_UI_SYNC_MOCK_SWITCHER')?.message.activePresetId;
   assert.equal(shown(), 'server_500');

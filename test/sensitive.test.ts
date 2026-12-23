@@ -5,6 +5,7 @@ import { labelTargets } from '../extension-src/page/input.ts';
 import { readVisibleText } from '../extension-src/page/read.ts';
 import { extractStructured, previewForSearch } from '../extension-src/page/research.ts';
 import { isSensitiveField, redactText } from '../extension-src/shared/sensitive.ts';
+import { openPage as openRealPage } from './page.ts';
 
 interface FakeOptions {
   attrs?: Record<string, string>;
@@ -103,14 +104,14 @@ test('a field is sensitive by the label a screen reader says, as people write it
 });
 
 test('no page reader returns masked text, and the text around it stays', () => {
-  const secret = el('span', { style: dots, children: ['hunter2'] });
-  const line = el('p', { children: ['Key: ', secret, ' shown'] });
-  const heading = el('h2', { children: ['Code ', el('b', { style: dotFont, children: ['4821'] })] });
-  openPage(el('body', { children: [line, heading] }));
+  const { window, run } = openRealPage(`<p>Key: <span id="dots">hunter2</span> shown</p><h2>Code <b style="font-family: ${dotFont.fontFamily}">4821</b></h2>`);
+  // jsdom does not know this style.
+  const { getComputedStyle } = window;
+  window.getComputedStyle = (of) => (of.id === 'dots' ? Object.assign(getComputedStyle(of), dots) : getComputedStyle(of));
 
   const extract = (mode: 'markdown' | 'text' | 'all') =>
-    extractStructured({ mode, maxChars: 5000, linkPattern: '', cssSelectors: { key: 'p' } });
-  const outputs = [readVisibleText(5000), extract('markdown'), extract('text'), extract('all'), previewForSearch(['key'])];
+    run(extractStructured, { mode, maxChars: 5000, linkPattern: '', cssSelectors: { key: 'p' } });
+  const outputs = [run(readVisibleText, 5000), extract('markdown'), extract('text'), extract('all'), run(previewForSearch, ['key'])];
   for (const out of outputs) {
     const json = JSON.stringify(out);
     assert.doesNotMatch(json, /hunter2|4821/);

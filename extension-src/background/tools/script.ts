@@ -12,25 +12,24 @@ const JWT_VALUE_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{
 
 const DEFAULT_JS_LIMITS = { maxChars: 120000, maxItems: 1000 };
 
-export function sanitizeJsValue(val: unknown, depth = 0, limits = DEFAULT_JS_LIMITS): unknown {
-  if (depth > 6 || val === null || val === undefined) return val;
-  const maxChars = limits?.maxChars || DEFAULT_JS_LIMITS.maxChars;
-  const maxItems = limits?.maxItems || DEFAULT_JS_LIMITS.maxItems;
+export function sanitizeJsValue(val: unknown, limits = DEFAULT_JS_LIMITS): unknown {
+  const { maxChars, maxItems } = limits;
   if (typeof val === 'string') {
     if (JWT_VALUE_RE.test(val.trim())) return '[REDACTED_JWT]';
     if (val.length > maxChars) return val.slice(0, maxChars) + '... [truncated]';
     return val;
   }
   if (Array.isArray(val)) {
-    return val.slice(0, maxItems).map((item) => sanitizeJsValue(item, depth + 1, limits));
+    const items = val.slice(0, maxItems).map((item) => sanitizeJsValue(item, limits));
+    return val.length > maxItems ? [...items, `... [${val.length - maxItems} more items, truncated]`] : items;
   }
-  if (typeof val === 'object') {
+  if (val && typeof val === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
       if (isSecretMember(k, v)) {
         out[k] = REDACTED;
       } else {
-        out[k] = sanitizeJsValue(v, depth + 1, limits);
+        out[k] = sanitizeJsValue(v, limits);
       }
     }
     return out;
@@ -107,7 +106,8 @@ export class ScriptTools {
       totalChars?: number;
       truncated?: boolean;
     } = {
-      result: sanitizeJsValue(rawVal, 0, limits),
+      // Its own length is told below.
+      result: sanitizeJsValue(Array.isArray(rawVal) ? rawVal.slice(0, maxItems) : rawVal, limits),
       type: evalRes?.result?.type || 'undefined',
     };
     if (Array.isArray(rawVal) && rawVal.length > maxItems) {

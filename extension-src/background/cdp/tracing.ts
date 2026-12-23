@@ -56,6 +56,11 @@ export class Tracing {
       Array.isArray(categories) && categories.length > 0
         ? categories
         : ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing', 'v8.execute'];
+    await this.session.sendCommand(tabId, 'Tracing.start', {
+      categories: cats.join(','),
+      transferMode: 'ReportEvents',
+    });
+    // Only now: Chrome refuses a second start, and what the first one has collected has to stay.
     this.traces.set(tabId, {
       startedAt: Date.now(),
       categories: cats,
@@ -63,13 +68,6 @@ export class Tracing {
       categoryCounts: {},
       slowEventCount: 0,
       slowEvents: [],
-    });
-    await this.session.sendCommand(tabId, 'Tracing.start', {
-      categories: cats.join(','),
-      transferMode: 'ReportEvents',
-    }).catch((err: unknown) => {
-      this.traces.delete(tabId);
-      throw err;
     });
     return { status: 'trace_started', tabId, categories: cats };
   }

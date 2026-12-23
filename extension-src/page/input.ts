@@ -139,15 +139,38 @@ export async function fillControl(
 
   if (control.isContentEditable) {
     control.focus();
-    control.textContent = text;
-    control.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
-    control.dispatchEvent(new Event('change', { bubbles: true }));
-    await pageHadItsTurn();
-    const squeeze = (s: string) => s.replace(/\s+/g, '');
-    if (control.isConnected && !squeeze(control.textContent || '').includes(squeeze(text))) {
-      return refuse('the editor did not keep the text. Click into it and use computer with action="type".');
+    getSelection()?.selectAllChildren(control);
+    // An editor with a model of its own takes the text from this event. Text that is only put into the page it draws over.
+    const isTaken = !control.dispatchEvent(
+      new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, inputType: text ? 'insertText' : 'deleteContentBackward', data: text || null })
+    );
+    // execCommand writes where the focus is, and a page can move it.
+    const hasFocus = (control.getRootNode() as Document).activeElement?.contains(control);
+    if (!isTaken && !(hasFocus && document.execCommand?.(text ? 'insertText' : 'delete', false, text))) {
+      control.textContent = text;
+      control.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
     }
-    return done();
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+    const wanted = text.replace(/\s+/g, '');
+    /** Without a placeholder and what else the editor shows between the text. */
+    const typed = () => {
+      const copy = control.cloneNode(true) as HTMLElement;
+      for (const own of copy.querySelectorAll('[contenteditable="false"]')) own.remove();
+      return copy.textContent.replace(/[\s\u200b]+/g, '');
+    };
+    // Some draw the new text a little later.
+    const until = performance.now() + 500;
+    do await pageHadItsTurn();
+    while (control.isConnected && typed() !== wanted && performance.now() < until);
+    if (!control.isConnected || typed() === wanted) return done();
+    if (!wanted || !typed().includes(wanted)) {
+      return refuse(
+        text
+          ? 'the editor did not keep the text. Click into it and use computer with action="type".'
+          : 'the editor is not empty. Click into it and use computer with action="key": ctrl+a, then Delete.'
+      );
+    }
+    return done({ value: window.__nsmRedactText?.(control, control.innerText) ?? control.innerText });
   }
 
   if (type === 'file') return refuse('it takes files, use file_upload.');
@@ -209,10 +232,13 @@ export type PressKey = 'Enter' | 'Space' | null;
 export function labelTargets(targets: TargetPointer[], key: PressKey) {
   const BUTTONS = 'button, a[href], summary, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
   const SUBMITS = 'button:not([type="button"], [type="reset"]), input[type="submit"], input[type="image"]';
+  let unseenIn = '' as string;
   const focused = () => {
-    let el = document.activeElement;
-    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-    return el;
+    const { el, isHidden } = window.__nsmFocused?.() ?? { el: null, isHidden: true };
+    if (!isHidden) return el;
+    const src = (el as HTMLIFrameElement | null)?.src || '';
+    unseenIn = (/^https?:/.test(src) ? src : location.href).split(/[?#]/)[0];
+    return null;
   };
   const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
@@ -251,7 +277,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
-  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField };
+  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(unseenIn && { unseenIn }) };
 }
 
 export function resolveRef(ref: string, scroll: boolean) {
@@ -364,24 +390,11 @@ export function scrollAtPoint(cx: number, cy: number, dx: number, dy: number) {
   window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
 }
 
-export function describeFocus(): { hasEditableFocus: boolean; tag: string; inOtherSite?: true; isSecret?: boolean } {
-  let el = document.activeElement as HTMLInputElement | null;
-  // The field itself may be in a shadow root, a closed one too, or in a frame.
-  for (let inner: Element | null | undefined = el; inner; ) {
-    el = inner as HTMLInputElement;
-    if (/^I?FRAME$/.test(el.tagName)) {
-      const { contentDocument } = el as unknown as HTMLIFrameElement;
-      if (!contentDocument) return { hasEditableFocus: false, tag: el.tagName.toLowerCase(), inOtherSite: true };
-      inner = contentDocument.activeElement;
-    } else {
-      try {
-        inner = chrome.dom.openOrClosedShadowRoot(el)?.activeElement;
-      } catch {
-        // Not an HTML element.
-        inner = null;
-      }
-    }
-  }
+export function describeFocus(): { hasEditableFocus: boolean; tag: string; isHidden?: true; isSecret?: boolean } | null {
+  const focus = window.__nsmFocused?.();
+  if (!focus) return null;
+  const el = focus.el as HTMLInputElement | null;
+  if (el && focus.isHidden) return { hasEditableFocus: false, tag: el.tagName.toLowerCase(), isHidden: true };
   const { designMode, body, documentElement } = el?.ownerDocument ?? document;
   const designOn = designMode === 'on' || Boolean(body?.isContentEditable);
   if (designOn) return { hasEditableFocus: true, tag: 'body[designMode]' };

@@ -35,8 +35,6 @@ export class WebAuthn {
       return { status: 'webauthn_disabled', tabId };
     }
 
-    await this.session.sendCommand(tabId, 'WebAuthn.enable', { enableUI: false });
-
     if (action === 'list_credentials') {
       if (!existing?.authenticatorId) throw new Error('No active virtual authenticator on this tab');
       const creds = await this.session.sendCommand<{ credentials?: unknown[] }>(tabId, 'WebAuthn.getCredentials', {
@@ -78,7 +76,8 @@ export class WebAuthn {
       throw new Error(`Unknown configure_webauthn action: ${action}`);
     }
 
-    // action === 'enable'
+    // From here on the tab uses no real passkeys, so only with a device to use instead.
+    await this.session.sendCommand(tabId, 'WebAuthn.enable', { enableUI: false });
     if (existing?.authenticatorId) {
       await this.session.sendCommand(tabId, 'WebAuthn.removeVirtualAuthenticator', {
         authenticatorId: existing.authenticatorId,

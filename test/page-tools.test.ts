@@ -33,6 +33,12 @@ test('a declared tool runs through the callTool of the page', async () => {
   assert.equal((await use({ toolName: 'add_to_cart', arguments: { id: 7 } })).result, 'add_to_cart:7');
 });
 
+test('a list that a page tool gives is cut with a word about it', async () => {
+  const { use } = await shop('window.__mcpTools = { rows: () => Array.from({ length: 1500 }, (_, i) => i) }');
+  const rows = (await use({ toolName: 'rows' })).result as unknown[];
+  assert.deepEqual([rows.length, rows.at(-1)], [1001, '... [500 more items, truncated]']);
+});
+
 test('the error text of a page tool reaches the agent', async () => {
   const { use } = await shop(`window.__mcpTools = {
     pay: async () => { throw new Error('Card was declined'); },

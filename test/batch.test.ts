@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { HeldState } from '../extension-src/background/cdp/held-state.ts';
 import { ToolDispatcher, type DispatcherDeps, type ToolHandlers } from '../extension-src/background/dispatch.ts';
 import { BatchTools } from '../extension-src/background/tools/batch.ts';
 import type { ToolContext } from '../extension-src/background/tools/context.ts';
 import { installFakeChrome } from './fake-chrome.ts';
+import { openBrowser } from './sites.ts';
 
 function setup() {
   const { addTab } = installFakeChrome();
@@ -31,6 +34,7 @@ function setup() {
   const dispatcher: ToolDispatcher = new ToolDispatcher({
     tabGroupManager,
     permissions: {
+      loadSettings: async () => {},
       checkToolPermission: async () => ({ allowed: true }),
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
       extractDomain: () => 'a.example',
@@ -108,4 +112,32 @@ test('a batch inside a batch keeps its tabs to itself too', async () => {
     dispatcher.execute('s', 'read_page', { tabId: 2 }),
   ]);
   assert.doesNotMatch(JSON.stringify(done), /"error"/);
+});
+
+test('a search, a closing and a question for a tab work in a batch as outside of it, unless a tab is named', async () => {
+  const FORM = 'https://shop.example/form';
+  const results = fs.readFileSync(path.join(import.meta.dirname, 'serp/duckduckgo.html'), 'utf8');
+  const { call, openTab, tabs, workflows } = openBrowser({ sites: (url) => (url === FORM ? '<title>Form</title>' : results) });
+  const tabId = await openTab(FORM);
+  type Step = { status: string; error?: string };
+  const step = async (one: object) => (await call<{ results: Step[] }>('browser_batch', { tabId, screenshotOnFailure: false, steps: [one] })).results[0];
+  const address = () => tabs.get(tabId)?.url;
+  const search = { tool: 'web_search', arguments: { query: 'price' } };
+  assert.equal((await step(search)).status, 'ok');
+  assert.equal(address(), FORM);
+  await step({ tool: 'tabs_manage_mcp', arguments: { action: 'close_tabs' } });
+  assert.equal(address(), FORM);
+  assert.match((await step({ tool: 'tabs_manage_mcp', arguments: { action: 'adopt_tab' } })).error ?? '', /tabId is required/);
+  // Nobody is in front of the person but the tab of the agent, so there is nothing to ask for.
+  tabs.get(tabId)!.active = true;
+  assert.match((await step({ tool: 'request_user_tab', arguments: { timeoutSec: 15 } })).error ?? '', /No tab of the user/);
+
+  // What a recording is about is the tab of the batch.
+  assert.equal((await step({ tool: 'workflow_recorder', arguments: { action: 'start', name: 'x' } })).status, 'ok');
+  assert.deepEqual(workflows.getActiveRecordings().map((r) => r.tabId), [tabId]);
+
+  await step({ ...search, tabId });
+  assert.notEqual(address(), FORM);
+  await step({ tool: 'tabs_manage_mcp', arguments: { action: 'close_tabs', tabId } });
+  assert.equal(address(), undefined);
 });

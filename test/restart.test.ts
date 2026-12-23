@@ -97,6 +97,13 @@ test('what the person has picked and noted for the agent is still there', async 
   assert.deepEqual(await notes(), []);
 });
 
+test('a tab that is shared first thing after a restart goes to the agent that is there', async () => {
+  await restart();
+  await menu('nsm-share-tab');
+  const { sessions } = await ask({ type: 'UI_GET_STATE' });
+  assert.deepEqual((sessions as { sessionId: string; tabs: { id: number }[] }[]).map((s) => [s.sessionId, s.tabs.some((tab) => tab.id === own.id)]), [['s', true]]);
+});
+
 test('a page that cannot show the notes is an error, not an empty list', async () => {
   const opening = call('s', 'tabs_create_mcp', { url: 'https://shop.example/' });
   const tabId = (await opening).createdTabId as number;
@@ -107,4 +114,22 @@ test('a page that cannot show the notes is an error, not an empty list', async (
   };
   await assert.rejects(call('s', 'page_annotate', { action: 'start_stickers', tabId }), /Cannot inject visual sticker overlay/);
   fake.tabs.sendMessage = sendMessage;
+});
+
+test('both ways to stop end the session also when they are what wakes the service worker', async () => {
+  const statusOf = async (session: string) => ((await ask({ type: 'UI_GET_STATE' })).sessions as { sessionId: string; status: string }[]).find((s) => s.sessionId === session)?.status;
+  for (const [session, stop] of [
+    ['by-key', () => fire('commands.onCommand', 'emergency-stop-all')],
+    ['on-page', (tabId: number) => ask({ type: 'STOP_AGENT_FROM_PAGE' }, { tab: tabs.get(tabId) })],
+  ] as const) {
+    const opening = call(session, 'tabs_create_mcp', { url: `https://${session}.example/` });
+    await answer('allow_session');
+    const tabId = (await opening).createdTabId as number;
+    await settle();
+    Object.assign(tabs.get(tabId) as object, { url: `https://${session}.example/` });
+    await restart();
+    void stop(tabId);
+    await settle();
+    assert.equal(await statusOf(session), 'completed', session);
+  }
 });
