@@ -187,7 +187,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         return '\n\n' + lines.join('\n') + '\n\n';
       }
 
-      function nodeToMd(node: Node, listDepth = 0): string {
+      function nodeToMd(node: Node): string {
         if (!node) return '';
         if (node.nodeType === Node.TEXT_NODE) {
           return (node.textContent || '').replace(/\s+/g, ' ');
@@ -217,10 +217,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
           return '`' + (window.__nsmRedactText?.(el, el.textContent || '') ?? el.textContent ?? '').trim() + '`';
         }
 
-        const inner = () =>
-          Array.from(node.childNodes)
-            .map((c) => nodeToMd(c, tag === 'ul' || tag === 'ol' ? listDepth + 1 : listDepth))
-            .join('');
+        const inner = () => Array.from(node.childNodes).map(nodeToMd).join('');
 
         if (/^h[1-6]$/.test(tag)) {
           const lvl = '#'.repeat(Number(tag[1]));
@@ -250,8 +247,20 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         }
         if (tag === 'li') {
           const txt = inner().trim();
-          const indent = '  '.repeat(Math.max(0, listDepth - 1));
-          return txt ? `\n${indent}- ${txt}` : '';
+          const list = el.parentElement as HTMLOListElement;
+          let marker = '- ';
+          if (list?.tagName === 'OL') {
+            const items = [...list.children].filter((item) => item.tagName === 'LI') as HTMLLIElement[];
+            let number = list.reversed && !list.hasAttribute('start') ? items.length : list.start;
+            for (const item of items) {
+              if (item.hasAttribute('value')) number = item.value;
+              if (item === el) break;
+              number += list.reversed ? -1 : 1;
+            }
+            marker = `${number}. `;
+          }
+          // What follows inside the item, a nested list too, is indented under its text.
+          return txt ? `\n${marker}${txt.replace(/\n/g, `\n${' '.repeat(marker.length)}`)}` : '';
         }
         if (tag === 'ul' || tag === 'ol') {
           return `\n${inner()}\n`;

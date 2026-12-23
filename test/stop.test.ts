@@ -89,7 +89,7 @@ test('a step on another tab of the batch that shows a dialog is refused at once,
   sent = [];
   const out = await batch('two', a, [js('1'), js('2', b)]);
   assert.match(String((out.results as { error?: string }[])[1].error), /DialogOpenError: .*On the other tab/);
-  assert.deepEqual(methods(), [...methods().filter((m) => m.endsWith('enable')), 'Emulation.setFocusEmulationEnabled', 'Runtime.evaluate']);
+  assert.deepEqual(methods(), [...methods().filter((m) => m.endsWith('enable')), 'Emulation.setFocusEmulationEnabled', 'Runtime.evaluate', 'Runtime.releaseObjectGroup']);
 });
 
 test('a stop ends a real batch at once, frees the tab and leaves its queue', async () => {
@@ -216,7 +216,7 @@ test('dismiss ends a question on the page, it does not wait for its answer', asy
 test('a click that failed after the button went down is not repeated by the page', async () => {
   const tabId = await newTab('double');
   const scripts: string[] = [];
-  script = (name) => (scripts.push(name), undefined);
+  script = (name) => (scripts.push(name), name === 'dispatchMouse' || undefined);
   page = (method, params) => {
     if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased' && params.clickCount === 2) throw new Error('gone');
     return undefined;

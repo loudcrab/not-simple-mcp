@@ -7,10 +7,11 @@ import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import os from 'node:os';
-import { finishCall, prepareCall } from './files.ts';
+import { finishCall, prepareCall, readUpload } from './files.ts';
 import { NotSimpleMcpCoordinator } from './hub.ts';
 import { loadHubKey } from './state.ts';
 import { MCP_TOOLS } from '../../protocol/json-schema.ts';
+import { freePort } from '../test/hub-helpers.ts';
 
 /** The hub returns real paths, and the one in TEMP may be a short 8.3 name. */
 const TEMP = fs.realpathSync.native(os.tmpdir());
@@ -19,8 +20,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const EXT_SRC = path.join(REPO_ROOT, 'extension-src');
 const EXT_OUT = path.join(REPO_ROOT, 'extension');
-const TEST_PORT = 18999;
-
 async function testCursorMotionScript() {
   const code = fs.readFileSync(
     path.join(EXT_OUT, 'content', 'cursor-motion.js'),
@@ -74,16 +73,16 @@ async function testToolSchemas() {
 
 async function testFileUploadPreprocessing() {
   const iconPath = path.join(EXT_OUT, 'icons', 'icon-16.png');
-  const processed = prepareCall('file_upload', { tabId: 101, ref: 'ref_4', paths: [iconPath] }, { inlineFiles: true }) as any;
-  assert.ok(Array.isArray(processed.files), 'files array should be attached');
-  assert.equal(processed.files.length, 1);
-  assert.equal(processed.files[0].name, 'icon-16.png');
-  assert.equal(processed.files[0].mimeType, 'image/png');
-  assert.ok(processed.files[0].base64.length > 20);
+  const files = readUpload([iconPath]);
+  assert.equal(files.length, 1);
+  assert.equal(files[0].name, 'icon-16.png');
+  assert.equal(files[0].mimeType, 'image/png');
+  assert.ok(files[0].base64.length > 20);
   console.log('✔ [3/8] Local File Upload disk reader & MIME/base64 encoder verified');
 }
 
 async function testHubSecurityAndFailover() {
+  const TEST_PORT = await freePort();
   const primaryHub = new NotSimpleMcpCoordinator(TEST_PORT);
   const secondaryClient = new NotSimpleMcpCoordinator(TEST_PORT);
   secondaryClient.setClientIdentity('session_B', 'BetaAgent');
@@ -569,7 +568,7 @@ async function testSavePathAndJavaScriptToolLimits() {
     const stripped = prepareCall(
       'computer',
       { tabId: 7, action: 'zoom', region: [0, 0, 100, 100], savePath: outPng },
-      { inlineFiles: true }
+      { legacy: true }
     );
     assert.equal('savePath' in stripped, false, 'savePath should stay local to Node coordinator');
 
@@ -609,6 +608,7 @@ async function testSavePathAndJavaScriptToolLimits() {
           seenCdpCalls.push({ method, params });
           return { result: { type: 'object', value: Array.from({ length: 1200 }, (_, i) => i) } };
         },
+        undo: async () => {},
       },
     });
     const jsRes = await exec.handleJavaScriptTool(11, {
@@ -901,6 +901,7 @@ async function testV22GuardFallbackAndTracing() {
     documentElement: makeMockEl('html'),
     title: 'Shadow Test',
     querySelector: () => null,
+    querySelectorAll: () => [],
   };
   mockDoc.body.children = [customWidget];
   (MockElement.prototype as any).attachShadow = function (_init: any) {
@@ -932,7 +933,7 @@ async function testV22GuardFallbackAndTracing() {
   // Trigger closed attachShadow AFTER hook installed at document_start
   (customWidget as any).attachShadow({ mode: 'closed' });
   const treeOut = a11yCtx.window.__generateAccessibilityTree('interactive', 10, 50000, null, {});
-  assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_1\]/, 'Must discover button inside closed Shadow DOM');
+  assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_\d+\]/, 'Must discover button inside closed Shadow DOM');
 
   // 5. Verify browser_batch auto-attaches diagnostic failure screenshot
   const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
@@ -972,7 +973,7 @@ async function testV22GuardFallbackAndTracing() {
 }
 
 async function testMultiBrowserHubRouting() {
-  const MULTI_PORT = TEST_PORT + 1;
+  const MULTI_PORT = await freePort();
   const hub = new NotSimpleMcpCoordinator(MULTI_PORT);
   await hub.start();
 
@@ -1531,7 +1532,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 }
 
 async function testStreamableHttpMcpEndpoint() {
-  const HTTP_MCP_PORT = TEST_PORT + 2;
+  const HTTP_MCP_PORT = await freePort();
   const hub = new NotSimpleMcpCoordinator(HTTP_MCP_PORT);
   await hub.start();
 

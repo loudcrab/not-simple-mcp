@@ -76,8 +76,14 @@ export type SessionHandlers = {
 export type TabHandlers = {
   [N in TabToolName]: (args: ToolArgs<N>, call: TabCall) => unknown;
 };
-/** `wipe_logs` without a tab clears the session's traces. */
-export type ToolHandlers = { session: SessionHandlers & { wipe_logs: SessionHandler }; tab: TabHandlers };
+/** Two tab tools have a part without a tab, see `needsNoTab`. */
+export type ToolHandlers = {
+  session: SessionHandlers & {
+    wipe_logs: (args: ToolArgs<'wipe_logs'>, call: SessionCall) => unknown;
+    pick_from_page: (args: ToolArgs<'pick_from_page'>, call: SessionCall) => unknown;
+  };
+  tab: TabHandlers;
+};
 
 type RawArgs = Record<string, unknown>;
 type SessionHandler = (args: RawArgs, call: SessionCall) => unknown;
@@ -95,6 +101,7 @@ export interface DispatcherDeps {
   tabGroupManager: {
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
     ownTabId(sessionId: string): Promise<number>;
+    onlyTabId(sessionId: string): Promise<number>;
     markRunning(sessionId: string): Promise<unknown>;
     scheduleIdle(sessionId: string): void;
   };
@@ -159,6 +166,14 @@ const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.m
 const skipsQueue = (name: string, args: RawArgs) =>
   name === 'handle_dialog' || (name === 'tab_ui_overlay' && (args.action === 'dismiss' || args.action === 'get_state'));
 
+/** The traces of the session, and what the person has picked. */
+const needsNoTab = (name: string, args: RawArgs) =>
+  (name === 'wipe_logs' && args.tabId === undefined) || (name === 'pick_from_page' && args.mode === 'get_last');
+
+/** The two ways to ask the person for a tab. Every other call may only name a tab the session already has. */
+const asksForTab = (name: string, args: RawArgs) =>
+  name === 'request_user_tab' || (name === 'tabs_manage_mcp' && args.action === 'adopt_tab');
+
 /** The permission check and the tool see the same, full address. */
 function withFullAddress(name: ToolName, args: RawArgs): RawArgs {
   if (name === 'navigate') return { ...args, url: navigationTarget(args) };
@@ -203,23 +218,27 @@ export class ToolDispatcher {
     }
   }
 
-  private async dispatch(call: RunningCall, name: string, args: RawArgs, skipLock: boolean): Promise<unknown> {
+  private async dispatch(call: RunningCall, name: string, rawArgs: RawArgs, skipLock: boolean): Promise<unknown> {
     const { sessionId } = call;
     call.throwIfStopped();
     const startTs = Date.now();
     const def: ToolDef | undefined = isToolName(name) ? TOOLS[name] : undefined;
     if (!def || def.scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
 
-    const problems = findArgProblems(def, args);
+    const problems = findArgProblems(def, rawArgs);
     if (problems.length > 0) throw new NsmError('INVALID_ARGS', `InvalidArgsError: ${name}: ${problems.join('; ')}`);
 
+    // An agent may send "12"; the tools compare numbers.
+    const args = rawArgs.tabId == null ? rawArgs : { ...rawArgs, tabId: Number(rawArgs.tabId) };
     const { session, tab } = this.deps.handlers;
-    if (def.scope === 'session' || (name === 'wipe_logs' && args.tabId === undefined)) {
+    if (def.scope === 'session' || needsNoTab(name, args)) {
+      if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
       return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs, call });
     }
 
-    // Every other tab tool requires tabId.
-    const tabId = args.tabId == null ? await this.deps.tabGroupManager.ownTabId(sessionId) : Number(args.tabId);
+    const { tabGroupManager } = this.deps;
+    // `navigate` and `pick_from_page` may come without tabId, the others require it.
+    const tabId = typeof args.tabId === 'number' ? args.tabId : await (name === 'navigate' ? tabGroupManager.ownTabId(sessionId) : tabGroupManager.onlyTabId(sessionId));
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => {
       call.throwIfStopped();

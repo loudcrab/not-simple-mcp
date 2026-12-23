@@ -169,8 +169,10 @@ export class SecurityManager {
   private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[]): 'allow' | 'ask' | 'block' {
     const { preset, confirmNewDomains } = this.settings;
     if (tier === 'blocked') return 'block';
-    if (preset === 'autopilot') return 'allow';
     const sensitive = tier === 'sensitive';
+    // A tab of the person is theirs to give in every mode.
+    const takesTab = toolName === 'tabs_manage_mcp' && sensitive;
+    if (preset === 'autopilot' && !takesTab) return 'allow';
     if (domains.every((domain) => this.grants.hasTool(sessionId, toolName, domain, sensitive))) return 'allow';
     const known = domains.every((domain) => this.isDomainAllowed(sessionId, domain));
     if (preset === 'strict_ask') return tier === 'safe_read' && known ? 'allow' : 'ask';

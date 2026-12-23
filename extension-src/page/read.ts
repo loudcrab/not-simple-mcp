@@ -14,13 +14,26 @@ export function generateTree(
   return window.__generateAccessibilityTree(filter, depth, maxChars, rootRef, options);
 }
 
+/** What the server answered to the page that is shown; nothing for pages that did not come from one. */
+export function httpStatus() {
+  const [entry] = (performance.getEntriesByType?.('navigation') ?? []) as PerformanceNavigationTiming[];
+  return entry?.responseStatus || undefined;
+}
+
+/** Addresses of the visible frames, which no reading function looks into. */
+export function listFrames() {
+  return window.__nsmFrames?.() ?? [];
+}
+
 export function readVisibleText(limit: number) {
+  // Several articles are a list of them: the first one is not the page.
+  const articles = document.querySelectorAll<HTMLElement>('article');
+  const body = document.body || document.documentElement;
   const root =
-    document.querySelector<HTMLElement>('article') ||
+    (articles.length === 1 && articles[0]) ||
     document.querySelector<HTMLElement>('main') ||
     document.querySelector<HTMLElement>('[role="main"]') ||
-    document.body ||
-    document.documentElement;
+    body;
   const raw = root.innerText || root.textContent || '';
   const text = (window.__nsmRedactText?.(root, raw) ?? raw).replace(/\n{3,}/g, '\n\n').trim();
   return {
@@ -28,10 +41,21 @@ export function readVisibleText(limit: number) {
     url: location.href,
     text: text.length > limit ? text.slice(0, limit) + '\n...[truncated]' : text,
     length: text.length,
+    /** The element that was read, and how many characters of the page are outside it. */
+    from: root.tagName.toLowerCase(),
+    outsideChars: root === body ? 0 : Math.max(0, (body.innerText || '').length - raw.length),
+    frames: window.__nsmFrames?.() ?? [],
   };
 }
 
-export function meetsCondition(sel: string | null, st: string, txt: string | null) {
+export function meetsCondition(sel: string | null, st: string, txt: string | null): boolean | { error: string } {
+  if (sel) {
+    try {
+      document.querySelector(sel);
+    } catch {
+      return { error: `'${sel}' is not a valid CSS selector.` };
+    }
+  }
   if (txt) {
     const raw = document.body?.innerText || '';
     if (!raw.includes(txt)) return false;

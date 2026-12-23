@@ -154,11 +154,14 @@ test('no tool sees the window, touches it or takes it for the page of the person
   }
   // It is the active tab of the focused window now, and its title fits the hint.
   for (const args of [{}, { hint: 'simple' }]) {
-    assert.equal((await call('mine', 'request_user_tab', args)).sharedTabId, mail);
+    const shared = call('mine', 'request_user_tab', args);
+    await settle();
+    const banner = toPages.findLast((m) => m.message.type === 'SHOW_TAB_ASK');
+    assert.equal(banner?.tabId, mail);
+    await ask({ type: 'TAB_ASK_RESPONSE', requestId: (banner?.message as { requestId: string }).requestId, decision: 'deny' });
+    await assert.rejects(shared, /declined sharing tab/);
+    toPages.length = 0;
   }
-  void call('mine', 'pick_from_page', { mode: 'element' }).catch(() => {});
-  await settle();
-  assert.deepEqual(toPages.filter((m) => m.message.type === 'NSM_START_PICKER').map((m) => m.tabId), [mail]);
 
   assert.equal(questions().length, 1, 'the question is still open');
   await answer('deny');

@@ -76,6 +76,19 @@ function decodeHtmlEntities(str = '') {
     .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
 }
 
+/** Inner lists first: they are text already when the outer one is numbered. */
+function listsToMd(html: string): string {
+  const innermost = /<(ol|ul)\b([^>]*)>((?:(?!<[ou]l\b)[\s\S])*?)<\/\1>/gi;
+  for (let before = ''; before !== html; ) {
+    before = html;
+    html = html.replace(innermost, (_, tag: string, attrs: string, body: string) => {
+      let number = Number(/\bstart=["']?(-?\d+)/i.exec(attrs)?.[1] ?? 1);
+      return body.replace(/<li\b[^>]*>/gi, () => (tag.toLowerCase() === 'ol' ? `\n${number++}. ` : '\n- '));
+    });
+  }
+  return html;
+}
+
 export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractArgs = {}): FetchedPage {
   const mode = args.mode || 'all';
   const maxChars = Number(args.max_chars || args.maxChars || 25000);
@@ -148,7 +161,7 @@ export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractAr
       .replace(/<svg\b[\s\S]*?<\/svg>/gi, ' ');
 
     if (mode !== 'text') {
-      cleaned = cleaned
+      cleaned = listsToMd(cleaned)
         .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, inner) => `\n\n${'#'.repeat(Number(lvl))} ${inner}\n\n`)
         .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1')
         .replace(/<br\s*\/?>/gi, '\n')
@@ -400,7 +413,6 @@ export async function handleWebSearch(
   });
 
   if (targetTabId) {
-    await tabGroupManager.assertTabConfinement(sessionId, targetTabId);
     await chrome.tabs.update(targetTabId, { url: searchUrl });
   } else {
     const newTab = await chrome.tabs.create({

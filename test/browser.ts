@@ -13,6 +13,8 @@ export interface BrowserOptions {
   layout?: Layout;
   screen?: ScreenOptions;
   tab?: Partial<chrome.tabs.Tab>;
+  /** Methods of the SecurityManager that should not allow everything. */
+  permissions?: Partial<SecurityManager>;
   /** Answers a CDP command instead of the default; undefined keeps the default, a throw makes it fail. */
   reply?: (method: string, params: Params) => unknown;
 }
@@ -22,7 +24,7 @@ export interface BrowserOptions {
  * functions and the CDP modules, and what reaches chrome.debugger is recorded. Whose tab it is and what is allowed belongs
  * to other tests: here every call is allowed.
  */
-export function openBrowser(html: string, { url, layout, screen: options, tab, reply }: BrowserOptions = {}) {
+export function openBrowser(html: string, { url, layout, screen: options, tab, reply, permissions }: BrowserOptions = {}) {
   installCanvas();
   const page = openPage(html, url, layout);
   const screen = new Screen(options);
@@ -51,6 +53,9 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
   const fake = chromeWith(page, { width: screen.view.width, height: screen.view.height, ...tab });
   Object.assign(fake.tabs, {
     getZoom: async () => screen.zoom,
+    // What Chrome answers when nobody clicked on the pages in between.
+    goBack: async () => { throw new Error('Cannot find a next page in history.'); },
+    goForward: async () => { throw new Error('Cannot find a next page in history.'); },
     captureVisibleTab: async () => `data:image/png;base64,${Buffer.from(screen.captureWindow()).toString('base64')}`,
     onRemoved: event,
   });
@@ -80,13 +85,17 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
       checkToolPermission: async () => ({ allowed: true }),
       checkUnexpectedDomainTransition: async () => ({ ok: true }),
       extractDomain: () => 'a.example',
+      blockedBy: () => null,
+      assertNotBlocked: () => {},
       recordAudit: () => {},
+      ...permissions,
     } as unknown as SecurityManager,
   });
 
   const mouse = (type: string) => sent.filter((c) => c.method === 'Input.dispatchMouseEvent' && c.params.type === type).map((c) => c.params);
   return {
     page,
+    document: page.document,
     screen,
     chrome: fake,
     sent,

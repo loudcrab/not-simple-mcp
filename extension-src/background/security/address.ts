@@ -31,6 +31,9 @@ export function hostOf(url?: string | null): string {
   return url && URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/\.$/, '') : '';
 }
 
+/** Whether the page comes from this computer. */
+export const isLocalPage = (url: string) => LOOPBACK.test(hostOf(url)) || hostOf(url).endsWith('.localhost');
+
 /** The scheme, when tools may not open it: only the web, blank pages and, if allowed, files are open to them. */
 export function closedScheme(url: string, allowFileUrls: boolean): string | null {
   const address = url.trim();

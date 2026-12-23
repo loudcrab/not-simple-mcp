@@ -80,7 +80,7 @@ export const request_user_tab = defineTool({
   waitsForUser: () => true,
   params: {
     tabId: z.number().describe(
-      'Optional specific tabId to request (defaults to active focused tab or hint match).'
+      'Optional specific tabId to request (default: the tab that matches the hint, else the one the user has in front).'
     ).optional(),
     hint: z.string().describe('Reason or URL/title keyword shown to the user in the share prompt.').optional(),
     position: z.enum(['top', 'bottom']).describe('Initial banner position (default: top).').optional(),

@@ -40,6 +40,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
         return { tab: { id: tabId, url: 'https://a.example/' } as chrome.tabs.Tab, session: { sessionId: 's' } };
       },
       ownTabId: async () => 42,
+      onlyTabId: async () => 43,
       markRunning: async () => log.push('running'),
       scheduleIdle: () => log.push('completed'),
     },

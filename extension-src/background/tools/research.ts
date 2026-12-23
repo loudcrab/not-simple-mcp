@@ -8,7 +8,6 @@ export class ResearchTools {
   constructor(private readonly ctx: ToolContext) {}
 
   async runWebSearch(args: ToolArgs<'web_search'>, { sessionId, startTs, call }: SessionCall) {
-    if (args.tabId !== undefined) await this.ctx.tabGroups.assertTabConfinement(sessionId, args.tabId);
     await this.ctx.tabGroups.markRunning(sessionId);
     try {
       const perm = await this.ctx.permissions.checkToolPermission(

@@ -39,16 +39,20 @@ export function sanitizeJsValue(val: unknown, depth = 0, limits = DEFAULT_JS_LIM
 }
 
 interface Evaluation {
-  exceptionDetails?: { text?: string; exception?: { description?: string } };
-  result?: { type?: string; value?: unknown; description?: string };
+  exceptionDetails?: { text?: string; exception?: { description?: string; value?: unknown } };
+  result?: { type?: string; subtype?: string; value?: unknown; description?: string; objectId?: string };
 }
+/** Objects that are an empty {} when copied by value: their description says more. */
+const NOT_COPIED = new Set(['node', 'regexp', 'date', 'map', 'set', 'weakmap', 'weakset', 'iterator', 'generator', 'error', 'proxy', 'promise']);
+/** What the page keeps alive for us, let go after every call. */
+const objectGroup = 'nsm-javascript-tool';
 
 export class ScriptTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  private async evaluate(tabId: number, params: CdpParams) {
+  private async run(tabId: number, method: string, params: CdpParams) {
     try {
-      return await this.ctx.cdp.sendCommand<Evaluation>(tabId, 'Runtime.evaluate', params, LONG_TIMEOUT_MS);
+      return await this.ctx.cdp.sendCommand<Evaluation>(tabId, method, params, LONG_TIMEOUT_MS);
     } catch (err) {
       // A loop that never ends would keep the page, and every next call, stuck.
       if (err instanceof NsmError && (err.code === 'TIMEOUT' || err.code === 'CANCELLED')) {
@@ -56,6 +60,18 @@ export class ScriptTools {
       }
       throw err;
     }
+  }
+
+  /** The value of a script the way an agent expects it: a promise is waited for, objects are copied. */
+  private async evaluate(tabId: number, code: string, replMode: boolean): Promise<Evaluation> {
+    let done = await this.run(tabId, 'Runtime.evaluate', { expression: code, replMode, awaitPromise: true, userGesture: true, objectGroup });
+    // In REPL mode Chrome waits for the script only, not for a promise the script returned.
+    if (!done?.exceptionDetails && done?.result?.subtype === 'promise') {
+      done = await this.run(tabId, 'Runtime.awaitPromise', { promiseObjectId: done.result.objectId });
+    }
+    const { objectId, subtype = '', type } = done?.result ?? {};
+    if (done?.exceptionDetails || !objectId || type !== 'object' || NOT_COPIED.has(subtype)) return done;
+    return this.run(tabId, 'Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this; }', returnByValue: true });
   }
 
   async handleJavaScriptTool(tabId: number, args: Omit<ToolArgs<'javascript_tool'>, 'tabId'>) {
@@ -66,37 +82,20 @@ export class ScriptTools {
     const limits = { maxChars, maxItems };
 
     const isAsyncIife = /^\(?\s*async\b/.test(code);
-    let evalRes = await this.evaluate(tabId, {
-      expression: code,
-      replMode: !isAsyncIife,
-      awaitPromise: true,
-      returnByValue: true,
-      userGesture: true,
-    });
+    const errorOf = ({ exceptionDetails: thrown }: Evaluation) =>
+      thrown && String(thrown.exception?.description || thrown.exception?.value || thrown.text || 'JavaScript evaluation error');
 
-    if (
-      evalRes?.exceptionDetails &&
-      String(evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || '').includes(
-        'Illegal return statement'
-      )
-    ) {
-      evalRes = await this.evaluate(tabId, {
-        expression: `(async () => {\n${code}\n})()`,
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-      });
+    let evalRes: Evaluation;
+    try {
+      evalRes = await this.evaluate(tabId, code, !isAsyncIife);
+      if (errorOf(evalRes)?.includes('Illegal return statement')) {
+        evalRes = await this.evaluate(tabId, `(async () => {\n${code}\n})()`, false);
+      }
+    } finally {
+      void this.ctx.cdp.undo(tabId, 'Runtime.releaseObjectGroup', { objectGroup });
     }
-
-    if (evalRes?.exceptionDetails) {
-      return {
-        error:
-          evalRes.exceptionDetails.exception?.description ||
-          evalRes.exceptionDetails.text ||
-          'JavaScript evaluation error',
-        isException: true,
-      };
-    }
+    const error = errorOf(evalRes);
+    if (error) throw new Error(error);
 
     const rawVal = evalRes?.result?.value !== undefined ? evalRes.result.value : evalRes?.result?.description;
     const response: {

@@ -2,7 +2,6 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { describeNode } from '../../page/read.ts';
 import type { PageMessage, PickedElement, PickerResult } from '../../shared/messages.ts';
 import { runInPage } from '../in-page.ts';
-import { activeTab } from '../own-windows.ts';
 import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
@@ -10,6 +9,8 @@ import type { ToolContext } from './context.ts';
 import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
 
 export interface UserPick {
+  /** The agent that asked for it; none when the person picked something on their own, for any agent. */
+  sessionId?: string;
   tabId: number;
   mode: string;
   status: string;
@@ -27,24 +28,16 @@ export class PickerTools {
 
   constructor(private readonly ctx: ToolContext) {}
 
-  async handlePickFromPage(sessionId: string, args: ToolArgs<'pick_from_page'>, call?: RunningCall) {
-    const mode = args.mode || 'element';
-    if (mode === 'get_last') {
-      return {
-        status: this.lastUserPick ? 'ok' : 'empty',
-        lastPick: this.lastUserPick,
-      };
-    }
+  /** The last pick meant for this agent. */
+  lastPick(sessionId: string) {
+    const pick = this.lastUserPick;
+    const isMeant = pick && (pick.sessionId === undefined || pick.sessionId === sessionId);
+    return { status: isMeant ? 'ok' : 'empty', lastPick: isMeant ? pick : null };
+  }
 
-    let targetTabId = typeof args.tabId === 'number' ? args.tabId : null;
-    if (targetTabId) {
-      await this.ctx.tabGroups.assertTabConfinement(sessionId, targetTabId);
-    } else {
-      const tab = await activeTab();
-      if (!tab?.id) throw new Error('No active Chrome tab available for interactive picker');
-      targetTabId = tab.id;
-    }
-
+  /** Without a session the person has started the picker, on the tab they are looking at. */
+  async pick(targetTabId: number, args: Omit<ToolArgs<'pick_from_page'>, 'tabId'>, sessionId?: string, call?: RunningCall) {
+    const mode = args.mode === 'region' ? 'region' : 'element';
     await chrome.tabs.update(targetTabId, { active: true }).catch(() => {});
     await ensureAccessibilityScript(targetTabId);
     await ensureVisualIndicator(targetTabId);
@@ -52,7 +45,7 @@ export class PickerTools {
 
     const requestId = `pick_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const timeoutMs = Math.min(600, Math.max(15, Number(args.timeoutSec || 180))) * 1000;
-    const session = this.ctx.tabGroups.sessions.get(sessionId);
+    const session = sessionId === undefined ? undefined : this.ctx.tabGroups.sessions.get(sessionId);
 
     const answer = this.pickers.wait(requestId, timeoutMs, { status: 'timeout', mode }, call);
     chrome.tabs
@@ -69,8 +62,7 @@ export class PickerTools {
           error: 'Cannot inject visual picker on this page (protected or non-scriptable tab).',
         });
       });
-    // Without a call the person has started the picker.
-    const picked = await (call ? this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer) : answer);
+    const picked = await (sessionId === undefined ? answer : this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer));
     if (picked.status === 'timeout') await tellPage(targetTabId, { type: 'NSM_STOP_PICKER' });
     call?.throwIfStopped();
 
@@ -84,6 +76,7 @@ export class PickerTools {
     }
 
     const out: UserPick = {
+      ...(sessionId === undefined ? {} : { sessionId }),
       tabId: targetTabId,
       mode,
       status: 'picked',
