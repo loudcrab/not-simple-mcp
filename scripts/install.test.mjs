@@ -62,6 +62,8 @@ const system = process.env.SystemRoot ?? '';
 const testEnv = ({ home, stub, port }, failingNpm) => ({
   ...process.env, USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), NSM_PORT: String(port), NPM_STUB_FAIL: failingNpm,
   [pathKey]: `${stub};${system}\\System32;${system}\\System32\\WindowsPowerShell\\v1.0`,
+  // Without a real home folder PowerShell writes this cache, with the modules of the computer in it, into the current one.
+  PSModuleAnalysisCachePath: 'nul',
 });
 
 function install(shell, s, failingNpm = '') {
