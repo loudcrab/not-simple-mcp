@@ -6,6 +6,7 @@ import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { holderOf, inTab } from '../running-call.ts';
+import { sessionStore } from '../storage.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
@@ -13,12 +14,25 @@ import { ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts
 /** Notes the user pins to elements for the agent. */
 export class Stickers {
   private readonly tabStickers = new Map<number, Sticker[]>();
+  private loading?: Promise<void>;
   readonly sessions = new PendingAnswers<StickerSessionResult>();
 
   constructor(private readonly ctx: ToolContext) {}
 
+  private load() {
+    this.loading ??= sessionStore.get('nsmStickers').then(({ nsmStickers = [] }) => {
+      for (const [tabId, list] of nsmStickers) this.tabStickers.set(tabId, list);
+    });
+    return this.loading;
+  }
+
+  private async keep() {
+    await sessionStore.set({ nsmStickers: [...this.tabStickers] }).catch(console.error);
+  }
+
   async recordStickerFromPage(tabId: number | undefined, sticker: Sticker) {
     if (typeof tabId !== 'number' || !sticker) return null;
+    await this.load();
     const enriched = { ...sticker };
     if (sticker.selector && typeof chrome !== 'undefined' && chrome.scripting) {
       const meta = await runInPage(tabId, describeNode, sticker.selector).catch(() => null);
@@ -30,11 +44,13 @@ export class Stickers {
     if (idx >= 0) list[idx] = enriched;
     else list.push(enriched);
     this.tabStickers.set(tabId, list);
+    await this.keep();
     return enriched;
   }
 
-  forget(tabId: number) {
-    this.tabStickers.delete(tabId);
+  async forget(tabId: number) {
+    await this.load();
+    if (this.tabStickers.delete(tabId)) await this.keep();
   }
 
   /** The user opens note mode from the menu or the panel; nobody waits for the result. */
@@ -50,6 +66,7 @@ export class Stickers {
   }
 
   async handleAction(tabId: number, args: Partial<ToolArgs<'page_annotate'>>, session?: SessionInfo) {
+    await this.load();
     const action = args.action;
     if (action === 'list_stickers') {
       const list = this.tabStickers.get(tabId) || [];
@@ -73,12 +90,13 @@ export class Stickers {
       target.status = 'resolved';
       target.resolutionNote = args.resolutionNote || args.note || 'Resolved';
       target.resolvedAt = Date.now();
+      await this.keep();
       await tellPage(tabId, { type: 'NSM_SYNC_STICKERS', stickers: list });
       return { status: 'resolved', tabId, sticker: target };
     }
     if (action === 'clear_stickers') {
       const count = this.tabStickers.get(tabId)?.length || 0;
-      this.tabStickers.delete(tabId);
+      await this.forget(tabId);
       await tellPage(tabId, { type: 'NSM_CLEAR_STICKERS' });
       return { status: 'cleared_stickers', tabId, cleared: count };
     }
@@ -112,9 +130,10 @@ export class Stickers {
       });
       const doneRes = await (session ? this.ctx.tabGroups.whileWaiting(session.sessionId, tabId, answer) : answer);
 
+      if (doneRes.status === 'error') throw new Error(doneRes.error);
       const list = this.tabStickers.get(tabId) || [];
       return {
-        status: doneRes?.status || 'done',
+        status: doneRes.status,
         tabId,
         count: list.length,
         stickers: list,

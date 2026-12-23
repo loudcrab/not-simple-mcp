@@ -126,7 +126,7 @@ export class BrowserToolExecutor {
   cleanupTab(tabId: number) {
     this.read.forgetSnapshot(tabId);
     this.devToolsSelections.delete(tabId);
-    this.stickers.forget(tabId);
+    this.stickers.forget(tabId).catch(console.error);
     this.ctx.gif.forget(tabId);
   }
 

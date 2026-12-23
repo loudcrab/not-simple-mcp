@@ -1,10 +1,11 @@
-import type { LifecycleSettings, SecuritySettings, SoundSettings } from '../shared/messages.ts';
+import type { LifecycleSettings, SecuritySettings, SoundSettings, Sticker } from '../shared/messages.ts';
 import type { PairingCode } from './bridge.ts';
 import type { AuditItem } from './security-manager.ts';
 import type { Grant } from './security/grants.ts';
 import type { StoredSession } from './tab-group-manager.ts';
+import type { UserPick } from './tools/picker.ts';
 import type { GmValues, Userscript } from './userscript-manager.ts';
-import type { Schedule, Workflow } from './workflow-manager.ts';
+import type { Recording, Schedule, Workflow } from './workflow-manager.ts';
 
 /** Every key kept across browser restarts. Names and shapes are what users already have on disk. */
 interface LocalKeys {
@@ -26,11 +27,15 @@ interface LocalKeys {
   nsmBrowserLabel: string;
 }
 
-/** Kept until the browser closes, so a restarted service worker finds it again. */
+/** Kept until the browser closes: without a connected agent Chrome ends the service worker after 30 quiet seconds. */
 interface SessionKeys {
   nsmSessions: Record<string, StoredSession>;
   nsmGrants: Grant[];
   nsmPairingCode: PairingCode;
+  nsmRecordings: Recording[];
+  /** The notes of the person, by tab. */
+  nsmStickers: [number, Sticker[]][];
+  nsmLastPick: UserPick;
   [openedByAgent: `sessionOpenedTab.${number}`]: true;
 }
 

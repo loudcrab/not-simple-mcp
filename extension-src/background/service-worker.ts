@@ -134,6 +134,7 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
       return;
     }
     if (info.menuItemId === 'nsm-record-workflow') {
+      await workflowManager.init();
       const activeRec = workflowManager.activeRecordings.get(tab.id);
       if (activeRec) {
         await workflowManager.stopRecording(tab.id, { save: true });
@@ -201,7 +202,7 @@ chrome.windows.onFocusChanged.addListener((winId) => {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete') {
     tabUiManager.rehydrateTab(tabId).catch(() => {});
-    if (tab?.url) workflowManager.onTabNavigated(tabId, tab.url);
+    if (tab?.url) workflowManager.onTabNavigated(tabId, tab.url).catch(console.error);
   }
 });
 chrome.tabs.onRemoved.addListener((tabId) => {

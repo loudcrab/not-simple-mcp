@@ -10,7 +10,7 @@ import type { TraceSpan } from './dispatch.ts';
 import { runInPage, runIsolated } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { RunningCall } from './running-call.ts';
-import { localStore } from './storage.ts';
+import { localStore, sessionStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
 
@@ -240,7 +240,7 @@ export interface Schedule {
   lastStatus: string | null;
 }
 
-interface Recording {
+export interface Recording {
   id: string;
   sessionId: string;
   name: string;
@@ -310,6 +310,8 @@ export class WorkflowManager {
     if (this.loaded) return;
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
+      const { nsmRecordings = [] } = await sessionStore.get('nsmRecordings');
+      for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
       try {
         const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
         if (Array.isArray(data.nsmWorkflows)) {
@@ -350,6 +352,10 @@ export class WorkflowManager {
       });
   }
 
+  private async keepRecordings() {
+    await sessionStore.set({ nsmRecordings: [...this.activeRecordings.values()] }).catch(console.error);
+  }
+
   async startRecording(tabId: number, { name = '', skipSensitiveInputs = true, sessionId = PERSON } = {}) {
     await this.init();
     const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -372,6 +378,7 @@ export class WorkflowManager {
       steps: [{ type: 'navigate', url: tab.url, ts: Date.now(), description: `Open ${tab.url}` }],
     };
     this.activeRecordings.set(tabId, rec);
+    await this.keepRecordings();
     await this.injectRecorderListeners(tabId, rec.skipSensitiveInputs);
     return { status: 'recording', workflowId: id, name: wfName, tabId, startUrl: tab.url };
   }
@@ -381,7 +388,14 @@ export class WorkflowManager {
     await runIsolated(tabId, startWorkflowRecorder, Boolean(skipSensitive), globalThis.NsmI18n.t('recording_badge')).catch(() => {});
   }
 
-  recordIncomingStep(tabId: number, step: WorkflowStep) {
+  async recordIncomingStep(tabId: number, step: WorkflowStep): Promise<boolean> {
+    await this.init();
+    const added = this.addStep(tabId, step);
+    if (added) await this.keepRecordings();
+    return added;
+  }
+
+  private addStep(tabId: number, step: WorkflowStep): boolean {
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !step) return false;
     const prev = rec.steps[rec.steps.length - 1];
@@ -410,20 +424,24 @@ export class WorkflowManager {
     return true;
   }
 
-  onTabNavigated(tabId: number, url: string) {
+  async onTabNavigated(tabId: number, url: string) {
+    await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !url) return;
     this.injectRecorderListeners(tabId, rec.skipSensitiveInputs).catch(() => {});
     const last = rec.steps[rec.steps.length - 1];
     if (!last || last.url !== url) {
       rec.steps.push({ type: 'navigate', url, ts: Date.now(), description: `Navigate to ${url}` });
+      await this.keepRecordings();
     }
   }
 
-  pauseRecording(tabId: number, paused = true) {
+  async pauseRecording(tabId: number, paused = true) {
+    await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
     rec.paused = Boolean(paused);
+    await this.keepRecordings();
     return { status: rec.paused ? 'paused' : 'recording', tabId, stepCount: rec.steps.length };
   }
 
@@ -446,6 +464,7 @@ export class WorkflowManager {
     // Not saved: the recording stays, for another stop when there is room.
     if (save !== false) await this.change(() => this.workflows.set(wf.id, wf));
     this.activeRecordings.delete(tabId);
+    await this.keepRecordings();
     return { status: 'stopped', saved: save !== false, workflow: wf };
   }
 

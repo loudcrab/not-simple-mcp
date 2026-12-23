@@ -79,7 +79,7 @@ export function createUiApi(deps: UiApiDeps) {
       managementPermissionGranted: Boolean(hasMgmtPerm),
       activeTabId: activeTab?.id || null,
       activeTabUrl: activeTab?.url || '',
-      lastUserPick: toolExecutor.picker.lastUserPick,
+      lastUserPick: await toolExecutor.picker.last(),
       tracePillEnabled: Boolean(traceManager.showTracePill),
       traceSpanCount: traceManager.spans.length,
       auditLog: securityManager.getAuditLog({ limit: 80 }),
@@ -142,9 +142,9 @@ export function createUiApi(deps: UiApiDeps) {
       return { ok: Boolean(sticker), sticker };
     },
     NSM_STICKER_SESSION_DONE: (msg) => ({ ok: toolExecutor.stickers.sessions.answer(msg.requestId, msg) }),
-    WORKFLOW_RECORDER_STEP(msg, sender) {
+    async WORKFLOW_RECORDER_STEP(msg, sender) {
       const tabId = sender.tab?.id;
-      return { ok: tabId ? workflowManager.recordIncomingStep(tabId, msg.step) : false };
+      return { ok: tabId ? await workflowManager.recordIncomingStep(tabId, msg.step) : false };
     },
     EXFILTRATION_BLOCKED_AUDIT(msg, sender) {
       securityManager.recordAudit({
