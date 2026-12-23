@@ -143,6 +143,19 @@ test('a batch made of a workflow fills by selector with form_input', async () =>
   assert.deepEqual(steps, [{ tool: 'form_input', arguments: { selector: '#city', value: 'Riga' } }]);
 });
 
+test('a recorded click on a field does not press the button of the same name in a replay', async () => {
+  const { call, openTab, pageOf, pressed, save } = browser();
+  const tabId = await openTab(SITE);
+  pageOf(tabId).document.body.innerHTML = '<input aria-label="Search"><button type="button">Search</button>';
+  for (const [tag, status, count, verb] of [['input', 'error', 0, 'open'], ['textarea', 'error', 0, 'open'], ['button', 'ok', 1, 'click']]) {
+    const workflowId = await save([{ type: 'click', tag, label: 'Search' }]);
+    const out = await call<Run>('workflow_recorder', { action: 'run', workflowId, tabId });
+    assert.deepEqual([out.status, pressed()], [status, count], String(tag));
+    const { steps } = await call<{ steps: { arguments: object }[] }>('workflow_recorder', { action: 'to_batch', workflowId });
+    assert.deepEqual(steps[0].arguments, { instruction: `${verb} Search` });
+  }
+});
+
 test('the value typed before Enter is recorded before Enter, and once', () => {
   const page = openPage(PAGE, SITE);
   const steps: { type: string; value?: string; key?: string }[] = [];

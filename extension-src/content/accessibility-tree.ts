@@ -215,6 +215,30 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return roleMap[tag] || 'generic';
   }
 
+  /** The parts of a page a person would name, by tag and by role. */
+  const PLACES = new Map(
+    Object.entries({
+      dialog: ['dialog', 'alertdialog'],
+      menu: ['nav', 'navigation', 'menu', 'menubar'],
+      form: ['form', 'search'],
+      header: ['header', 'banner'],
+      footer: ['footer', 'contentinfo'],
+    }).flatMap(([place, names]) => names.map((name) => [name, place] as const))
+  );
+  const placeOf = (el: Element) => PLACES.get((el.getAttribute('role') || el.tagName).toLowerCase());
+
+  /** Nobody can use it, nor what is in it: switched off, a copy for the eyes alone, or squeezed to nothing. */
+  function isShutOff(el: Element): boolean {
+    if (matches(el, '[inert], [aria-hidden="true"], [aria-disabled="true"]')) return true;
+    const { offsetWidth, offsetHeight } = el as HTMLElement;
+    if (offsetWidth > 0 && offsetHeight > 0) return false;
+    // These two have no box that could cut anything off.
+    const { display, overflow } = window.getComputedStyle(el);
+    return overflow !== 'visible' && display !== 'inline' && display !== 'contents';
+  }
+
+  const isModal = (el: Element) => el.getAttribute('aria-modal') === 'true' || (el.tagName === 'DIALOG' && matches(el, ':modal'));
+
   const NAMED_BY_CONTENT = ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'option'];
   const ROLES_NAMED_BY_CONTENT = [
     'button', 'link', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'checkbox', 'radio', 'switch', 'heading',
@@ -512,6 +536,12 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const containerTexts = new Map<Element, AroundText>();
       /** The listed elements around the one that is read. */
       const around: NsmFindItem[] = [];
+      let place = '';
+      let isShut = false;
+      let onScreen = 0;
+      /** The items in the last modal dialog: the page behind it cannot be used. */
+      const modal = { from: -1, to: 0 };
+      const pageWidth = Math.max(window.innerWidth, document.documentElement.scrollWidth);
       let totalChars = 0;
       let truncated = false;
       let visitedNodes = 0;
@@ -574,6 +604,8 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         if (!el || !el.tagName) return;
 
         const outer = around.length;
+        const [outerPlace, wasShut] = [place, isShut];
+        if (findDataMode) isShut ||= isShutOff(el);
         const shouldInclude = includeElement(el) || (depth === 0 && rootRefId !== null);
         if (shouldInclude) {
           const role = getRole(el);
@@ -632,6 +664,12 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           if (findDataMode) {
             const name = !isNamed ? '' : label.replace(/\s+/g, ' ').slice(0, 100);
             const within = around.filter((item) => name && item.name === name).map((item) => item.ref);
+            const { width, left, right, top, bottom } = el.getBoundingClientRect();
+            // Over the left or the upper edge, or out of a page that is not that wide: a menu that is pushed aside until it is opened.
+            const isPushedOut = width > 0 && (right + window.scrollX <= 0 || bottom + window.scrollY <= 0 || left + window.scrollX >= pageWidth);
+            if (right > 0 && bottom > 0 && left < window.innerWidth && top < window.innerHeight) onScreen++;
+            const isUsable = !isShut && !isPushedOut && !matches(el, ':disabled') && el.checkVisibility?.({ opacityProperty: true }) !== false;
+            const address = role === 'link' && el instanceof HTMLAnchorElement && !/^\s*(?:#|javascript:|$)/i.test(href ?? '') ? el.href : '';
             const item: NsmFindItem = {
               ref,
               role,
@@ -639,6 +677,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
               value: itemValue,
               ...(isNear(el) ? {} : { offscreen: true }),
               ...(within.length ? { within } : {}),
+              ...(address ? { href: address } : {}),
+              ...(isUsable ? {} : { outOfReach: true }),
+              ...(place ? { place } : {}),
               ...extractFindMetadata(el, containerTexts),
             };
             items.push(item);
@@ -652,6 +693,10 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           }
         }
 
+        const [firstInside, seenBefore] = [items.length, onScreen];
+        const part = findDataMode && placeOf(el);
+        if (part && !place.endsWith(part)) place += `${place && ' > '}${part}`;
+
         visitedNodes++;
         if (depth === maxDepth && holdsControl(el)) skipped.deeper++;
         const childEls = depth < maxDepth ? getChildElements(el) : [];
@@ -662,6 +707,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           }
         }
         around.length = outer;
+        // Of dialogs in each other the inner one is on top. One that shows nothing on the screen is not open.
+        if (findDataMode && !isShut && onScreen > seenBefore && firstInside > modal.from && isModal(el)) Object.assign(modal, { from: firstInside, to: items.length });
+        [place, isShut] = [outerPlace, wasShut];
       }
 
       // Clean dead WeakRefs
@@ -691,6 +739,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       }
 
       if (rootEl) traverse(rootEl, 0);
+      if (modal.from >= 0) for (const item of [...items.slice(0, modal.from), ...items.slice(modal.to)]) item.outOfReach = true;
 
       let pageContent = lines.join('\n');
       if (truncated) {

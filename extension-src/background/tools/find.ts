@@ -1,3 +1,5 @@
+import type { Verb } from './instruction.ts';
+
 export interface FindMatch {
   ref: string;
   role: string;
@@ -25,6 +27,9 @@ export const TARGETS = {
 };
 
 const isControl = ({ role }: NsmFindItem) => CLICKABLE.includes(role) || TARGETS.fill.includes(role);
+const isPressed = ({ item }: Ranked) => CLICKABLE.includes(item.role);
+/** A list of choices is opened like a button, unless it is a field with suggestions. */
+const isTypedInto = ({ item: { role, tag = '' } }: Ranked) => TEXT_FIELDS.includes(role) && (role !== 'combobox' || ['input', 'textarea'].includes(tag));
 
 /** Words that name a kind of element: the roles they mean, and the roles that merely look like it on the screen. */
 const ROLE_WORDS = new Map<string, { means: string[]; looksLike: string[] }>();
@@ -74,10 +79,16 @@ const SPOT_SCORE: Record<Spot, number> = { label: 22, id: 16, value: 14, begins:
 
 /** What is on the screen comes first, but fits no better. */
 const OFFSCREEN = 3;
+/** After what works, wherever that is on the page. */
+const OUT_OF_REACH = OFFSCREEN + 1;
 
 interface Ranked {
   match: FindMatch;
   item: NsmFindItem;
+  /** The score by the words alone, wherever the element stands. */
+  fit: number;
+  /** A word of the query names its kind: a button for "button", not a link that may look like one. */
+  isNamedKind: boolean;
   /** Every word of the query stands on the element itself, as a whole word. */
   whole: boolean;
   /** The query is its whole name. */
@@ -114,14 +125,17 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
     };
 
     // Nothing but signs ("×", "+"): only the very same name counts.
-    const exact = words.length ? phrases.some((phrase) => labels.includes(phrase)) : texts.some((text) => text.trim() === query.trim());
+    // "Search" and "menu" are names as well: a word that is on the label does not name the kind.
+    const name = words.filter((word) => !ROLE_WORDS.has(word) || label.includes(word)).join(' ');
+    const said = name ? [...phrases, name] : phrases;
+    const exact = words.length ? said.some((phrase) => labels.includes(phrase)) : texts.some((text) => text.trim() === query.trim());
     let score = exact ? 100 : 0;
-    if (!exact && phrases.some((phrase) => labels.some((text) => ` ${text} `.includes(` ${phrase} `)))) score += 40;
+    if (!exact && said.some((phrase) => labels.some((text) => ` ${text} `.includes(` ${phrase} `)))) score += 40;
     if (isControl(item)) score += 12;
-    if (item.offscreen) score -= OFFSCREEN;
 
     let whole = exact || words.length > 0;
     let found = exact ? 1 : 0;
+    let isNamedKind = false;
     const reasons: string[] = exact ? ['same name'] : [];
     const missing: string[] = [];
     for (const word of words) {
@@ -130,6 +144,7 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
       if (role && spot !== 'label' && spot !== 'id') {
         if (role.means.includes(item.role)) {
           score += 35;
+          isNamedKind = true;
           reasons.push(`role=${item.role}`);
           if (significant.length === 0) found++;
         } else if (role.looksLike.includes(item.role)) {
@@ -161,12 +176,14 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
         role: item.role,
         name: item.name || item.ariaLabel || item.labelText || item.placeholder || item.testId || '',
         value: item.value || undefined,
-        score,
+        score: score - (item.offscreen ? OFFSCREEN : 0) - (item.outOfReach ? OUT_OF_REACH : 0),
         reason: reasons.slice(0, 3).join(', '),
         ...(missing.length ? { missing } : {}),
         ...(item.offscreen ? { offscreen: true } : {}),
       },
       item,
+      fit: score,
+      isNamedKind,
       whole,
       exact,
     });
@@ -179,29 +196,48 @@ export function scoreFindItems(items: NsmFindItem[], query: string): FindMatch[]
   return rank(items, query).map(({ match }) => match);
 }
 
-const listed = ({ match, item: { containerText: around } }: Ranked) =>
-  `${match.role} "${match.name.slice(0, 60)}" [${match.ref}]${around && around !== match.name ? ` in "${around.slice(0, 100)}"` : ''}${match.missing ? `, not on it: ${match.missing.join(', ')}` : ''}`;
+const listed = ({ match, item: { containerText: around, place } }: Ranked) =>
+  `${match.role} "${match.name.slice(0, 60)}" [${match.ref}]${place ? ` (${place})` : ''}${around && around !== match.name ? ` in "${around.slice(0, 100)}"` : ''}${match.missing ? `, not on it: ${match.missing.join(', ')}` : ''}`;
 
-const fitOf = ({ match }: Ranked) => match.score + (match.offscreen ? OFFSCREEN : 0);
-/** One element, or one inside the other under the same name: a click on either is the same click. */
-const isSame = ({ item: a }: Ranked, { item: b }: Ranked) => a.ref === b.ref || Boolean(a.within?.includes(b.ref) || b.within?.includes(a.ref));
+/** One element, one inside the other under the same name, or two links to one address: a click on either is the same click. */
+function distinct(all: Ranked[]): Ranked[] {
+  const seen = new Set<string>();
+  return all.filter(({ item: { ref, href = ref, within = [] } }) => {
+    const isSeen = [href, `around ${ref}`, ...within].some((key) => seen.has(key));
+    for (const key of [ref, href, ...within.map((outer) => `around ${outer}`)]) seen.add(key);
+    return !isSeen;
+  });
+}
+
+/**
+ * Of elements that fit equally well those that are meant all the same: the kind the words name, what the verb is about, and
+ * what works now. Under different names only the first counts, the others say nothing about which name is meant.
+ */
+function narrowed(equal: Ranked[], verb?: Verb): Ranked[] {
+  const isOneName = equal[0].exact || equal.every(({ match }) => match.name === equal[0].match.name);
+  const tests = [({ isNamedKind }: Ranked) => isNamedKind];
+  if (isOneName) {
+    if (verb === 'type') tests.push(isTypedInto);
+    if (verb === 'press' && equal.every((one) => isPressed(one) || isTypedInto(one))) tests.push(isPressed);
+    tests.push(({ item }) => !item.outOfReach);
+  }
+  return tests.reduce((left, test) => (left.some(test) ? left.filter(test) : left), equal);
+}
 
 /**
  * The element an instruction means. An action on a wrong element cannot be taken back, so every word has to stand on the
  * element itself, and no other may fit equally well; otherwise the error names the nearest candidates.
  */
-export function pickElement(items: NsmFindItem[], target: string, roles?: string[]): { item: NsmFindItem; match: FindMatch } {
+export function pickElement(items: NsmFindItem[], target: string, roles?: string[], verb?: Verb): { item: NsmFindItem; match: FindMatch } {
   const fits = roles ? items.filter((item) => roles.includes(item.role)) : items;
   const ranked = rank(fits, target);
   const whole = ranked.filter((one) => one.whole);
   const best = whole[0];
   if (best) {
-    const equal = [best];
-    for (const one of whole) {
-      const isRival = one.exact === best.exact && isControl(one.item) === isControl(best.item) && (fitOf(one) === fitOf(best) || (!best.exact && one.match.name !== best.match.name));
-      if (isRival && !equal.some((other) => isSame(one, other))) equal.push(one);
-    }
-    if (equal.length === 1) return { item: best.item, match: best.match };
+    const rivals = whole.filter((one) => isControl(one.item) === isControl(best.item) && (one.fit === best.fit || (!best.exact && one.match.name !== best.match.name)));
+    const [meant, ...others] = distinct(narrowed(rivals, verb));
+    if (!others.length) return { item: meant.item, match: meant.match };
+    const equal = distinct(rivals);
     const more = equal.length > 5 ? `; and ${equal.length - 5} more` : '';
     throw new Error(`"${target}" fits ${equal.length} elements, name the one you mean: ${equal.slice(0, 5).map(listed).join('; ')}${more}. Use a longer phrase if their names differ, or a ref with computer or form_input.`);
   }

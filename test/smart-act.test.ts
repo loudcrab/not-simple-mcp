@@ -4,6 +4,7 @@ import { pickElement, scoreFindItems } from '../extension-src/background/tools/f
 import { parseInstruction } from '../extension-src/background/tools/instruction.ts';
 import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
 import { openBrowser } from './browser.ts';
+import type { Layout } from './page.ts';
 
 const item = (role: string, name: string, extra: Partial<NsmFindItem> = {}): NsmFindItem => ({
   ref: name || role, role, name, value: '', placeholder: '', ariaLabel: '', labelText: '', title: '', alt: '', containerText: '', idAttr: '', testId: '', ...extra,
@@ -121,6 +122,130 @@ test('one of several equal buttons is clicked by its ref only, and a field is no
   await say('click Buy');
   await say('click Profile');
   assert.equal(clicks().length, 3);
+});
+
+/** The id of the element smart_act has acted on. */
+async function meant(html: string, instruction: string, { layout, more }: { layout?: Layout; more?: object } = {}) {
+  const { call, page } = openBrowser(html, layout && { layout });
+  const { matched } = await call('smart_act', { instruction, ...more });
+  return page.run((ref: string) => window.__nsmElementMap[ref].deref()?.id, matched.ref);
+}
+
+test('links with one name and one address are one thing to click', async () => {
+  assert.equal(await meant('<a id="pic" href="/p/1" aria-label="Red shoes"><img src="a.png"></a><h3><a id="title" href="/p/1">Red shoes</a></h3>', 'click Red shoes'), 'pic');
+  // A button in each of the two is the same thing as well.
+  assert.ok(await meant('<a href="/p/1"><button>Red shoes</button></a><a href="/p/1"><button>Red shoes</button></a>', 'click Red shoes') !== undefined);
+  assert.equal(await meant('<header><a id="top" href="/contact">Contact</a></header><footer><a href="https://a.example/contact">Contact</a></footer>', 'click Contact'), 'top');
+  // Another address, or one that says nothing because a script handles the click.
+  for (const [a, b] of [['/p/1', '/p/2'], ['#', '#'], ['#remove', '#remove'], ['javascript:void 0', 'javascript:void 0'], ['', '']]) {
+    await assert.rejects(meant(`<a href="${a}">Open</a><a href="${b}">Open</a>`, 'click Open'), /fits 2 elements/, a);
+  }
+  await assert.rejects(meant('<a role="button" href="/cart">Remove</a><a role="button" href="/cart">Remove</a>', 'click Remove'), /fits 2 elements/);
+});
+
+test('a copy that nobody can press now is no rival, wherever it stands', async () => {
+  const live = '<button id="live">Save</button>';
+  for (const html of [
+    `<div inert><button>Save</button></div>${live}`,
+    `<div aria-hidden="true"><button>Save</button></div>${live}`,
+    `<button disabled>Save</button>${live}`,
+    `<fieldset disabled><button>Save</button></fieldset>${live}`,
+    `<div role="toolbar" aria-disabled="true"><button>Save</button></div>${live}`,
+    `<button>Save</button><div role="dialog" aria-modal="true">${live}</div>`,
+    // The one on top is the last one, and a dialog that is off counts for nothing.
+    `<div role="dialog" aria-modal="true"><button>Save</button><div role="dialog" aria-modal="true">${live}</div></div>`,
+    `<div role="dialog" aria-modal="true">${live}</div><div role="dialog" aria-modal="true" aria-hidden="true"><button>Save</button></div>`,
+  ]) assert.equal(await meant(html, 'click Save', { layout: { button: [0, 0, 100, 20] } }), 'live', html);
+
+  const layout: Layout = { '#shown': [0, 0, 100, 20], '#live': [0, 5000, 100, 20], '#left': [-300, 0, 300, 20], '#right': [2000, 0, 300, 20], '#up': [0, -100, 100, 20] };
+  // The copy is on the screen, the one that works is far below.
+  assert.equal(await meant(`<button id="shown" disabled>Save</button>${live}`, 'click Save', { layout }), 'live');
+  // Menus that are pushed over the edge of the page, also one that calls itself a dialog.
+  for (const html of ['<button id="left">Save</button>', '<button id="right">Save</button>', '<button id="up">Save</button>', '<div role="dialog" aria-modal="true"><button id="left">Save</button></div>']) {
+    assert.equal(await meant(html + live, 'click Save', { layout }), 'live', html);
+  }
+
+  const { call, page } = openBrowser(`<button id="shown" disabled>Save</button>${live}`, { layout });
+  assert.equal((await call('find', { query: 'Save' })).matches[0].ref, page.refOf('#live'));
+
+  // Two that work, or two of which none does, or another name: the doubt stays.
+  await assert.rejects(meant(`<button disabled>Save</button>${live}<button>Save</button>`, 'click Save'), /fits 3 elements/);
+  await assert.rejects(meant('<button disabled>Save</button><button disabled>Save</button>', 'click Save'), /fits 2 elements/);
+  await assert.rejects(meant('<button disabled>Save draft</button><button>Save copy</button>', 'click Save'), /fits 2 elements/);
+});
+
+test('what is squeezed to nothing, faded out or behind an open <dialog> cannot be pressed', async () => {
+  const live = '<button id="live">Menu</button>';
+  const press = async (html: string) => {
+    const { call, page } = openBrowser(html, { layout: { button: [0, 0, 100, 20] } });
+    const { document, Element } = page.window;
+    for (const flat of document.querySelectorAll('.flat')) Object.defineProperty(flat, 'offsetHeight', { value: 0 });
+    // What jsdom does not know.
+    Element.prototype.checkVisibility = function (options?: CheckVisibilityOptions) { return !(options?.opacityProperty && this.closest('#faded')); };
+    const { matches } = Element.prototype;
+    Object.assign(Element.prototype, { matches(this: Element, selector: string) { return selector === ':modal' ? this.id === 'modal' : matches.call(this, selector); } });
+    const { matched } = await call('smart_act', { instruction: 'click Menu' });
+    return matched.ref === page.refOf('#live');
+  };
+  for (const html of [
+    `<nav class="flat" style="overflow:hidden"><button>Menu</button></nav>${live}`,
+    `<nav id="faded"><button>Menu</button></nav>${live}`,
+    `<button>Menu</button><dialog open id="modal">${live}</dialog>`,
+  ]) assert.ok(await press(html), html);
+  // What floats out of a box without height is there, and a dialog beside the page leaves the page as it is.
+  const boxless = ['', 'overflow:hidden;display:contents', 'overflow:hidden;display:inline'].map((style) => `<nav class="flat" style="${style}"><button>Menu</button></nav>${live}`);
+  for (const html of [...boxless, `<button>Menu</button><dialog open>${live}</dialog>`]) {
+    await assert.rejects(press(html), /fits 2 elements/, html);
+  }
+});
+
+test('of a field and a button with one name a verb of pressing means the button, a verb of typing the field', async () => {
+  const search = '<input id="field" aria-label="Search"><button id="button">Search</button>';
+  for (const verb of ['click', 'press', 'tap', 'double-click', 'right-click', 'нажми']) assert.equal(await meant(search, `${verb} Search`), 'button', verb);
+  assert.equal(await meant('<input id="field" placeholder="Search" aria-label="Search the shop"><button id="button">Search</button>', 'click Search'), 'button');
+  assert.equal(await meant('<textarea id="field" role="combobox" aria-label="Search"></textarea><a id="link" href="/s">Search</a>', 'click Search'), 'link');
+  assert.equal(await meant('<input aria-label="Reports"><div id="tab" role="tab">Reports</div>', 'click Reports'), 'tab');
+  // A switched off button is still the one that is meant.
+  await assert.rejects(meant('<input aria-label="Search"><button disabled>Search</button>', 'click Search'), /disabled/);
+  assert.equal(await meant(search, 'click the Search field'), 'field');
+
+  const news = '<input id="field" aria-label="Email"><label><input id="box" type="checkbox"> Email</label>';
+  for (const instruction of ['type "a" in Email', 'enter a into Email', 'fill Email with a', 'введи a в Email']) assert.equal(await meant(news, instruction), 'field', instruction);
+  // On and off is said about a checkbox as well.
+  await assert.rejects(meant(news, 'fill Email', { more: { value: true } }), /fits 2 elements/);
+
+  for (const [html, instruction] of [
+    [search, 'hover Search'], [search, 'open Search'], [search, 'Search'],
+    [`${search}<button>Search</button>`, 'click Search'],
+    [news, 'click Email'],
+    ['<select aria-label="City"><option>Batumi</option></select><button>City</button>', 'click City'],
+    ['<input aria-label="Email address"><button>Email support</button>', 'click Email'],
+  ]) await assert.rejects(meant(html, instruction), /fits \d elements/, instruction);
+
+  const { call } = openBrowser(search);
+  const { matched } = await call('smart_act', { instruction: 'click Search' });
+  assert.deepEqual([matched.role, matched.name], ['button', 'Search']);
+});
+
+test('a word that names a kind decides between names, and the very name comes first', async () => {
+  assert.equal(await meant('<a href="/help">Search help</a><button id="b">Search products</button><a href="/tips">Search tips</a>', 'click the Search button'), 'b');
+  assert.equal(await meant('<a id="a" href="/buy">Buy tickets</a><button>Buy now</button>', 'click the Buy link'), 'a');
+  // "Search" and "menu" are names as well as kinds.
+  assert.equal(await meant('<button>Advanced search</button><button id="b">Search</button>', 'click the Search button'), 'b');
+  assert.equal(await meant('<button>Open menu</button><button id="b">Menu</button>', 'нажми кнопку Menu'), 'b');
+  await assert.rejects(meant('<button>Search products</button><button>Search orders</button><a href="/help">Search help</a>', 'click the Search button'), /fits 3 elements/);
+});
+
+test('a refusal says where each one stands, as far as the page says it', async () => {
+  const email = '<input aria-label="Email">';
+  const refusal = await meant(`<header><nav>${email}</nav></header>${email}<div role="dialog"><form>${email}</form></div><footer><form><div>${email}</div></form></footer><nav><ul role="menu"><li role="menuitem">${email}</li></ul></nav>`, 'click Email').catch((err: Error) => err.message);
+  assert.deepEqual(refusal?.match(/textbox "Email" \[ref_\d+\][^;.]*/g)?.map((one: string) => one.replace(/^.*?\] ?/, '')), ['(header > menu)', '', '(dialog > form)', '(footer > form)', '(menu)']);
+  await assert.rejects(meant('<ul><li>Anna <button>Delete</button></li><li>Ben <button>Delete</button></li></ul>', 'click Delete'), /button "Delete" \[ref_\d+\] in "Anna Delete";/);
+});
+
+test('names that differ are a doubt also when one fits a little better, and text is no rival of a button', async () => {
+  await assert.rejects(meant('<button>Delete row now</button><button data-testid="row-7">Delete it</button>', 'click delete row'), /fits 2 elements/);
+  assert.equal(await meant('<h2>Delete is permanent</h2><p>Delete it</p><button id="b">Delete account</button>', 'click Delete'), 'b');
 });
 
 test('a recorded click is found again by its label, however long the name', async () => {

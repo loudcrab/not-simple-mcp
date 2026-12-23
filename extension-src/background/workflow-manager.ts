@@ -281,6 +281,11 @@ function stepProblem(s: WorkflowStep): string | null {
   }
 }
 
+const isFieldTag = (s: WorkflowStep) => ['input', 'textarea'].includes(s.tag || '');
+
+/** "click" would mean the button that has the name of the field. */
+const clickBy = (s: WorkflowStep) => `${isFieldTag(s) ? 'open' : 'click'} ${s.label}`;
+
 function describeStep(s: WorkflowStep): string {
   const target = s.label || s.selector;
   if (s.type === 'click') return `Click "${target}"`;
@@ -295,7 +300,7 @@ function describeStep(s: WorkflowStep): string {
 function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
   const redacted = new Set(steps.filter((s) => s?.value === REDACTED).map((s) => s.selector));
   return steps.map((s) => {
-    const isField = s?.type === 'input' || (s?.type === 'click' && ['input', 'textarea'].includes(s.tag || ''));
+    const isField = s?.type === 'input' || (s?.type === 'click' && isFieldTag(s));
     const isNamed = Boolean(s?.ts) && isSecretName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, ''));
     if (!isField || s.leftOut || typeof s.value === 'boolean' || !(isNamed || redacted.has(s.selector))) return s;
     const isValue = s.value === REDACTED || (isNamed && s.type === 'input' && !/^\{\{\w+\}\}$/.test(String(s.value)));
@@ -674,7 +679,7 @@ export class WorkflowManager {
         return { tool: 'computer', arguments: { action: 'key', text: s.key } };
       }
       if (s.label) {
-        return { tool: 'smart_act', arguments: { instruction: `click ${s.label}` } };
+        return { tool: 'smart_act', arguments: { instruction: clickBy(s) } };
       }
       if (!s.coordinate) throw new Error(`Step ${i + 1} of '${wf.name}' has only a selector: a batch can click by label or coordinate`);
       return { tool: 'computer', arguments: { action: 'left_click', coordinate: s.coordinate, cssPerPixel: 1 } };
@@ -730,7 +735,7 @@ export class WorkflowManager {
         return run('smart_act', { instruction: `fill ${s.label}`, value });
       }
       if (ref) return run('computer', { action: 'left_click', ref });
-      if (s.label) return run('smart_act', { instruction: `click ${s.label}` });
+      if (s.label) return run('smart_act', { instruction: clickBy(s) });
       if (s.selector) throw new Error(`No element matches ${s.selector}`);
       return run('computer', { action: 'left_click', coordinate: s.coordinate, cssPerPixel: 1 });
     };
