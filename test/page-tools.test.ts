@@ -15,11 +15,11 @@ async function shop(setup: string) {
   const tabId = await env.openTab(SHOP);
   env.pageOf(tabId).window.eval(setup);
   const use = <T = { result: unknown }>(args: object) => env.call<T>('execute_page_tool', { tabId, ...args });
-  return { use };
+  return { use, window: env.pageOf(tabId).window as unknown as Record<string, unknown> & { eval(code: string): unknown } };
 }
 
 test('a tool that a page only declares is named as such, not as missing', async () => {
-  const { use } = await shop('window.__mcpTools = { ping: () => "pong" }');
+  const { use } = await shop('window.__mcpTools = { version: 2, ping: () => "pong" }');
   const { tools } = await use<Listed>({ action: 'list' });
   assert.deepEqual(tools.map(({ name, callable }) => [name, callable]), [['ping', undefined], ['add_to_cart', false]]);
   await assert.rejects(use({ toolName: 'add_to_cart' }), /add_to_cart.*declare/s);
@@ -40,4 +40,26 @@ test('the error text of a page tool reaches the agent', async () => {
   }`);
   await assert.rejects(use({ toolName: 'pay' }), /pay.*Card was declined/);
   await assert.rejects(use({ toolName: 'plain' }), /plain.*no stock/);
+});
+
+test('an endless or broken tool list of a page does not hang the call or hide its other tools', async () => {
+  const { use, window } = await shop(`
+    window.pulled = 0;
+    navigator.modelContext = { getTools: function* () { while (window.pulled < 50000) yield { name: 'tool' + ++window.pulled }; } };
+    const circle = { type: 'object' };
+    circle.self = circle;
+    window.__mcpTools = [
+      { get name() { throw new Error('no'); } },
+      { name: { not: 'text' }, execute() {} },
+      { name: 'count', description: 'x'.repeat(100000), inputSchema: circle, execute: () => 7 },
+    ];`);
+  const { toolCount, tools } = await use<Listed>({ action: 'list' });
+  assert.ok(Number(window.pulled) <= 1000 && toolCount <= 500, `${window.pulled} tools were read`);
+  const count = tools.find(({ name }) => name === 'count') as { description?: string; inputSchema?: unknown } | undefined;
+  assert.ok(count && String(count.description).length <= 2000);
+  assert.deepEqual(count.inputSchema, { type: 'object' });
+  assert.equal((await use({ toolName: 'count' })).result, 7);
+
+  window.eval('navigator.modelContext = { getTools() { throw new Error("no"); } }');
+  assert.deepEqual((await use<Listed>({ action: 'list' })).tools.map(({ name }) => name), ['count', 'add_to_cart']);
 });

@@ -11,13 +11,22 @@ export function detachedTrees(nodes: Node[], filter: string, max: number) {
       // The list also has the prototypes, which are not nodes themselves.
     }
   }
-  const trees = [...held].map(([root, heldByScripts]) => {
+  function describe(root: Node, heldByScripts: number) {
     const el = root as Element;
-    const classes = [...(el.classList || [])].map((name) => `.${name}`).join('');
+    // Not el.id and el.classList: in a form these may be fields with such names.
+    const attr = (name: string) => el.getAttribute?.(name)?.trim() || '';
+    const classes = attr('class').replace(/^|\s+/g, '.').replace(/^\.$/, '');
     const walker = document.createTreeWalker(root);
     let count = 1;
     while (walker.nextNode()) count++;
-    return { element: `${root.nodeName.toLowerCase()}${el.id ? `#${el.id}` : ''}${classes}`, nodes: count, heldByScripts };
+    return { element: `${root.nodeName.toLowerCase()}${attr('id') ? `#${attr('id')}` : ''}${classes}`, nodes: count, heldByScripts };
+  }
+  const trees = [...held].flatMap(([root, heldByScripts]) => {
+    try {
+      return [describe(root, heldByScripts)];
+    } catch {
+      return []; // Only looks like a node.
+    }
   });
   const wanted = trees.filter((tree) => tree.element.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => b.nodes - a.nodes);
   return {

@@ -28,81 +28,62 @@ export async function runPageTool(act: string, name: string, callArgs: unknown):
   const discovered: DiscoveredTool[] = [];
   const handlers = new Map<string, (args: unknown) => unknown>();
 
+  const MAX_TOOLS_PER_LIST = 200;
+  const MAX_DESCRIPTION_CHARS = 2000;
+  const MAX_SCHEMA_CHARS = 20_000;
+
+  /** What a page offers may be broken or endless: a tool that cannot be read is left out, the others stay. */
+  function add(tools: () => Iterable<PageTool> | undefined, source: string, handlerOf: (tool: PageTool) => ((args: unknown) => unknown) | false | undefined) {
+    try {
+      let seen = 0;
+      for (const tool of tools() ?? []) {
+        if (++seen > MAX_TOOLS_PER_LIST) break;
+        try {
+          const name = tool?.name;
+          if (!name || typeof name !== 'string' || handlers.has(name)) continue;
+          const description = String(tool.description || '').slice(0, MAX_DESCRIPTION_CHARS);
+          const handler = handlerOf(tool);
+          if (!handler && discovered.some((d) => d.name === name)) continue;
+          discovered.push({ name, description, inputSchema: schemaOf(tool.inputSchema || tool.parameters), source });
+          if (handler) handlers.set(name, handler);
+        } catch {}
+      }
+    } catch {}
+  }
+  function schemaOf(schema: unknown): unknown {
+    try {
+      const text = JSON.stringify(schema);
+      if (text.length <= MAX_SCHEMA_CHARS) return JSON.parse(text);
+    } catch {}
+    return { type: 'object' };
+  }
+  const ownCode = (t: PageTool) => (typeof t.execute === 'function' && t.execute.bind(t)) || (typeof t.handler === 'function' && t.handler.bind(t));
+
   // 1. W3C WebMCP navigator.modelContext / registered tools
   const mc = (navigator as { modelContext?: ModelContext }).modelContext;
-  if (mc) {
-    const list = Array.isArray(mc.tools)
-      ? mc.tools
-      : typeof mc.getTools === 'function'
-        ? await mc.getTools()
-        : [];
-    for (const t of list || []) {
-      if (t && t.name) {
-        discovered.push({
-          name: t.name,
-          description: t.description || '',
-          inputSchema: t.inputSchema || t.parameters || { type: 'object' },
-          source: 'navigator.modelContext',
-        });
-        if (typeof t.execute === 'function') handlers.set(t.name, t.execute.bind(t));
-        else if (typeof mc.callTool === 'function') {
-          handlers.set(t.name, (a) => mc.callTool?.(t.name, a));
-        }
-      }
-    }
-  }
+  const throughPage = ({ name: toolName }: PageTool) => typeof mc?.callTool === 'function' && ((a: unknown) => mc.callTool?.(toolName, a));
+  let registered: PageTool[] | undefined;
+  try {
+    registered = Array.isArray(mc?.tools) ? mc.tools : await mc?.getTools?.();
+  } catch {}
+  add(() => registered, 'navigator.modelContext', (t) => ownCode(t) || throughPage(t));
 
   // 2. Global window.__webMcpTools / window.__mcpTools registry
   for (const key of ['__webMcpTools', '__mcpTools', '__nsmPageTools']) {
-    const reg = (window as unknown as Record<string, unknown>)[key];
-    if (Array.isArray(reg)) {
-      for (const t of reg as PageTool[]) {
-        if (t && t.name && !handlers.has(t.name)) {
-          discovered.push({
-            name: t.name,
-            description: t.description || '',
-            inputSchema: t.inputSchema || t.parameters || { type: 'object' },
-            source: `window.${key}`,
-          });
-          if (typeof t.execute === 'function') handlers.set(t.name, t.execute.bind(t));
-          else if (typeof t.handler === 'function') handlers.set(t.name, t.handler.bind(t));
-        }
-      }
-    } else if (reg && typeof reg === 'object') {
-      for (const [k, v] of Object.entries(reg as Record<string, PageTool | ((args: unknown) => unknown) | undefined>)) {
-        if (typeof v === 'function' && !handlers.has(k)) {
-          discovered.push({ name: k, description: '', inputSchema: { type: 'object' }, source: `window.${key}` });
-          handlers.set(k, v);
-        } else if (v && typeof v === 'object' && typeof v.execute === 'function' && !handlers.has(k)) {
-          discovered.push({
-            name: k,
-            description: v.description || '',
-            inputSchema: v.inputSchema || { type: 'object' },
-            source: `window.${key}`,
-          });
-          handlers.set(k, v.execute.bind(v));
-        }
-      }
-    }
+    const tools = () => {
+      const reg = (window as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(reg)) return reg as PageTool[];
+      return Object.entries((reg || {}) as Record<string, PageTool | PageTool['execute']>).flatMap(([toolName, v]) => {
+        if (typeof v === 'function') return [{ name: toolName, execute: v }];
+        return typeof v?.execute === 'function' ? [{ name: toolName, description: v.description, inputSchema: v.inputSchema, execute: v.execute.bind(v) }] : [];
+      });
+    };
+    add(tools, `window.${key}`, ownCode);
   }
 
   // 3. Declarative <script type="application/mcp+json"> manifests
   document.querySelectorAll('script[type="application/mcp+json"]').forEach((sc) => {
-    try {
-      const parsed = JSON.parse(sc.textContent || '{}');
-      const list: PageTool[] = Array.isArray(parsed.tools) ? parsed.tools : [];
-      for (const t of list) {
-        if (t && t.name && !discovered.some((d) => d.name === t.name)) {
-          discovered.push({
-            name: t.name,
-            description: t.description || '',
-            inputSchema: t.inputSchema || { type: 'object' },
-            source: 'script[application/mcp+json]',
-          });
-          if (typeof mc?.callTool === 'function') handlers.set(t.name, (a) => mc.callTool?.(t.name, a));
-        }
-      }
-    } catch {}
+    add(() => JSON.parse(sc.textContent || '{}').tools, 'script[application/mcp+json]', throughPage);
   });
 
   if (act === 'list') {

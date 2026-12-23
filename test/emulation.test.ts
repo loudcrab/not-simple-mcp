@@ -124,16 +124,21 @@ test('elements that left the page and are still held are found', async () => {
     document.createElement('span'),
     document.querySelector('template')?.content.firstChild,
     parsed.querySelector('i'),
+    // A page may put anything on the way of the list.
+    Object.create(Object.getPrototypeOf(menu), { isConnected: { value: false }, ownerDocument: { value: document }, getRootNode: { value: () => ({}) } }),
+    Object.defineProperties(document.createElement('form'), { id: { value: document.createElement('input') }, classList: { value: document.createElement('input') } }),
     Object.getPrototypeOf(menu),
   ];
   const { tabId, call } = await browser(memory(nodes));
-  Object.assign(globalThis, { document });
+  // tsx keeps function names through a helper that does not exist inside a page.
+  Object.assign(globalThis, { document, __name: (f: unknown) => f });
   const found = await call<{ detachedDomCount: number; trees: object[] }>('memory_diagnostics', { tabId, action: 'detached_dom' });
   assert.deepEqual(found.trees, [
     { element: 'ul#menu.open.wide', nodes: 5, heldByScripts: 2 },
     { element: 'span', nodes: 1, heldByScripts: 1 },
+    { element: 'form', nodes: 1, heldByScripts: 1 },
   ]);
-  assert.equal(found.detachedDomCount, 6);
+  assert.equal(found.detachedDomCount, 7);
   const only = await call<{ trees: object[] }>('memory_diagnostics', { tabId, action: 'detached_dom', targetFilter: 'MENU' });
   assert.equal(only.trees.length, 1);
 });

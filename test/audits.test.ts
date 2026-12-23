@@ -137,3 +137,15 @@ test('an exported state comes back whole, and what did not come back is named', 
   assert.deepEqual([partly.importedCookies, partly.failedCookies.map((c) => c.name)], [1, ['__Host-id']]);
   await assert.rejects(storage({ action: 'import_state', cookies: [refused] }), /__Host-id/);
 });
+
+test('a form whose fields are named like its properties is audited, marked and described with the rest', async () => {
+  const names = ['id', 'children', 'childNodes', 'innerText', 'textContent', 'attributes', 'parentElement'];
+  const { call, tabId, window } = await shop(`<form role="button">text ${names.map((name) => `<input name="${name}" aria-label="x">`).join('')}</form><img src="a.png"><button aria-label="Pay"></button>`);
+  window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(0, 0, 80, 40);
+  const { issues } = await call<{ issues: { message: string }[] }>('a11y_seo_audit', { tabId });
+  assert.ok(issues.some(({ message }) => /Image missing alt/.test(message)));
+  const { elements } = await call<{ elements: { tag: string; name: string }[] }>('page_annotate', { tabId });
+  assert.deepEqual(elements.filter(({ tag }) => tag === 'button').map(({ name }) => name), ['Pay']);
+  const form = await call<{ tagName: string; textPreview: string }>('inspect_element', { tabId, selector: 'form' });
+  assert.deepEqual([form.tagName, typeof form.textPreview], ['form', 'string']);
+});

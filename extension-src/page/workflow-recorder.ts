@@ -34,14 +34,16 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
     if (/text-security|password|dotsfont/i.test(style.fontFamily || '')) return true;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     if (ac.includes('password') || ac.startsWith('cc-') || ac === 'one-time-code') return true;
-    const attrs = `${el.getAttribute('name') || ''} ${el.id || ''} ${el.getAttribute('aria-label') || ''}`;
+    const attrs = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('aria-label') || ''}`;
     return SENS_RE.test(attrs);
   }
 
   function buildSelector(el: Element) {
     if (!el || !el.tagName) return '';
-    if (el.id && !/^\d/.test(el.id)) {
-      return `#${CSS.escape(el.id)}`;
+    // Not el.id: in a form that may be a field named "id".
+    const ownId = el.getAttribute('id');
+    if (ownId && !/^\d/.test(ownId)) {
+      return `#${CSS.escape(ownId)}`;
     }
     for (const attr of ['data-testid', 'data-test-id', 'data-qa', 'data-cy', 'name', 'aria-label']) {
       const v = el.getAttribute(attr);
@@ -55,13 +57,14 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
     while (cur && cur.nodeType === 1 && depth < 4 && cur !== document.body) {
       const node: Element = cur;
       let seg = cur.tagName.toLowerCase();
-      if (cur.id && !/^\d/.test(cur.id)) {
-        parts.unshift(`#${CSS.escape(cur.id)}`);
+      const id = cur.getAttribute('id');
+      if (id && !/^\d/.test(id)) {
+        parts.unshift(`#${CSS.escape(id)}`);
         break;
       }
       const parent: Element | null = node.parentElement;
       if (parent) {
-        const sameTag = Array.from(parent.children).filter((c) => c.tagName === node.tagName);
+        const sameTag = [...parent.querySelectorAll(`:scope > ${CSS.escape(node.localName)}`)];
         if (sameTag.length > 1) {
           seg += `:nth-of-type(${sameTag.indexOf(node) + 1})`;
         }
@@ -74,18 +77,19 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
   }
 
   function getElementLabel(el: HTMLElement) {
-    return (
+    const text = (
       el.getAttribute?.('aria-label') ||
       el.getAttribute?.('placeholder') ||
       (!isSensitive(el) && (el.innerText || (el as HTMLInputElement).value)) ||
       el.getAttribute?.('name') ||
-      el.id ||
+      el.getAttribute?.('id') ||
       el.tagName?.toLowerCase() ||
       ''
     )
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 80);
+      .trim();
+    // The step is replayed by whole words.
+    return text.length > 80 ? text.slice(0, 81).replace(/ \S*$/, '') : text;
   }
 
   const onClick = (e: MouseEvent) => {
@@ -93,7 +97,7 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
     const from = e.target as HTMLElement | null;
     const target =
       from?.closest?.<HTMLElement>('button, a, input, select, textarea, [role="button"], [onclick]') || from;
-    if (!target || target.id?.startsWith('nsm-')) return;
+    if (!target || target.getAttribute?.('id')?.startsWith('nsm-')) return;
     // Enter in a form or on a button "clicks" it, and Enter itself is already recorded.
     if (enterDown && e.detail === 0) return;
     const rect = target.getBoundingClientRect();

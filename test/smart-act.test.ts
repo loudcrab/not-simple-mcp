@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pickElement, scoreFindItems } from '../extension-src/background/tools/find.ts';
 import { parseInstruction } from '../extension-src/background/tools/instruction.ts';
+import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
 import { openBrowser } from './browser.ts';
 
 const item = (role: string, name: string, extra: Partial<NsmFindItem> = {}): NsmFindItem => ({
@@ -90,4 +91,19 @@ test('a refused action is an error with the way to go on, and nothing is clicked
   assert.deepEqual(clicks(), []);
   await say('check News', { value: true });
   assert.equal((document.getElementById('ok') as HTMLInputElement).checked, true);
+});
+
+test('a recorded click is found again by its label, however long the name', async () => {
+  const name = 'Yes, delete the invoice and everything that was ever attached to it, including the correspondence';
+  const { act: say, clicks, page, document } = act(`<button>${name}</button>`);
+  const steps: { label: string }[] = [];
+  Object.assign(page.window, { chrome: { runtime: { sendMessage: async (m: { step: { label: string } }) => steps.push(m.step) } } });
+  // Only real input is recorded, and events made in a test are not.
+  document.addEventListener = ((type: string, record: (e: object) => void) => {
+    if (type === 'click') record({ isTrusted: true, target: document.querySelector('button') });
+  }) as typeof document.addEventListener;
+  page.run(startWorkflowRecorder, false, 'Recording');
+  assert.ok(steps[0].label.length <= 80);
+  await say(`click ${steps[0].label}`);
+  assert.equal(clicks().length, 1);
 });

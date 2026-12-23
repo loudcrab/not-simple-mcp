@@ -54,7 +54,8 @@ export function auditA11ySeo(limit: number) {
   /** null: there is a picture behind the text, its colours are not known. */
   function getEffectiveBg(el: Element): Rgb | null {
     let cur: Element | null = el;
-    while (cur && cur.nodeType === 1) {
+    // A page can turn the way up into a circle.
+    for (let depth = 0; cur?.nodeType === 1 && depth < 512; depth++) {
       const { backgroundColor, backgroundImage } = window.getComputedStyle(cur);
       if (backgroundImage && backgroundImage !== 'none') return null;
       const c = parseRgb(backgroundColor);
@@ -62,6 +63,15 @@ export function auditA11ySeo(limit: number) {
       cur = cur.parentElement;
     }
     return { r: 255, g: 255, b: 255, a: 1 };
+  }
+
+  /** An element that cannot be read, as a form whose fields hide its own properties, does not end the audit. */
+  function each<T extends Element>(elements: Iterable<T>, check: (el: T) => void) {
+    for (const el of elements) {
+      try {
+        check(el);
+      } catch {}
+    }
   }
 
   // 1. Document language & SEO checks
@@ -82,7 +92,7 @@ export function auditA11ySeo(limit: number) {
   // 2. Heading hierarchy
   let prevLevel = 0;
   let h1Count = 0;
-  document.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+  each(document.querySelectorAll('h1, h2, h3, h4, h5, h6'), (h) => {
     const lvl = Number(h.tagName[1]);
     if (lvl === 1) h1Count++;
     if (prevLevel > 0 && lvl - prevLevel > 1) {
@@ -93,7 +103,7 @@ export function auditA11ySeo(limit: number) {
   if (h1Count === 0) addIssue('moderate', 'seo', 'No <h1> heading found on page');
 
   // 3. Images missing alt
-  document.querySelectorAll('img').forEach((img) => {
+  each(document.querySelectorAll('img'), (img) => {
     if (!img.hasAttribute('alt') && img.getAttribute('role') !== 'presentation') {
       addIssue('serious', 'a11y', `Image missing alt attribute (src=${String(img.src).slice(0, 60)})`, img);
     }
@@ -101,15 +111,17 @@ export function auditA11ySeo(limit: number) {
 
   // 4. Duplicate IDs
   const seenIds = new Set();
-  document.querySelectorAll('[id]').forEach((el) => {
-    if (el.id && seenIds.has(el.id)) {
-      addIssue('moderate', 'a11y', `Duplicate DOM id="${el.id}"`, el);
+  each(document.querySelectorAll('[id]'), (el) => {
+    // Not el.id: in a form that may be a field named "id".
+    const id = el.getAttribute('id');
+    if (id && seenIds.has(id)) {
+      addIssue('moderate', 'a11y', `Duplicate DOM id="${id}"`, el);
     }
-    seenIds.add(el.id);
+    seenIds.add(id);
   });
 
   // 5. Form inputs missing accessible label
-  document.querySelectorAll('input:not([type="hidden"]), select, textarea').forEach((el) => {
+  each(document.querySelectorAll('input:not([type="hidden"]), select, textarea'), (el) => {
     const hasLabel =
       Boolean(el.getAttribute('aria-label')) ||
       Boolean(el.getAttribute('aria-labelledby')) ||
@@ -127,7 +139,7 @@ export function auditA11ySeo(limit: number) {
     const rect = el.getBoundingClientRect();
     return st.display !== 'none' && st.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
   }
-  document.querySelectorAll<HTMLElement>('button, a, [role="button"]').forEach((el) => {
+  each(document.querySelectorAll<HTMLElement>('button, a, [role="button"]'), (el) => {
     if (!isShown(el)) return;
     const rect = el.getBoundingClientRect();
     const tag = el.tagName.toLowerCase();
@@ -148,7 +160,7 @@ export function auditA11ySeo(limit: number) {
     const { data, parentElement } = texts.currentNode as Text;
     if (data.trim() && parentElement) withText.add(parentElement);
   }
-  withText.forEach((el) => {
+  each(withText, (el) => {
     if (isShown(el)) {
       const st = window.getComputedStyle(el);
       const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
@@ -247,7 +259,8 @@ export function readPerformanceInsights() {
   const describeEl = (el?: Element | null) => {
     if (!el || !el.tagName) return null;
     let sel = el.tagName.toLowerCase();
-    if (el.id) sel += `#${el.id}`;
+    const id = el.getAttribute?.('id');
+    if (id) sel += `#${id}`;
     else if (typeof el.className === 'string' && el.className.trim()) {
       sel += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
     }
@@ -443,14 +456,17 @@ export function describeElement(targetRef: string | null, sel: string | null, wa
   const rect = el.getBoundingClientRect();
   const attrs: Record<string, string> = {};
   const secret = Boolean(window.__nsmIsSensitive?.(el));
-  for (const a of el.attributes) attrs[a.name] = secret && a.name === 'value' ? '[REDACTED]' : a.value.slice(0, 120);
-  const rawText = el.innerText || el.textContent || '';
+  // Array.from and String: in a form these may be fields named "attributes" or "innerText".
+  for (const a of Array.from(el.attributes)) attrs[a.name] = secret && a.name === 'value' ? '[REDACTED]' : a.value.slice(0, 120);
+  const rawText = String(el.innerText || el.textContent || '');
 
   const pathParts: string[] = [];
   let cur: Element | null = el;
   while (cur && cur.nodeType === 1 && pathParts.length < 6) {
     let part = cur.tagName.toLowerCase();
-    if (cur.id) part += `#${cur.id}`;
+    // Not cur.id: in a form that may be a field named "id".
+    const id = cur.getAttribute('id');
+    if (id) part += `#${id}`;
     else if (cur.className && typeof cur.className === 'string') {
       const cls = cur.className.trim().split(/\s+/).slice(0, 2).join('.');
       if (cls) part += `.${cls}`;
@@ -538,7 +554,7 @@ export function drawElementBadges(act: string, limit: number) {
     box.appendChild(tag);
     sr.appendChild(box);
 
-    const raw = el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+    const raw = String(el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '');
     legend.push({
       index: idx,
       ref,
