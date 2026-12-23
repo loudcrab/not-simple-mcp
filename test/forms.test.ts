@@ -110,7 +110,8 @@ test('an editor with a model of its own gets the text and the emptying as an eve
     event.preventDefault();
     const { inputType, data } = event as unknown as InputEvent;
     if (!editor.ownerDocument.getSelection()?.containsNode(editor.firstChild as Node)) return;
-    model = inputType === 'insertText' ? (data ?? '') : inputType === 'deleteContentBackward' ? '' : model;
+    if (inputType === 'insertText' && data) model = data;
+    if (inputType === 'deleteContentBackward') model = '';
     setTimeout(() => { editor.textContent = model; }, 60);
   });
   await fill('rich', 'new text');
