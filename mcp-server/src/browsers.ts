@@ -387,21 +387,41 @@ export class BrowserLinks {
     return new NsmError('BROWSER_NOT_FOUND', `${what} Connected: ${available}. Choose one with browser_targets action="select".`);
   }
 
-  /** Exact id, then exact label, then a part of either, if only one browser fits. */
-  private find(query: string): Peer {
+  /** Paired browsers that are not connected, under the names they had when they were paired. null when the list cannot be read now. */
+  private absent(): { browserId: string; label: string }[] | null {
+    const here = new Set(this.connected().map((p) => p.browserId));
+    try {
+      return Object.entries(loadPairings()?.browsers ?? {})
+        .filter(([browserId]) => !here.has(browserId))
+        .map(([browserId, { label }]) => ({ browserId, label }));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The connected browsers that fit best: by the exact id, then by the exact label, then by a part of either.
+   * None when an absent one fits better: a call for it must not go to another browser.
+   */
+  private fitting(query: string, absent = this.absent()): Peer[] {
     const wanted = query.trim().toLowerCase();
-    const peers = this.connected();
-    const tests: ((p: Peer) => boolean)[] = [
+    const tests: ((p: { browserId: string; label: string }) => boolean)[] = [
       (p) => p.browserId.toLowerCase() === wanted,
       (p) => p.label.toLowerCase() === wanted,
       (p) => wanted !== '' && (p.browserId.toLowerCase().includes(wanted) || p.label.toLowerCase().includes(wanted)),
     ];
     for (const test of tests) {
-      const fits = peers.filter(test);
-      if (fits.length === 1) return fits[0];
-      if (fits.length > 1) throw this.notFound(`'${query}' fits several browsers.`);
+      const fits = this.connected().filter(test);
+      if (fits.length > 0 || absent?.some(test)) return fits;
     }
-    throw this.notFound(`No connected browser matches '${query}'.`);
+    return [];
+  }
+
+  private find(query: string): Peer {
+    const fits = this.fitting(query);
+    if (fits.length > 1) throw this.notFound(`'${query}' fits several browsers.`);
+    if (fits.length === 0) throw this.notFound(`No connected browser matches '${query}'.`);
+    return fits[0];
   }
 
   private target(sessionId: string, requested: unknown): Peer {
@@ -430,12 +450,21 @@ export class BrowserLinks {
     }
   }
 
-  /** Waits for a browser, but not longer than somebody waits for the call. */
-  private async anyBrowser({ timeoutMs = Infinity, signal }: CallOptions = {}) {
-    if (this.connected().length > 0) return;
+  /** Whether a call has to wait: for any browser, or for the one that it names. An absent one may have got that name after it was paired. */
+  private isMissing(query: string): boolean {
+    if (this.connected().length === 0) return true;
+    if (!query) return false;
+    const absent = this.absent();
+    return absent?.length !== 0 && this.fitting(query, absent).length === 0;
+  }
+
+  /** Waits for the browser of a call, but not longer than somebody waits for the call. */
+  private async browserFor(named: unknown, { timeoutMs = Infinity, signal }: CallOptions = {}) {
+    const query = typeof named === 'string' ? named : '';
+    if (!this.isMissing(query)) return;
     const now = Date.now();
     const end = Math.min(now + timeoutMs, Math.max(now + CONNECT_WAIT_MS, this.oneMayCome() ? this.since + START_WAIT_MS : 0));
-    while (this.connected().length === 0 && Date.now() < end) {
+    while (this.isMissing(query) && Date.now() < end) {
       if (this.closed) throw this.shuttingDown();
       if (signal?.aborted) throw new NsmError('CANCELLED', 'The call was cancelled');
       await sleep(50);
@@ -444,7 +473,7 @@ export class BrowserLinks {
 
   async call(sessionId: string, tool: string, args: Args, { timeoutMs = callTimeoutMs(tool, args), signal }: CallOptions = {}): Promise<unknown> {
     for (const ended of this.away.values()) ended.delete(sessionId);
-    await this.anyBrowser({ timeoutMs, signal });
+    await this.browserFor(args.browserId, { timeoutMs, signal });
     const peer = this.target(sessionId, args.browserId);
     const prepared = prepareCall(tool, args, { legacy: peer.legacy });
     const paths = new Set<string>();
@@ -501,7 +530,7 @@ export class BrowserLinks {
   async targets(sessionId: string, args: Args, options?: CallOptions): Promise<unknown> {
     const action = args.action || 'list';
     const label = String(args.label || '').trim();
-    await this.anyBrowser(options);
+    await this.browserFor(args.browserId || (action === 'select' && label), options);
     if (action === 'list') {
       const browsers = this.list(sessionId);
       return { connectedCount: browsers.length, selectedBrowserId: browsers.find((b) => b.selected)?.browserId ?? null, browsers };
