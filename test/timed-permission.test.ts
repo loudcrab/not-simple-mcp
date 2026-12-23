@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import type { Answer } from '../extension-src/background/security/approvals.ts';
+import { Grants } from '../extension-src/background/security/grants.ts';
 import { installFakeChrome } from './fake-chrome.ts';
 
 const HOUR = 60 * 60_000;
@@ -60,4 +61,17 @@ test('a blocked site stays blocked, and stopping all agents ends the permission'
   await mgr.endGrants();
   assert.equal((await call(mgr, 'navigate')).asked, true);
   assert.equal(areas.session.nsmGrants, undefined);
+});
+
+test('a permission for the session outlives a later one for an hour', async (t) => {
+  setup(t);
+  const grants = new Grants();
+  const tool = { sessionId: 's', subject: 'computer' };
+  const hour = Date.now() + HOUR;
+  await grants.add({ ...tool, expiresAt: null }, ['a.test']);
+  await grants.add({ ...tool, expiresAt: hour }, ['a.test']);
+  await grants.add({ sessionId: 's', subject: 'one question', expiresAt: hour }, ['a.test']);
+  t.mock.timers.tick(HOUR + 1);
+  assert.equal(grants.has('s', 'computer', 'a.test'), true, 'the one for the session ended with the hour');
+  assert.equal(grants.has('s', 'one question', 'a.test'), false, 'the one for an hour has ended');
 });

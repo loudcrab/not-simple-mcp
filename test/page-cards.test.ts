@@ -121,7 +121,7 @@ test('every card has a role and a name, every button a name in words', async () 
     type: 'TAB_UI_SHOW_PROGRESS', ...who, title: 'Checkout', message: '', allowPause: true, allowSkip: true, allowCancel: true, paused: false,
     steps: [{ title: 'Cart', status: 'done' }, { title: 'Pay', status: 'error' }],
   });
-  await cards.show({ type: 'SHOW_PERMISSION_PROMPT', requestId: 'p', agentName: 'claude', toolName: 'form_input', domain: 'a.example', riskTier: 'sensitive', summary: 'Fill' } as PageMessage);
+  await cards.show({ type: 'SHOW_PERMISSION_PROMPT', requestId: 'p', agentName: 'claude', toolName: 'form_input' });
   await cards.show({ type: 'SHOW_TAB_ASK', requestId: 't', agentName: 'claude' } as PageMessage);
   await cards.show({ type: 'NSM_START_STICKER_MODE', requestId: 'n' } as PageMessage);
   await cards.show({ type: 'UPDATE_TRACE_PILL', spanCount: 3 } as PageMessage);

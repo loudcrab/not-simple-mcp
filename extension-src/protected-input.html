@@ -5,7 +5,8 @@
     <title>Not Simple MCP</title>
     <link rel="stylesheet" href="shared/design-system.css" />
     <style>
-      form {
+      form,
+      #over {
         display: grid;
         gap: 12px;
         padding: 16px;
@@ -54,6 +55,10 @@
         <button id="cancel" type="button" class="nsm-btn" data-i18n="page_ask_cancel">Cancel</button>
       </div>
     </form>
+    <div id="over" hidden>
+      <p id="over-text" role="alert"></p>
+      <button id="close" type="button" class="nsm-btn" data-i18n="page_close">Close</button>
+    </div>
 
     <script src="shared/i18n.js"></script>
     <script src="protected-input.js"></script>

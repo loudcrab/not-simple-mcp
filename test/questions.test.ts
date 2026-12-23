@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Approval } from '../extension-src/background/security/approvals.ts';
-import { isDangerous } from '../extension-src/background/security/classify.ts';
+import { isDangerous } from '../extension-src/background/security/risky-words.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
 import type { ToolName } from '../protocol/tools/index.ts';

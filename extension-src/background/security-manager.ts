@@ -7,10 +7,10 @@ import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult 
 import { clearNotification, notifyPermission } from './notifications.ts';
 import { askedInPage } from './page-questions.ts';
 import type { RunningCall } from './running-call.ts';
-import { closedScheme, hostOf } from './security/address.ts';
+import { closedScheme, hostOf, siteOf } from './security/address.ts';
 import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
-import { Grants } from './security/grants.ts';
+import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
 import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
 import { localStore, managedRules } from './storage.ts';
@@ -19,17 +19,18 @@ import type { TabGroupManager } from './tab-group-manager.ts';
 
 const { t } = globalThis.NsmI18n;
 
-type CheckContext = PermissionContext & Pick<ActionContext, 'summary' | 'script'>;
+type CheckContext = PermissionContext & Pick<ActionContext, 'summary' | 'detail' | 'script'>;
 
 export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
 
 const MAX_AUDIT_ENTRIES = 500;
 const HOUR_MS = 60 * 60_000;
 
-/** Without a content script on the page the question is still in the popup, the side panel and a notification. */
+/** The page can cover or hide what lies on it, so its panel only points to the window with the question. */
 const pageBanner: ApprovalSurface = {
-  show: ({ tabId, sessionId: _session, createdAt: _asked, ...question }) =>
-    typeof tabId === 'number' && chrome.tabs?.sendMessage(tabId, { type: 'SHOW_PERMISSION_PROMPT', ...question } satisfies PageMessage),
+  show: ({ tabId, requestId, agentName, toolName }) =>
+    typeof tabId === 'number' &&
+    chrome.tabs?.sendMessage(tabId, { type: 'SHOW_PERMISSION_PROMPT', requestId, agentName, toolName } satisfies PageMessage),
   hide: ({ tabId, requestId }) => typeof tabId === 'number' && tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId }),
 };
 
@@ -62,7 +63,7 @@ export class SecurityManager {
     this.approvals.addSurface({ show: showQueue, hide: showQueue });
     this.approvals.addSurface(pageBanner);
     this.approvals.addSurface({
-      show: ({ requestId, agentName, summary }) => notifyPermission(requestId, agentName, summary),
+      show: notifyPermission,
       hide: ({ requestId }) => clearNotification(requestId),
     });
   }
@@ -164,7 +165,7 @@ export class SecurityManager {
   }
 
   private async rememberSite(sessionId: string, domain: string) {
-    if (!this.isDomainAllowed(sessionId, domain)) await this.grants.add({ sessionId, toolName: '', sensitive: false, expiresAt: null }, [domain]);
+    if (!this.isDomainAllowed(sessionId, domain)) await this.approvePlanDomains(sessionId, [domain]);
   }
 
   async endGrants() {
@@ -176,14 +177,14 @@ export class SecurityManager {
     return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url) });
   }
 
-  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[]): 'allow' | 'ask' | 'block' {
+  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subject: string): 'allow' | 'ask' | 'block' {
     const { preset, confirmNewDomains } = this.settings;
     if (tier === 'blocked') return 'block';
     const sensitive = tier === 'sensitive';
     // A tab of the person is theirs to give in every mode.
     const takesTab = toolName === 'tabs_manage_mcp' && sensitive;
     if (preset === 'autopilot' && !takesTab) return 'allow';
-    if (domains.every((domain) => this.grants.hasTool(sessionId, toolName, domain, sensitive))) return 'allow';
+    if (domains.every((domain) => this.grants.has(sessionId, subject, domain))) return 'allow';
     const known = domains.every((domain) => this.isDomainAllowed(sessionId, domain));
     if (preset === 'strict_ask') return tier === 'safe_read' && known ? 'allow' : 'ask';
     if (sensitive) return 'ask';
@@ -202,10 +203,11 @@ export class SecurityManager {
   ): Promise<PermissionResult> {
     await this.loadSettings();
     const inTab = async () => (typeof tabId === 'number' && (await chrome.tabs?.get(tabId).catch(() => null))?.url) || '';
-    const siteBefore = hostOf(await inTab());
+    const siteBefore = siteOf(await inTab());
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
-    const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls });
+    const { tier, code, reason, summary, detailPreview, covers } = classify(this.settings, toolName, args, { ...context, urls });
+    const subject = covers === undefined ? toolName : await printOf(covers);
     const session = this.tabGroupManager?.sessions?.get(sessionId);
     const agentName = context.agentName || session?.agentName || session?.baseTitle || sessionId;
     const logRefusal = (asked: string[], decision: string, why: string) =>
@@ -215,7 +217,7 @@ export class SecurityManager {
       return { allowed: false, tier, code: errorCode, error };
     };
 
-    const verdict = this.decide(sessionId, toolName, args, tier, domains);
+    const verdict = this.decide(sessionId, toolName, args, tier, domains, subject);
     if (verdict === 'block') return refuse(domains, 'blocked_policy', reason, code || 'SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
     if (verdict === 'allow') {
       if (toolName === 'navigate') for (const domain of domains) await this.rememberSite(sessionId, domain);
@@ -236,7 +238,7 @@ export class SecurityManager {
       });
     await this.tabGroupManager?.markRunning(sessionId).catch(() => {});
 
-    const grant = { sessionId, toolName, sensitive: tier === 'sensitive' };
+    const grant = { sessionId, subject };
     if (decision === 'allow_hour') await this.grants.add({ ...grant, expiresAt: Date.now() + HOUR_MS }, asked);
     else if (decision === 'allow_session' || decision === 'allow_domain') {
       await this.grants.add({ ...grant, expiresAt: null }, asked);
@@ -246,7 +248,7 @@ export class SecurityManager {
       return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
     }
     // The answer was about the page they saw.
-    const siteNow = hostOf(await inTab());
+    const siteNow = siteOf(await inTab());
     if (siteNow !== siteBefore && !opensPages(toolName, args)) {
       const moved = `The tab went from '${siteBefore || 'a blank page'}' to '${siteNow || 'a blank page'}' while the user was answering.`;
       return refuse(asked, 'page_changed', moved, 'PERMISSION_DENIED', `PermissionDeniedError: ${moved} Nothing was done. Look at the page and repeat the call.`);
@@ -356,8 +358,9 @@ export class SecurityManager {
 
   /** The sites of an approved plan need no answer of their own. */
   async approvePlanDomains(sessionId: string, domains: string[]) {
-    await this.grants.add({ sessionId, toolName: '', sensitive: false, expiresAt: null }, domains);
+    await this.grants.add({ sessionId, subject: '', expiresAt: null }, domains);
   }
+
 
   async checkUnexpectedDomainTransition(
     sessionId: string,
@@ -371,7 +374,7 @@ export class SecurityManager {
     const fromDomain = hostOf(fromUrl);
     const toDomain = hostOf(toUrl);
     const blocked = this.blockedBy(toUrl);
-    if (!blocked && (!toDomain || fromDomain === toDomain)) return { ok: true };
+    if (!blocked && (!toDomain || siteOf(fromUrl) === siteOf(toUrl))) return { ok: true };
     if (blocked) {
       this.recordAudit({
         sessionId,

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { buildSync } from 'esbuild';
 import { type DOMWindow, JSDOM } from 'jsdom';
+import './quick-digest.ts';
 
 const sources = new Map<string, string>();
 /** A content script as the build makes it, by its name in the extension: 'content/accessibility-tree.js'. */

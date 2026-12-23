@@ -35,7 +35,7 @@ export const semantic_tab_search = defineTool({
 export const read_page = defineTool({
   name: 'read_page',
   description:
-    'Build an accessibility tree (piercing open & closed Shadow DOM roots and <slot> elements) with stable [ref_N] identifiers, optional bounding boxes, and token-saving DOM Snapshot Diffing (diff=true returns only +added / ~changed / -removed elements since previous read). Redacts passwords/cards.',
+    'Build an accessibility tree (piercing open Shadow DOM roots, closed ones of custom elements the page has defined, and <slot> elements) with stable [ref_N] identifiers, optional bounding boxes, and token-saving DOM Snapshot Diffing (diff=true returns only +added / ~changed / -removed elements since previous read). Redacts passwords/cards.',
   scope: 'tab',
   risk: 'safe_read',
   params: {

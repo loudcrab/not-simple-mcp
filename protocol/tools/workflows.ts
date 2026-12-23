@@ -44,8 +44,6 @@ export const workflow_recorder = defineTool({
   },
   hidden: {
     action: recorderAction.optional(),
-    id: z.string().optional(),
-    createdAt: z.number().optional(),
   },
 });
 

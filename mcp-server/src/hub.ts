@@ -11,8 +11,8 @@ import { AGENT_LEFT, BrowserLinks, type CallOptions, type PairedBrowser } from '
 import { markUntrusted } from './content.ts';
 import { absolutePaths, resultError, type Args } from './files.ts';
 import { isAllowedHttpOrigin, isValidLocalHost, readBody, sendJson } from './http.ts';
-import { PrimaryLink } from './primary-link.ts';
-import { MCP_PROTOCOL_VERSION, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
+import { PrimaryLink, openHub } from './primary-link.ts';
+import { MCP_VERSIONS, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
 import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, statusProof } from './state.ts';
 
 // Node 18 has WebCrypto but not the global.
@@ -52,6 +52,7 @@ export class NotSimpleMcpCoordinator {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private retries = 0;
   private lastError: Error | null = null;
+  private folderWarning = '';
   private closed = false;
   private running = 0;
 
@@ -77,7 +78,7 @@ export class NotSimpleMcpCoordinator {
       this.lastError = null;
       return;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') {
+      if (!(await this.isTaken(err as NodeJS.ErrnoException))) {
         if (first) throw err;
         this.lastError = err as Error;
         return this.retry();
@@ -93,6 +94,10 @@ export class NotSimpleMcpCoordinator {
     }
     if (this.closed) this.link.close();
   }
+
+  /** On Windows EACCES means that a program on 0.0.0.0 shares the port with nobody, or that Windows keeps it for itself. */
+  private isTaken = async ({ code }: NodeJS.ErrnoException) =>
+    code === 'EADDRINUSE' || (code === 'EACCES' && (await openHub(this.port).then((socket) => Boolean(socket?.destroy()), () => true)));
 
   private retry() {
     if (this.closed) return;
@@ -114,7 +119,8 @@ export class NotSimpleMcpCoordinator {
         if (this.closed) return void server.close(() => resolve());
         try {
           // Only the hub that has the port: one that runs is left alone, and an agent that joins it needs no check.
-          if (!secureDir()) this.log(`Other accounts had access to ${stateDir()} until now. If you do not trust them, close the agents, delete the folder and pair again.`);
+          this.folderWarning = secureDir();
+          if (this.folderWarning) this.log(this.folderWarning);
         } catch (err) {
           server.close(() => reject(err));
           return server.closeAllConnections?.();
@@ -131,13 +137,22 @@ export class NotSimpleMcpCoordinator {
   // ─── WebSocket ──────────────────────────────────────────────────────────────
 
   private acceptSockets(server: http.Server, browsers: BrowserLinks) {
-    const pathOf = (req: http.IncomingMessage) => new URL(req.url || '/', `http://${HOST}`);
+    /** null when it is no address. An exception in one of these listeners would end the process. */
+    const addressOf = (req: http.IncomingMessage) => {
+      try {
+        return new URL(req.url || '/', `http://${HOST}`);
+      } catch {
+        return null;
+      }
+    };
     this.wss = new WebSocketServer({
       server,
       maxPayload: MAX_MESSAGE_BYTES,
       verifyClient: ({ req }: { req: http.IncomingMessage }, done: (ok: boolean, code?: number, message?: string) => void) => {
+        const address = addressOf(req);
+        if (!address) return done(false, 400, 'Bad address');
+        const { pathname, searchParams } = address;
         const { origin, host } = req.headers;
-        const { pathname, searchParams } = pathOf(req);
         if (!isValidLocalHost(host, this.port)) return done(false, 403, 'Forbidden host');
         if (origin && !(pathname === EXTENSION_PATH && origin.startsWith('chrome-extension://'))) return done(false, 403, 'Forbidden origin');
         // A client without the key gets in only to be told how to fix that, see serveClient.
@@ -154,9 +169,11 @@ export class NotSimpleMcpCoordinator {
         done(true);
       },
     });
+    // It repeats the errors of the server, which listen() writes down. Without a listener each one would end the process.
+    this.wss.on('error', () => {});
     this.wss.on('connection', (ws, req) => {
       ws.on('error', (err) => this.log(`Connection error: ${err.message}`));
-      const { pathname, searchParams } = pathOf(req);
+      const { pathname, searchParams } = addressOf(req) as URL;
       if (pathname === MCP_CLIENT_PATH) return this.serveClient(ws, isBearer(req.headers.authorization, loadHubKey()));
       if (!searchParams.has('v')) return void browsers.acceptLegacy(ws);
       const { origin } = req.headers;
@@ -222,6 +239,7 @@ export class NotSimpleMcpCoordinator {
 
   private status(nonce?: unknown) {
     const browsers = this.browsers?.list() ?? [];
+    const listenId = this.browsers?.listenId;
     return {
       ok: true,
       name: 'not-simple-mcp',
@@ -233,7 +251,7 @@ export class NotSimpleMcpCoordinator {
       toolCount: MCP_TOOLS.length,
       extensionConnected: browsers.length > 0,
       connectedBrowsersCount: browsers.length,
-      ...(typeof nonce === 'string' ? { proof: statusProof(loadHubKey(), this.port, nonce) } : {}),
+      ...(typeof nonce === 'string' && listenId ? { listenId, proof: statusProof(loadHubKey(), this.port, listenId, nonce) } : {}),
     };
   }
 
@@ -247,6 +265,7 @@ export class NotSimpleMcpCoordinator {
       httpMcpSessionsCount: this.httpSessions.size,
       pairedBrowsers: Object.entries(pairings?.browsers ?? {}).map(([browserId, { label, pairedAt }]) => ({ browserId, label, pairedAt })),
       pairingFileDamaged: pairings === null,
+      folderWarning: this.folderWarning,
       oldExtensionsAllowed: legacyToken() !== null,
       oldExtensionRefused: this.browsers?.oldExtensionRefused ?? false,
     };
@@ -283,6 +302,11 @@ export class NotSimpleMcpCoordinator {
   }
 
   private async onMcp(req: http.IncomingMessage, res: http.ServerResponse) {
+    const version = req.headers['mcp-protocol-version'];
+    if (version && !MCP_VERSIONS.includes(String(version))) {
+      req.resume();
+      return sendJson(res, 400, rpcError(null, -32000, `Unsupported MCP-Protocol-Version. This hub knows ${MCP_VERSIONS.join(', ')}`));
+    }
     const sent = String(req.headers['mcp-session-id'] || '').trim();
     if (sent && !this.httpSessions.has(sent)) {
       // The answer the MCP specification gives a client so that it initializes again.
@@ -303,7 +327,7 @@ export class NotSimpleMcpCoordinator {
           name: 'not-simple-mcp',
           version: HUB_VERSION,
           transport: 'streamable-http',
-          protocolVersion: MCP_PROTOCOL_VERSION,
+          protocolVersion: MCP_VERSIONS[0],
           endpoint: `http://${HOST}:${this.port}/mcp`,
           toolCount: MCP_TOOLS.length,
         });
@@ -318,6 +342,7 @@ export class NotSimpleMcpCoordinator {
       });
       res.write(`: not-simple-mcp v${HUB_VERSION} streamable-http ready\n\n`);
       const keepalive = setInterval(() => {
+        if (!this.httpSessions.has(sessionId)) return void res.end();
         this.httpSessions.set(sessionId, Date.now());
         res.write(': keepalive\n\n');
       }, 20_000).unref();

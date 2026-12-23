@@ -6,7 +6,8 @@ import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { assertNoSecret } from '../page-marks.ts';
 import { holderOf } from '../running-call.ts';
-import { navigationTarget } from '../security/address.ts';
+import { siteInTab } from '../cdp/on-site.ts';
+import { isHistoryStep, navigationTarget, siteOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import { containsPattern } from '../url-pattern.ts';
 import type { ToolContext } from './context.ts';
@@ -33,7 +34,7 @@ export class NavigationTools {
     }
     if (cdpAttached && args.initScript) {
       await assertNoSecret(tabId, target);
-      initScriptMeta = await this.ctx.cdp.addInitScript(tabId, args.initScript);
+      initScriptMeta = await this.ctx.cdp.addInitScript(tabId, args.initScript, isHistoryStep(target) ? await siteInTab(tabId) : siteOf(target));
     }
 
     this.ctx.cdp.beforeUnloadState.set(tabId, {

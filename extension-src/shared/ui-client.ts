@@ -9,9 +9,14 @@ export function ask<M extends UiMessage>(message: M): Promise<Reply<M['type']>> 
   return chrome.runtime.sendMessage(message);
 }
 
+/** Null when the extension does not answer. A page with a place for errors says so there, until it answers again. */
 export async function getState(): Promise<UiState | null> {
   const state = await ask({ type: 'UI_GET_STATE' }).catch(() => null);
-  return state && 'version' in state ? state : null;
+  const isThere = Boolean(state && 'version' in state);
+  const place = document.getElementById('page-error');
+  if (place && !isThere) place.textContent = t('no_answer');
+  else if (place?.textContent === t('no_answer')) place.textContent = '';
+  return isThere ? (state as UiState) : null;
 }
 
 export const errorOf = (reply: object): string => ('error' in reply && typeof reply.error === 'string' ? reply.error : '');
@@ -19,6 +24,12 @@ export const errorOf = (reply: object): string => ('error' in reply && typeof re
 /** An element the page's own html always has. */
 export const byId = (id: string) => document.getElementById(id) as HTMLElement;
 export const inputById = (id: string) => document.getElementById(id) as HTMLInputElement;
+
+/** One of several buttons is the chosen one: to see, and for a screen reader. */
+export function markChosen(button: Element, isChosen: boolean) {
+  button.classList.toggle('active', isChosen);
+  button.setAttribute('aria-pressed', String(isChosen));
+}
 
 export const t = (key: string, vars?: Record<string, unknown>) => globalThis.NsmI18n.t(key, vars);
 

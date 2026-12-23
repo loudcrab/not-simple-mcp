@@ -4,10 +4,9 @@ import { api, browserStatus, withHub } from '../hub-client.ts';
 import type { PairedBrowser } from '../browsers.ts';
 import { registerNativeHost } from '../native-host.ts';
 import { loadPairings } from '../state.ts';
-import { findAgents, installSkill, register, serverEntry, skillFile } from './agents.ts';
+import { findAgents, installSkill, messageOf, register, serverEntry, skillFile } from './agents.ts';
 import { checkHub, report } from './doctor.ts';
 
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 type PairAnswer = { ok: boolean; error?: string; paired?: boolean; alreadyUsed?: boolean; browser?: PairedBrowser };
 
@@ -41,14 +40,10 @@ export async function setup(entry: string, { code, nativeHost = false, hostsKey 
   const restart: string[] = [];
   for (const agent of agents) {
     await step(agent.name, () => {
-      try {
-        const { changed, copy } = register(agent, entry);
-        if (!changed) return `unchanged, ${agent.config}`;
-        restart.push(agent.name);
-        return `added to ${agent.config}${copy ? `, the old file is ${copy}` : ''}`;
-      } catch (err) {
-        throw new Error(`${agent.config} is not changed: ${messageOf(err)}`);
-      }
+      const { changed, copy, lost } = register(agent, entry);
+      if (!changed) return `unchanged, ${agent.config}`;
+      restart.push(agent.name);
+      return `added to ${agent.config}${copy ? `, the old file is ${copy}` : ''}${lost.length ? `. Only there the entry has: ${lost.join(', ')}` : ''}`;
     });
     await step(`${agent.name} skill`, () => `${installSkill(agent, entry) ? 'installed' : 'unchanged'}, ${skillFile(agent)}`);
   }

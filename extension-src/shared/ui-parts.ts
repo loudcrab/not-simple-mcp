@@ -1,3 +1,4 @@
+import { ANSWERS } from './answers.ts';
 import { ClickGuard } from './click-guard.ts';
 import type { ApprovalDecision, Lifecycle } from './messages.ts';
 
@@ -214,16 +215,10 @@ function createUiParts() {
       );
       if (app.detailPreview) box.append(el('pre', 'nsm-approval-preview', app.detailPreview));
       const btns = el('div', 'nsm-approval-btns');
-      for (const [decision, cls, key] of [
-        ['allow_once', 'accent', 'allow_once'],
-        ['deny', 'danger', 'deny_btn'],
-        ['allow_hour', '', 'allow_hour'],
-        ['allow_session', '', 'allow_session'],
-        ['allow_domain', '', 'allow_domain'],
-      ] as const) {
+      for (const [decision, cls, key] of ANSWERS) {
         btns.append(textButton(t(key), () => guard.counts() && onResolve(app.requestId, decision), cls));
       }
-      box.append(btns);
+      box.append(btns, el('p', 'nsm-approval-note', t('approval_timeout')));
       return [app.requestId, box];
     }));
     if (changed) guard.changed();

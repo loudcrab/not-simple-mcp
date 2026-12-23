@@ -248,7 +248,8 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     if (words.length) return [...new Set(words)].join(', ');
     // The text of a web component is in its host.
     const { host } = el.getRootNode() as ShadowRoot;
-    return attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
+    const label = isSecret && el.labels?.[0];
+    return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
   return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(isUnseen && { isUnseen }) };

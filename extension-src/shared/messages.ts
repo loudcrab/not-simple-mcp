@@ -140,10 +140,6 @@ export interface PermissionPromptPayload {
   requestId: string;
   agentName: string;
   toolName: string;
-  domain: string;
-  riskTier: string;
-  summary: string;
-  detailPreview: string;
 }
 
 /** Service worker (and popup) → content/agent-visual-indicator.ts. */
@@ -250,7 +246,8 @@ export type OffscreenMessage =
 export type ContentMessage =
   | { type: 'OPEN_BG_TAB_FROM_GUARD'; url: string }
   | { type: 'STOP_AGENT_FROM_PAGE' }
-  | { type: 'PERMISSION_PROMPT_RESPONSE'; requestId: string; decision: ApprovalDecision }
+  | { type: 'PERMISSION_PROMPT_DENY'; requestId: string }
+  | { type: 'PERMISSION_PROMPT_SHOW' }
   | { type: 'TAB_ASK_RESPONSE'; requestId: string; decision: 'allow' | 'deny' }
   | ({ type: 'NSM_PICKER_RESULT'; requestId: string } & PickerResult)
   | { type: 'NSM_STICKER_ADDED'; sticker: Sticker }
@@ -335,6 +332,7 @@ export type UiMessage =
   | { type: 'UI_UPDATE_LIFECYCLE'; settings: Partial<LifecycleSettings> }
   | { type: 'UI_TOGGLE_PIN_SESSION' | 'UI_FOCUS_SESSION' | 'UI_CLOSE_SESSION_GROUP'; sessionId: string }
   | { type: 'UI_CLEANUP_COMPLETED' }
+  | { type: 'UI_NEW_GROUP' }
   | { type: 'UI_EMERGENCY_STOP' }
   | { type: 'UI_GET_AUDIT_LOG'; limit?: number; sessionId?: string; riskTier?: string }
   | { type: 'UI_CLEAR_AUDIT_LOG' }

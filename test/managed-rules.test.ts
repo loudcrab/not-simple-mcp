@@ -144,7 +144,8 @@ test('settings and popup show what is locked and why, and offer nothing that can
 
   await administratorSets({});
   await popup.tick();
-  assert.deepEqual([inPopup('[data-preset=autopilot]').disabled, inPopup('[data-preset=autopilot]').title], [false, '']);
+  assert.equal(inPopup('[data-preset=autopilot]').disabled, false);
+  assert.match(inPopup('[data-preset=autopilot]').title, /^Never asks/, 'what the mode does, not who has set it');
   assert.equal(questions().length, 0);
 });
 

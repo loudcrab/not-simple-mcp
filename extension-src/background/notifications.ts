@@ -1,8 +1,9 @@
 // System notifications: an agent finished, waits for the person, or asks for permission.
 import '../shared/i18n.ts';
 import { KeyedLock } from './keyed-lock.ts';
+import type { Approval } from './security/approvals.ts';
 import { loadSoundSettings } from './sound.ts';
-import type { AgentSession } from './tab-group-manager.ts';
+import type { AgentSession, TabGroupManager } from './tab-group-manager.ts';
 
 const { t } = globalThis.NsmI18n;
 const AGENT_PREFIX = 'nsm-agent:';
@@ -16,6 +17,16 @@ export const showTab = async (tabId: number): Promise<boolean> => {
   await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
   return true;
 };
+
+/** The tab an agent used last, or another one of its tabs when that one is gone. */
+export async function showSession(tabGroups: TabGroupManager, sessionId: string): Promise<boolean> {
+  await tabGroups.init();
+  const session = tabGroups.sessions.get(sessionId);
+  if (!session) return false;
+  if (session.lastTabId && (await showTab(session.lastTabId))) return true;
+  const [tab] = await tabGroups.getSessionTabsWithShared(session);
+  return Boolean(tab?.id && (await showTab(tab.id)));
+}
 
 async function isOnScreen(tabId: number) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -38,10 +49,10 @@ export function clearNotification(id: string) {
 }
 
 /** Shown whatever the settings say: without an answer the agent stands still. */
-export function notifyPermission(requestId: string, agentName: string, summary: string) {
+export function notifyPermission({ requestId, agentName, summary, detailPreview }: Approval) {
   show(requestId, {
     title: t('notify_permission', { agent: agentName }),
-    message: summary,
+    message: [summary, detailPreview].filter(Boolean).join('\n'),
     buttons: [{ title: t('allow_once') }, { title: t('deny_btn') }],
   });
 }
