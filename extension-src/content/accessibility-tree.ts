@@ -267,7 +267,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   /** Most icons are decoration, or repeat the name of the button around them. */
   function saysMoreThanItsControl(svg: Element) {
     const role = svg.getAttribute('role');
-    if ((!role && !svg.getAttribute('aria-label')) || role === 'presentation' || role === 'none') return false;
+    if ((!role && !svg.getAttribute('aria-label')) || role === 'presentation' || role === 'none' || (!getLabel(svg) && !isInteractive(svg))) return false;
     const control = svg.parentElement?.closest('a, button, [role="button"], [role="link"]');
     return !control || !getLabel(control);
   }
