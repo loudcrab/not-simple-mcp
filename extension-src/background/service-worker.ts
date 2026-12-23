@@ -17,6 +17,8 @@ import { loadSoundSettings, playSound } from './sound.ts';
 import { sessionStore } from './storage.ts';
 import { WebSocketBridge } from './ws-bridge.ts';
 
+const i18n = globalThis.NsmI18n;
+const { t } = i18n;
 const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
 
 const cdpManager = new CDPDebuggerManager();
@@ -98,12 +100,12 @@ function registerContextMenus() {
   chrome.contextMenus.removeAll(() => {
     void chrome.runtime.lastError;
     const items: chrome.contextMenus.CreateProperties[] = [
-      { id: 'nsm-pick-element', title: 'Pick an element for the agent', contexts: ['page', 'selection'] },
-      { id: 'nsm-pick-region', title: 'Capture an area for the agent', contexts: ['page'] },
-      { id: 'nsm-start-stickers', title: 'Pin feedback notes', contexts: ['page'] },
-      { id: 'nsm-share-tab', title: 'Share this tab with the agent', contexts: ['page', 'action'] },
-      { id: 'nsm-record-workflow', title: 'Start or stop recording', contexts: ['page', 'action'] },
-      { id: 'nsm-emergency-stop', title: 'Stop all agents', contexts: ['page', 'action'] },
+      { id: 'nsm-pick-element', title: t('menu_pick_element'), contexts: ['page', 'selection'] },
+      { id: 'nsm-pick-region', title: t('menu_pick_region'), contexts: ['page'] },
+      { id: 'nsm-start-stickers', title: t('menu_stickers'), contexts: ['page'] },
+      { id: 'nsm-share-tab', title: t('menu_share_tab'), contexts: ['page', 'action'] },
+      { id: 'nsm-record-workflow', title: t('menu_record'), contexts: ['page', 'action'] },
+      { id: 'nsm-emergency-stop', title: t('emergency_stop_title'), contexts: ['page', 'action'] },
     ];
     for (const item of items) {
       chrome.contextMenus.create(item, () => {
@@ -168,21 +170,23 @@ chrome.storage.onChanged.addListener(async (_changes, area) => {
 });
 
 async function bootstrap() {
-  await globalThis.NsmI18n.init();
+  await i18n.init(registerContextMenus);
   await loadSoundSettings();
   await loadPageMarks();
   await securityManager.loadSettings();
   await tabGroupManager.init();
   await workflowManager.init();
   await userscriptManager.init();
-  registerContextMenus();
   await wsBridge.start();
   await chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  bootstrap().catch(console.error);
+  bootstrap()
+    // A new version may have new texts in the chosen language.
+    .then(() => i18n.setLang(i18n.getLang()))
+    .catch(console.error);
 });
 
 chrome.runtime.onStartup.addListener(() => {

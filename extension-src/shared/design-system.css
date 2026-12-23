@@ -325,34 +325,6 @@ textarea {
   color: var(--accent);
 }
 
-.nsm-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.nsm-seg-item {
-  min-height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--pill);
-  background: transparent;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease-out;
-}
-.nsm-seg-item:hover {
-  background: var(--tint);
-}
-.nsm-seg-item.active {
-  background: var(--solid);
-  border-color: var(--solid);
-  color: var(--ink-on-solid);
-  font-weight: 700;
-}
-
 .nsm-input,
 .nsm-select,
 .nsm-textarea {
@@ -372,6 +344,13 @@ textarea {
 .nsm-textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+.nsm-select.nsm-lang {
+  width: auto;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
 }
 .nsm-select option {
   background: var(--bg);

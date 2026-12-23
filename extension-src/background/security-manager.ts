@@ -1,6 +1,7 @@
 // Not Simple MCP — permissions: which calls run at once, which need the person's answer, which are refused, and the log of it.
 
 import { NsmError } from '../../protocol/errors.ts';
+import '../shared/i18n.ts';
 import type { PageMessage, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult } from './dispatch.ts';
 import { clearNotification, notifyPermission } from './notifications.ts';
@@ -15,6 +16,8 @@ import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSi
 import { localStore, managedRules } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
+
+const { t } = globalThis.NsmI18n;
 
 type CheckContext = PermissionContext & Pick<ActionContext, 'summary' | 'script'>;
 
@@ -45,7 +48,6 @@ export class SecurityManager {
   private readonly grants = new Grants();
   readonly approvals = new Approvals();
   auditLog: AuditItem[] = [];
-  uiLang: 'en' | 'ru' = 'en';
   loaded = false;
   private loadPromise: Promise<void> | null = null;
   private auditPersistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,14 +67,6 @@ export class SecurityManager {
     });
   }
 
-  async setUiLang(lang: string) {
-    this.uiLang = lang === 'ru' ? 'ru' : 'en';
-    try {
-      await localStore.set({ nsmUiLang: this.uiLang });
-    } catch {}
-    return this.uiLang;
-  }
-
   async loadSettings() {
     if (this.loaded) return;
     this.loadPromise ??= this.load().finally(() => (this.loadPromise = null));
@@ -81,8 +75,7 @@ export class SecurityManager {
 
   private async load() {
     try {
-      const { nsmSecuritySettings: saved, nsmAuditLog, nsmUiLang } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog', 'nsmUiLang');
-      if (nsmUiLang === 'ru' || nsmUiLang === 'en') this.uiLang = nsmUiLang;
+      const { nsmSecuritySettings: saved, nsmAuditLog } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog');
       if (saved && typeof saved === 'object') {
         const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
         this.own = {
@@ -177,7 +170,7 @@ export class SecurityManager {
 
   classifyAction(toolName: string, args: ActionArgs = {}, context: ActionContext & { url?: string } = {}): Classification {
     const url = context.url || (toolName === 'navigate' ? args.url : '') || '';
-    return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url), ru: this.uiLang === 'ru' });
+    return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url) });
   }
 
   private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[]): 'allow' | 'ask' | 'block' {
@@ -209,7 +202,7 @@ export class SecurityManager {
     const siteBefore = hostOf(await inTab());
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
-    const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls, ru: this.uiLang === 'ru' });
+    const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls });
     const session = this.tabGroupManager?.sessions?.get(sessionId);
     const agentName = context.agentName || session?.agentName || session?.baseTitle || sessionId;
     const logRefusal = (asked: string[], decision: string, why: string) =>
@@ -405,7 +398,6 @@ export class SecurityManager {
       return { ok: true, fromDomain, toDomain };
     }
 
-    const ru = this.uiLang === 'ru';
     const perm = await this.checkToolPermission(
       sessionId,
       tabId,
@@ -415,9 +407,7 @@ export class SecurityManager {
       {
         agentName,
         call,
-        summary: ru
-          ? `Переход между доменами: ${fromDomain || 'пустая страница'} → ${toDomain}`
-          : `Domain transition: ${fromDomain || 'blank page'} → ${toDomain}`,
+        summary: t('ask_site_change', { from: fromDomain || t('ask_blank_page'), to: toDomain }),
       }
     );
     if (!perm.allowed) {

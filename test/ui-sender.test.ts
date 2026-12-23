@@ -12,15 +12,15 @@ const send = (type: string, sender: object, fields: object = {}) =>
   new Promise<{ ok?: boolean; error?: string }>((resolve) =>
     route({ type, ...fields }, sender as chrome.runtime.MessageSender, (reply) => resolve(reply as { ok?: boolean }))
   );
-const setLanguage = async (lang: string, sender: object) => {
-  const { ok } = await send('UI_SET_LANGUAGE', sender, { lang });
-  return { ok, saved: areas.local.nsmUiLang };
+const setTone = async (tone: string, sender: object) => {
+  const { ok } = await send('UI_UPDATE_SOUND', sender, { settings: { tone } });
+  return { ok, saved: (areas.local.nsmSoundSettings as { tone: string }).tone };
 };
 
 test('the settings page saves, although it is open in a tab', async () => {
   const settings = { id: 'self', url: 'chrome-extension://self/options.html', tab: { id: 9 } };
-  assert.deepEqual(await setLanguage('ru', settings), { ok: true, saved: 'ru' });
-  assert.deepEqual(await setLanguage('en', { id: 'self', url: 'chrome-extension://self/popup.html' }), { ok: true, saved: 'en' });
+  assert.deepEqual(await setTone('bell', settings), { ok: true, saved: 'bell' });
+  assert.deepEqual(await setTone('ping', { id: 'self', url: 'chrome-extension://self/popup.html' }), { ok: true, saved: 'ping' });
 });
 
 test('content scripts, web pages and other extensions cannot act as the settings page', async () => {
@@ -33,5 +33,5 @@ test('content scripts, web pages and other extensions cannot act as the settings
     { id: 'other', url: 'chrome-extension://self/options.html' },
     { id: 'self' },
   ];
-  for (const sender of senders) assert.deepEqual(await setLanguage('ru', sender), { ok: false, saved: 'en' }, JSON.stringify(sender));
+  for (const sender of senders) assert.deepEqual(await setTone('bell', sender), { ok: false, saved: 'ping' }, JSON.stringify(sender));
 });

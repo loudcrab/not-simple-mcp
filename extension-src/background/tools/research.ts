@@ -58,14 +58,13 @@ export class ResearchTools {
 
   async runSemanticTabSearch(args: ToolArgs<'semantic_tab_search'>, { sessionId, call }: SessionCall) {
     if (args.scope === 'all_tabs') {
-      const ru = this.ctx.permissions.uiLang === 'ru';
       const perm = await this.ctx.permissions.checkToolPermission(
         sessionId,
         null,
         'chrome_context',
         null,
         { action: 'list_all_tabs', query: args.query },
-        { call, summary: ru ? 'Поиск по тексту всех открытых вкладок' : 'Search the text of all open tabs' }
+        { call, summary: globalThis.NsmI18n.t('ask_search_tabs') }
       );
       assertAllowed(perm);
     }

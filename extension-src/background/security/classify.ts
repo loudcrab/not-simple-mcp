@@ -1,9 +1,12 @@
 // How much a call can do, and the words of the question about it. Pure: the settings come in as arguments.
 import type { ErrorCode } from '../../../protocol/errors.ts';
+import '../../shared/i18n.ts';
 import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
 import { blockedBy, siteRule } from './policy.ts';
+
+const { t } = globalThis.NsmI18n;
 
 /** The arguments of any tool that the rules look at. */
 export interface ActionArgs {
@@ -48,7 +51,6 @@ export interface ActionArgs {
 export interface ActionContext {
   /** Every address the call reaches. */
   urls?: string[];
-  ru?: boolean;
   /** What the page calls the element the call acts on. */
   targetLabel?: string;
   isSensitiveField?: boolean;
@@ -102,20 +104,20 @@ export function addressesOf(toolName: string, args: ActionArgs, url: string): st
 
 const MAX_DETAIL = 600;
 /** Says how much is missing: what a person agrees to must not hide behind the cut. */
-const shorten = (text: string, ru: boolean) =>
-  text.length <= MAX_DETAIL ? text : `${text.slice(0, MAX_DETAIL)}\n… ${ru ? `ещё символов: ${text.length - MAX_DETAIL}` : `${text.length - MAX_DETAIL} more characters`}`;
+const shorten = (text: string) =>
+  text.length <= MAX_DETAIL ? text : `${text.slice(0, MAX_DETAIL)}\n… ${t('ask_more', { n: text.length - MAX_DETAIL })}`;
 
 const blocked = (reason: string, detailPreview: string): Classification => ({ tier: 'blocked', reason, summary: reason, detailPreview });
 
 export function classify(settings: SecuritySettings, toolName: string, args: ActionArgs, context: ActionContext = {}): Classification {
-  const { urls = [], ru = false } = context;
+  const { urls = [] } = context;
   const site = [...new Set(urls.map(hostOf).filter(Boolean))].join(', ');
-  const place = site || (ru ? 'странице' : 'page');
-  const ask = (reason: string, en: string, russian: string, detail: unknown): Classification => ({
+  const place = site || t('ask_page');
+  const ask = (reason: string, summary: string, detail: unknown): Classification => ({
     tier: 'sensitive',
     reason,
-    summary: ru ? russian : en,
-    detailPreview: shorten(String(detail ?? ''), ru),
+    summary,
+    detailPreview: shorten(String(detail ?? '')),
   });
 
   if (toolName === 'tab_ui_overlay') {
@@ -149,8 +151,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     }
     return ask(
       'Agent plan approval for multi-domain navigation',
-      `Approve agent plan (${domains.length} domain(s))`,
-      `План агента (${domains.length} доменов)`,
+      t('ask_plan', { n: domains.length }),
       `Domains: ${domains.join(', ') || '(current)'}\nApproach: ${args.approach || ''}`
     );
   }
@@ -164,48 +165,41 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     if (toolName === 'execute_page_tool' && (act || 'call') === 'call') {
       return ask(
         'Invoking page-exposed WebMCP tool in MAIN world',
-        `Invoke WebMCP page tool "${args.toolName || ''}" on ${place}`,
-        `Вызов WebMCP-инструмента "${args.toolName || ''}" на ${place}`,
+        t('ask_page_tool', { tool: args.toolName, place }),
         JSON.stringify({ toolName: args.toolName, arguments: args.arguments || {} })
       );
     }
     if (toolName === 'set_logpoints' && (act || 'add') === 'add') {
       const at = `${args.urlPattern || ''}:${args.lineNumber || ''}`;
-      return ask('Setting live CDP logpoint expression', `Set CDP Logpoint (${at})`, `Установка CDP Logpoint (${at})`, args.expression);
+      return ask('Setting live CDP logpoint expression', t('ask_logpoint', { at }), args.expression);
     }
     if (toolName === 'navigate' && args.initScript) {
-      return ask(
-        'Injecting pre-document initScript on navigation',
-        `Inject pre-document initScript on ${place}`,
-        `Внедрение initScript на ${place}`,
-        args.initScript
-      );
+      return ask('Injecting pre-document initScript on navigation', t('ask_init_script', { place }), args.initScript);
     }
     if (toolName === 'javascript_tool') {
-      return ask('Arbitrary JavaScript execution in page context', `Execute JavaScript on ${place}`, `Выполнение JavaScript на ${place}`, args.text);
+      return ask('Arbitrary JavaScript execution in page context', t('ask_js', { place }), args.text);
     }
   }
 
   if ((toolName === 'file_upload' || toolName === 'upload_image') && settings.confirmFileUpload) {
     const files = Array.isArray(args.paths) ? args.paths.join(', ') : args.filename || args.imageId || 'image';
-    return ask('Uploading file or image from host/memory to web page', `Upload file to ${place}`, `Загрузка файла: ${place}`, files);
+    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place }), files);
   }
 
   if (toolName === 'read_network_body' && settings.confirmNetworkBody) {
     const id = args.requestId || '';
-    return ask('Reading raw HTTP response body via CDP', `Read HTTP response body (${id})`, `Чтение тела HTTP-ответа (${id})`, `requestId: ${id || 'unknown'}`);
+    return ask('Reading raw HTTP response body via CDP', t('ask_response', { id }), `requestId: ${id || 'unknown'}`);
   }
 
   if (toolName === 'network_intercept' && settings.confirmNetworkMock && ['add', 'mock', 'block', 'set_extra_headers'].includes(String(act))) {
     const pattern = args.urlPattern || '*';
-    return ask('Intercepting / mocking live HTTP traffic', `Intercept/mock network (${pattern})`, `Перехват/мок сети (${pattern})`, `${act}: ${pattern} → ${args.routeAction || 'fulfill'}`);
+    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), `${act}: ${pattern} → ${args.routeAction || 'fulfill'}`);
   }
 
   if (toolName === 'storage_manager' && settings.confirmStorageAccess) {
     return ask(
       'Accessing or modifying browser cookies / web storage',
-      `Access Cookies/Storage (${act}) on ${place}`,
-      `Доступ к Cookies/Storage (${act}) на ${place}`,
+      t('ask_storage', { act, place }),
       `${act} ${args.url || ''} ${args.name || args.key || ''}`.trim()
     );
   }
@@ -213,14 +207,13 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   if (toolName === 'chrome_context' && settings.confirmWorkspaceRead) {
     return ask(
       'Reading browser-wide tabs, bookmarks, history or downloads',
-      context.summary || `Read Chrome context (${act})`,
-      context.summary || `Чтение контекста Chrome (${act})`,
+      context.summary || t('ask_context', { act }),
       args.query ? `query: ${args.query}` : act
     );
   }
 
   if (toolName === 'tabs_manage_mcp' && act === 'adopt_tab' && settings.confirmAdoptTab) {
-    return ask('Adopting an existing user tab into agent session group', `Adopt user tab #${args.tabId}`, `Присоединение пользовательской вкладки #${args.tabId}`, `tabId=${args.tabId}`);
+    return ask('Adopting an existing user tab into agent session group', t('ask_adopt', { id: args.tabId }), `tabId=${args.tabId}`);
   }
 
   if (settings.confirmDangerousClicks && (INPUT_TOOLS.has(toolName) || context.targetLabel) && (toolName !== 'computer' || PRESSES.has(String(act)))) {
@@ -230,8 +223,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
       const what = words.trim().slice(0, 60);
       return ask(
         'Potentially irreversible or financial action detected',
-        `Sensitive action on ${place}: "${what}"`,
-        `Опасное действие на ${place}: "${what}"`,
+        t('ask_risky', { place, what }),
         `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || args.instruction || args.ref || ''}"`
       );
     }
@@ -241,7 +233,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     return {
       tier: 'interact',
       reason: `Input action computer.${act}`,
-      summary: ru ? `Ввод (${act}) на ${place}` : `Input (${act}) on ${place}`,
+      summary: t('ask_input', { act, place }),
       detailPreview: context.targetLabel || JSON.stringify(args).slice(0, 200),
     };
   }
@@ -262,24 +254,17 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   return { tier: 'safe_read', reason: `Read-only / safe action (${toolName})`, summary: toolName, detailPreview: '' };
 }
 
-const SCRIPT_ACTIONS: Record<string, [en: string, ru: string]> = {
-  create: ['Add', 'Добавить'],
-  update: ['Change', 'Изменить'],
-  run_now: ['Run once', 'Запустить один раз'],
-  delete: ['Delete', 'Удалить'],
-  on: ['Turn on', 'Включить'],
-  off: ['Turn off', 'Выключить'],
-};
+const SCRIPT_ACTIONS = new Set(['create', 'update', 'run_now', 'delete', 'on', 'off']);
 
 function classifyUserscript(
   settings: SecuritySettings,
   args: ActionArgs,
-  { script = { ...(args as ScriptInQuestion), js: args.js ?? args.code }, ru }: ActionContext,
-  ask: (reason: string, en: string, ru: string, detail: unknown) => Classification
+  { script = { ...(args as ScriptInQuestion), js: args.js ?? args.code } }: ActionContext,
+  ask: (reason: string, summary: string, detail: unknown) => Classification
 ): Classification | null {
   const act = args.action || 'list';
-  const words = SCRIPT_ACTIONS[act === 'toggle' ? (args.enabled ? 'on' : 'off') : act];
-  if (!words) return null;
+  const change = act === 'toggle' ? (args.enabled ? 'on' : 'off') : act;
+  if (!SCRIPT_ACTIONS.has(change)) return null;
 
   const { name = args.scriptId || 'script', matches = [], excludeMatches = [], world, js, css, rules = [] } = script;
   if (act === 'create' || act === 'update') {
@@ -290,8 +275,8 @@ function classifyUserscript(
   }
   const everywhere = matches.length === 0 || matches.some((pattern) => /^(?:<all_urls>|(?:\*|https?):\/\/\*\/\*)$/.test(pattern));
   const some = matches.slice(0, 3).join(', ') + (matches.length > 3 ? ` + ${matches.length - 3}` : '');
-  const scope = everywhere ? (ru ? 'все сайты' : 'every site') : some;
-  const title = ru ? `${words[1]} скрипт «${name}»: ${scope}` : `${words[0]} userscript "${name}": ${scope}`;
+  const scope = everywhere ? t('ask_every_site') : some;
+  const title = t(`ask_script_${change}`, { name, scope });
   if (!settings.confirmJsExecution) {
     return { tier: 'interact', reason: `Userscript ${act}`, summary: title, detailPreview: matches.join(', ') };
   }
@@ -303,7 +288,7 @@ function classifyUserscript(
     runs && css ? `CSS:\n${css}` : '',
     runs && rules.length ? `rules: ${JSON.stringify(rules)}` : '',
   ];
-  return ask('Creating, running or changing a userscript', title, title, detail.filter(Boolean).join('\n'));
+  return ask('Creating, running or changing a userscript', title, detail.filter(Boolean).join('\n'));
 }
 
 /** A userscript may not name a closed scheme or a blocked site. Wider patterns skip those sites when it is registered. */

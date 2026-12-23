@@ -60,7 +60,6 @@ export function createUiApi(deps: UiApiDeps) {
       version: chrome.runtime.getManifest().version,
       updateVersion: (await sessionStore.get('nsmUpdateVersion')).nsmUpdateVersion,
       extensionId: chrome.runtime.id,
-      uiLang: securityManager.uiLang || 'en',
       bridgeConnected: wsBridge.connected,
       bridgeUrl: wsBridge.bridgeUrl,
       browserId: wsBridge.browserId,
@@ -230,7 +229,6 @@ export function createUiApi(deps: UiApiDeps) {
       ok: true,
       result: await toolExecutor.workflows.handleWorkflowRecorder('ui-workflow', msg.payload || {}),
     }),
-    UI_SET_LANGUAGE: async (msg) => ({ ok: true, uiLang: await securityManager.setUiLang(msg.lang) }),
     async UI_UPDATE_SECURITY(msg) {
       const securitySettings = await securityManager.saveSettings(msg.settings || {});
       if (msg.settings?.enableInteractiveTabUi === false) {

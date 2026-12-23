@@ -11,7 +11,6 @@ import type { Schedule, Workflow } from './workflow-manager.ts';
 interface LocalKeys {
   nsmSecuritySettings: Partial<SecuritySettings>;
   nsmAuditLog: AuditItem[];
-  nsmUiLang: string;
   nsmLifecycleSettings: Partial<LifecycleSettings>;
   nsmSoundSettings: Partial<SoundSettings>;
   nsmWorkflows: Workflow[];
