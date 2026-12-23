@@ -20,11 +20,18 @@ export function lockedBy(rules: ManagedRules): LockedSettings {
   };
 }
 
+/** `*.site.example` still names a site, `*` and `*.com` do not. */
+const namesSite = (pattern: string) => !pattern.includes('*') || /^\*\.[^*]*[^*.]\.[^*]+$/.test(pattern);
+
 export function tighten(own: SecuritySettings, locked: LockedSettings): SecuritySettings {
+  const allowed = (...switches: (keyof SecuritySettings)[]) =>
+    switches.some((key) => locked.switches.includes(key)) ? own.allowedDomains.filter(namesSite) : own.allowedDomains;
   return {
     ...own,
     ...Object.fromEntries(locked.switches.map((key) => [key, DEFAULT_SECURITY_SETTINGS[key]])),
     preset: locked.presets.includes(own.preset) ? PRESETS[locked.presets.length] : own.preset,
+    allowedDomains: allowed('confirmNewDomains', 'confirmDomainTransition'),
+    allowedProtected: allowed('protectSensitiveSites'),
     blockedDomains: [...new Set([...own.blockedDomains, ...locked.blockedDomains])],
   };
 }

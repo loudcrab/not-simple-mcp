@@ -68,6 +68,7 @@ export function createUiApi(deps: UiApiDeps) {
       extensionId: chrome.runtime.id,
       bridge: bridge.view(),
       securitySettings: securityManager.getSettings(),
+      ownAllowedDomains: securityManager.own.allowedDomains,
       ownBlockedDomains: securityManager.own.blockedDomains,
       lockedSettings: securityManager.locked,
       soundSettings,

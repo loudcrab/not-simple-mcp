@@ -36,8 +36,10 @@ export const SENSITIVE_SITES = [
   '*.bitwarden.com',
 ];
 
-export const isAllowedSite = (settings: SecuritySettings, domain: string) =>
-  settings.allowedDomains.some((pattern) => matchDomainPattern(domain, pattern));
+export const isAllowedSite = ({ allowedDomains }: Pick<SecuritySettings, 'allowedDomains'>, domain: string) =>
+  allowedDomains.some((pattern) => matchDomainPattern(domain, pattern));
+const isOpenedByPerson = ({ allowedDomains, allowedProtected = allowedDomains }: SecuritySettings, domain: string) =>
+  isAllowedSite({ allowedDomains: allowedProtected }, domain);
 
 /** The person's own rule that covers this address. */
 export function blockRule(settings: SecuritySettings, url: string): string | null {
@@ -50,7 +52,7 @@ function sensitiveRule(settings: SecuritySettings, url: string): string | null {
   if (!settings.protectSensitiveSites || settings.preset === 'autopilot') return null;
   const domain = hostOf(url);
   const rule = SENSITIVE_SITES.find((pattern) => matchDomainPattern(domain, pattern));
-  return rule === undefined || isAllowedSite(settings, domain) ? null : `sensitiveSitePreset (${rule})`;
+  return rule === undefined || isOpenedByPerson(settings, domain) ? null : `sensitiveSitePreset (${rule})`;
 }
 
 export const siteRule = (settings: SecuritySettings, url: string) => blockRule(settings, url) ?? sensitiveRule(settings, url);
@@ -71,7 +73,7 @@ export const closedFor = (settings: SecuritySettings, toolName: string, url: str
 function blockedPages(settings: SecuritySettings): { host: string; path: string }[] {
   const rules = [...settings.blockedDomains];
   if (settings.protectSensitiveSites && settings.preset !== 'autopilot') {
-    rules.push(...SENSITIVE_SITES.filter((pattern) => !isAllowedSite(settings, pattern.replace(/^\*\./, ''))));
+    rules.push(...SENSITIVE_SITES.filter((pattern) => !isOpenedByPerson(settings, pattern.replace(/^\*\./, ''))));
   }
   return rules.flatMap((rule) => {
     const { host, path } = splitSitePattern(rule);

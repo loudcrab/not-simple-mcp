@@ -314,7 +314,7 @@ export class SecurityManager {
     else if (decision === 'allow_session' || decision === 'allow_domain') {
       await this.grants.add({ ...grant, expiresAt: null }, asked);
       // The action is allowed all the same: only the next session has to ask again.
-      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.settings.allowedDomains, ...asked] }).catch(console.error);
+      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.own.allowedDomains, ...asked] }).catch(console.error);
     } else if (decision !== 'allow_once') {
       return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
     }
