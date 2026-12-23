@@ -1,4 +1,7 @@
+import assert from 'node:assert/strict';
 import { after } from 'node:test';
+import type { Approval } from '../extension-src/background/security/approvals.ts';
+import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
 import { installFakeChrome } from './fake-chrome.ts';
 
 /** Lets everything that waits for a fake answer go on; works with mocked timers too. */
@@ -32,11 +35,23 @@ export async function startWorker(prepare: (browser: ReturnType<typeof installFa
         (listener as (m: unknown, s: unknown, reply: (r: never) => void) => unknown)(message, { id: 'self', url: 'chrome-extension://self/popup.html', ...sender }, resolve);
       }
     });
+  /** What the person is asked right now. */
+  const questions = () => (browser.toExtension.filter((m) => m.type === 'APPROVAL_QUEUE_UPDATED').at(-1)?.approvals ?? []) as Approval[];
+  /** Waits for the next question and answers it. */
+  const answer = async (decision: ApprovalDecision): Promise<Approval> => {
+    for (let i = 0; i < 20 && questions().length === 0; i++) await settle();
+    const [question] = questions();
+    assert.ok(question, 'nobody was asked');
+    await ask({ type: 'UI_RESOLVE_APPROVAL', requestId: question.requestId, decision });
+    return question;
+  };
   // Ends the sessions, or their timers would keep the test process alive.
   after(() => ask({ type: 'UI_EMERGENCY_STOP' }));
   return {
     ...browser,
     ask,
+    questions,
+    answer,
     call: async (sessionId: string, tool: string, args: object = {}) => {
       const { result, error } = await ask({ type: 'POPUP_EXECUTE_TOOL', sessionId, tool, arguments: args });
       if (error) throw new Error(String(error));

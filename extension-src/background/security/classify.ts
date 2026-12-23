@@ -195,8 +195,8 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   if (toolName === 'chrome_context' && settings.confirmWorkspaceRead) {
     return ask(
       'Reading browser-wide tabs, bookmarks, history or downloads',
-      `Read Chrome context (${act})`,
-      `Чтение контекста Chrome (${act})`,
+      context.summary || `Read Chrome context (${act})`,
+      context.summary || `Чтение контекста Chrome (${act})`,
       args.query ? `query: ${args.query}` : act
     );
   }
