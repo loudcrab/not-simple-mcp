@@ -10,7 +10,8 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
     const fw = typeof window.__nsmInspectFramework === 'function' ? window.__nsmInspectFramework(el) : null;
     const r = el.getBoundingClientRect();
     let selector = el.tagName.toLowerCase();
-    if (el.id) selector += '#' + el.id;
+    const id = el.getAttribute('id') || '';
+    if (id) selector += '#' + id;
     else if (typeof el.className === 'string' && el.className.trim()) {
       selector += '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.');
     }
@@ -23,7 +24,7 @@ import type { DevToolsSelection, UiMessage } from './shared/messages.ts';
     return {
       ref,
       tagName: el.tagName.toLowerCase(),
-      id: el.id || '',
+      id,
       className: typeof el.className === 'string' ? el.className.slice(0, 160) : '',
       selector,
       attributes: attrs,

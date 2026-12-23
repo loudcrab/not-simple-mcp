@@ -331,7 +331,8 @@ export function replayDrag(sRef: string | null, eRef: string | null, x0: number,
 
 export function scrollAtPoint(cx: number, cy: number, dx: number, dy: number) {
   let el: Element | null = window.__nsmElementAt?.(cx, cy) ?? null;
-  while (el && el !== document.body && el !== document.documentElement) {
+  // A page can turn the way up into a circle.
+  for (let depth = 0; el && depth < 512 && el !== document.body && el !== document.documentElement; depth++) {
     const st = window.getComputedStyle(el);
     const canY = (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
     const canX = (st.overflowX === 'auto' || st.overflowX === 'scroll') && el.scrollWidth > el.clientWidth;
