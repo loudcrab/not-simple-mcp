@@ -1,21 +1,25 @@
 import { isSecretName, nameOfMember, REDACTED } from '../../shared/sensitive.ts';
 
-/** Tokens that are secret under any name: JWT and the keys of well-known services. */
-const TOKEN_RE = /\beyJ[\w-]{10,}(?:\.[\w-]*){1,4}|\b(?:gh[pousr]_|AIza|xox[abprs]-|[sr]k_(?:live|test)_)[\w-]{10,}/g;
+/** Tokens that are secret under any name: JWT, when there is a dot in it, and the keys of well-known services. */
+const JWT_RE = /\beyJ[\w-]{10,}(?:\.[\w-]*){0,4}/g;
+const KEY_RE = /\b(?:gh[pousr]_|AIza|xox[abprs]-|[sr]k_(?:live|test)_)[\w-]{10,}/g;
 /** The digit or the length tells a token from the words "basic information". */
 const SCHEME_RE = /\b(bearer|basic)\s+(?=\S*[\d=]|\S{20})[\w.~+/=-]{8,}/gi;
 const USER_INFO_RE = /\/\/[^\s/@:"'<>]*:[^\s/@"'<>]+@/g;
 // The text comes from any page: every repetition below is bounded or cannot fail, so none of them gets slow on purpose.
-const FIELD_TAG_RE = /<(?:input|meta)\b(?:"[^"]*"|'[^']*'|[^<>"'])*/gi;
-const PART_RE = /((?<![^\n])content-disposition:[^\r\n]*?\bname="?([^"\r\n;]{1,80})[^\r\n]*(?:\r?\n[^\r\n]+){0,20}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--|$)/gi;
+// The "+" inside a group is for a picture of 10 MB in a script: one sign at a time it does not fit into the memory of an expression.
+const FIELD_TAG_RE = /<(?:input|meta)\b(?:"[^"]*"|'[^']*'|[^<>"']+)*/gi;
+const PART_RE = /((?<![^\n])content-disposition:(?=[^\r\n]*?\bname="?([^"\r\n;]{1,80}))[^\r\n]*(?:\r?\n[^\r\n]+){0,20}\r?\n\r?\n)([\s\S]*?)(?=\r?\n--|$)/gi;
 const ELEMENT_RE = /(<([\w:.-]{1,80})(?:\s[^<>]{0,500})?>\s*)(?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<\s][^<]*(?=<\/|$))/g;
 /** JSON or GraphQL inside a JSON string: \"password\": \"…\" and password: \"…\". */
 const ESCAPED_MEMBER_RE = /((?:(?<!\\)\\{1,15}"([^"\\]{1,80})\\{1,15}"|(?<![\w$-])([\w$-]{1,64}))\s{0,9}:\s{0,9}\\{1,15}")([\s\S]*?)(?=\\{1,15}"|$)/g;
 const MEMBER_RE = /"([^"\\]{1,80})"\s*:\s*(?=["[{\d-])/g;
 const TEXT_MEMBER_RE = /"(\w{1,20})"\s*:\s*"([^"\\]{1,80})"/g;
-const LITERAL_RE = /(?<![\w$.-])([\w$.-]{1,64})('?\s*[:=]\s*)(["'`])((?:(?!\3)[^\\\n]|\\.)+)/g;
+const LITERAL_RE = /(?<![\w$.-])([\w$.-]{1,64})('?\s*[:=]\s*)(["'`])((?:[^\\\n"'`]+|(?!\3)["'`]|\\.)+)/g;
 const LINE_RE = /^([ \t]*)([\w-]{2,60})(:[ \t]+)(\S.*)$/gm;
 const CODE_END_RE = /[,;{([]$/;
+/** Addresses inside one another: a page could go on for thousands of them. */
+const MAX_NESTED = 10;
 const PAIR_RE = /(^|[?&#\s,;])([^\s=&?#;,"'<>()`]{1,100})=([^\s&#;"'<>`]+)/g;
 
 const utf8 = new TextDecoder();
@@ -49,11 +53,19 @@ function valueEnd(text: string, from: number) {
 
 /** The members that hold a text beside the value that starts at `start`. A generator, because few values need them. */
 function* membersBeside(text: string, start: number): Generator<[name: string, value: string]> {
-  const before = text.slice(Math.max(0, start - 500), start);
-  const end = /[[{]/.test(text[start]) ? text.length : valueEnd(text, start);
-  // shortcut: an object inside this one ends the search, take the depth into account when a real body needs it.
-  const members = before.slice(before.lastIndexOf('{') + 1) + text.slice(end, end + 500).split('}', 1)[0];
-  for (const [, name, value] of members.matchAll(TEXT_MEMBER_RE)) yield [name, value];
+  // shortcut: after an object or a list nothing is looked at, find its end when a real body needs it.
+  const end = /[[{]/.test(text[start]) ? text.length : text[start] === '"' ? valueEnd(text, start) : start;
+  const before = text.slice(Math.max(0, start - 500), start).split(/([{}])/).reverse();
+  const after = text.slice(end, end + 500).split(/([{}])/);
+  for (const [parts, opens] of [[before, '}'], [after, '{']] as const) {
+    let depth = 0;
+    for (const part of parts) {
+      if (part === opens) depth++;
+      else if (/^[{}]$/.test(part)) {
+        if (--depth < 0) break;
+      } else if (!depth) for (const [, name, value] of part.matchAll(TEXT_MEMBER_RE)) yield [name, value];
+    }
+  }
 }
 
 function redactMembers(text: string) {
@@ -81,7 +93,7 @@ function redactField(tag: string) {
 }
 
 /** Takes passwords, tokens and keys out of an address, a request, an answer or a console message; the rest stays as it is. */
-export function redactSecrets(text: string): string {
+export function redactSecrets(text: string, nested = 0): string {
   const hide = (all: string, before: string, name: string, after: string) => (isSecretName(name) ? before + name + after : all);
   return redactMembers(
     text
@@ -101,12 +113,13 @@ export function redactSecrets(text: string): string {
       }
       if (!value.includes('%')) return all;
       const plain = decode(value);
-      const clean = redactSecrets(plain);
+      const clean = nested < MAX_NESTED ? redactSecrets(plain, nested + 1) : REDACTED;
       return clean === plain ? all : `${before}${name}=${encodeURIComponent(clean.toWellFormed())}`;
     })
     .replace(USER_INFO_RE, `//${REDACTED}@`)
     .replace(SCHEME_RE, `$1 ${REDACTED}`)
-    .replace(TOKEN_RE, REDACTED);
+    .replace(JWT_RE, (all) => (all.includes('.') ? REDACTED : all))
+    .replace(KEY_RE, REDACTED);
 }
 
 export function redactHeaders(headers: Record<string, string> = {}): Record<string, string> {

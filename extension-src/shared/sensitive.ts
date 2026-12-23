@@ -16,13 +16,16 @@ const SENSITIVE_AUTOCOMPLETE = new Set([
 /** The page says that the field is for a mail, a name or an address: "PIN code" is a postal code in India. */
 const ORDINARY_AUTOCOMPLETE_RE = /^(?:email|tel|username|nickname|name|(?:given|additional|family|cc|country)-name|organization|street-address|address-(?:line|level)|postal-code|country|bday|url)/;
 
+/** Accents stand in order after NFKD, and that takes the square of their number: like Unicode itself advises, 30 of them count. */
+const inParts = (text: string) => text.replace(/([\p{M}\uff9e\uff9f]{30})[\p{M}\uff9e\uff9f]+/gu, '$1').normalize('NFKD');
+
 /**
  * Every name and label is compared as words in small letters without accents, digits and signs, with a space around each:
  * accessToken2, access-token and "Access token *" are all " access token ". A pattern that does not begin with a space also
  * fits the end of a longer word: csrfmiddlewaretoken, Kreditkartennummer.
  */
 function wordsOf(text: string): string {
-  const plain = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC');
+  const plain = inParts(text).replace(/[\u0300-\u036f]/g, '').normalize('NFKC');
   const parted = plain.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2');
   const named = parted.toLowerCase().replace(/(?<!\d)2 ?fa(?![a-z\d])/g, ' two factor ');
   return ` ${named.replace(/[^\p{L}\p{M}]+/gu, ' ').trim()} `;
@@ -229,7 +232,7 @@ export function isSensitiveField(el: Element): boolean {
  * The same text in every case, for CSS and scripts change it: ß, ẞ and SS are one, so are i, I, ı and İ, wide and usual letters,
  * and one space and several. Accents are left out, because Greek capitals have none.
  */
-const inOneCase = (text: string): string => text.replace(/\s+/g, ' ').toLowerCase().toUpperCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+const inOneCase = (text: string): string => inParts(text.replace(/\s+/g, ' ').toLowerCase().toUpperCase()).replace(/[\u0300-\u036f]/g, '');
 /** A shorter one would take ordinary words with it: it counts only as it was typed. */
 const countsInAnyCase = (typed: string) => inOneCase(typed).length > 3;
 const isSameTyped = (typed: string, text: string) => typed === text || (countsInAnyCase(typed) && inOneCase(typed) === inOneCase(text));
