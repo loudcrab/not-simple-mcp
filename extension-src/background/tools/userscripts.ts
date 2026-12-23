@@ -1,12 +1,26 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
-import { formatUserScript } from '../userscript-manager.ts';
+import { formatUserScript, type Userscript } from '../userscript-manager.ts';
 import type { ToolContext } from './context.ts';
 
 export class UserscriptTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async runUserscriptManager(args: ToolArgs<'userscript_manager'>, { sessionId, startTs, call }: SessionCall) {
+  /** The script the call is about, as it will be after `create` and `update`. */
+  private scriptMeant(args: Partial<ToolArgs<'userscript_manager'>>): Userscript | undefined {
+    const { userscripts } = this.ctx;
+    if (args.action === 'create' || args.action === 'update') return userscripts.draft(args);
+    if (args.action !== 'toggle' && args.action !== 'delete' && args.action !== 'run_now') return undefined;
+    const script = userscripts.findScript(args.scriptId || args.name);
+    if (!script) throw new Error(`Userscript '${args.scriptId || args.name || ''}' not found`);
+    return script;
+  }
+
+  async runUserscriptManager(rawArgs: ToolArgs<'userscript_manager'>, { sessionId, startTs, call }: SessionCall) {
+    await this.ctx.userscripts.init();
+    const script = this.scriptMeant(rawArgs);
+    // Without `enabled` it is the other way round from now, not from whenever the person answers.
+    const args = rawArgs.action === 'toggle' ? { ...rawArgs, enabled: rawArgs.enabled ?? !script?.enabled } : rawArgs;
     let targetTabUrl: string | null = null;
     if (typeof args.tabId === 'number') {
       const asserted = await this.ctx.tabGroups.assertTabConfinement(sessionId, args.tabId);
@@ -18,10 +32,10 @@ export class UserscriptTools {
       'userscript_manager',
       targetTabUrl,
       args,
-      { call }
+      { call, script }
     );
     assertAllowed(perm);
-    const res = await this.handleUserscriptManager(args, targetTabUrl);
+    const res = await this.handleUserscriptManager(args, targetTabUrl, script);
     this.ctx.permissions.recordAudit({
       sessionId,
       tabId: args.tabId || null,
@@ -35,7 +49,7 @@ export class UserscriptTools {
     return res;
   }
 
-  async handleUserscriptManager(args: Partial<ToolArgs<'userscript_manager'>>, currentTabUrl: string | null) {
+  async handleUserscriptManager(args: Partial<ToolArgs<'userscript_manager'>>, currentTabUrl: string | null, script = this.scriptMeant(args)) {
     await this.ctx.userscripts.init();
     const action = args.action || 'list';
 
@@ -59,7 +73,7 @@ export class UserscriptTools {
     }
 
     if (action === 'create' || action === 'update') {
-      return this.ctx.userscripts.createOrUpdate(args);
+      return this.ctx.userscripts.save(script as Userscript, args.applyToOpenTabs);
     }
 
     if (action === 'toggle') {

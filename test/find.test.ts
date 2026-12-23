@@ -27,16 +27,23 @@ const PAGE = `<button id="del">Delete everything</button><a href="/home">Home</a
   <label for="ok">I agree</label><input id="ok" type="checkbox">
   <label for="c">Color</label><select id="c"><option value="r">Red</option><option value="g">Green</option></select>`;
 
+/** What the dispatcher does: finds the element, then acts on it. */
+async function smartAct({ input }: ReturnType<typeof inputTools>, instruction: string) {
+  const args = { tabId: 1, instruction };
+  return input.handleSmartAct(SESSION, 1, args, await input.aim('smart_act', 1, args));
+}
+
 test('smart_act refuses to act when a word of the instruction is not on the element', async () => {
-  const { input, cdp } = inputTools(PAGE);
-  await assert.rejects(input.handleSmartAct(SESSION, 1, { tabId: 1, instruction: 'click Purple elephant' }), /could not find/);
-  await assert.rejects(input.handleSmartAct(SESSION, 1, { tabId: 1, instruction: 'click Delete invoice' }), /Delete everything/);
-  assert.deepEqual(cdp.mouse(), []);
+  const tools = inputTools(PAGE);
+  await assert.rejects(smartAct(tools, 'click Purple elephant'), /could not find/);
+  await assert.rejects(smartAct(tools, 'click Delete invoice'), /Delete everything/);
+  assert.deepEqual(tools.cdp.mouse(), []);
 });
 
 test('smart_act types, checks, selects and presses keys as told', async () => {
-  const { input, cdp, page } = inputTools(PAGE);
-  const act = (instruction: string) => input.handleSmartAct(SESSION, 1, { tabId: 1, instruction });
+  const tools = inputTools(PAGE);
+  const { cdp, page } = tools;
+  const act = (instruction: string) => smartAct(tools, instruction);
   const field = <T extends Element>(id: string) => page.document.getElementById(id) as unknown as T;
   await act('type "Batumi" in Search site');
   assert.equal(field<HTMLInputElement>('q').value, 'Batumi');

@@ -1,6 +1,7 @@
 // How much a call can do, and the words of the question about it. Pure: the settings come in as arguments.
 import type { ErrorCode } from '../../../protocol/errors.ts';
 import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
+import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
 import { blockedBy, siteRule } from './policy.ts';
 
@@ -15,6 +16,7 @@ export interface ActionArgs {
   customUrlTemplate?: string;
   domain?: string;
   domains?: string[];
+  enabled?: boolean;
   engine?: string;
   expression?: string;
   fields?: { selector?: string; value?: unknown }[];
@@ -52,7 +54,11 @@ export interface ActionContext {
   isSensitiveField?: boolean;
   /** Says it better than the tool and the site would. */
   summary?: string;
+  /** The userscript the call is about, as it will be saved. */
+  script?: ScriptInQuestion;
 }
+
+type ScriptInQuestion = Partial<Pick<Userscript, 'name' | 'matches' | 'excludeMatches' | 'world' | 'js' | 'css' | 'rules'>>;
 
 export interface Classification {
   /** Set when the refusal is not a security rule. */
@@ -63,12 +69,19 @@ export interface Classification {
   detailPreview: string;
 }
 
-export const DANGEROUS_ACTION_RE =
-  /(?:pay|buy|checkout|purchase|order|transfer|wire|send|submit\s+payment|delete|remove|destroy|drop|purge|merge|deploy|publish|approve|confirm\s+order|оплат|купит|перевест|удал|опублик|отправ|подтверд)/i;
+const DANGEROUS_WORDS = [
+  'pay|buy|check ?out|purchase|(?<!sort )order(?! by)|transfer|wire|send|delete|remove|destroy|drop(?! ?(?:down|zone))|purge|merge|deploy|publish|approve',
+  '(?:submit|confirm|make|complete|authorize) (?:\\p{L}+ )?payment',
+  'оплат(?:ить|ите|и|а|у)|куп(?:ить|ите|и)|перевести|переведите|удал(?:ить|ите|и|ять|яйте|ение)|опублик(?:овать|уйте|уй)',
+  'отправ(?:ить|ьте|ь|лять|ляйте|ка)|подтверд(?:ить|ите|и)',
+];
+const DANGEROUS_RE = new RegExp(`(?<!\\p{L})(?:${DANGEROUS_WORDS.join('|')})(?!\\p{L})`, 'iu');
+/** Whole words only: "sender" and "dropdown" are harmless. `deleteAll` and `delete-all` are "delete all". */
+export const isDangerous = (text: string) => DANGEROUS_RE.test(text.replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, '$1 $2').replace(/[\s_-]+/g, ' '));
 
 const INPUT_TOOLS = new Set(['computer', 'smart_act', 'form_input']);
 const PASSIVE_COMPUTER = new Set(['screenshot', 'zoom', 'wait', 'scroll_to']);
-const PRESSES = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'type', 'key']);
+const PRESSES = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'left_click_drag', 'type', 'key']);
 const INTERACTIVE = new Set(['navigate', 'form_input', 'smart_act', 'resize_window', 'gif_creator', 'handle_dialog', 'configure_webauthn']);
 
 /** Tools whose addresses are pages they will open. Reading a new site needs an answer as much as visiting it does. */
@@ -87,6 +100,11 @@ export function addressesOf(toolName: string, args: ActionArgs, url: string): st
   ];
 }
 
+const MAX_DETAIL = 600;
+/** Says how much is missing: what a person agrees to must not hide behind the cut. */
+const shorten = (text: string, ru: boolean) =>
+  text.length <= MAX_DETAIL ? text : `${text.slice(0, MAX_DETAIL)}\n… ${ru ? `ещё символов: ${text.length - MAX_DETAIL}` : `${text.length - MAX_DETAIL} more characters`}`;
+
 const blocked = (reason: string, detailPreview: string): Classification => ({ tier: 'blocked', reason, summary: reason, detailPreview });
 
 export function classify(settings: SecuritySettings, toolName: string, args: ActionArgs, context: ActionContext = {}): Classification {
@@ -97,7 +115,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     tier: 'sensitive',
     reason,
     summary: ru ? russian : en,
-    detailPreview: String(detail ?? ''),
+    detailPreview: shorten(String(detail ?? ''), ru),
   });
 
   if (toolName === 'tab_ui_overlay') {
@@ -133,12 +151,12 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
       'Agent plan approval for multi-domain navigation',
       `Approve agent plan (${domains.length} domain(s))`,
       `План агента (${domains.length} доменов)`,
-      `Domains: ${domains.join(', ') || '(current)'}\nApproach: ${String(args.approach || '').slice(0, 400)}`
+      `Domains: ${domains.join(', ') || '(current)'}\nApproach: ${args.approach || ''}`
     );
   }
 
   if (toolName === 'userscript_manager') {
-    const known = classifyUserscript(settings, args, ask);
+    const known = classifyUserscript(settings, args, context, ask);
     if (known) return known;
   }
 
@@ -148,29 +166,29 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
         'Invoking page-exposed WebMCP tool in MAIN world',
         `Invoke WebMCP page tool "${args.toolName || ''}" on ${place}`,
         `Вызов WebMCP-инструмента "${args.toolName || ''}" на ${place}`,
-        JSON.stringify({ toolName: args.toolName, arguments: args.arguments || {} }).slice(0, 400)
+        JSON.stringify({ toolName: args.toolName, arguments: args.arguments || {} })
       );
     }
     if (toolName === 'set_logpoints' && (act || 'add') === 'add') {
       const at = `${args.urlPattern || ''}:${args.lineNumber || ''}`;
-      return ask('Setting live CDP logpoint expression', `Set CDP Logpoint (${at})`, `Установка CDP Logpoint (${at})`, String(args.expression || '').slice(0, 400));
+      return ask('Setting live CDP logpoint expression', `Set CDP Logpoint (${at})`, `Установка CDP Logpoint (${at})`, args.expression);
     }
     if (toolName === 'navigate' && args.initScript) {
       return ask(
         'Injecting pre-document initScript on navigation',
         `Inject pre-document initScript on ${place}`,
         `Внедрение initScript на ${place}`,
-        String(args.initScript).slice(0, 500)
+        args.initScript
       );
     }
     if (toolName === 'javascript_tool') {
-      return ask('Arbitrary JavaScript execution in page context', `Execute JavaScript on ${place}`, `Выполнение JavaScript на ${place}`, String(args.text || '').slice(0, 600));
+      return ask('Arbitrary JavaScript execution in page context', `Execute JavaScript on ${place}`, `Выполнение JavaScript на ${place}`, args.text);
     }
   }
 
   if ((toolName === 'file_upload' || toolName === 'upload_image') && settings.confirmFileUpload) {
     const files = Array.isArray(args.paths) ? args.paths.join(', ') : args.filename || args.imageId || 'image';
-    return ask('Uploading file or image from host/memory to web page', `Upload file to ${place}`, `Загрузка файла: ${place}`, files.slice(0, 400));
+    return ask('Uploading file or image from host/memory to web page', `Upload file to ${place}`, `Загрузка файла: ${place}`, files);
   }
 
   if (toolName === 'read_network_body' && settings.confirmNetworkBody) {
@@ -208,7 +226,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   if (settings.confirmDangerousClicks && (INPUT_TOOLS.has(toolName) || context.targetLabel) && (toolName !== 'computer' || PRESSES.has(String(act)))) {
     const fields = Array.isArray(args.fields) ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`) : [];
     const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
-    if (context.isSensitiveField || DANGEROUS_ACTION_RE.test(words)) {
+    if (context.isSensitiveField || isDangerous(words)) {
       const what = words.trim().slice(0, 60);
       return ask(
         'Potentially irreversible or financial action detected',
@@ -244,31 +262,48 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   return { tier: 'safe_read', reason: `Read-only / safe action (${toolName})`, summary: toolName, detailPreview: '' };
 }
 
+const SCRIPT_ACTIONS: Record<string, [en: string, ru: string]> = {
+  create: ['Add', 'Добавить'],
+  update: ['Change', 'Изменить'],
+  run_now: ['Run once', 'Запустить один раз'],
+  delete: ['Delete', 'Удалить'],
+  on: ['Turn on', 'Включить'],
+  off: ['Turn off', 'Выключить'],
+};
+
 function classifyUserscript(
   settings: SecuritySettings,
   args: ActionArgs,
+  { script = { ...(args as ScriptInQuestion), js: args.js ?? args.code }, ru }: ActionContext,
   ask: (reason: string, en: string, ru: string, detail: unknown) => Classification
 ): Classification | null {
   const act = args.action || 'list';
-  const interact = (reason: string, detail: unknown): Classification => ({
-    tier: 'interact',
-    reason,
-    summary: `userscript_manager.${act}`,
-    detailPreview: String(detail || ''),
-  });
-  if (act === 'toggle' || act === 'delete') return interact(`Modify userscript state (${act})`, args.scriptId || args.name);
-  if (!['create', 'update', 'run_now'].includes(act)) return null;
+  const words = SCRIPT_ACTIONS[act === 'toggle' ? (args.enabled ? 'on' : 'off') : act];
+  if (!words) return null;
 
-  const source = String(args.code || args.js || '');
-  const inHeader = source.includes('==UserScript==') ? [...source.matchAll(/^\s*\/\/\s*@(?:match|include)\s+(.+?)\s*$/gim)].map((m) => m[1]) : [];
-  for (const pattern of [...(Array.isArray(args.matches) ? args.matches : []), ...inHeader]) {
-    const refused = refusedPattern(settings, pattern);
-    if (refused) return blocked(refused, pattern);
+  const { name = args.scriptId || 'script', matches = [], excludeMatches = [], world, js, css, rules = [] } = script;
+  if (act === 'create' || act === 'update') {
+    for (const pattern of matches) {
+      const refused = refusedPattern(settings, pattern);
+      if (refused) return blocked(refused, pattern);
+    }
   }
-  if (!settings.confirmJsExecution) return interact(`Userscript ${act}`, args.name || args.scriptId);
-  const title = `Userscript (${act}): "${args.name || args.scriptId || 'script'}"`;
-  const code = String(args.code || args.js || args.css || JSON.stringify(args.rules || [])).slice(0, 500);
-  return ask('Creating or executing persistent userscript / site mod', title, title, `matches: ${(args.matches || ['(header/@match)']).join(', ')}\n${code}`);
+  const everywhere = matches.length === 0 || matches.some((pattern) => /^(?:<all_urls>|(?:\*|https?):\/\/\*\/\*)$/.test(pattern));
+  const some = matches.slice(0, 3).join(', ') + (matches.length > 3 ? ` + ${matches.length - 3}` : '');
+  const scope = everywhere ? (ru ? 'все сайты' : 'every site') : some;
+  const title = ru ? `${words[1]} скрипт «${name}»: ${scope}` : `${words[0]} userscript "${name}": ${scope}`;
+  if (!settings.confirmJsExecution) {
+    return { tier: 'interact', reason: `Userscript ${act}`, summary: title, detailPreview: matches.join(', ') };
+  }
+  const runs = act !== 'delete' && !(act === 'toggle' && !args.enabled);
+  const detail = [
+    `matches: ${matches.join(', ') || '*://*/*'}`,
+    excludeMatches.length ? `except: ${excludeMatches.join(', ')}` : '',
+    runs && js ? `JavaScript${world === 'MAIN' ? ' (as a part of the page)' : ''}:\n${js}` : '',
+    runs && css ? `CSS:\n${css}` : '',
+    runs && rules.length ? `rules: ${JSON.stringify(rules)}` : '',
+  ];
+  return ask('Creating, running or changing a userscript', title, title, detail.filter(Boolean).join('\n'));
 }
 
 /** A userscript may not name a closed scheme or a blocked site. Wider patterns skip those sites when it is registered. */
