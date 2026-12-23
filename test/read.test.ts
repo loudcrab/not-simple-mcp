@@ -86,6 +86,15 @@ test('reading says what it left out, and nothing when it read everything', async
   for (const tool of ['read_page', 'get_page_text'] as const) assert.equal('notShown' in (await nested.call(tool, {})), false, tool);
 });
 
+test('a number in quotes counts as the number', async () => {
+  const html = `<main><section aria-label="A"><nav aria-label="B"><button>Deep</button></nav></section>${'<p>word</p>'.repeat(50)}</main>`;
+  for (const [key, number] of [['depth', 2], ['max_chars', 60]] as const) {
+    const [quoted, plain, without] = await Promise.all([{ [key]: `${number}` }, { [key]: number }, {}].map((args) => read(html, args)));
+    assert.deepEqual(quoted, plain, key);
+    assert.notDeepEqual(plain, without, key);
+  }
+});
+
 test('get_page_text reads all articles of a list, and says what is outside the one it read', async () => {
   const list = openBrowser('<article>First</article><article>Second</article>');
   assert.match((await list.call('get_page_text', {})).text, /First\s*Second/);

@@ -1,6 +1,6 @@
 import { type ErrorCode, NsmError } from '../../protocol/errors.ts';
 import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } from '../../protocol/tools/index.ts';
-import { findArgProblems } from '../../protocol/validate.ts';
+import { converted, findArgProblems } from '../../protocol/validate.ts';
 import type { HeldState } from './cdp/held-state.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import { loadPageMarks } from './page-marks.ts';
@@ -265,11 +265,10 @@ export class ToolDispatcher {
     const startTs = Date.now();
     if (!isToolName(name) || TOOLS[name].scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
 
-    const problems = findArgProblems(TOOLS[name], rawArgs);
+    const args: RawArgs = converted(TOOLS[name], rawArgs);
+    const problems = findArgProblems(TOOLS[name], args);
     if (problems.length > 0) throw new NsmError('INVALID_ARGS', `InvalidArgsError: ${name}: ${problems.join('; ')}`);
 
-    // An agent may send "12"; the tools compare numbers.
-    const args = rawArgs.tabId == null ? rawArgs : { ...rawArgs, tabId: Number(rawArgs.tabId) };
     const info: SessionCall = { sessionId, startTs, call, skipLock, note: { tool: name, tabId: args.tabId as number | undefined } };
     try {
       // Without them nobody knows which sites are closed and which page holds a secret.

@@ -5,7 +5,7 @@ import { ToolDispatcher, type DispatcherDeps, type ToolHandlers } from '../exten
 import { inTab, type PageDialog, RunningCall, stopCalls, stoppedByUser } from '../extension-src/background/running-call.ts';
 import { MCP_TOOLS } from '../protocol/json-schema.ts';
 import { TOOLS, type ToolName } from '../protocol/tools/index.ts';
-import { findArgProblems } from '../protocol/validate.ts';
+import { converted, findArgProblems } from '../protocol/validate.ts';
 
 const problems = (name: ToolName, args: object) => findArgProblems(TOOLS[name], args);
 
@@ -25,7 +25,17 @@ test('validation lets through what the handlers accept', () => {
   for (const [name, args] of accepted) assert.deepEqual(problems(name, args), [], `${name} ${JSON.stringify(args)}`);
 });
 
+test('a value gets the type the contract names, also inside a list, and everything else stays', () => {
+  const args = { tabId: '12', action: 'close_tabs', tabIds: ['3', 4], maxChars: '', madeUpKey: '5' };
+  assert.deepEqual(converted(TOOLS.tabs_manage_mcp, args), { ...args, tabId: 12, tabIds: [3, 4] });
+  assert.equal(args.tabIds[0], '3', 'the arguments that were given stay as they are');
+  assert.deepEqual(converted(TOOLS.find, { tabId: 1, query: 900 }), { tabId: 1, query: '900' });
+  const wrong = { tabId: 'first', query: { a: 1 } };
+  assert.equal(converted(TOOLS.find, wrong), wrong);
+});
+
 test('validation names what is missing or of the wrong type', () => {
+
   assert.deepEqual(problems('read_page', {}), ['tabId is required']);
   assert.deepEqual(problems('read_page', { tabId: null }), ['tabId is required']);
   assert.match(problems('read_page', { tabId: 'abc' })[0] ?? '', /^tabId: /);
