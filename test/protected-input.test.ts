@@ -7,6 +7,8 @@ import { settle, startWorker } from './worker.ts';
 
 /** Typed by the person. Nothing here looks like a secret, and it changes its look when it is encoded. */
 const VALUE = 'Zoë & 77/quiet lamp';
+/** The same as CSS or a script of the page writes it. */
+const CAPITALS = VALUE.toUpperCase();
 const FORMS = [
   VALUE,
   encodeURIComponent(VALUE),
@@ -17,10 +19,12 @@ const FORMS = [
   // An answer that is cut to a length can end in the middle of the value.
   'Zoë & 7',
   encodeURIComponent('Zoë & 7'),
+  encodeURIComponent(CAPITALS),
 ];
+/** In capitals or small letters: a person reads the same in both. */
 const assertNoLeak = (what: unknown, where: string) => {
-  const text = JSON.stringify(what) ?? '';
-  for (const form of FORMS) assert.ok(!text.includes(form) && !text.includes(JSON.stringify(form).slice(1, -1)), `${where} has the value: ${text.slice(0, 300)}`);
+  const text = (JSON.stringify(what) ?? '').toUpperCase();
+  for (const form of FORMS) assert.ok(!text.includes(JSON.stringify(form).slice(1, -1).toUpperCase()), `${where} has the value: ${text.slice(0, 300)}`);
 };
 
 const SITE = 'https://bank.example';
@@ -143,18 +147,18 @@ test('the value goes into the field and nowhere else', async () => {
   assertNoLeak(await ask({ type: 'UI_GET_STATE' }), 'the state for popup and panel');
 });
 
-test('no reading tool shows it: not the field, not its copy, not a text or a component that repeats it', async () => {
+for (const [how, shown] of [['', VALUE], [' in capitals', CAPITALS]]) test(`no reading tool shows it${how}: not the field, not its copy, not a text or a component that repeats it`, async () => {
   await fillIn();
-  inPage('#twin').value = VALUE;
-  inPage('#echo').textContent = `Your phrase is ${VALUE}, right?`;
+  inPage('#twin').value = shown;
+  inPage('#echo').textContent = `Your phrase is ${shown}, right?`;
   for (const attr of ['aria-label', 'title', 'alt', 'placeholder', 'href', 'src']) {
-    for (const selector of ['#link', '#pic', '#city', '#go']) inPage(selector).setAttribute(attr, `/next?q=${/href|src/.test(attr) ? encodeURIComponent(VALUE) : VALUE}`);
+    for (const selector of ['#link', '#pic', '#city', '#go']) inPage(selector).setAttribute(attr, `/next?q=${/href|src/.test(attr) ? encodeURIComponent(shown) : shown}`);
   }
-  Object.assign(inPage('#f1'), { __reactFiber$x: { type: Object.assign(() => {}, { displayName: 'Field' }), memoizedProps: { now: VALUE, hint: `was ${VALUE}`, size: 4 } } });
+  Object.assign(inPage('#f1'), { __reactFiber$x: { type: Object.assign(() => {}, { displayName: 'Field' }), memoizedProps: { now: shown, hint: `was ${shown}`, size: 4 } } });
   const filler = 'long '.repeat(22);
-  inPage('#cut').textContent = `${filler}${VALUE}`;
-  inPage('#cutlink').setAttribute('href', `/${'x'.repeat(100)}${encodeURIComponent(VALUE)}`);
-  inPage('#cutlink').setAttribute('aria-label', `${filler}${VALUE}`);
+  inPage('#cut').textContent = `${filler}${shown}`;
+  inPage('#cutlink').setAttribute('href', `/${'x'.repeat(100)}${encodeURIComponent(shown)}`);
+  inPage('#cutlink').setAttribute('aria-label', `${filler}${shown}`);
   const readers: [string, object, RegExp][] = [
     ['read_page', { filter: 'all' }, /Oslo/],
     ['read_page', { filter: 'interactive' }, /Oslo/],
@@ -181,8 +185,41 @@ test('no reading tool shows it: not the field, not its copy, not a text or a com
     assert.match(JSON.stringify(out), sees, tool);
     assertNoLeak(out, tool);
   }
-  await assert.rejects(call(me, 'wait_for', { tabId, text: VALUE, timeoutMs: 200 }), /timed out/);
+  for (const guess of [VALUE, CAPITALS]) await assert.rejects(call(me, 'wait_for', { tabId, text: guess, timeoutMs: 200 }), /timed out/);
   assertNoLeak(everything(), 'what these tools left behind');
+});
+
+test('what Chrome and DevTools say about its tab is checked as well', async () => {
+  await fillIn();
+  const listed = tabs.get(tabId)!;
+  for (const shown of [VALUE, CAPITALS]) {
+    listed.title = page.document.title = `Hello ${shown}`;
+    listed.url = `${SITE}/login/${encodeURIComponent(shown)}`;
+    const attributes = { title: shown, 'data-to': encodeURIComponent(shown) };
+    await ask({ type: 'DEVTOOLS_SELECTION_UPDATED', tabId, selection: { ref: 'ref_0', tagName: 'b', attributes, framework: { props: { now: shown } } } });
+    const answers: [string, object, RegExp][] = [
+      ['tabs_context_mcp', {}, /Hello .*bank/],
+      ['tabs_manage_mcp', { action: 'set_lifecycle', lifecycle: 'keep' }, /Hello .*bank/],
+      ['chrome_context', { action: 'list_all_tabs' }, /Hello .*bank/],
+      ['chrome_context', { action: 'list_all_tabs', query: 'hello' }, /Hello .*bank/],
+      ['chrome_context', { action: 'list_all_tabs', query: 'lamp' }, /"tabs":\[\]/],
+      ['semantic_tab_search', { query: 'hello' }, /Hello .*bank/],
+      ['navigate', { tabId, url: `${SITE}/login#more` }, /bank.*Hello /],
+      ['browser_batch', { tabId, steps: [{ tool: 'find', arguments: {} }] }, /"urlAtFailure":"[^"]*bank/],
+      ['inspect_element', { tabId, fromDevTools: true }, /fromDevToolsCache/],
+    ];
+    for (const [tool, args, sees] of answers) {
+      const out = await call(me, tool, args);
+      assert.match(JSON.stringify(out), sees, tool);
+      assertNoLeak(out, tool);
+    }
+  }
+  // A page that does not answer costs the list its title and address, and nothing else.
+  const { executeScript } = fake.scripting;
+  fake.scripting.executeScript = (async () => { throw new Error('The page hangs'); }) as never;
+  const { tabs: unread } = (await call(me, 'tabs_context_mcp')) as { tabs: { tabId: number; title: string; url: string }[] };
+  fake.scripting.executeScript = executeScript;
+  assert.deepEqual(unread.map(({ tabId: id, title, url }) => [id, title, url]), [[tabId, '[REDACTED]', '']]);
 });
 
 test('what the person points at on the page is checked as well, and nothing comes from a page that is gone', async () => {
@@ -329,10 +366,15 @@ test('the recorder notes neither the filling nor the value', async () => {
   listeners.get('change')?.({ isTrusted: false, target: inPage('#f1') });
   listeners.get('change')?.({ isTrusted: true, target: inPage('#f1') });
   listeners.get('click')?.({ isTrusted: true, target: inPage('#f1') });
-  inPage('#echo').textContent = `Your phrase is ${VALUE}`;
-  inPage('#twin').value = VALUE;
-  listeners.get('click')?.({ isTrusted: true, target: inPage('#echo') });
-  listeners.get('change')?.({ isTrusted: true, target: inPage('#twin') });
+  inPage('#link').removeAttribute('id');
+  for (const shown of [VALUE, CAPITALS]) {
+    inPage('#echo').textContent = `Your phrase is ${shown}`;
+    inPage('#go').setAttribute('aria-label', `Send ${shown}`);
+    inPage('[href="/next"]').setAttribute('aria-label', `Next ${shown}`);
+    for (const selector of ['#echo', '#go', '[href="/next"]']) listeners.get('click')?.({ isTrusted: true, target: inPage(selector) });
+    inPage('#twin').value = shown;
+    listeners.get('change')?.({ isTrusted: true, target: inPage('#twin') });
+  }
   listeners.get('change')?.({ isTrusted: true, target: inPage('#city') });
   await settle();
   const { workflow } = (await call(me, 'workflow_recorder', { action: 'stop', tabId })) as { workflow: { steps: { type: string }[] } };

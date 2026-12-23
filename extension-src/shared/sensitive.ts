@@ -222,20 +222,68 @@ export function isSensitiveField(el: Element): boolean {
   const val = ((el as HTMLInputElement).value || '').trim();
   if (val && CC_DIGITS_RE.test(val)) return true;
   // Also the plain copy of a password field that a "show" button of the page brings up.
-  return Boolean(window.__nsmProtectedFields?.some((field) => field === el || (val && field.value.trim() === val)));
+  return Boolean(window.__nsmProtectedFields?.some((field) => field === el || (val && isSameTyped(field.value.trim(), val))));
 }
 
-/** What the person typed into a protected field, also the way it looks in an address, the longest first. */
+/**
+ * The same text in every case, for CSS and scripts change it: ß, ẞ and SS are one, so are i, I, ı and İ, wide and usual letters,
+ * and one space and several. Accents are left out, because Greek capitals have none.
+ */
+const inOneCase = (text: string): string => text.replace(/\s+/g, ' ').toLowerCase().toUpperCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+/** A shorter one would take ordinary words with it: it counts only as it was typed. */
+const countsInAnyCase = (typed: string) => inOneCase(typed).length > 3;
+const isSameTyped = (typed: string, text: string) => typed === text || (countsInAnyCase(typed) && inOneCase(typed) === inOneCase(text));
+
+type Place = [start: number, end: number];
+
+function placesOf(secret: string, text: string): Place[] {
+  const places: Place[] = [];
+  for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length)) places.push([at, at + secret.length]);
+  return places;
+}
+
+/** Where every letter of `inOneCase(text)` stands in `text`: ß gives two of them, an accent none. */
+function lettersOf(text: string): Place[] {
+  const letters: Place[] = [];
+  for (const { 0: letter, index } of text.matchAll(/\s+|\P{M}\p{M}*|\p{M}+/gu)) {
+    for (let n = inOneCase(letter).length; n > 0; n--) letters.push([index, index + letter.length]);
+  }
+  return letters;
+}
+
+/** What the person typed into a protected field, also the way it looks in an address. */
 function protectedTexts(): string[] {
   // shortcut: a value of up to 3 characters is hidden in fields only, or it would hide half of the page.
   const values = (window.__nsmProtectedFields ?? []).map((field) => field.value.trim()).filter((value) => value.length > 3);
+  // In an address É and é have codes of their own.
+  const cases = values.flatMap((value) => [value, value.toLowerCase(), value.toUpperCase()]);
   const inAddress = (value: string) => [encodeURIComponent(value), encodeURI(value), new URLSearchParams([['', value]]).toString().slice(1)];
-  return [...new Set(values.flatMap((value) => [value, ...inAddress(value)]))].sort((a, b) => b.length - a.length);
+  return [...new Set(cases.flatMap((value) => [value, ...inAddress(value)]))];
 }
 
-export const hideProtected = (text: string): string => protectedTexts().reduce((out, secret) => out.split(secret).join(REDACTED), text);
+/** The one place that compares: `text` without the `masked` texts, as they are, and without what the person typed, in any case. */
+function hide(text: string, masked: string[] = []): string {
+  if (text.includes(REDACTED)) return text.split(REDACTED).map((part) => hide(part, masked)).join(REDACTED);
+  const typed = protectedTexts();
+  let places = [...new Set([...masked, ...typed])].flatMap((secret) => placesOf(secret, text));
+  const inText = typed.length ? inOneCase(text) : '';
+  const found = [...new Set(typed.filter(countsInAnyCase).map(inOneCase))].flatMap((secret) => placesOf(secret, inText));
+  if (found.length) {
+    const letters = lettersOf(text);
+    places = places.concat(found.map(([start, end]) => [letters[start][0], letters[end - 1][1]]));
+  }
+  let out = '';
+  let done = 0;
+  for (const [start, end] of places.sort(([a], [b]) => a - b)) {
+    if (start >= done) out += text.slice(done, start) + REDACTED;
+    done = Math.max(done, end);
+  }
+  return out + text.slice(done);
+}
 
-/** Every line of text that a sensitive element inside `root` or a protected field holds, the longest first. */
+export const hideProtected = (text: string): string => hide(text);
+
+/** Every line of text that a sensitive element inside `root` or a protected field holds. */
 export function secretTexts(root: Element): string[] {
   const secrets = new Set(protectedTexts());
   for (const el of root.querySelectorAll?.<HTMLElement>('*') ?? []) {
@@ -246,12 +294,12 @@ export function secretTexts(root: Element): string[] {
       for (const text of [line.trim(), line.trim().replace(/\s+/g, ' ')]) if (text) secrets.add(text);
     }
   }
-  return [...secrets].sort((a, b) => b.length - a.length);
+  return [...secrets];
 }
 
 /** `text` was read from `root`; everything in it that comes from a sensitive element is replaced. */
 export function redactText(root: Element, text: string): string {
   if (!text) return text;
   if (isSensitiveField(root)) return REDACTED;
-  return secretTexts(root).reduce((out, secret) => out.split(secret).join(REDACTED), text);
+  return hide(text, secretTexts(root));
 }

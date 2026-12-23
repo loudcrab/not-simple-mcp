@@ -2,6 +2,7 @@ import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
+import { tabWithoutSecret } from '../in-page.ts';
 import { activeTab } from '../own-windows.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
@@ -13,6 +14,7 @@ const { t } = globalThis.NsmI18n;
 const aboutTab = (question: 'ask_adopt' | 'ask_close_tab', { title, url = '' }: chrome.tabs.Tab) => t(question, { title: title || url, site: hostOf(url) || url });
 
 interface ListedTab {
+  tabId: number;
   title: string;
   url: string;
 }
@@ -23,9 +25,10 @@ export class TabTools {
   constructor(private readonly ctx: ToolContext) {}
 
   /** A page of a closed site stays in the list, but neither its title nor its address is for the agent. */
-  private withoutClosed<T extends object>(answer: T & { tab?: ListedTab; tabs?: ListedTab[] }): T {
-    const shown = (tab: ListedTab) => (this.ctx.permissions.isUrlBlocked(tab.url) ? { ...tab, title: '', url: '', closedSite: true } : tab);
-    return { ...answer, ...(answer.tab ? { tab: shown(answer.tab) } : {}), ...(answer.tabs ? { tabs: answer.tabs.map(shown) } : {}) };
+  private async forAgent<T extends object>(answer: T & { tab?: ListedTab; tabs?: ListedTab[] }): Promise<T> {
+    const shown = async (tab: ListedTab) =>
+      this.ctx.permissions.isUrlBlocked(tab.url) ? { ...tab, title: '', url: '', closedSite: true } : tabWithoutSecret(tab.tabId, tab);
+    return { ...answer, ...(answer.tab ? { tab: await shown(answer.tab) } : {}), ...(answer.tabs ? { tabs: await Promise.all(answer.tabs.map(shown)) } : {}) };
   }
 
   async runTabsContext(args: ToolArgs<'tabs_context_mcp'>, { sessionId }: SessionCall) {
@@ -37,7 +40,7 @@ export class TabTools {
       lifecycle: args.lifecycle || null,
       isolatedWindow: args.isolatedWindow !== undefined ? Boolean(args.isolatedWindow) : null,
     });
-    return this.withoutClosed(context);
+    return this.forAgent(context);
   }
 
   async runTabsCreate(args: ToolArgs<'tabs_create_mcp'>, { sessionId, call, note }: SessionCall) {
@@ -70,7 +73,7 @@ export class TabTools {
         const led = await this.ctx.permissions.checkUnexpectedDomainTransition(sessionId, created.createdTabId, targetUrl, url, undefined, call);
         if (!led.ok) throw new NsmError(led.code, led.error);
       }
-      return this.withoutClosed(created);
+      return this.forAgent(created);
     } finally {
       this.ctx.tabGroups.scheduleIdle(sessionId);
     }
@@ -79,7 +82,7 @@ export class TabTools {
   async runTabsManage(args: ToolArgs<'tabs_manage_mcp'>, { sessionId, call, note }: SessionCall) {
     if (args.action === 'adopt_tab') {
       const tab = await this.userTab(sessionId, args.tabId);
-      if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
+      if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.forAgent(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
       const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, note, summary: aboutTab('ask_adopt', tab) });
       assertAllowed(perm);
     }
@@ -90,7 +93,7 @@ export class TabTools {
         assertAllowed(await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'tabs_manage_mcp', null, { ...args, tabId }, { call, note, summary }));
       }
     }
-    return this.withoutClosed(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
+    return this.forAgent(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
   }
 
   async runUpdatePlan(args: ToolArgs<'update_plan'>, { sessionId, startTs, call, note }: SessionCall) {
@@ -181,8 +184,7 @@ export class TabTools {
     return {
       status: 'shared',
       sharedTabId: tab.id,
-      title: tab.title || '',
-      url: tab.url || '',
+      ...(await tabWithoutSecret(targetTabId, { title: tab.title || '', url: tab.url || '' })),
       shared: true,
       note: 'The user shared this tab. Do not close it or navigate away from it unless explicitly asked.',
     };

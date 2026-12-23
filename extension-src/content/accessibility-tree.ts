@@ -351,8 +351,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     const squeezed = (text: string) => text.trim().replace(/\s+/g, ' ');
     const markup = squeezed(container.textContent || '');
     if (markup.length >= 220) return { containerText: '' };
-    // CSS may change the letters of what a person has typed for an agent, and in other letters it is not recognised.
-    const drawn = hideProtected(markup) === markup ? squeezed((container as HTMLElement).innerText ?? markup) : markup;
+    const drawn = squeezed((container as HTMLElement).innerText ?? markup);
     // In one go, because it takes time to find what the page masks. No line break is left in either text.
     const [containerText, containerMarkup] = redactText(container, `${drawn}\n${markup}`).split('\n');
     return containerMarkup === containerText ? { containerText } : { containerText, containerMarkup };

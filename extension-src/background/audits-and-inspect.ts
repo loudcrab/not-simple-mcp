@@ -16,7 +16,7 @@ import {
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { isSecretName, REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
-import { frameworkOf, runInPage, withMark } from './in-page.ts';
+import { frameworkOf, runInPage, tabWithoutSecret, withMark } from './in-page.ts';
 import { isOwnWindow } from './own-windows.ts';
 import { assertNoSecret } from './page-marks.ts';
 import { isLocalPage } from './security/address.ts';
@@ -281,14 +281,10 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
   const limit = Math.min(100, Math.max(1, Number(args.limit || 30)));
 
   if (action === 'list_all_tabs') {
-    const tabs = (await chrome.tabs.query({})).filter((t) => !isOwnWindow(t));
-    const filtered = query
-      ? tabs.filter(
-          (t) =>
-            (t.title || '').toLowerCase().includes(query.toLowerCase()) ||
-            (t.url || '').toLowerCase().includes(query.toLowerCase())
-        )
-      : tabs;
+    const own = (await chrome.tabs.query({})).filter((t) => !isOwnWindow(t));
+    // Before the search: what it finds would tell what is hidden.
+    const tabs = await Promise.all(own.map(async (t) => ({ ...t, ...(await tabWithoutSecret(t.id as number, { title: t.title || '', url: t.url || '' })) })));
+    const filtered = query ? tabs.filter((t) => `${t.title}\n${t.url}`.toLowerCase().includes(query.toLowerCase())) : tabs;
     return {
       totalTabs: tabs.length,
       tabs: filtered.slice(0, limit).map((t) => ({
@@ -296,8 +292,8 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
         windowId: t.windowId,
         groupId: t.groupId,
         active: Boolean(t.active),
-        title: t.title || '',
-        url: t.url || '',
+        title: t.title,
+        url: t.url,
       })),
     };
   }

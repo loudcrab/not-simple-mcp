@@ -120,6 +120,46 @@ test('no page reader returns masked text, and the text around it stays', () => {
   }
 });
 
+test('what a person has typed is found in the letters CSS and languages make of it, and a short value takes no words with it', () => {
+  const { document, run, window } = openRealPage('<input id="typed"><input id="copy"><p>It is <b id="dots">Rest</b>, and the rest is REST.</p>');
+  const { getComputedStyle } = window;
+  window.getComputedStyle = (of) => (of.id === 'dots' ? Object.assign(getComputedStyle(of), dots) : getComputedStyle(of));
+  const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+  run(() => { window.__nsmProtectedFields = [document.getElementById('typed') as HTMLInputElement]; });
+  /** `text` as an agent gets it once `typed` is in the field. */
+  const seen = (typed: string, text: string) => {
+    field('typed').value = typed;
+    return run((from) => window.__nsmHideProtected!(from), text);
+  };
+
+  for (const [typed, shown] of [
+    ['zebra-77', 'ZEBRA-77'], ['ZEBRA-77', 'zebra-77'], ['zebra-77', 'Zebra-77'], ['zebra-77', 'ｚｅｂｒａ－７７'],
+    ['straße 9', 'STRASSE 9'], ['STRASSE 9', 'straße 9'], ['STRAẞE 9', 'straße 9'], ['straße 9', 'STRAẞE 9'], ['ﬁle 9', 'FILE 9'],
+    ['ılık iris', 'ILIK İRİS'], ['ILIK İRİS', 'ılık iris'], ['İRİS', 'İRİS'.toLowerCase()],
+    ['άλφα Σας', 'ΑΛΦΑ ΣΑΣ'], ['Zoë 77', 'ZOE\u0308 77'], ['quiet  lamp', 'Quiet Lamp'], ['quiet lamp', 'QUIET\u00a0LAMP'],
+    ['zoë/77', encodeURIComponent('ZOË/77')], ['zoë/77', encodeURIComponent('zoë/77').toLowerCase()],
+  ]) assert.equal(seen(typed, `Ünal ß ${shown}, ẞ ${shown}${shown}!`), 'Ünal ß [REDACTED], ẞ [REDACTED][REDACTED]!', `${typed} as ${shown}`);
+
+  const words = 'An ABC: Abc, cab. SS ß [REDACTED] 1';
+  for (const typed of ['a', 'B', 'ab', 'aBc', 'ss', 'ß', '1 a', '1', 'a\u0301b\u0301']) assert.equal(seen(typed, words), words, `${typed} hides nothing`);
+  assert.equal(seen('a\u0301b\u0301', 'ab a\u0301b\u0301'), 'ab [REDACTED]', 'too short without its accents, so only as it is');
+  assert.equal(seen('acted', '[REDACTED] Acted'), '[REDACTED] [REDACTED]');
+
+  // Another field with the same text is a copy of it, and one with other short letters is not.
+  const isCopy = (typed: string, value: string) => {
+    Object.assign(field('typed'), { value: typed });
+    Object.assign(field('copy'), { value });
+    return run(() => window.__nsmIsSensitive!(document.getElementById('copy')!));
+  };
+  assert.deepEqual([['zebra-77', 'ZEBRA-77'], ['ab', 'ab'], ['ab', 'AB'], ['a', 'A']].map(([typed, value]) => isCopy(typed, value)), [true, true, false, false]);
+
+  // What the page draws as dots was typed by nobody: only the very same letters are hidden.
+  field('typed').value = 'is REST, and';
+  assert.equal(run(readVisibleText, 500).text, 'It [REDACTED] the rest is REST.', 'one lies in the other');
+  field('typed').value = 'zebra-77';
+  assert.equal(run(readVisibleText, 500).text, 'It is [REDACTED], and the rest is REST.');
+});
+
 test('inspection and approval texts do not carry the value of a masked field', () => {
   const input = el('input', { style: dots, value: 'hunter2', attrs: { value: 'hunter2', 'aria-label': 'Access code' } });
   openPage(el('body', { children: [input] }), input);

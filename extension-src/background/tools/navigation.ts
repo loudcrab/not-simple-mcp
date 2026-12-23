@@ -3,7 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { httpStatus, listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage } from '../in-page.ts';
+import { runInPage, tabWithoutSecret } from '../in-page.ts';
 import { assertNoSecret } from '../page-marks.ts';
 import { holderOf } from '../running-call.ts';
 import { siteInTab } from '../cdp/on-site.ts';
@@ -135,8 +135,7 @@ export class NavigationTools {
       return {
         status: code && code >= 400 ? 'http_error' : target === 'reload' ? 'reloaded' : 'navigated',
         tabId,
-        url: updatedTab?.url || target,
-        title: updatedTab?.title || '',
+        ...(await tabWithoutSecret(tabId, { url: updatedTab?.url || target, title: updatedTab?.title || '' })),
         ...(code ? { httpStatus: code } : {}),
         ...(isLoading ? { stillLoading: true, message: 'The page has not finished loading after 12 s: use wait_for before you read it.' } : {}),
         ...(args.ignoreCache ? { ignoreCache: true } : {}),

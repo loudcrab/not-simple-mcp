@@ -22,6 +22,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
 
   /** A label or another field that shows the text of a password field again. */
   function repeatsSecret(text: string) {
+    if ((window.__nsmHideProtected?.(text) ?? '') !== text) return true;
     const fields = [...document.querySelectorAll<HTMLInputElement>('input:not([type="hidden"]), textarea')];
     return fields.some((field) => field.value.length > 3 && isSensitive(field) && text.includes(field.value));
   }
@@ -35,7 +36,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
     }
     for (const attr of ['data-testid', 'data-test-id', 'data-qa', 'data-cy', 'name', 'aria-label']) {
       const v = el.getAttribute(attr);
-      if (v && v.length < 80) {
+      if (v && v.length < 80 && !repeatsSecret(v)) {
         return `${el.tagName.toLowerCase()}[${attr}="${v.replace(/"/g, '\\"')}"]`;
       }
     }
