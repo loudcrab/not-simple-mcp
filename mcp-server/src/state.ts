@@ -73,18 +73,19 @@ function retried<T>(act: () => T, forMs = 1000): T {
 /** Two flags of libuv for Windows, EXLOCK and TEMPORARY: nobody else can open the file, and it is gone with its holder, even a killed one. */
 const LOCK = fs.constants.O_CREAT | fs.constants.O_RDWR | 0x10000000 | 0x40;
 
-/**
- * Whether every entry of the folder and its files is for one of `accounts`, and none comes from the parent.
- * undefined when Windows names no rights: the disk keeps none, or another process removed a file while it went through them.
- */
-function isPrivate(dir: string, accounts: string[]): boolean | undefined {
+/** A number is the exit code of icacls when it does not tell the rights. It also stops at a file that another process has just removed. */
+type Access = 'closed' | 'open' | 'no rights' | number | null;
+
+/** 'closed' when every entry of the folder and its files is for one of `accounts`, and none comes from the parent. */
+function accessTo(dir: string, accounts: string[]): Access {
   const saved = path.join(os.tmpdir(), `nsm-acl-${randomBytes(8).toString('hex')}`);
   try {
-    if (icacls(dir, '/save', saved, '/T') !== 0) return undefined;
+    const status = icacls(dir, '/save', saved, '/T');
+    if (status !== 0) return status;
     const lists = fs.readFileSync(saved, 'utf16le').split(/\r?\n/).filter((line) => line.startsWith('D:'));
-    if (lists[0] === 'D:NO_ACCESS_CONTROL') return undefined;
+    if (lists[0] === 'D:NO_ACCESS_CONTROL') return 'no rights';
     const holders = lists.flatMap((list) => [...list.matchAll(/;([^;)]*)\)/g)].map((entry) => entry[1]));
-    return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder));
+    return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder)) ? 'closed' : 'open';
   } finally {
     fs.rmSync(saved, { force: true });
   }
@@ -128,7 +129,7 @@ function closeOnWindows(dir: string): boolean {
   if (!sid) throw new NotKnown(`whoami.exe did not name the current user. ${ASK_COMPANY}`);
   // Windows writes the built-in administrator as LA.
   const accounts = [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])];
-  while (!isPrivate(dir, accounts)) {
+  while (accessTo(dir, accounts) !== 'closed') {
     let waited = false;
     const lock = retried(() => {
       try {
@@ -148,23 +149,35 @@ function closeOnWindows(dir: string): boolean {
   return true;
 }
 
+/** Only a folder in use or one that cannot be closed takes so long. An agent waits about 10 seconds for a start, and the first start does this twice. */
+const CLOSE_MS = 3000;
+/** The least on a computer where one look takes that long. */
+const CLOSE_LOOKS = 8;
+
 /**
  * One process at a time. A reset opens the folder for a moment, and hubs that start together would see that
  * and go on opening it for each other. Returns true when there was nothing to do.
  */
 function closeDir(dir: string, sid: string, accounts: string[]): boolean {
   const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
+  const start = Date.now();
   let repairs = 0;
   let status: number | null = null;
-  for (let look = 0; ; look++) {
-    const answer = isPrivate(dir, accounts);
-    if (answer) return repairs === 0;
-    if (look === 8) throw answer === undefined ? new NotKnown(NO_RIGHTS) : staysOpen(dir, `icacls.exe ended with code ${status}`);
-    if (answer === undefined && look < 4) continue;
+  for (let look = 1; ; look++) {
+    const access = accessTo(dir, accounts);
+    const spent = Math.min((Date.now() - start) / CLOSE_MS, look / CLOSE_LOOKS);
+    if (access === 'closed') return repairs === 0;
+    if (access === 'no rights' && repairs > 0) throw new NotKnown(NO_RIGHTS);
+    if (access === 'open' && repairs > 1 && (status !== 0 || spent > 1)) throw staysOpen(dir, `icacls.exe ended with code ${status}`);
+    if (typeof access !== 'string') {
+      if (spent > 1) throw new NotKnown(`Windows does not tell them, icacls.exe ended with code ${access}. If the folder belongs to another account, delete it and pair the browser again.`);
+      if (spent < 0.5) continue;
+    }
     // Entries for others that were set on the folder itself survive the next line. Only when they are seen it is reset.
-    if (repairs++ > 0 && answer === false) icacls(dir, '/reset');
+    if (repairs++ > 0 && access === 'open') icacls(dir, '/reset');
     status = icacls(dir, '/inheritance:r', '/grant:r', ...grants);
-    icacls(path.join(dir, '*'), '/reset', '/T');
+    // Without /C it stops at a file that is gone and leaves the others as they are.
+    icacls(path.join(dir, '*'), '/reset', '/T', '/C');
   }
 }
 

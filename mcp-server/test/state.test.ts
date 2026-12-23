@@ -273,7 +273,7 @@ describe('the state folder of a hub', () => {
   const unknown: [string, Rights, RegExp][] = process.platform === 'win32'
     ? [
         ['a disk without access rights', { saved: 'D:NO_ACCESS_CONTROL' }, /disk that keeps none.*NTFS/],
-        ['rights that Windows does not show', { answer: { status: 5 } }, /disk that keeps none.*NTFS/],
+        ['rights that Windows does not show', { answer: { status: 5 } }, /does not tell them, icacls\.exe ended with code 5\. If the folder belongs to another account/],
         ['icacls blocked', { answer: { error: Object.assign(new Error('spawnSync'), { code: 'EACCES' }), status: null } }, /did not run icacls\.exe \(EACCES\).*company/],
         ['no answer from Windows at all', { all: true, answer: { status: null, stdout: null } }, /whoami\.exe did not name.*company/],
       ]
