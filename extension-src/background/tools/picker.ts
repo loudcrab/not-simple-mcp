@@ -99,14 +99,14 @@ export class PickerTools {
     }
 
     const cropRegion = mode === 'region' ? picked.region : args.includeCrop !== false ? picked.element?.region : null;
-    if (Array.isArray(cropRegion) && cropRegion.length >= 4 && this.ctx.cdp.captureScreenshot) {
+    if (Array.isArray(cropRegion) && cropRegion.length >= 4) {
       const [x0, y0, x1, y1] = cropRegion;
       const w = Math.max(12, Math.abs(x1 - x0));
       const h = Math.max(12, Math.abs(y1 - y0));
       const shot = await this.ctx.cdp
         .captureScreenshot(targetTabId, {
           format: 'png',
-          clip: picked.fullViewport ? undefined : { x: Math.min(x0, x1), y: Math.min(y0, y1), width: w, height: h, scale: 2 },
+          ...(picked.fullViewport ? {} : { clip: { x: Math.min(x0, x1), y: Math.min(y0, y1), width: w, height: h }, scale: 2 }),
         })
         .catch(() => null);
       if (shot?.base64) {
