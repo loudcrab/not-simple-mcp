@@ -138,10 +138,6 @@ export interface PermissionPromptPayload {
   requestId: string;
   agentName: string;
   toolName: string;
-  domain: string;
-  riskTier: string;
-  summary: string;
-  detailPreview: string;
 }
 
 /** Service worker (and popup) → content/agent-visual-indicator.ts. */
@@ -248,7 +244,8 @@ export type OffscreenMessage =
 export type ContentMessage =
   | { type: 'OPEN_BG_TAB_FROM_GUARD'; url: string }
   | { type: 'STOP_AGENT_FROM_PAGE' }
-  | { type: 'PERMISSION_PROMPT_RESPONSE'; requestId: string; decision: ApprovalDecision }
+  | { type: 'PERMISSION_PROMPT_DENY'; requestId: string }
+  | { type: 'PERMISSION_PROMPT_SHOW' }
   | { type: 'TAB_ASK_RESPONSE'; requestId: string; decision: 'allow' | 'deny' }
   | ({ type: 'NSM_PICKER_RESULT'; requestId: string } & PickerResult)
   | { type: 'NSM_STICKER_ADDED'; sticker: Sticker }

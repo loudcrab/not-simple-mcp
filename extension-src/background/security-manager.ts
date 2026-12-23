@@ -26,10 +26,11 @@ export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
 const MAX_AUDIT_ENTRIES = 500;
 const HOUR_MS = 60 * 60_000;
 
-/** Without a content script on the page the question is still in the popup, the side panel and a notification. */
+/** The page can cover or hide what lies on it, so its panel only points to the window with the question. */
 const pageBanner: ApprovalSurface = {
-  show: ({ tabId, sessionId: _session, createdAt: _asked, ...question }) =>
-    typeof tabId === 'number' && chrome.tabs?.sendMessage(tabId, { type: 'SHOW_PERMISSION_PROMPT', ...question } satisfies PageMessage),
+  show: ({ tabId, requestId, agentName, toolName }) =>
+    typeof tabId === 'number' &&
+    chrome.tabs?.sendMessage(tabId, { type: 'SHOW_PERMISSION_PROMPT', requestId, agentName, toolName } satisfies PageMessage),
   hide: ({ tabId, requestId }) => typeof tabId === 'number' && tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId }),
 };
 

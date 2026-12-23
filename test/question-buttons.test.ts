@@ -6,7 +6,7 @@ import { openCards } from './cards.ts';
 import { openExtensionPage, stateOf } from './extension-page.ts';
 
 const who = { agentName: 'agent', accentColor: '#1d9bf0' };
-const permission = (requestId: string) => ({ type: 'SHOW_PERMISSION_PROMPT', requestId, ...who, toolName: 'computer', domain: 'shop.example', riskTier: 'sensitive', summary: 'Pay', detailPreview: '' }) as PageMessage;
+const permission = (requestId: string) => ({ type: 'SHOW_PERMISSION_PROMPT', requestId, agentName: 'agent', toolName: 'computer' }) as PageMessage;
 const tabAsk = (requestId: string) => ({ type: 'SHOW_TAB_ASK', requestId, ...who, hint: '', position: 'top' }) as PageMessage;
 const choice = { id: 'size', type: 'buttons', label: 'Size', placeholder: '', defaultValue: '', required: true, options: [{ value: 's', label: 'Small' }] };
 const cardAsk = (requestId: string) => ({ type: 'TAB_UI_SHOW_ASK', requestId, ...who, title: 'Size', description: '', fields: [choice], submitLabel: '', cancelLabel: '', position: 'center' }) as PageMessage;
@@ -18,12 +18,12 @@ async function openPageWithClock() {
   const cards = await openCards({ trusted: true });
   let now = 10_000;
   cards.window.performance.now = () => now;
-  const answers = () => cards.sent.flatMap((m) => (/PROMPT_RESPONSE|ASK_RESPONSE|UI_RESPONSE/.test(m.type) ? [(m as { requestId: string }).requestId] : []));
+  const answers = () => cards.sent.flatMap((m) => (/PROMPT_DENY|ASK_RESPONSE|UI_RESPONSE/.test(m.type) ? [(m as { requestId: string }).requestId] : []));
   return { ...cards, answers, pass: (ms: number) => void (now += ms) };
 }
 
 for (const [name, question, label] of [
-  ['permission', permission, 'Allow once'],
+  ['permission, refused', permission, 'Deny'],
   ['request for a tab', tabAsk, 'Share tab'],
   ['request for a tab, refused', tabAsk, 'Decline'],
   ['choice of the agent', cardAsk, 'Small'],
@@ -56,6 +56,18 @@ test('page: the second click does not answer the question that was behind the fi
   page.pass(150);
   page.button('Share tab').click();
   assert.deepEqual(page.answers(), ['front']);
+});
+
+test('the panel in the page says that a question waits in its own window; it has no button that allows', async () => {
+  const page = await openPageWithClock();
+  await page.show(permission('p'));
+  const panel = page.find('#nsm-permission-banner');
+  assert.deepEqual([...panel.querySelectorAll('button')].map((b) => b.textContent), ['Show the question', 'Deny']);
+  assert.match(panel.textContent ?? '', /agent · computer.*in the window of the extension/s);
+  page.pass(600);
+  page.button('Show the question').click();
+  assert.deepEqual(page.sent.at(-1), { type: 'PERMISSION_PROMPT_SHOW' });
+  assert.ok(panel.classList.contains('visible'), 'the question is still open');
 });
 
 const ask = (requestId: string) => ({ requestId, agentName: 'agent', toolName: 'computer', domain: 'shop.example', riskTier: 'sensitive', summary: `Question ${requestId}` });

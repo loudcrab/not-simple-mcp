@@ -313,6 +313,7 @@ chrome.runtime.onMessage.addListener(
       userscriptManager,
       toolExecutor,
       bridge,
+      approvalWindow,
       emergencyStopAll,
     })
   )

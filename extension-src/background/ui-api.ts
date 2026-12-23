@@ -2,6 +2,7 @@ import type { RuntimeMessage } from '../shared/messages.ts';
 import type { HubBridge } from './bridge.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { nativeAllowed } from './hub-link.ts';
+import type { ApprovalWindow } from './own-windows.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
@@ -22,6 +23,7 @@ interface UiApiDeps {
   userscriptManager: UserscriptManager;
   toolExecutor: BrowserToolExecutor;
   bridge: HubBridge;
+  approvalWindow: ApprovalWindow;
   emergencyStopAll(): Promise<{ stopped: true; ts: number; note: string; error: string }>;
 }
 
@@ -40,7 +42,7 @@ async function requireActiveTab() {
 
 export function createUiApi(deps: UiApiDeps) {
   const { tabGroupManager, cdpManager, securityManager, tabUiManager, traceManager } = deps;
-  const { workflowManager, userscriptManager, toolExecutor, bridge, emergencyStopAll } = deps;
+  const { workflowManager, userscriptManager, toolExecutor, bridge, approvalWindow, emergencyStopAll } = deps;
 
   async function uiState() {
     const soundSettings = await loadSoundSettings();
@@ -141,7 +143,11 @@ export function createUiApi(deps: UiApiDeps) {
       }
       return { ok: true };
     },
-    PERMISSION_PROMPT_RESPONSE: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
+    PERMISSION_PROMPT_DENY: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, 'deny') }),
+    async PERMISSION_PROMPT_SHOW() {
+      await approvalWindow.bringToFront();
+      return { ok: true };
+    },
     TAB_ASK_RESPONSE: (msg) => ({ ok: toolExecutor.tabs.tabAsks.answer(msg.requestId, msg.decision) }),
     NSM_PICKER_RESULT: (msg) => ({ ok: toolExecutor.picker.pickers.answer(msg.requestId, msg) }),
     async NSM_STICKER_ADDED(msg, sender) {
