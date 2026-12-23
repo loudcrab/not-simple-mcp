@@ -146,7 +146,7 @@ export class ToolDispatcher {
     if (!def || def.scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
 
     const problems = findArgProblems(def, args);
-    if (problems.length > 0) console.warn(`[InvalidArgs, report only] ${name}: ${problems.join('; ')}`);
+    if (problems.length > 0) throw new NsmError('INVALID_ARGS', `InvalidArgsError: ${name}: ${problems.join('; ')}`);
 
     const { session, tab } = this.deps.handlers;
     if (def.scope === 'session' || (name === 'wipe_logs' && args.tabId === undefined)) {
@@ -156,7 +156,7 @@ export class ToolDispatcher {
     const tabId = Number(args.tabId);
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId }, skipLock);
-    return skipLock || Number.isNaN(tabId) ? run() : this.tabLock.run(tabId, run);
+    return skipLock ? run() : this.tabLock.run(tabId, run);
   }
 
   private async runInTab(

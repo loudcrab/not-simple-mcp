@@ -94,3 +94,14 @@ test('an unknown or hub-only tool is refused before anything runs', async () => 
   await assert.rejects(dispatcher.execute('s', 'browser_targets', {}), { code: 'UNKNOWN_TOOL' });
   assert.deepEqual(log, []);
 });
+
+test('a call with bad arguments is refused before anything runs and says what is wrong', async () => {
+  const { log, dispatcher } = harness();
+  await assert.rejects(dispatcher.execute('s', 'navigate', { url: 'https://b.example/' }), {
+    code: 'INVALID_ARGS',
+    name: 'InvalidArgsError',
+    message: 'InvalidArgsError: navigate: tabId is required',
+  });
+  await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 'first' }), { code: 'INVALID_ARGS' });
+  assert.deepEqual(log, []);
+});
