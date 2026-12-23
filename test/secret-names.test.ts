@@ -21,6 +21,9 @@ const ORDINARY = [
   ...['possession', 'tokenExpiresAt', 'password_hint', 'cardholder', 'zip_code', 'country_code', 'promo-code', 'pinned', 'wifi_ssid', 'address2', 'description', 'pin_id', 'forgot-password-email', 'tokenAmount'],
 ];
 const NAMES = [...SECRET, ...ORDINARY];
+/** Secrets as a cookie, a header or a member. A field of a form with such a name asks for a meeting, a network or a consent. */
+const NOT_IN_FORMS = ['cookie', 'connect.sid', 'connect.sid.sig', 'session', '_session', 'laravel_session', 'user_session', '.AspNetCore.Session', 'SID', 'HSID', 'SSID', 'SAPISID', '__Secure-1PSID', '__Secure-1PSIDTS'];
+const FORM_WAYS = ['fields', 'form guard', 'recording'];
 const valueOf = (name: string) => `value-${1000 + NAMES.indexOf(name)}`;
 const MEMBERS = Object.fromEntries(NAMES.map((name) => [name, valueOf(name)]));
 const SITE = 'https://shop.example/';
@@ -108,7 +111,8 @@ for (const [way, read] of Object.entries(WAYS)) {
   test(`${way}: values of secret names are hidden, values of ordinary names are not`, async () => {
     const seen = JSON.stringify(await read());
     const shown = NAMES.filter((name) => seen.includes(valueOf(name)));
-    assert.deepEqual({ secretShown: SECRET.filter((name) => shown.includes(name)), ordinaryHidden: ORDINARY.filter((name) => !shown.includes(name)) }, { secretShown: [], ordinaryHidden: [] });
+    const ordinary = [...ORDINARY, ...(FORM_WAYS.includes(way) ? NOT_IN_FORMS : [])];
+    assert.deepEqual({ secretShown: shown.filter((name) => !ordinary.includes(name)), ordinaryHidden: ordinary.filter((name) => !shown.includes(name)) }, { secretShown: [], ordinaryHidden: [] });
   });
 }
 

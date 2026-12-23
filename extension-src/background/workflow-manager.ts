@@ -5,7 +5,7 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import '../shared/i18n.ts';
 import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../page/workflow-recorder.ts';
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
-import { isSecretName, REDACTED } from '../shared/sensitive.ts';
+import { isSecretFieldName, REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
@@ -298,7 +298,7 @@ function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
   const redacted = new Set(steps.filter((s) => s?.value === REDACTED).map((s) => s.selector));
   return steps.map((s) => {
     const isField = s?.type === 'input' || (s?.type === 'click' && ['input', 'textarea'].includes(s.tag || ''));
-    const isNamed = Boolean(s?.ts) && isSecretName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, ''));
+    const isNamed = Boolean(s?.ts) && isSecretFieldName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, ''));
     if (!isField || s.leftOut || typeof s.value === 'boolean' || !(isNamed || redacted.has(s.selector))) return s;
     const isValue = s.value === REDACTED || (isNamed && s.type === 'input' && !/^\{\{\w+\}\}$/.test(String(s.value)));
     const step = { ...s, label: undefined, ...(isValue ? { value: undefined, leftOut: true } : {}) };
