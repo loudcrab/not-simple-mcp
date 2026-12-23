@@ -962,6 +962,8 @@ async function testV22GuardFallbackAndTracing() {
       }),
     },
   });
+  // The size of the fake picture above, which has no real pixels.
+  (globalThis as any).createImageBitmap = async () => ({ width: 1280, height: 800 });
   const batchOut = await batchExec.handleBrowserBatch('b1', 55, {
     steps: [{ tool: 'non_existent_tool', arguments: {} }],
   });

@@ -607,7 +607,7 @@ export class WorkflowManager {
         return { tool: 'smart_act', arguments: { instruction: `click ${s.label}` } };
       }
       if (!s.coordinate) throw new Error(`Step ${i + 1} of '${wf.name}' has only a selector: a batch can click by label or coordinate`);
-      return { tool: 'computer', arguments: { action: 'left_click', coordinate: s.coordinate } };
+      return { tool: 'computer', arguments: { action: 'left_click', coordinate: s.coordinate, cssPerPixel: 1 } };
     });
   }
 
@@ -658,7 +658,7 @@ export class WorkflowManager {
       if (ref) return run('computer', { action: 'left_click', ref });
       if (s.label) return run('smart_act', { instruction: `click ${s.label}` });
       if (s.selector) throw new Error(`No element matches ${s.selector}`);
-      return run('computer', { action: 'left_click', coordinate: s.coordinate });
+      return run('computer', { action: 'left_click', coordinate: s.coordinate, cssPerPixel: 1 });
     };
 
     const stepResults: { step: number; type: string; description?: string; status: 'ok' | 'error'; url?: string; error?: string }[] = [];

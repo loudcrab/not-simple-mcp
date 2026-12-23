@@ -48,7 +48,7 @@ export const read_page = defineTool({
     depth: z.number().optional(),
     max_chars: z.number().optional(),
     ref_id: z.string().optional(),
-    boxes: z.boolean().describe('Include @(x,y,w,h) bounding box coordinates per element.').optional(),
+    boxes: z.boolean().describe('Include @(x,y,w,h) bounding box per element, in CSS pixels.').optional(),
   },
 });
 

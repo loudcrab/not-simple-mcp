@@ -73,7 +73,8 @@ function onPage(clip: Area, width: number, height: number): Area {
 /**
  * Screenshots and PDF. There is one coordinate system: CSS pixels from the top left corner of the visible page, which is what
  * mouse events take. A picture of the visible page has exactly one pixel per CSS pixel at any display scale, zoom or emulated
- * density, so what an agent sees at (x, y) it clicks at (x, y), and nothing has to be remembered between calls.
+ * density. An agent gets it through `forAgent`, which says how much smaller it had to be, and sends that number back with its
+ * coordinates, so nothing has to be remembered between calls.
  */
 export class Screenshots {
   private readonly session: CdpSession;
@@ -248,6 +249,7 @@ export class Screenshots {
         dataUrl: `data:image/png;base64,${base64}`,
         width: rect.width,
         height: rect.height,
+        scale: perPixel,
         ...(area.width < full.width || area.height < full.height ? { truncated: true, shownWidth: area.width, shownHeight: area.height } : {}),
         omitBackground: Boolean(omitBackground),
         mimeType: 'image/png',

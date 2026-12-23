@@ -1,6 +1,10 @@
 import * as z from 'zod';
 import { defineTool, freeObject, overwrite } from '../define.ts';
 
+const cssPerPixel = z.number().describe(
+  'cssPerPixel from the result of the screenshot the coordinates were read from: how many CSS pixels one of its pixels is. Required when a screenshot of the page is smaller than the page, and refused when it does not match. Send 1 with CSS pixels: boxes of read_page, x and y in other results.'
+).optional();
+
 export const find = defineTool({
   name: 'find',
   description:
@@ -89,8 +93,9 @@ export const computer = defineTool({
     ]),
     ref: z.string().describe('Target [ref_N] for clicks, hover, scroll_to, or drag drop target.').optional(),
     start_ref: z.string().describe('Source [ref_N] when action="left_click_drag" (ref-to-ref Drag & Drop).').optional(),
-    coordinate: z.array(z.number()).describe('[x, y] in pixels of the screenshot: CSS pixels from the top left of the visible page.').optional(),
+    coordinate: z.array(z.number()).describe('[x, y] in pixels of the screenshot, from the top left of the visible page. See cssPerPixel.').optional(),
     start_coordinate: z.array(z.number()).describe('Where a drag starts, as coordinate.').optional(),
+    cssPerPixel,
     text: z.string().optional(),
     modifiers: z.string().optional(),
     scroll_direction: z.enum(['up', 'down', 'left', 'right']).optional(),
@@ -142,6 +147,7 @@ export const upload_image = defineTool({
     base64Data: z.string().optional(),
     ref: z.string().optional(),
     coordinate: z.array(z.number()).describe('[x, y] of the drop zone, in pixels of the screenshot.').optional(),
+    cssPerPixel,
     filename: z.string().optional(),
   },
 });
@@ -157,6 +163,7 @@ export const file_upload = defineTool({
     paths: z.array(z.string()),
     ref: z.string().optional(),
     coordinate: z.array(z.number()).describe('[x, y] of the drop zone, in pixels of the screenshot.').optional(),
+    cssPerPixel,
   },
   hidden: {
     paths: z.array(z.string()).optional(),

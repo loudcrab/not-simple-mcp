@@ -55,7 +55,7 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 14. `find`: `{ tabId, query }`
 15. `smart_act`: `{ tabId, instruction, value?, includeSnapshot?: "none"|"diff"|"interactive"|"all" }`
 16. `form_input`: `{ tabId, ref?, selector?, value?, fields?: [{ ref?, selector?, value }], submitKey?, submitRef?, includeSnapshot? }`
-17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"long_press"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
+17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"long_press"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, cssPerPixel?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
 18. `javascript_tool`: `{ tabId, text }`
 19. `execute_page_tool`: `{ tabId, action?: "list"|"call", toolName?, arguments? }`
 20. `get_page_text`: `{ tabId, max_chars? }`
@@ -88,7 +88,7 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 41. `capture_page`: `{ tabId, mode?: "fullpage_screenshot"|"pdf"|"element"|"screencast_start"|"screencast_stop", ref?, selector?, omitBackground?, isolateElement?, padding?, format?, quality?, fps?, maxWidth?, maxHeight?, landscape?, printBackground?, savePath? }`
 42. `storage_manager`: `{ tabId, action: "get_cookies"|"set_cookie"|"delete_cookie"|"get_storage"|"set_storage"|"remove_storage"|"clear_storage"|"export_state"|"import_state", storageType?, url?, name?, key?, value?, includeSecrets?, cookies?, localStorage? }`
 43. `chrome_context`: `{ action: "list_all_tabs"|"search_history"|"search_bookmarks"|"add_bookmark"|"delete_bookmark"|"search_downloads"|"list_extensions"|"reload_extension", query?, title?, url?, bookmarkId?, extensionId?, limit? }`
-44. `upload_image`: `{ tabId, imageId?, base64Data?, ref?, coordinate?, filename? }`
-45. `file_upload`: `{ tabId, paths, ref?, coordinate? }`
+44. `upload_image`: `{ tabId, imageId?, base64Data?, ref?, coordinate?, cssPerPixel?, filename? }`
+45. `file_upload`: `{ tabId, paths, ref?, coordinate?, cssPerPixel? }`
 46. `gif_creator`: `{ tabId, action: "start_recording"|"stop_recording"|"export"|"clear", filename?, download?, includeBase64?, savePath?, options? }`
 47. `session_trace`: `{ action?: "export_jsonl"|"list_spans"|"clear"|"toggle_pill", allSessions?, limit?, enabled?, tabId?, savePath? }`
