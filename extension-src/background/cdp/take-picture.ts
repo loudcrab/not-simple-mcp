@@ -17,12 +17,15 @@ const noPicture = (why: string) => new NsmError('SECURITY_BLOCKED', `SecurityBlo
 async function inFrames(tabId: number, func: (ms: number) => unknown, ms: number): Promise<number> {
   const target = { tabId, allFrames: true };
   let over = false;
+  /** By document. Asked again because of another frame, a field that has been put back would count as open. */
+  const counts = new Map<string, number>();
   const run = async () => {
     // More than twice only where frames come and go.
     for (let tries = 0; tries < 4 && !over; tries++) {
       const frames = await chrome.scripting.executeScript({ target, func, args: [ms], injectImmediately: true });
-      const open = frames.map(({ result }) => result);
-      if (open.every((count) => typeof count === 'number')) return open.reduce((sum, count) => sum + count, 0);
+      const isReady = frames.every(({ result }) => typeof result === 'number');
+      for (const { documentId, result } of frames) if (typeof result === 'number' && !counts.has(documentId)) counts.set(documentId, result);
+      if (isReady) return [...counts.values()].reduce((sum, count) => sum + count, 0);
       if (!over) await chrome.scripting.executeScript({ target, files: ['content/cover-secrets.js'], injectImmediately: true });
     }
     throw new Error('A frame of the page did not answer.');

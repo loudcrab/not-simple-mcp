@@ -77,7 +77,8 @@ function openSite(html: string, { frames = [], meanwhile, reply, ...options }: S
   tabs.captureVisibleTab = async () => (await photograph(), captureVisibleTab());
   scripting.executeScript = async (injection: Injection) => {
     if (injection.target.allFrames) scripts.push(injection);
-    return (await Promise.all((injection.target.allFrames ? pages : [browser.page]).map((page) => executeIn(page, injection)))).flat();
+    const frames = injection.target.allFrames ? pages : [browser.page];
+    return (await Promise.all(frames.map(async (page) => (await executeIn(page, injection)).map((out) => ({ ...out, documentId: `doc${pages.indexOf(page)}` }))))).flat();
   };
   runtime.sendMessage = async () => ({ success: true, base64: 'R0lG', frameCount: 1, width: 1, height: 1, byteLength: 1 });
   return {
@@ -389,6 +390,16 @@ test('a stopped call does not wait for the picture of the person', async () => {
   resolve();
   await picked;
   assert.equal(site.pictures.length, 1);
+});
+
+test('a frame that comes while the picture is taken does not cost the picture, unless a field is open in it', async () => {
+  for (const [frame, isRefused] of [['<p>an ad</p>', false], [FORM, true]] as const) {
+    const site: Site = openSite(FORM, { meanwhile: () => site.pages.push(withDots(openPage(frame, 'https://ads.example/', undefined, { bare: true }))) });
+    const before = site.html();
+    const answer = await site.screenshot().catch((err: Error) => err);
+    assert.equal(answer instanceof Error && /No picture was taken/.test(answer.message), isRefused, frame);
+    assert.ok(site.html().startsWith(before), 'the page is as before');
+  }
 });
 
 test('a picture that is missing from a longer answer is named there with the reason', async () => {
