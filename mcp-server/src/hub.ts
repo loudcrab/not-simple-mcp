@@ -52,6 +52,7 @@ export class NotSimpleMcpCoordinator {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private retries = 0;
   private lastError: Error | null = null;
+  private folderWarning = '';
   private closed = false;
   private running = 0;
 
@@ -118,7 +119,8 @@ export class NotSimpleMcpCoordinator {
         if (this.closed) return void server.close(() => resolve());
         try {
           // Only the hub that has the port: one that runs is left alone, and an agent that joins it needs no check.
-          if (!secureDir()) this.log(`Other accounts had access to ${stateDir()} until now. If you do not trust them, close the agents, delete the folder and pair again.`);
+          this.folderWarning = secureDir();
+          if (this.folderWarning) this.log(this.folderWarning);
         } catch (err) {
           server.close(() => reject(err));
           return server.closeAllConnections?.();
@@ -263,6 +265,7 @@ export class NotSimpleMcpCoordinator {
       httpMcpSessionsCount: this.httpSessions.size,
       pairedBrowsers: Object.entries(pairings?.browsers ?? {}).map(([browserId, { label, pairedAt }]) => ({ browserId, label, pairedAt })),
       pairingFileDamaged: pairings === null,
+      folderWarning: this.folderWarning,
       oldExtensionsAllowed: legacyToken() !== null,
       oldExtensionRefused: this.browsers?.oldExtensionRefused ?? false,
     };

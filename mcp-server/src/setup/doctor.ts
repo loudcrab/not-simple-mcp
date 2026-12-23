@@ -91,6 +91,7 @@ export function report(entry: string, hub: Hub | Error, json = false): boolean {
   }
   if (http) line('Streamable /mcp', http.available ? `ONLINE (${http.toolsCount} tools)` : `OFFLINE (${http.note})`);
   line('Pairing', pairing.text);
+  if (status?.folderWarning) line('Keys', status.folderWarning);
   line(
     'Chrome Extension',
     found.extensionConnected
