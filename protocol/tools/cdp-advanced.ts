@@ -36,7 +36,7 @@ export const emulate_environment = defineTool({
 export const memory_diagnostics = defineTool({
   name: 'memory_diagnostics',
   description:
-    'Deep V8 Memory & Leak Hunter: inspect Heap/DOM counters (snapshot / gc / diff), count live V8 instances of any class/store via Runtime.queryObjects (count_instances), or parse V8 Heap Snapshots for Detached DOM trees and GC retaining paths (detached_dom / heap_retainers).',
+    'Deep V8 Memory & Leak Hunter: inspect Heap/DOM counters (snapshot / gc / diff), count live V8 instances of any class/store via Runtime.queryObjects (count_instances), or list DOM trees that left the page but are still held by its scripts (detached_dom). heap_retainers (GC retaining paths) needs the V8 heap profiler, which Chrome does not open to extensions, so it answers with an error.',
   scope: 'tab',
   risk: 'safe_read',
   params: {
@@ -47,9 +47,9 @@ export const memory_diagnostics = defineTool({
     ).optional(),
     constructorName: z.string().describe('Alias for className.').optional(),
     targetFilter: z.string().describe(
-      'Substring filter for heap_retainers node names (defaults to "Detached ").'
+      'Substring filter for the elements of detached_dom, as "ul#menu", or for heap_retainers node names (defaults to "Detached ").'
     ).optional(),
-    maxRetainers: z.number().describe('Max retaining paths to compute via BFS (default: 15).').optional(),
+    maxRetainers: z.number().describe('Max trees or retaining paths to return (default: 15).').optional(),
   },
   hidden: {
     prototypeExpression: z.string().optional(),

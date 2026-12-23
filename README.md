@@ -21,16 +21,16 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
    - Fill an entire form (`fields[]` + `submitRef`/`submitKey`) in one tool call; drag between `[ref_N]` elements (`start_ref` -> `ref`); detect modals/sticky headers intercepting clicks (`occlusionWarning` via `elementsFromPoint`).
 7. **Pre-Hydration `initScript`, Hard Cache Reload & W3C `traceparent` Correlation (`navigate`, `network_intercept`)**
    - Persistent `Page.addScriptToEvaluateOnNewDocument` (`initScript`), hard `ignoreCache: true` reload, and extra HTTP headers with automatic `traceparent` distributed tracing (`set_extra_headers`).
-8. **V8 Heap Retainers, Detached DOM Leak Hunt & Live Instance Counter (`memory_diagnostics`)**
-   - Count live constructor/prototype instances (`Runtime.queryObjects`), detect detached DOM nodes, and compute shortest GC retaining paths (`parseV8HeapSnapshot`).
+8. **Detached DOM Leak Hunt & Live Instance Counter (`memory_diagnostics`)**
+   - Collect garbage, compare heap and DOM counters, count live constructor/prototype instances, and list DOM trees that left the page but are still held by its scripts (`Runtime.queryObjects`). Retaining paths need the V8 heap profiler, which Chrome does not open to extensions.
 9. **Transparent Element Cutouts & WebM Video Screencast (`capture_page`)**
    - Crop single DOM elements with alpha transparency (`mode: "element"`, `omitBackground: true`, `isolateElement: true`) and record smooth `.webm` video screencasts (`screencast_start` / `screencast_stop`).
 10. **Actionable CWV Performance Insights & Preserve-Log Control (`performance_audit`, `wipe_logs`)**
     - Extracts LCP culprit & phase breakdown, CLS shifting elements, Long Animation Frames / Long Tasks, render-blocking assets, and custom `performance.measure` timings; `wipe_logs` resets telemetry and toggles `preserveLog` across SSO redirects.
 11. **Virtual WebAuthn / Passkey Authenticator (`configure_webauthn`) & Extension Reload (`chrome_context`)**
     - Headless passkey registration/sign-in testing via CDP `WebAuthn.*`, plus `chrome_context` `reload_extension` / `list_extensions`.
-12. **Playwright `.spec.ts` Codegen (`workflow_recorder`), Streamable HTTP `/mcp` & `nsm-cli.mjs doctor`**
-    - Export recorded human workflows straight to `@playwright/test` TypeScript specs (`export_playwright`), connect HTTP MCP clients directly to `http://127.0.0.1:18991/mcp`, and run full diagnostics with `nsm-cli.mjs doctor`.
+12. **Playwright `.spec.ts` Codegen (`workflow_recorder`), Streamable HTTP `/mcp` & `doctor`**
+    - Export recorded human workflows straight to `@playwright/test` TypeScript specs (`export_playwright`), connect HTTP MCP clients to `http://127.0.0.1:18991/mcp` with the hub key, and check every part with `not-simple-mcp doctor`.
 
 ---
 
@@ -41,14 +41,18 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
 - **[Chrome Web Store Submission Guide](./CHROME_WEB_STORE.md)**
 - **[Skill Definition](./skill/not-simple-mcp/SKILL.md)**
 
-## Quick start with npm
+## Quick start (Windows, macOS, Linux)
 
-1. Add the hub to your MCP client (Claude Code, Cursor, Codex or any stdio MCP client):
-   ```json
-   { "mcpServers": { "not-simple-mcp": { "command": "npx", "args": ["-y", "not-simple-mcp@2.4.0"] } } }
+You need Node.js 18 or newer.
+
+1. Install the extension: download `not-simple-mcp-cws-extension.zip` from the [latest release](https://github.com/loudcrab/not-simple-mcp/releases/latest), unzip it and load the folder in `chrome://extensions/` with **Developer mode** on. For `.user.js` scripts also turn on **Allow User Scripts** in the extension's Details.
+2. Click the extension's icon, copy the setup prompt and send it to your agent. The agent runs this command, and you can run it yourself:
    ```
-2. Install the extension: download `not-simple-mcp-cws-extension.zip` from the [latest release](https://github.com/loudcrab/not-simple-mcp/releases/latest), unzip it and load the folder in `chrome://extensions/` with **Developer mode** on.
-3. Ask your agent to call `tabs_context_mcp`.
+   npx -y not-simple-mcp@latest setup --pair <code from the extension>
+   ```
+   It adds the server and the skill to Claude Code, Codex, Cursor and Gemini if they are here, and pairs the browser with this computer. The code works once and for 15 minutes.
+3. Restart the agent and ask it to call `tabs_context_mcp`.
 
-## ⚡ Quick Start (Windows)
-Run `install.cmd` (or `powershell -ExecutionPolicy Bypass -File .\install.ps1`), load the `extension/` folder in `chrome://extensions/` with **Developer mode** enabled, and toggle **"Allow User Scripts"** in the extension's Details page.
+If something does not work, `npx -y not-simple-mcp@latest doctor` checks every part and says what to fix.
+
+From the bundle or a source checkout on Windows, run `install.cmd` instead: it does the same for all agents. Then load `extension/` and pair as above. Details, updates and removal are in [INSTALL.md](./INSTALL.md).

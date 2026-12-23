@@ -1,6 +1,7 @@
 // Not Simple MCP v2.3 — DevTools Audits (WCAG 2.1 A11y/SEO, Automated Performance Insights, Memory),
 // React/Vue/Svelte + CSS Cascade Element Inspector, Multi-Sticker Page Annotator, Storage & Chrome Context.
 
+import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import {
   accessStorage,
@@ -33,7 +34,9 @@ const SENSITIVE_STORAGE_RE = /(?:token|session|auth|jwt|password|passwd|secret|k
 
 export async function handleA11ySeoAudit(tabId: number, args: ToolArgs<'a11y_seo_audit'>) {
   const maxIssues = Number(args.maxIssues || 60);
-  return (await runInPage(tabId, auditA11ySeo, maxIssues)) || { error: 'Audit failed' };
+  const audit = await runInPage(tabId, auditA11ySeo, maxIssues);
+  if (!audit) throw new Error('The page did not finish the audit');
+  return audit;
 }
 
 export async function handlePerformanceAudit(cdp: AuditCdp, tabId: number, args: ToolArgs<'performance_audit'>) {
@@ -49,18 +52,15 @@ export async function handlePerformanceAudit(cdp: AuditCdp, tabId: number, args:
 
   const [cdpMetrics, pagePerf, insights] = await Promise.all([
     cdp.getPerformanceMetrics(tabId).catch((): Record<string, number> => ({})),
-    runInPage(tabId, readWebVitals)
-      .then((r) => r || {})
-      .catch(() => ({})),
-    action === 'insights' || args.includeInsights !== false
-      ? runInPage(tabId, readPerformanceInsights).catch(() => null)
-      : Promise.resolve(null),
+    runInPage(tabId, readWebVitals),
+    runInPage(tabId, readPerformanceInsights),
   ]);
+  if (!pagePerf || !insights) throw new Error('The page did not give its performance entries');
 
   return {
     tabId,
     action,
-    webVitals: pagePerf,
+    webVitals: { ...pagePerf, lcpMs: insights.lcpCulprit?.lcpMs ?? null, cls: insights.totalCls },
     cdpMetrics: {
       JSHeapUsedMB: Number(((cdpMetrics.JSHeapUsedSize || 0) / (1024 * 1024)).toFixed(2)),
       Nodes: cdpMetrics.Nodes ?? null,
@@ -69,7 +69,7 @@ export async function handlePerformanceAudit(cdp: AuditCdp, tabId: number, args:
       LayoutDurationSec: cdpMetrics.LayoutDuration ?? null,
       TaskDurationSec: cdpMetrics.TaskDuration ?? null,
     },
-    ...(insights ? { insights } : {}),
+    ...(action === 'insights' || args.includeInsights !== false ? { insights } : {}),
   };
 }
 
@@ -134,6 +134,9 @@ export async function handlePageAnnotate(
   return (await runInPage(tabId, drawElementBadges, action, Number(args.maxBadges || 60))) || { count: 0, elements: [] };
 }
 
+/** Chrome gives no result when the page script failed. */
+const refusedStorage = (store: string) => new Error(`The page refused access to its ${store}: it is blocked for this page, or full`);
+
 export async function handleStorageManager(tabId: number, tabUrl: string, args: ToolArgs<'storage_manager'>) {
   const action = args.action;
   const includeSecrets = Boolean(args.includeSecrets);
@@ -176,27 +179,34 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
       httpOnly: Boolean(args.httpOnly),
       expirationDate: args.expirationDate,
     });
+    if (!created) throw new Error(`Chrome did not take the cookie '${args.name}'`);
     return { set: true, cookie: created };
   }
 
   if (action === 'delete_cookie') {
     if (!args.name) throw new Error('name is required for delete_cookie');
-    const removed = await chrome.cookies.remove({ url: args.url || tabUrl, name: args.name });
-    return { deleted: Boolean(removed), name: args.name };
+    const cookie = { url: args.url || tabUrl, name: args.name };
+    // Chrome answers the same whether it removed a cookie or found none.
+    if (!(await chrome.cookies.get(cookie))) throw new Error(`There is no cookie '${cookie.name}' for ${cookie.url}`);
+    if (!(await chrome.cookies.remove(cookie))) throw new Error(`Chrome did not remove the cookie '${cookie.name}'`);
+    return { deleted: true, name: args.name };
   }
 
   if (action === 'get_storage' || action === 'set_storage' || action === 'remove_storage' || action === 'clear_storage') {
     const storeType = args.storageType === 'session' ? 'sessionStorage' : 'localStorage';
-    return (
-      (await runInPage(tabId, accessStorage, action, storeType, args.key || null, args.value ?? null, includeSecrets)) || {}
-    );
+    if ((action === 'set_storage' || action === 'remove_storage') && !args.key) throw new NsmError('INVALID_ARGS', `key is required for ${action}`);
+    const done = await runInPage(tabId, accessStorage, action, storeType, args.key || null, args.value ?? null, includeSecrets);
+    if (!done) throw refusedStorage(storeType);
+    if ('error' in done) throw new Error(done.error);
+    return done;
   }
 
   if (action === 'export_state') {
     const [cookies, localData] = await Promise.all([
       chrome.cookies.getAll({ url: args.url || tabUrl }),
-      runInPage(tabId, readLocalStorage).then((r) => r || { origin: '', localStorage: [] }),
+      runInPage(tabId, readLocalStorage),
     ]);
+    if (!localData) throw refusedStorage('localStorage');
     return {
       origin: localData.origin,
       ...sharedCookies,
@@ -210,26 +220,46 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
 
   if (action === 'import_state') {
     let importedCookies = 0;
-    if (Array.isArray(args.cookies)) {
-      for (const c of args.cookies as Partial<chrome.cookies.Cookie & { url: string }>[]) {
-        if (!c.name || c.value === '[REDACTED]') continue;
-        await chrome.cookies
-          .set({
-            url: c.url || tabUrl,
-            name: c.name,
-            value: c.value,
-            path: c.path || '/',
-            secure: c.secure,
-            httpOnly: c.httpOnly,
-          })
-          .catch(() => {});
+    const failedCookies: { name: string; error: string }[] = [];
+    const isRedacted = (value: unknown) => value === '[REDACTED]';
+    const cookies = (args.cookies || []) as Partial<chrome.cookies.Cookie & { url: string }>[];
+    const entries = (args.localStorage || []) as [string, string][];
+    for (const c of cookies) {
+      if (isRedacted(c.value)) continue;
+      const path = c.path || '/';
+      const host = c.domain?.replace(/^\./, '');
+      try {
+        const created = await chrome.cookies.set({
+          url: c.url || (host ? `${c.secure ? 'https:' : new URL(tabUrl).protocol}//${host}${path}` : tabUrl),
+          name: c.name,
+          value: c.value,
+          path,
+          secure: c.secure,
+          httpOnly: c.httpOnly,
+          sameSite: c.sameSite,
+          // A cookie of one host must not become a cookie of all its subdomains.
+          domain: c.hostOnly ? undefined : c.domain,
+          expirationDate: c.session ? undefined : c.expirationDate,
+          partitionKey: c.partitionKey,
+        });
+        if (!created) throw new Error('Chrome did not take it');
         importedCookies++;
+      } catch (err) {
+        failedCookies.push({ name: String(c.name), error: (err as Error).message });
       }
     }
-    if (Array.isArray(args.localStorage)) {
-      await runInPage(tabId, writeLocalStorage, args.localStorage as [string, string][]);
+    const kept = entries.filter(([, value]) => !isRedacted(value));
+    if (kept.length && !(await runInPage(tabId, writeLocalStorage, kept))) throw refusedStorage('localStorage');
+    if (failedCookies.length && !importedCookies && !kept.length) {
+      throw new Error(`No cookie was imported: ${failedCookies.map((c) => `${c.name}: ${c.error}`).join('; ')}`);
     }
-    return { importedCookies, importedStorageCount: Array.isArray(args.localStorage) ? args.localStorage.length : 0 };
+    const skippedRedacted = [...cookies.filter((c) => isRedacted(c.value)).map((c) => c.name), ...entries.filter(([, value]) => isRedacted(value)).map(([key]) => key)];
+    return {
+      importedCookies,
+      importedStorageCount: kept.length,
+      ...(failedCookies.length ? { failedCookies } : {}),
+      ...(skippedRedacted.length ? { skippedRedacted } : {}),
+    };
   }
 
   throw new Error(`Unknown storage_manager action: ${action}`);

@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openBrowser } from './sites.ts';
+
+const SHOP = 'https://shop.example/';
+
+async function shop(html = '<title>Shop</title>') {
+  const env = openBrowser({ sites: () => html });
+  const tabId = await env.openTab(SHOP);
+  return { ...env, tabId, window: env.pageOf(tabId).window, document: env.pageOf(tabId).document };
+}
+
+/** Chrome gives these entries to an observer that asks for the buffered ones, and to nobody else. */
+function measure(window: object, entries: Record<string, object[]>) {
+  class PerformanceObserver {
+    records: object[] = [];
+    observe({ type, buffered }: { type: string; buffered?: boolean }) {
+      if (buffered) this.records = [...(entries[type] ?? [])];
+    }
+    takeRecords() {
+      return this.records.splice(0);
+    }
+    disconnect() {}
+  }
+  Object.assign(window, { PerformanceObserver });
+}
+
+interface Audit {
+  webVitals: { lcpMs: number | null; cls: number };
+  insights?: { lcpCulprit: { element: { selector: string } } | null; clsCulprits: { shiftScore: number; element: { selector: string } }[]; longMainThreadFrames: { durationMs: number }[]; recommendations: string[] };
+}
+
+test('LCP, CLS and long tasks come from the entries Chrome keeps for observers', async () => {
+  const { call, tabId, window, document } = await shop('<h1 id="big">Sale</h1><div id="ad"></div>');
+  const shift = (startTime: number, value: number, more: object = {}) => ({ startTime, value, sources: [{ node: document.querySelector('#ad') }], ...more });
+  measure(window, {
+    'largest-contentful-paint': [{ startTime: 300, size: 10 }, { startTime: 876, size: 900, element: document.querySelector('#big') }],
+    // Two bursts: the worse one counts, what follows a click does not.
+    'layout-shift': [shift(100, 0.05), shift(600, 0.04), shift(700, 0.5, { hadRecentInput: true }), shift(9000, 0.03)],
+    longtask: [{ name: 'self', startTime: 50, duration: 120 }],
+  });
+  const audit = await call<Audit>('performance_audit', { tabId });
+  assert.deepEqual([audit.webVitals.lcpMs, audit.webVitals.cls], [876, 0.09]);
+  assert.equal(audit.insights?.lcpCulprit?.element.selector, 'h1#big');
+  assert.deepEqual(audit.insights?.clsCulprits.map((c) => [c.shiftScore, c.element.selector]), [[0.12, 'div#ad']]);
+  assert.deepEqual(audit.insights?.longMainThreadFrames.map((f) => f.durationMs), [120]);
+  const brief = await call<Audit>('performance_audit', { tabId, includeInsights: false });
+  assert.deepEqual([brief.webVitals.lcpMs, brief.webVitals.cls, brief.insights], [876, 0.09, undefined]);
+});
+
+test('an LCP that was not measured is explained', async () => {
+  const { call, tabId, window } = await shop();
+  measure(window, {});
+  const { webVitals, insights } = await call<Audit>('performance_audit', { tabId });
+  assert.equal(webVitals.lcpMs, null);
+  assert.match(insights?.recommendations.join() as string, /LCP.*visible/);
+});
+
+test('low contrast is found in any element with text', async () => {
+  const rows = Array.from({ length: 60 }, (_, i) => `<li style="color:#000">row ${i}</li>`).join('');
+  const { call, tabId, window } = await shop(`<html lang="en"><title>t</title><body style="background-color:rgb(255,255,255)">
+    <ul>${rows}</ul>
+    <div id="pale" style="color:rgb(200,200,200)">pale <b style="color:rgb(0,0,0)">bold</b></div>
+    <table><tr><td id="cell" style="color:rgb(210,210,210)">cell</td></tr></table>
+    <div style="color:rgb(255,255,255);background-image:url(dark.png)">on a picture</div>
+    <div id="hidden" style="color:rgb(200,200,200);display:none">hidden</div>`);
+  // jsdom has no layout.
+  window.Element.prototype.getBoundingClientRect = function (this: Element) {
+    return { width: this.id === 'hidden' ? 0 : 100, height: 30 } as DOMRect;
+  };
+  const { issues } = await call<{ issues: { category: string; message: string; tag: string }[] }>('a11y_seo_audit', { tabId });
+  const contrast = issues.filter((i) => i.category === 'contrast');
+  assert.deepEqual(contrast.map((i) => [i.tag, i.message.match(/"(.*)"/)?.[1]]), [['div', 'pale'], ['td', 'cell']]);
+});
+
+/** Cookies the way chrome.cookies keeps them: removing one that is not there succeeds, a wrong one is refused. */
+function cookieJar(fake: object) {
+  const jar = new Map<string, Record<string, unknown>>();
+  const cookies = {
+    get: async ({ name }: { name: string }) => jar.get(name) ?? null,
+    getAll: async () => [...jar.values()],
+    remove: async ({ name, url }: { name: string; url: string }) => (jar.delete(name), { name, url }),
+    set: async ({ url, ...details }: Record<string, unknown> & { url: string; name: string; domain?: string; expirationDate?: number }) => {
+      const host = new URL(url).hostname;
+      const domain = details.domain?.replace(/^\./, '');
+      if (domain && (details.name.startsWith('__Host-') || (host !== domain && !host.endsWith(`.${domain}`)))) throw new Error(`Failed to parse or set cookie named "${details.name}".`);
+      const cookie = { ...details, domain: domain ? `.${domain}` : host, hostOnly: !domain, session: !details.expirationDate, storeId: '0' };
+      jar.set(details.name, JSON.parse(JSON.stringify(cookie)));
+      return cookie;
+    },
+  };
+  Object.assign(fake, { cookies });
+  return jar;
+}
+
+test('storage that was not read, set or removed is an error', async () => {
+  const { call, tabId, fake, window } = await shop();
+  const jar = cookieJar(fake);
+  const storage = (args: object) => call('storage_manager', { tabId, ...args });
+  await assert.rejects(storage({ action: 'delete_cookie', name: 'nope' }), /nope/);
+  await assert.rejects(storage({ action: 'set_storage', value: '1' }), /key is required/);
+  await assert.rejects(storage({ action: 'remove_storage' }), /key is required/);
+  await assert.rejects(storage({ action: 'remove_storage', key: 'nope' }), /nope/);
+  await storage({ action: 'set_cookie', name: 'theme', value: 'dark' });
+  assert.deepEqual(await storage({ action: 'delete_cookie', name: 'theme' }), { deleted: true, name: 'theme' });
+  assert.equal(jar.size, 0);
+  await storage({ action: 'set_storage', key: 'theme', value: 'dark' });
+  assert.equal((await storage({ action: 'remove_storage', key: 'theme' })).removed, true);
+  assert.equal(window.localStorage.length, 0);
+
+  Object.defineProperty(window, 'localStorage', { get() { throw new Error('Access is denied for this document.'); } });
+  for (const action of ['get_storage', 'clear_storage', 'export_state']) await assert.rejects(storage({ action }), /localStorage/, action);
+});
+
+test('an exported state comes back whole, and what did not come back is named', async () => {
+  const { call, tabId, fake, window } = await shop();
+  const jar = cookieJar(fake);
+  const storage = <T>(args: object) => call<T>('storage_manager', { tabId, ...args });
+  const cookies = [
+    { name: 'wide', value: '1', domain: '.shop.example', hostOnly: false, path: '/cart', secure: true, httpOnly: true, sameSite: 'strict', session: false, expirationDate: 1893456000, storeId: '0' },
+    { name: 'narrow', value: '2', domain: 'shop.example', hostOnly: true, path: '/', secure: false, httpOnly: false, sameSite: 'lax', session: true, storeId: '0' },
+  ];
+  for (const cookie of cookies) jar.set(cookie.name, cookie);
+  window.localStorage.setItem('theme', 'dark');
+  window.localStorage.setItem('token', 'secret-1');
+  const state = await storage<{ cookies: object[]; localStorage: string[][] }>({ action: 'export_state' });
+  jar.clear();
+  window.localStorage.clear();
+
+  const back = await storage({ action: 'import_state', cookies: state.cookies, localStorage: state.localStorage });
+  assert.deepEqual([...jar.values()], cookies);
+  assert.deepEqual(back, { importedCookies: 2, importedStorageCount: 1, skippedRedacted: ['token'] });
+  assert.equal(window.localStorage.getItem('theme'), 'dark');
+
+  const refused = { name: '__Host-id', value: '3', domain: '.shop.example', hostOnly: false, path: '/' };
+  const partly = await storage<{ importedCookies: number; failedCookies: { name: string }[] }>({ action: 'import_state', cookies: [state.cookies[0], refused] });
+  assert.deepEqual([partly.importedCookies, partly.failedCookies.map((c) => c.name)], [1, ['__Host-id']]);
+  await assert.rejects(storage({ action: 'import_state', cookies: [refused] }), /__Host-id/);
+});
+
+test('a form whose fields are named like its properties is audited, marked and described with the rest', async () => {
+  const names = ['id', 'children', 'childNodes', 'innerText', 'textContent', 'attributes', 'parentElement'];
+  const { call, tabId, window } = await shop(`<form role="button">text ${names.map((name) => `<input name="${name}" aria-label="x">`).join('')}</form><img src="a.png"><button aria-label="Pay"></button>`);
+  window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(0, 0, 80, 40);
+  const { issues } = await call<{ issues: { message: string }[] }>('a11y_seo_audit', { tabId });
+  assert.ok(issues.some(({ message }) => /Image missing alt/.test(message)));
+  const { elements } = await call<{ elements: { tag: string; name: string }[] }>('page_annotate', { tabId });
+  assert.deepEqual(elements.filter(({ tag }) => tag === 'button').map(({ name }) => name), ['Pay']);
+  const form = await call<{ tagName: string; textPreview: string }>('inspect_element', { tabId, selector: 'form' });
+  assert.deepEqual([form.tagName, typeof form.textPreview], ['form', 'string']);
+});

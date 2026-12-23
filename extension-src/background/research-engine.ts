@@ -5,6 +5,7 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { holdTab, type RunningCall, withTimeout } from './running-call.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
+import type { Lifecycle } from '../shared/messages.ts';
 import { fullAddress } from './security/address.ts';
 import { runInPage } from './in-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
@@ -41,8 +42,10 @@ const SEARCH_ENGINES: Record<string, (q: string) => string> = {
   stackoverflow: (q: string) => `https://stackoverflow.com/search?q=${encodeURIComponent(q)}`,
   youtube: (q: string) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
   reddit: (q: string) => `https://www.reddit.com/search/?q=${encodeURIComponent(q)}`,
-  wikipedia: (q: string) => `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`,
+  wikipedia: (q: string) => `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}&fulltext=1`,
 };
+
+const MAX_URLS = 8;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -204,9 +207,22 @@ export async function fetchNonScriptableStructured(url: string, args: ExtractArg
       viaFetchFallback: true,
       contentType,
       markdown: bodyText.length > limit ? bodyText.slice(0, limit) + '\n...[truncated]' : bodyText,
+      ...(resp.ok ? {} : { httpStatus: resp.status }),
     };
   }
-  return parseHtmlToStructured(bodyText, resp.url || url, args);
+  return { ...parseHtmlToStructured(bodyText, resp.url || url, args), ...(resp.ok ? {} : { httpStatus: resp.status }) };
+}
+
+/** An address that answers with an error page is a failure; its text stays in the result. */
+const outcomeOf = ({ httpStatus }: ExtractedPage): Pick<PageResult, 'status' | 'error'> =>
+  httpStatus ? { status: 'error', error: `The page answered with HTTP ${httpStatus}` } : { status: 'ok' };
+
+/** The session's group, for tabs that are closed again. A group made here starts with a blank tab, and `release` closes it. */
+async function groupForWork(tabGroupManager: TabGroupManager, sessionId: string, options: { displayName: string; lifecycle: Lifecycle | null }) {
+  const existing = await tabGroupManager.getOrCreateSessionTabContext(sessionId, { ...options, createIfEmpty: false });
+  if (existing.groupId !== null) return { ctx: existing, release: async () => {} };
+  const ctx = await tabGroupManager.getOrCreateSessionTabContext(sessionId, options);
+  return { ctx, release: () => chrome.tabs.remove(ctx.tabs[0].id).catch(() => {}) };
 }
 
 async function waitForTabReady(tabId: number, timeoutMs = 15000) {
@@ -259,11 +275,22 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
   }
 }
 
-/**
- * Extracts structured SERP items from popular search engines or falls back generically.
- */
-async function extractSerpResults(tabId: number, engine: string, maxResults = 10) {
-  return (await runInPage(tabId, extractSerp, engine, maxResults)) || { pageTitle: '', searchUrl: '', results: [] };
+/** Reads the results of a search page. A page nothing can be read from is an error: the agent must not take it for "nothing found". */
+async function readSerp(securityManager: SecurityManager, tabId: number, engine: string, searchUrl: string, maxResults: number) {
+  let serp: ReturnType<typeof extractSerp> | undefined;
+  // Some engines draw the results after the page has loaded.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
+    serp = await runInPage(tabId, extractSerp, engine, maxResults);
+    securityManager.assertNotBlocked(serp?.searchUrl || '');
+    // A human check or a consent page has its own address, and its links look like results.
+    if (serp && engine !== 'custom' && new URL(serp.searchUrl).pathname !== new URL(searchUrl).pathname) break;
+    if (serp && (serp.results.length > 0 || serp.nothingFound)) return serp;
+  }
+  throw new Error(
+    `web_search could not read any result on "${serp?.pageTitle || 'a page without a title'}" (${serp?.searchUrl || searchUrl}). ` +
+      'The page may ask for a human check or consent, may have changed, or found nothing. Try another engine, or repeat with closeAfter=false and look at the tab.'
+  );
 }
 
 export async function handleParallelExtract(
@@ -273,9 +300,12 @@ export async function handleParallelExtract(
   args: ToolArgs<'parallel_extract'>
 ) {
   const { sessionId } = call;
-  const urls = Array.isArray(args.urls) ? args.urls.filter(Boolean).slice(0, 8) : [];
+  const urls = Array.isArray(args.urls) ? args.urls.filter(Boolean) : [];
   if (urls.length === 0) {
     throw new Error('urls array (1-8 URLs) is required for parallel_extract');
+  }
+  if (urls.length > MAX_URLS) {
+    throw new NsmError('INVALID_ARGS', `parallel_extract takes up to ${MAX_URLS} URLs in one call, got ${urls.length}. Split the list.`);
   }
 
   const concurrency = Math.min(5, Math.max(1, Number(args.concurrency || 3)));
@@ -285,8 +315,7 @@ export async function handleParallelExtract(
   const maxChars = Number(args.maxCharsPerPage || args.max_chars || 15000);
 
   const startedAt = Date.now();
-  const ctx = await tabGroupManager.getOrCreateSessionTabContext(sessionId, {
-    createIfEmpty: true,
+  const { ctx, release } = await groupForWork(tabGroupManager, sessionId, {
     displayName: args.displayName || 'Research',
     lifecycle: args.lifecycle || null,
   });
@@ -300,12 +329,7 @@ export async function handleParallelExtract(
       pages[idx] = { url: raw, status: 'error', error: messageOf(err) };
     }
   });
-  const refusals = await securityManager.checkPages(sessionId, ctx.tabs[0]?.tabId, 'parallel_extract', written.map((w) => w.url), {}, { call });
-  const queue = written.filter(({ idx, url }, i) => {
-    const error = refusals[i];
-    if (error) pages[idx] = { url, status: 'blocked', error };
-    return !error;
-  });
+  let queue: typeof written = [];
   async function worker() {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { idx, url } = next;
@@ -321,7 +345,7 @@ export async function handleParallelExtract(
           securityManager.assertNotBlocked(fetched.url);
           pages[idx] = {
             finalUrl: fetched.url || url,
-            status: 'ok',
+            ...outcomeOf(fetched),
             ...fetched,
           };
           continue;
@@ -337,20 +361,25 @@ export async function handleParallelExtract(
         await chrome.tabs.group({ tabIds: [createdTabId], groupId: ctx.groupId });
 
         const loadedTab = await call.race(waitForTabReady(createdTabId, timeoutMs));
+        if (!loadedTab?.url || loadedTab.url === 'about:blank') {
+          throw new Error(`The page did not open in ${timeoutMs / 1000}s`);
+        }
         // The address may have led to a blocked site.
-        securityManager.assertNotBlocked(loadedTab?.url || '');
+        securityManager.assertNotBlocked(loadedTab.url);
         const extracted = await withTimeout('Reading the page', timeoutMs, holdTab(createdTabId, call, () => extractPageStructured(tabId, {
           mode,
           maxChars,
           linkPattern: args.linkPattern,
           cssSelectors: args.cssSelectors,
         })));
+        // The page may have moved on by itself since it was checked.
+        securityManager.assertNotBlocked(extracted.url || '');
 
         pages[idx] = {
           url,
-          finalUrl: loadedTab?.url || extracted.url || url,
-          title: loadedTab?.title || extracted.title || '',
-          status: 'ok',
+          finalUrl: loadedTab.url,
+          title: loadedTab.title || extracted.title || '',
+          ...outcomeOf(extracted),
           tabId: closeAfter ? undefined : createdTabId,
           ...extracted,
         };
@@ -365,7 +394,17 @@ export async function handleParallelExtract(
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, () => worker()));
+  try {
+    const refusals = await securityManager.checkPages(sessionId, ctx.tabs[0]?.tabId, 'parallel_extract', written.map((w) => w.url), {}, { call });
+    queue = written.filter(({ idx, url }, i) => {
+      const error = refusals[i];
+      if (error) pages[idx] = { url, status: 'blocked', error };
+      return !error;
+    });
+    await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, () => worker()));
+  } finally {
+    await release();
+  }
 
   const succeeded = pages.filter((p) => p.status === 'ok').length;
   return {
@@ -377,12 +416,21 @@ export async function handleParallelExtract(
   };
 }
 
+const engineOf = (args: ToolArgs<'web_search'>) => String(args.engine || 'duckduckgo').toLowerCase();
+
 /** The page a search opens. */
 export function searchAddress(args: ToolArgs<'web_search'>): string {
   const query = String(args.query || '').trim();
   if (!query) throw new Error('query is required for web_search');
-  const engine = String(args.engine || 'duckduckgo').toLowerCase();
-  if (engine === 'custom' && args.customUrlTemplate) return fullAddress(args.customUrlTemplate.replace('{query}', encodeURIComponent(query)));
+  const engine = engineOf(args);
+  // Only a call that names the engine is asked about as one that opens a new site.
+  if (args.customUrlTemplate && engine !== 'custom') throw new NsmError('INVALID_ARGS', 'customUrlTemplate needs engine "custom"');
+  if (engine === 'custom') {
+    if (!args.customUrlTemplate?.includes('{query}')) {
+      throw new NsmError('INVALID_ARGS', 'engine "custom" needs customUrlTemplate, an address with {query} in it, for example https://example.com/search?q={query}');
+    }
+    return fullAddress(args.customUrlTemplate.replaceAll('{query}', encodeURIComponent(query)));
+  }
   if (SEARCH_ENGINES[engine]) return SEARCH_ENGINES[engine](query);
   throw new Error(`Unsupported search engine '${engine}'. Supported: ${Object.keys(SEARCH_ENGINES).join(', ')}, custom`);
 }
@@ -395,7 +443,7 @@ export async function handleWebSearch(
 ) {
   const { sessionId } = call;
   const query = args.query.trim();
-  const engine = String(args.engine || 'duckduckgo').toLowerCase();
+  const engine = engineOf(args);
   const searchUrl = searchAddress(args);
 
   const closeAfter = args.closeAfter !== false;
@@ -405,48 +453,49 @@ export async function handleWebSearch(
   let targetTabId = typeof args.tabId === 'number' ? args.tabId : null;
   let createdTempTab = false;
 
-  const ctx = await tabGroupManager.getOrCreateSessionTabContext(sessionId, {
-    createIfEmpty: true,
+  const { ctx, release } = await groupForWork(tabGroupManager, sessionId, {
     displayName: args.displayName || `Search: ${query.slice(0, 18)}`,
-    lifecycle: args.lifecycle || (closeAfter && !targetTabId ? 'ephemeral' : null),
+    lifecycle: args.lifecycle || null,
   });
 
-  if (targetTabId) {
-    await chrome.tabs.update(targetTabId, { url: searchUrl });
-  } else {
-    const newTab = await chrome.tabs.create({
-      windowId: ctx.windowId,
-      url: searchUrl,
-      active: Boolean(args.active),
-    });
-    targetTabId = newTab.id as number;
-    createdTempTab = true;
-    await tabGroupManager.markAgentOpenedTab(targetTabId);
-    await chrome.tabs.group({ tabIds: [targetTabId], groupId: ctx.groupId });
-  }
-
   let serp;
-  const tabId = targetTabId;
-  try {
-    const loadedTab = await call.race(waitForTabReady(targetTabId, 12000));
-    securityManager.assertNotBlocked(loadedTab?.url || '');
-    serp = await holdTab(targetTabId, call, () => extractSerpResults(tabId, engine, maxResults));
-  } finally {
-    if (closeAfter && createdTempTab && targetTabId) {
-      await chrome.tabs.remove(targetTabId).catch(() => {});
-    }
-  }
-
   let extractedPages: PageResult[] | undefined;
-  if (openTopN > 0 && serp.results.length > 0) {
-    const topUrls = serp.results.slice(0, openTopN).map((r) => r.url);
-    const par = await handleParallelExtract(tabGroupManager, securityManager, call, {
-      urls: topUrls,
-      mode: args.extractMode || 'markdown',
-      maxCharsPerPage: args.maxCharsPerPage || 12000,
-      closeAfter: true,
-    });
-    extractedPages = par.pages;
+  try {
+    if (targetTabId) {
+      await chrome.tabs.update(targetTabId, { url: searchUrl });
+    } else {
+      const newTab = await chrome.tabs.create({
+        windowId: ctx.windowId,
+        url: searchUrl,
+        active: Boolean(args.active),
+      });
+      targetTabId = newTab.id as number;
+      createdTempTab = true;
+      await tabGroupManager.markAgentOpenedTab(targetTabId);
+      await chrome.tabs.group({ tabIds: [targetTabId], groupId: ctx.groupId });
+    }
+
+    const tabId = targetTabId;
+    try {
+      const loadedTab = await call.race(waitForTabReady(tabId, 12000));
+      securityManager.assertNotBlocked(loadedTab?.url || '');
+      serp = await call.race(holdTab(tabId, call, () => readSerp(securityManager, tabId, engine, searchUrl, maxResults)));
+    } finally {
+      if (closeAfter && createdTempTab) await chrome.tabs.remove(tabId).catch(() => {});
+    }
+
+    if (openTopN > 0 && serp.results.length > 0) {
+      const topUrls = serp.results.slice(0, openTopN).map((r) => r.url);
+      const par = await handleParallelExtract(tabGroupManager, securityManager, call, {
+        urls: topUrls,
+        mode: args.extractMode || 'markdown',
+        maxCharsPerPage: args.maxCharsPerPage || 12000,
+        closeAfter: true,
+      });
+      extractedPages = par.pages;
+    }
+  } finally {
+    await release();
   }
 
   return {
@@ -489,12 +538,14 @@ export async function handleSemanticTabSearch(
     const url = t.url || '';
     if (!tabId || securityManager.blockedBy(url)) continue;
 
-    let snippetData: { title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
+    let snippetData: { url?: string; title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
     try {
       // One tab that does not answer must not cost the search the others.
       const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
       snippetData = (await withTimeout('Reading the tab', 3000, read)) || snippetData;
     } catch {}
+    // The tab may have moved on since the list was made.
+    if (securityManager.blockedBy(snippetData.url || url)) continue;
 
     const hay = `${snippetData.title} ${url} ${snippetData.headings} ${snippetData.bodyPreview || ''}`.toLowerCase();
     let score = 0;
