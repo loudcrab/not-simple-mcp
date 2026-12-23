@@ -90,6 +90,16 @@ test('an exported test finds an element by the attribute the page has', async ()
   }
 });
 
+test('an exported test uses the whole selector when it says more than one attribute', async () => {
+  const click = async (selector: string) => (await exported([{ type: 'click', selector, label: 'Buy', tag: 'button' }], 't')).specCode;
+  for (const selector of [
+    '[data-testid="cart"] > button:nth-of-type(2)', '#cart [data-testid="buy"]', 'button[data-testid="buy"]:first-child', '[data-testid="a"][data-testid="b"]',
+    '[aria-label="Menu"] li:nth-child(3)', 'button[aria-label="Buy"].wide', '[data-qa="cart"] button',
+  ]) assert.ok((await click(selector)).includes(`page.locator(${JSON.stringify(selector)}).click`), selector);
+  assert.match(await click('[data-testid="buy"]'), /getByTestId\("buy"\)/);
+  assert.match(await click('button[aria-label="Buy now"]'), /getByRole\("button", \{ name: "Buy now" \}\)/);
+});
+
 test('export_playwright makes a Playwright test and nothing else', async () => {
   const { b } = await tab();
   await b.call('workflow_recorder', { action: 'save', name: 'S', startUrl: 'https://a.example/', steps: [{ type: 'click', selector: '#a' }] });

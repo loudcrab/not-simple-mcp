@@ -555,16 +555,14 @@ export class WorkflowManager {
   toPlaywrightSpec(wf: Workflow, { testName = '' } = {}) {
     const buildLocatorCode = (s: WorkflowStep) => {
       const sel = String(s.selector || '');
-      const tid = sel.match(/\[data-(testid|test-id|qa|cy)="([^"]+)"\]/i);
-      if (tid) {
-        // The only one of them that getByTestId looks at.
-        return tid[1].toLowerCase() === 'testid' ? `page.getByTestId(${JSON.stringify(tid[2])})` : `page.locator(${JSON.stringify(sel)})`;
-      }
-      const aria = sel.match(/\[aria-label="([^"]+)"\]/i);
-      if (aria) {
+      const [, attr, value] = sel.match(/^[\w-]*\[(data-testid|aria-label)="([^"\\]+)"\]$/i) || [];
+      if (attr?.toLowerCase() === 'data-testid') return `page.getByTestId(${JSON.stringify(value)})`;
+      if (attr) {
         const role = s.tag === 'a' ? 'link' : s.tag === 'input' ? 'textbox' : 'button';
-        return `page.getByRole(${JSON.stringify(role)}, { name: ${JSON.stringify(aria[1])} })`;
+        return `page.getByRole(${JSON.stringify(role)}, { name: ${JSON.stringify(value)} })`;
       }
+      // Such an attribute among others says more than a label: the whole selector is needed.
+      if (/\[(data-(testid|test-id|qa|cy)|aria-label)="/i.test(sel)) return `page.locator(${JSON.stringify(sel)})`;
       if (s.type === 'click' && s.label && ['button', 'a'].includes(s.tag || '')) {
         const role = s.tag === 'a' ? 'link' : 'button';
         return `page.getByRole(${JSON.stringify(role)}, { name: ${JSON.stringify(s.label)} })`;
