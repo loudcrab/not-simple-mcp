@@ -242,7 +242,7 @@
   "opt_workflows_empty": "Noch nichts aufgenommen. Einen Ablauf nehmen Sie in der Seitenleiste auf.",
   "opt_schedules_title": "Zeitpläne",
   "opt_schedules_empty": "Keine Zeitpläne. Ein Agent kann einen aufgenommenen Ablauf zu festen Zeiten starten lassen.",
-  "sched_every": "Alle {n} Min.",
+  "sched_every": "Alle {n} Minuten",
   "sched_daily": "Täglich um {time}",
   "sched_ran": "Letzter Lauf: {time}",
   "sched_failed": "Letzter Lauf: {time}, fehlgeschlagen: {reason}",

@@ -451,7 +451,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 8px;
+        margin-bottom: 8px;
       }
+      .nsm-perm-actions .nsm-btn-ui { padding: 4px 8px; }
 
       .nsm-perm-actions > :last-child:nth-child(odd) {
         grid-column: 1 / -1;

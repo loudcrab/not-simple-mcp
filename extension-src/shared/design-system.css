@@ -513,8 +513,14 @@ textarea {
 }
 .nsm-approval-btns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+/* An answer is read whole, also in a narrow side panel. */
+.nsm-approval-btns .nsm-btn {
+  padding: 4px 8px;
+  line-height: 18px;
+  white-space: normal;
 }
 .nsm-approval-btns > :last-child:nth-child(odd) {
   grid-column: 1 / -1;

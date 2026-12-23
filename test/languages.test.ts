@@ -26,6 +26,8 @@ test('every language is offered and has every text with its placeholders', () =>
       // The name of a tool, a setting of Chrome or a key is the same everywhere, and so is a number.
       for (const name of DICT.en[key].match(/\w+_\w+|chrome:\/\/\w*|Ctrl\+Shift\+\w|2FA|\d{2,}/g) ?? []) assert.ok(text.includes(name), `${lang} ${key}: ${name}`);
     }
+    // The settings put a full stop after it.
+    assert.doesNotMatch(texts.sched_every + texts.sched_daily, /[.。]/, lang);
     const untranslated = Object.keys(texts).filter((key) => texts[key] === DICT.en[key]);
     assert.ok(untranslated.length < 15, `${lang} repeats English in ${untranslated.join(', ')}`);
   }
