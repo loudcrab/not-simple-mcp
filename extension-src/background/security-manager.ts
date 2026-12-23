@@ -3,6 +3,7 @@
 import type { ErrorCode } from '../../protocol/errors.ts';
 import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionResult, TransitionResult } from './dispatch.ts';
+import { clearNotification, notifyPermission } from './notifications.ts';
 import { localStore, sessionStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
@@ -954,35 +955,10 @@ export class SecurityManager {
           });
       }
 
-      if (typeof chrome !== 'undefined' && chrome.notifications?.create) {
-        const isRu = this.uiLang === 'ru';
-        chrome.notifications.create(
-          requestId,
-          {
-            type: 'basic',
-            iconUrl: 'icons/icon-128.png',
-            title: `Not Simple MCP — ${agentName}`,
-            message: `${classification.summary}\n${
-              isRu ? 'Откройте Popup или вкладку для подтверждения.' : 'Open Popup or active tab to respond.'
-            }`,
-            buttons: [
-              { title: isRu ? 'Разрешить 1 раз' : 'Allow Once' },
-              { title: isRu ? 'Запретить' : 'Deny' },
-            ],
-            priority: 2,
-          },
-          () => {
-            void chrome.runtime?.lastError;
-          }
-        );
-      }
+      notifyPermission(requestId, agentName, classification.summary).catch(() => {});
     });
 
-    if (typeof chrome !== 'undefined' && chrome.notifications?.clear) {
-      chrome.notifications.clear(requestId, () => {
-        void chrome.runtime?.lastError;
-      });
-    }
+    clearNotification(requestId);
 
     if (this.tabGroupManager) {
       await this.tabGroupManager.markRunning(sessionId).catch(() => {});

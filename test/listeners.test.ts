@@ -35,6 +35,7 @@ test('every event that can wake the service worker has its listener before the f
     'commands.onCommand',
     'contextMenus.onClicked',
     'notifications.onButtonClicked',
+    'notifications.onClicked',
     'debugger.onEvent',
     'debugger.onDetach',
   ]) {

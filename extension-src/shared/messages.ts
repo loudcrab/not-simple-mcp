@@ -265,6 +265,7 @@ export interface SoundSettings {
   onActionRequired: boolean;
   onComplete: boolean;
   onError: boolean;
+  systemNotifications: boolean;
 }
 
 export type Lifecycle = 'auto' | 'ephemeral' | 'keep';

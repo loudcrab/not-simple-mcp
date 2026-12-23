@@ -24,6 +24,8 @@ export interface AgentSession {
   status: SessionStatus;
   lifecycle: Lifecycle;
   sharedTabIds: number[];
+  /** The tab the agent used last. */
+  lastTabId?: number;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -113,6 +115,7 @@ export class TabGroupManager {
   private readonly ownTabQueue = new KeyedLock<string>();
   private readonly onSessionCompleted: (sessionId: string, tabIds: number[]) => void;
   private readonly closeTab: (tabId: number) => Promise<boolean>;
+  private readonly onAgentState: (state: 'finished' | 'waiting' | 'running', session: AgentSession, tabId?: number) => void;
   lifecycleSettings: LifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
   private initialized = false;
   private initPromise: Promise<void> | null = null;
@@ -120,11 +123,15 @@ export class TabGroupManager {
   constructor({
     onSessionCompleted,
     closeTab,
+    onAgentState,
   }: {
     onSessionCompleted?: (sessionId: string, tabIds: number[]) => void;
     /** False when the tab stayed open. */
     closeTab?: (tabId: number) => Promise<boolean>;
+    /** Only what the agent did itself; a group closed or stopped by the person is not reported. */
+    onAgentState?: (state: 'finished' | 'waiting' | 'running', session: AgentSession, tabId?: number) => void;
   } = {}) {
+    this.onAgentState = onAgentState || (() => {});
     this.onSessionCompleted = onSessionCompleted || (() => {});
     this.closeTab = closeTab || ((tabId) => chrome.tabs.remove(tabId).then(() => true));
   }
@@ -671,6 +678,7 @@ export class TabGroupManager {
     }
 
     session.lastActivityAt = Date.now();
+    session.lastTabId = tabId;
     return { tab, session, isShared };
   }
 
@@ -733,11 +741,28 @@ export class TabGroupManager {
   async markRunning(sessionId: string) {
     this.clearCompletionTimer(sessionId);
     this.clearDisconnectTimer(sessionId);
+    const session = this.sessions.get(sessionId);
+    if (session) this.onAgentState('running', session);
     await this.updateGroupBadge(sessionId, 'running', { collapsed: false });
   }
 
-  async markWaitingForAck(sessionId: string) {
+  /** The agent asks something on this tab. */
+  reportWaiting(sessionId: string, tabId: number) {
+    const session = this.sessions.get(sessionId);
+    if (session) this.onAgentState('waiting', session, tabId);
+  }
+
+  private reportFinished(sessionId: string) {
+    const session = this.sessions.get(sessionId);
+    if (session && (session.status === 'running' || session.status === 'waiting')) {
+      this.onAgentState('finished', session, session.lastTabId);
+    }
+  }
+
+  /** With a tab, the question is on that page and the person is told where. */
+  async markWaitingForAck(sessionId: string, tabId?: number) {
     this.clearCompletionTimer(sessionId);
+    if (tabId !== undefined) this.reportWaiting(sessionId, tabId);
     await this.updateGroupBadge(sessionId, 'waiting', { collapsed: false });
   }
 
@@ -748,6 +773,7 @@ export class TabGroupManager {
     const effectiveDelay = session?.lifecycle === 'ephemeral' ? Math.min(delayMs, 5000) : delayMs;
     const timer = setTimeout(() => {
       this.completionTimers.delete(sessionId);
+      this.reportFinished(sessionId);
       this.markCompletedNow(sessionId).catch(() => {});
     }, effectiveDelay);
     this.completionTimers.set(sessionId, timer);
@@ -825,6 +851,7 @@ export class TabGroupManager {
   async handleSessionDisconnected(sessionId: string) {
     const session = this.sessions.get(sessionId);
     if (!session) return;
+    this.reportFinished(sessionId);
     await this.loadLifecycleSettings();
 
     if (session.lifecycle === 'ephemeral') {
@@ -894,6 +921,7 @@ export class TabGroupManager {
     const session = existing as AgentSession;
 
     if (action === 'close_group') {
+      this.reportFinished(sessionId);
       return this.closeSessionGroup(sessionId);
     }
 
@@ -955,6 +983,7 @@ export class TabGroupManager {
         session.sharedTabIds = session.sharedTabIds.filter((id) => !toClose.includes(id) || stayedOpen.includes(id));
       }
     } else if (action === 'complete') {
+      this.reportFinished(sessionId);
       const res = await this.markCompletedNow(sessionId, {
         collapseIfInactive: collapsed !== undefined ? collapsed : true,
         forceLifecycle: lifecycle || null,

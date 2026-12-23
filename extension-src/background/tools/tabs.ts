@@ -137,6 +137,7 @@ export class TabTools {
 
     await ensureVisualIndicator(targetTabId);
     this.ctx.playSound('action_required');
+    this.ctx.tabGroups.reportWaiting(sessionId, targetTabId);
 
     const answer = this.tabAsks.wait(requestId, timeoutMs, 'timeout');
     chrome.tabs

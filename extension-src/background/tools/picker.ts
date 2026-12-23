@@ -46,6 +46,7 @@ export class PickerTools {
     await ensureAccessibilityScript(targetTabId);
     await ensureVisualIndicator(targetTabId);
     this.ctx.playSound('action_required');
+    this.ctx.tabGroups.reportWaiting(sessionId, targetTabId);
 
     const requestId = `pick_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const timeoutMs = Math.min(600, Math.max(15, Number(args.timeoutSec || 180))) * 1000;
