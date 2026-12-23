@@ -1,6 +1,7 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { GifFrame } from '../../shared/messages.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
+import { localStore } from '../storage.ts';
 import { askOffscreen } from '../to-page.ts';
 
 interface EncodedGif {
@@ -91,7 +92,7 @@ export class GifRecorder {
 
       if (args.download !== false) {
         const gifId = `gif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        await chrome.storage.local.set({
+        await localStore.set({
           [`nsmGif_${gifId}`]: {
             base64: encoded.base64,
             filename,

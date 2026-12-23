@@ -138,11 +138,15 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
   }
 });
 
+// Chrome only wakes the worker for listeners registered before the first await.
+tabGroupManager.registerListeners();
+userscriptManager.registerListeners();
+downloadTracker.registerListeners();
+
 async function bootstrap() {
   await loadSoundSettings();
   await securityManager.loadSettings();
   await tabGroupManager.init();
-  downloadTracker.init();
   await workflowManager.init();
   await userscriptManager.init();
   registerContextMenus();

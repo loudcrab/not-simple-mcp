@@ -3,6 +3,7 @@
 import type { ErrorCode } from '../../protocol/errors.ts';
 import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionResult, TransitionResult } from './dispatch.ts';
+import { localStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
 /** The arguments of any tool that the risk rules look at. */
@@ -67,12 +68,6 @@ type Approval = Omit<PermissionPromptPayload, 'type'> & {
 };
 
 export type AuditItem = Required<AuditEntry> & { id: string; ts: number };
-
-interface SecurityStorage {
-  nsmSecuritySettings?: Partial<SecuritySettings>;
-  nsmAuditLog?: AuditItem[];
-  nsmUiLang?: string;
-}
 
 export const SENSITIVE_SITE_PRESET = [
   '*.chase.com',
@@ -172,7 +167,7 @@ export class SecurityManager {
   async setUiLang(lang: string) {
     this.uiLang = lang === 'ru' ? 'ru' : 'en';
     try {
-      await chrome.storage?.local?.set({ nsmUiLang: this.uiLang });
+      await localStore.set({ nsmUiLang: this.uiLang });
     } catch {}
     return this.uiLang;
   }
@@ -182,33 +177,27 @@ export class SecurityManager {
     if (this.loadPromise) return this.loadPromise;
     this.loadPromise = (async () => {
       try {
-        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-          const data = await chrome.storage.local.get<SecurityStorage>([
-            'nsmSecuritySettings',
-            'nsmAuditLog',
-            'nsmUiLang',
-          ]);
+        const data = await localStore.get('nsmSecuritySettings', 'nsmAuditLog', 'nsmUiLang');
 
-          if (data.nsmUiLang === 'ru' || data.nsmUiLang === 'en') {
-            this.uiLang = data.nsmUiLang;
-          }
+        if (data.nsmUiLang === 'ru' || data.nsmUiLang === 'en') {
+          this.uiLang = data.nsmUiLang;
+        }
 
-          if (data.nsmSecuritySettings && typeof data.nsmSecuritySettings === 'object') {
-            this.settings = {
-              ...DEFAULT_SECURITY_SETTINGS,
-              ...data.nsmSecuritySettings,
-              allowedDomains: Array.isArray(data.nsmSecuritySettings.allowedDomains)
-                ? data.nsmSecuritySettings.allowedDomains
-                : [...DEFAULT_SECURITY_SETTINGS.allowedDomains],
-              blockedDomains: Array.isArray(data.nsmSecuritySettings.blockedDomains)
-                ? data.nsmSecuritySettings.blockedDomains
-                : [],
-            };
-          }
+        if (data.nsmSecuritySettings && typeof data.nsmSecuritySettings === 'object') {
+          this.settings = {
+            ...DEFAULT_SECURITY_SETTINGS,
+            ...data.nsmSecuritySettings,
+            allowedDomains: Array.isArray(data.nsmSecuritySettings.allowedDomains)
+              ? data.nsmSecuritySettings.allowedDomains
+              : [...DEFAULT_SECURITY_SETTINGS.allowedDomains],
+            blockedDomains: Array.isArray(data.nsmSecuritySettings.blockedDomains)
+              ? data.nsmSecuritySettings.blockedDomains
+              : [],
+          };
+        }
 
-          if (Array.isArray(data.nsmAuditLog)) {
-            this.auditLog = data.nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
-          }
+        if (Array.isArray(data.nsmAuditLog)) {
+          this.auditLog = data.nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
         }
       } catch {}
       this.loaded = true;
@@ -233,7 +222,7 @@ export class SecurityManager {
         : this.settings.blockedDomains,
     };
     try {
-      await chrome.storage?.local?.set({ nsmSecuritySettings: this.settings });
+      await localStore.set({ nsmSecuritySettings: this.settings });
     } catch {}
     return this.settings;
   }
@@ -1030,9 +1019,7 @@ export class SecurityManager {
     if (this.auditPersistTimer) return;
     this.auditPersistTimer = setTimeout(() => {
       this.auditPersistTimer = null;
-      try {
-        chrome.storage?.local?.set({ nsmAuditLog: this.auditLog }).catch?.(() => {});
-      } catch {}
+      localStore.set({ nsmAuditLog: this.auditLog }).catch(() => {});
     }, 600);
   }
 
@@ -1050,7 +1037,7 @@ export class SecurityManager {
   async clearAuditLog() {
     this.auditLog = [];
     try {
-      await chrome.storage?.local?.remove('nsmAuditLog');
+      await localStore.remove('nsmAuditLog');
     } catch {}
   }
 

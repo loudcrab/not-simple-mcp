@@ -11,6 +11,7 @@ import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
+import { localStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 
 const TRACKED_DOWNLOAD_WINDOW_MS = 2 * 60 * 1000;
@@ -38,12 +39,8 @@ interface TrackedDownload {
 export class DownloadTracker {
   private readonly items = new Map<string, TrackedDownload>();
   private readonly recentActiveTabs = new Map<number, number>();
-  private bound = false;
 
-  init() {
-    if (this.bound || typeof chrome === 'undefined' || !chrome.downloads) return;
-    this.bound = true;
-
+  registerListeners() {
     chrome.downloads.onCreated?.addListener((dl) => {
       const tabId = this.inferTabId();
       const rawName = dl.filename ? String(dl.filename).split(/[\\/]/).pop() || '' : '';
@@ -216,7 +213,7 @@ export class SessionTraceManager {
 
 // ==================== 3. HUMAN WORKFLOW RECORDER & ALARM SCHEDULER ====================
 
-interface Workflow {
+export interface Workflow {
   id: string;
   name: string;
   startUrl?: string;
@@ -226,7 +223,7 @@ interface Workflow {
   steps: WorkflowStep[];
 }
 
-interface Schedule {
+export interface Schedule {
   id: string;
   alarmName: string;
   workflowId: string;
@@ -281,16 +278,13 @@ export class WorkflowManager {
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
       try {
-        const data = await chrome.storage?.local?.get<{
-          nsmWorkflows?: Workflow[];
-          nsmWorkflowSchedules?: Schedule[];
-        }>(['nsmWorkflows', 'nsmWorkflowSchedules']);
-        if (Array.isArray(data?.nsmWorkflows)) {
+        const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
+        if (Array.isArray(data.nsmWorkflows)) {
           for (const wf of data.nsmWorkflows) {
             if (wf && wf.id) this.workflows.set(wf.id, wf);
           }
         }
-        if (Array.isArray(data?.nsmWorkflowSchedules)) {
+        if (Array.isArray(data.nsmWorkflowSchedules)) {
           for (const sc of data.nsmWorkflowSchedules) {
             if (sc && sc.id) this.schedules.set(sc.id, sc);
           }
@@ -307,7 +301,7 @@ export class WorkflowManager {
 
   async persist() {
     try {
-      await chrome.storage?.local?.set({
+      await localStore.set({
         nsmWorkflows: Array.from(this.workflows.values()),
         nsmWorkflowSchedules: Array.from(this.schedules.values()),
       });

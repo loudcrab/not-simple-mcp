@@ -1,6 +1,7 @@
 // Not Simple MCP — Persistent WebSocket Client Bridge to Local Hub (127.0.0.1:18991)
 
 import type { TabGroupManager } from './tab-group-manager.ts';
+import { localStore } from './storage.ts';
 import type { BrowserToolExecutor } from './tools.ts';
 
 const DEFAULT_BRIDGE_URL = 'ws://127.0.0.1:18991/extension';
@@ -34,26 +35,16 @@ export class WebSocketBridge {
 
   async start() {
     try {
-      const stored = await chrome.storage.local.get<{
-        nsmBridgeUrl?: string;
-        nsmBridgeToken?: string;
-        nsmBrowserId?: string;
-        nsmBrowserLabel?: string;
-      }>([
-        'nsmBridgeUrl',
-        'nsmBridgeToken',
-        'nsmBrowserId',
-        'nsmBrowserLabel',
-      ]);
-      if (stored?.nsmBridgeUrl) this.bridgeUrl = stored.nsmBridgeUrl;
-      if (stored?.nsmBridgeToken) this.bridgeToken = stored.nsmBridgeToken;
-      if (stored?.nsmBrowserId) {
+      const stored = await localStore.get('nsmBridgeUrl', 'nsmBridgeToken', 'nsmBrowserId', 'nsmBrowserLabel');
+      if (stored.nsmBridgeUrl) this.bridgeUrl = stored.nsmBridgeUrl;
+      if (stored.nsmBridgeToken) this.bridgeToken = stored.nsmBridgeToken;
+      if (stored.nsmBrowserId) {
         this.browserId = stored.nsmBrowserId;
       } else {
         this.browserId = `brw_${Math.random().toString(36).slice(2, 8)}`;
-        await chrome.storage.local.set({ nsmBrowserId: this.browserId }).catch(() => {});
+        await localStore.set({ nsmBrowserId: this.browserId }).catch(() => {});
       }
-      if (stored?.nsmBrowserLabel) {
+      if (stored.nsmBrowserLabel) {
         this.browserLabel = stored.nsmBrowserLabel;
       } else {
         const ua = navigator.userAgent || '';
@@ -68,7 +59,7 @@ export class WebSocketBridge {
     const clean = String(label || '').trim().slice(0, 60);
     if (!clean) return this.browserLabel;
     this.browserLabel = clean;
-    await chrome.storage?.local?.set({ nsmBrowserLabel: clean }).catch(() => {});
+    await localStore.set({ nsmBrowserLabel: clean }).catch(() => {});
     this.sendHello();
     return this.browserLabel;
   }
@@ -100,7 +91,7 @@ export class WebSocketBridge {
       throw new Error('Hub did not return a pairing token');
     }
     this.bridgeToken = data.token;
-    await chrome.storage.local.set({ nsmBridgeToken: data.token }).catch(() => {});
+    await localStore.set({ nsmBridgeToken: data.token }).catch(() => {});
     this.reconnect();
     return { paired: true, tokenPreview: data.token.slice(0, 6) + '...' };
   }
@@ -116,11 +107,11 @@ export class WebSocketBridge {
   async saveEndpoint({ bridgeUrl, bridgeToken }: { bridgeUrl?: string; bridgeToken?: string }) {
     if (bridgeUrl) {
       this.bridgeUrl = bridgeUrl;
-      await chrome.storage.local.set({ nsmBridgeUrl: bridgeUrl }).catch(() => {});
+      await localStore.set({ nsmBridgeUrl: bridgeUrl }).catch(() => {});
     }
     if (typeof bridgeToken === 'string') {
       this.bridgeToken = bridgeToken;
-      await chrome.storage.local.set({ nsmBridgeToken: bridgeToken }).catch(() => {});
+      await localStore.set({ nsmBridgeToken: bridgeToken }).catch(() => {});
     }
     this.reconnect();
   }
