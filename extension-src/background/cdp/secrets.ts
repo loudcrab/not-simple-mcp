@@ -1,4 +1,4 @@
-import { isSecretName, REDACTED } from '../../shared/sensitive.ts';
+import { isSecretName, nameOfMember, REDACTED } from '../../shared/sensitive.ts';
 
 /** Tokens that are secret under any name: JWT and the keys of well-known services. */
 const TOKEN_RE = /\beyJ[\w-]{10,}(?:\.[\w-]*){1,4}|\b(?:gh[pousr]_|AIza|xox[abprs]-|[sr]k_(?:live|test)_)[\w-]{10,}/g;
@@ -12,7 +12,7 @@ const ELEMENT_RE = /(<([\w:.-]{1,80})(?:\s[^<>]{0,500})?>\s*)(?:<!\[CDATA\[[\s\S
 /** JSON or GraphQL inside a JSON string: \"password\": \"…\" and password: \"…\". */
 const ESCAPED_MEMBER_RE = /((?:(?<!\\)\\{1,15}"([^"\\]{1,80})\\{1,15}"|(?<![\w$-])([\w$-]{1,64}))\s{0,9}:\s{0,9}\\{1,15}")([\s\S]*?)(?=\\{1,15}"|$)/g;
 const MEMBER_RE = /"([^"\\]{1,80})"\s*:\s*(?=["[{\d-])/g;
-const NAME_RE = /"(?:name|key|field|id)"\s*:\s*"([^"\\]{1,80})"/gi;
+const TEXT_MEMBER_RE = /"(\w{1,20})"\s*:\s*"([^"\\]{1,80})"/g;
 const LITERAL_RE = /(?<![\w$.-])([\w$.-]{1,64})('?\s*[:=]\s*)(["'`])((?:(?!\3)[^\\\n]|\\.)+)/g;
 const LINE_RE = /^([ \t]*)([\w-]{2,60})(:[ \t]+)(\S.*)$/gm;
 const CODE_END_RE = /[,;{([]$/;
@@ -47,13 +47,13 @@ function valueEnd(text: string, from: number) {
   return text.length;
 }
 
-/** {"name": "password", "value": "…"} says the same as {"password": "…"}: the secret name beside the value that starts at `start`. */
-function secretBeside(text: string, start: number) {
+/** The members that hold a text beside the value that starts at `start`. A generator, because few values need them. */
+function* membersBeside(text: string, start: number): Generator<[name: string, value: string]> {
   const before = text.slice(Math.max(0, start - 500), start);
   const end = /[[{]/.test(text[start]) ? text.length : valueEnd(text, start);
   // shortcut: an object inside this one ends the search, take the depth into account when a real body needs it.
   const members = before.slice(before.lastIndexOf('{') + 1) + text.slice(end, end + 500).split('}', 1)[0];
-  return [...members.matchAll(NAME_RE)].map(([, name]) => name).find((name) => isSecretName(name));
+  for (const [, name, value] of members.matchAll(TEXT_MEMBER_RE)) yield [name, value];
 }
 
 function redactMembers(text: string) {
@@ -63,7 +63,7 @@ function redactMembers(text: string) {
   for (const match of text.matchAll(MEMBER_RE)) {
     const start = match.index + match[0].length;
     if (match.index < from) continue;
-    const name = /^value$/i.test(match[1]) ? (secretBeside(text, start) ?? '') : match[1];
+    const name = nameOfMember(match[1], membersBeside(text, start));
     if (!isSecretName(name)) continue;
     // In program code brackets may hold anything, and "max_tokens": 100 is a number of tokens.
     if (/[[{]/.test(text[start]) ? !isJson : /[\d-]/.test(text[start]) && name.endsWith('s')) continue;

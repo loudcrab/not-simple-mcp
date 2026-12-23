@@ -150,15 +150,28 @@ export function isSecretName(name: string): boolean {
   return (SECRET_RE.test(words) || SECRET_IN_CODE_RE.test(words)) && ![ORDINARY_RE, ABOUT_IN_CODE_RE, BESIDE_SECRET_RE].some((other) => other.test(words));
 }
 
-/** The same for a member of an object: yes, no, nothing and "tokens": 42 tell no secret. */
-export const isSecretMember = (name: string, value: unknown): boolean =>
-  value != null && typeof value !== 'boolean' && !(typeof value === 'number' && name.endsWith('s')) && isSecretName(name);
+/** What tells what a member holds: its own name, or a secret one beside it. {"name": "password", "value": "…"} says the same as {"password": "…"}. */
+export function nameOfMember(name: string, members: Iterable<[name: string, value: unknown]>): string {
+  if (!/^value$/i.test(name)) return name;
+  for (const [key, beside] of members) {
+    if (/^(?:name|key|field|id)$/i.test(key) && typeof beside === 'string' && isSecretName(beside)) return beside;
+  }
+  return name;
+}
+
+/** The same for one of the members of an object: yes, no, nothing and "tokens": 42 tell no secret. */
+export function isSecretMember(member: string, value: unknown, members: [name: string, value: unknown][]): boolean {
+  if (value == null || typeof value === 'boolean') return false;
+  const name = nameOfMember(member, members);
+  return !(typeof value === 'number' && name.endsWith('s')) && isSecretName(name);
+}
 
 /** A copy of data without what its members with secret names hold. */
 export function hideMembers<T>(data: T): T {
   if (Array.isArray(data)) return data.map(hideMembers) as T;
   if (!data || typeof data !== 'object') return data;
-  return Object.fromEntries(Object.entries(data).map(([name, value]) => [name, isSecretMember(name, value) ? REDACTED : hideMembers(value)])) as T;
+  const members = Object.entries(data);
+  return Object.fromEntries(members.map(([name, value]) => [name, isSecretMember(name, value, members) ? REDACTED : hideMembers(value)])) as T;
 }
 
 /** The text is drawn as dots: the page treats it as a password whatever the element is. */
