@@ -29,7 +29,8 @@ async function freePort() {
 
 const GEMINI = '.gemini/config/mcp_config.json';
 const CURSOR = '.cursor/mcp.json';
-const DONE = 'ЗАВЕРШЕНА';
+const RULE = '.gemini/config/rules/real-chrome-browser.md';
+const DONE = 'IS INSTALLED';
 const shellPath = (shell) => spawnSync('where.exe', [shell], { encoding: 'utf8' }).stdout?.split(/\r?\n/)[0];
 
 async function setup(name, files = {}, { sources = true } = {}) {
@@ -160,17 +161,36 @@ for (const shell of ['powershell', 'pwsh']) {
       assert.deepEqual(backups(s.home, GEMINI), []);
       assert.deepEqual(Object.keys(JSON.parse(read(s.home, CURSOR)).mcpServers), ['one', 'not-simple-mcp']);
       assert.notEqual(res.code, 0);
-      assert.ok(res.out.includes('mcp_config.json') && res.out.includes('не изменён'), res.out);
+      assert.ok(res.out.includes('mcp_config.json') && res.out.includes('was not changed'), res.out);
       assert.ok(!res.out.includes(DONE), res.out);
     });
 
     test('fills an empty config and creates a missing one', async () => {
-      const s = await setup(`${shell}-empty`, { [CURSOR]: '' });
+      const s = await setup(`${shell}-empty`, { [CURSOR]: '', '.gemini/settings.json': '{}' });
       const res = install(shell, s);
       assert.equal(res.code, 0, res.out);
       for (const rel of [GEMINI, CURSOR]) {
         assert.deepEqual(Object.keys(JSON.parse(read(s.home, rel)).mcpServers), ['not-simple-mcp']);
       }
+    });
+
+    test('a computer without Gemini gets nothing of Gemini', async () => {
+      const s = await setup(`${shell}-no-gemini`, { [CURSOR]: '{}' });
+      const res = install(shell, s);
+      assert.equal(res.code, 0, res.out);
+      assert.ok(!fs.existsSync(path.join(s.home, '.gemini')));
+      assert.deepEqual(Object.keys(JSON.parse(read(s.home, CURSOR)).mcpServers), ['not-simple-mcp']);
+    });
+
+    test('the rule for Gemini is written once, and one that a person has edited is kept as a copy', async () => {
+      const s = await setup(`${shell}-rule`, { [RULE]: 'my own words' });
+      const res = install(shell, s);
+      assert.equal(res.code, 0, res.out);
+      assert.match(read(s.home, RULE), /Not Simple MCP/);
+      const [copy, ...more] = backups(s.home, RULE);
+      assert.deepEqual([read(s.home, path.join(path.dirname(RULE), copy ?? '')), more], ['my own words', []]);
+      install(shell, s);
+      assert.equal(backups(s.home, RULE).length, 1, 'the same rule needs no copy');
     });
 
     test('stops before touching the profile when an npm step fails', async () => {
