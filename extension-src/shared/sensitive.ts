@@ -161,7 +161,9 @@ export function isSecretField(el: Element): boolean {
   const tag = el.tagName ? el.tagName.toLowerCase() : '';
   const type = (tag === 'input' && el.getAttribute('type')?.toLowerCase()) || '';
   if ((tag !== 'input' && tag !== 'textarea') || WITHOUT_TEXT.has(type)) return isMaskedByStyle(el);
-  if (type === 'password' || type === 'hidden') return true;
+  // A "show" button makes a text field of it, and it is still the same password.
+  if (type === 'password') (window.__nsmPasswordFields ??= new WeakSet()).add(el);
+  if (type === 'hidden' || window.__nsmPasswordFields?.has(el)) return true;
   if ((el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).some((word) => SENSITIVE_AUTOCOMPLETE.has(word))) return true;
   if (['name', 'id'].some((name) => isSecretName(el.getAttribute(name) || ''))) return true;
   return (type !== 'search' && labelsOf(el).some(isSecretLabel)) || isMaskedByStyle(el);

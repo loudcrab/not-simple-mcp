@@ -346,6 +346,31 @@ test('a password that is shown only for the moment of the picture is not given o
   await assert.rejects(site.screenshot(), /No picture was taken: a password, a card number or a code was open on the page/);
 });
 
+/** Everything that gives an agent the text of a field. */
+const READS: Record<string, (site: Site) => Promise<unknown>> = {
+  'a picture': async (site) => (await site.fullPage(), site.pictures.splice(0)),
+  read_page: ({ call }) => call('read_page', { filter: 'all' }),
+  find: ({ call }) => call('find', { query: 'field' }),
+  inspect_element: ({ call }) => call('inspect_element', { selector: '#field1' }),
+};
+for (const first of ['a picture', 'read_page', 'a click elsewhere']) {
+  test(`a password with a name that does not say it stays hidden after its "show" button when an agent came before: ${first}`, async () => {
+    const site = openSite('<button id="city">Next</button><input id="field1" type="password"><input id="field2" value="hunter3">');
+    // The field is still empty.
+    await (READS[first]?.(site) ?? site.call('computer', { action: 'left_click', coordinate: [20, 15] }));
+    site.pictures.length = 0;
+    const field = site.field('field1');
+    field.value = 'hunter2';
+    field.type = 'text';
+    for (const [name, read] of Object.entries(READS)) {
+      const got = JSON.stringify(await read(site));
+      assert.doesNotMatch(got, /hunter2/, name);
+      // An ordinary field next to it is read as before.
+      if (['a picture', 'read_page'].includes(name)) assert.match(got, /hunter3/, name);
+    }
+  });
+}
+
 /** The person marks a region on the tab an agent works in: that picture is the first one, and it does not wait for the calls of the agent. */
 async function personAndAgent({ beforePhoto, afterPhoto }: { beforePhoto: (shoot: () => Promise<unknown>) => unknown; afterPhoto?: (shoot: () => Promise<unknown>) => unknown }) {
   const ofAgent: Promise<unknown>[] = [];

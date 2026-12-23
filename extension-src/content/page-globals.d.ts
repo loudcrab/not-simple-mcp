@@ -110,6 +110,8 @@ declare global {
     __nsmGetOrAssignRef?: (el: Element) => string | null;
     /** Fields that a person filled for an agent: what is in them is a secret wherever else it shows up. */
     __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
+    /** Fields that were of the type password when a script of the extension looked at them. */
+    __nsmPasswordFields?: WeakSet<Element>;
     __nsmIsSensitive?: (el: Element) => boolean;
     __nsmFrames?: () => string[];
     __nsmElementAt?: (x: number, y: number) => Element | null;

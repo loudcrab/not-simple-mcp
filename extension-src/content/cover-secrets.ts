@@ -29,6 +29,8 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     types.observe(root, { subtree: true, attributeFilter: ['type'], attributeOldValue: true });
     return [...root.querySelectorAll('*')].flatMap((el) => {
       const inner = shadowRootOf(el);
+      // The rule remembers it, also an empty one, for the time after its "show" button.
+      if (el instanceof HTMLInputElement && el.type === 'password') isSensitiveField(el);
       return [...(showsText(el) && isSensitiveField(el) && !hasDots(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
     });
   }
