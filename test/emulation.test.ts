@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openBrowser, type Options } from './browser.ts';
+import { openBrowser, type Options } from './sites.ts';
 import { openPage } from './page.ts';
 
 async function browser(debug?: Options['debug']) {

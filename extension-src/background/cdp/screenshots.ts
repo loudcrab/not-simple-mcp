@@ -1,20 +1,18 @@
-import { dropIsolationStyle, measureElement } from '../../page/measure-element.ts';
-import { runInPage } from '../in-page.ts';
+import { NsmError } from '../../../protocol/errors.ts';
+import { dropIsolationStyle, measureElement, pixelRatio } from '../../page/measure-element.ts';
+import { runInPage, runIsolated } from '../in-page.ts';
 import { KeyedLock } from '../keyed-lock.ts';
+import { holderOf, inTab, LONG_TIMEOUT_MS, putBack } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
+import { type Area, decodeImage, redraw } from './image.ts';
 import type { CdpSession } from './session.ts';
 
-interface Clip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  scale?: number;
-}
 interface ShotOptions {
   format?: 'png' | 'jpeg';
   quality?: number;
-  clip?: Clip;
+  /** A part of the visible page, in the coordinates of the screenshot. */
+  clip?: Area;
+  scale?: number;
   fullPage?: boolean;
 }
 interface ElementShotOptions {
@@ -30,6 +28,10 @@ export interface Screenshot {
   dataUrl: string;
   viewportWidth: number;
   viewportHeight: number;
+  /** With a clip: the part of it that is on the page. */
+  region?: Area;
+  /** Full page only: what the picture shows of the page. */
+  page?: { width: number; height: number; scrollX: number; scrollY: number; truncated?: true; pageWidth?: number; pageHeight?: number };
 }
 interface PdfOptions {
   landscape?: boolean;
@@ -37,126 +39,177 @@ interface PdfOptions {
   printBackground?: boolean;
   scale?: number;
 }
-interface LayoutMetrics {
-  cssVisualViewport?: { clientWidth?: number; clientHeight?: number; scale?: number };
-  layoutViewport?: { clientWidth?: number; clientHeight?: number; pageScaleFactor?: number };
-  cssContentSize?: { width: number; height: number };
+export interface LayoutMetrics {
+  cssVisualViewport: { clientWidth: number; clientHeight: number; pageX: number; pageY: number; scale: number; zoom?: number };
+  /** The same view in device pixels, without the density of an emulated device. */
+  visualViewport: { clientWidth: number };
+  cssContentSize: { width: number; height: number };
+}
+/** What is visible, as an area of the document in CSS pixels, and how Chrome turns it into image pixels. */
+interface View extends Area {
+  /** Browser zoom: a clip is measured in CSS pixels times this. */
+  zoom: number;
+  /** Image pixels per CSS pixel of a picture taken at scale 1, before pageScale. */
+  ratio: number;
+  /** Pinch zoom, or how much a page without a viewport tag is shrunk on a phone. A clip ignores it. */
+  pageScale: number;
+  content: { width: number; height: number };
 }
 
-/** Screenshots, PDF, and the scale that turns screenshot pixels into viewport coordinates. */
+/** Chrome draws at most this many pixels per side. */
+const MAX_SIDE = 16_384;
+
+/** The part of `clip` that is on a page of this size. */
+function onPage(clip: Area, width: number, height: number): Area {
+  const x = Math.max(0, clip.x);
+  const y = Math.max(0, clip.y);
+  const part = { x, y, width: Math.min(width, clip.x + clip.width) - x, height: Math.min(height, clip.y + clip.height) - y };
+  if (part.width < 1 || part.height < 1) {
+    throw new Error(`The region is outside the visible page, which is ${Math.round(width)}x${Math.round(height)}.`);
+  }
+  return part;
+}
+
+/**
+ * Screenshots and PDF. There is one coordinate system: CSS pixels from the top left corner of the visible page, which is what
+ * mouse events take. A picture of the visible page has exactly one pixel per CSS pixel at any display scale, zoom or emulated
+ * density, so what an agent sees at (x, y) it clicks at (x, y), and nothing has to be remembered between calls.
+ */
 export class Screenshots {
   private readonly session: CdpSession;
-  private readonly lastScreenshotScale = new Map<number, { scaleX: number; scaleY: number }>();
   /** captureVisibleTab needs its tab in front, so parallel agents take turns per window. */
   private readonly windowFocus = new KeyedLock();
 
   constructor(session: CdpSession) {
     this.session = session;
-    session.onTabClosed((tabId) => this.lastScreenshotScale.delete(tabId));
   }
 
-  scaleCoordinateToViewport(tabId: number, coordinate: number[] | undefined): [number, number] {
-    if (!Array.isArray(coordinate) || coordinate.length < 2) {
-      throw new Error('coordinate must be [x, y]');
-    }
-    const [rawX, rawY] = coordinate;
-    const scale = this.lastScreenshotScale.get(tabId);
-    if (!scale) {
-      return [Math.round(rawX), Math.round(rawY)];
-    }
-    return [Math.round(rawX * scale.scaleX), Math.round(rawY * scale.scaleY)];
+  private async view(tabId: number): Promise<View> {
+    await this.session.ensureAttached(tabId);
+    const { cssVisualViewport: seen, visualViewport, cssContentSize } = await this.session.sendCommand<LayoutMetrics>(tabId, 'Page.getLayoutMetrics');
+    const ratio = await runIsolated(tabId, pixelRatio).catch(() => undefined);
+    return {
+      x: seen.pageX,
+      y: seen.pageY,
+      width: seen.clientWidth,
+      height: seen.clientHeight,
+      zoom: seen.zoom || 1,
+      pageScale: seen.scale || 1,
+      ratio: ratio || visualViewport.clientWidth / seen.clientWidth,
+      content: cssContentSize,
+    };
   }
 
-  async captureScreenshot(tabId: number, { format = 'png', quality, clip, fullPage = false }: ShotOptions = {}): Promise<Screenshot> {
+  /** Photographs an area of the document, given in CSS pixels, with `scale` image pixels per CSS pixel. */
+  private async shoot(tabId: number, view: View, area: Area, scale: number, params: { format: string; quality?: number }): Promise<string> {
+    const visible =
+      area.x >= view.x && area.y >= view.y && area.x + area.width <= view.x + view.width && area.y + area.height <= view.y + view.height;
+    const shot = await this.session.sendCommand<{ data: string }>(tabId, 'Page.captureScreenshot', {
+      ...params,
+      fromSurface: true,
+      // Resizes the page for a moment, so only when it is needed.
+      captureBeyondViewport: !visible,
+      clip: {
+        x: area.x * view.zoom,
+        y: area.y * view.zoom,
+        width: area.width * view.zoom,
+        height: area.height * view.zoom,
+        scale: scale / view.ratio,
+      },
+    });
+    return shot.data;
+  }
+
+  async captureScreenshot(tabId: number, options: ShotOptions = {}): Promise<Screenshot> {
+    const { format = 'png', quality, clip, scale = 1, fullPage = false } = options;
+    const params = { format, ...(typeof quality === 'number' ? { quality } : {}) };
+    const giveUp = (err: unknown) => {
+      holderOf(tabId)?.throwIfStopped();
+      // The window shows only the visible part: that is not the picture that was asked for. And a page that does not answer
+      // the debugger is not worth bringing its tab in front of the person.
+      if (fullPage || (err instanceof NsmError && err.code === 'TIMEOUT')) throw err;
+      return null;
+    };
     await tellPage(tabId, { type: 'HIDE_FOR_TOOL_USE' });
-
     try {
-      await this.session.ensureAttached(tabId);
-      const metrics = await this.session
-        .sendCommand<LayoutMetrics>(tabId, 'Page.getLayoutMetrics')
-        .catch(() => null);
-      const viewportWidth =
-        metrics?.cssVisualViewport?.clientWidth ||
-        metrics?.layoutViewport?.clientWidth ||
-        1280;
-      const viewportHeight =
-        metrics?.cssVisualViewport?.clientHeight ||
-        metrics?.layoutViewport?.clientHeight ||
-        800;
+      const view = await this.view(tabId).catch(giveUp);
+      if (!view) return await this.captureWindow(tabId, options);
+      const done = (base64: string, width = view.width, height = view.height): Screenshot => ({
+        base64,
+        dataUrl: `data:image/${format};base64,${base64}`,
+        viewportWidth: Math.round(width),
+        viewportHeight: Math.round(height),
+      });
 
-      const captureParams: ShotOptions & { fromSurface: boolean; captureBeyondViewport?: boolean } = {
-        format,
-        fromSurface: true,
-      };
-      if (typeof quality === 'number') captureParams.quality = quality;
       if (fullPage) {
-        captureParams.captureBeyondViewport = true;
-        if (metrics?.cssContentSize) {
-          captureParams.clip = {
-            x: 0,
-            y: 0,
-            width: Math.min(16384, Math.ceil(metrics.cssContentSize.width || viewportWidth)),
-            height: Math.min(16384, Math.ceil(metrics.cssContentSize.height || viewportHeight)),
-            scale: 1,
-          };
-        }
-      } else if (clip) {
-        captureParams.clip = {
-          x: clip.x,
-          y: clip.y,
-          width: clip.width,
-          height: clip.height,
-          scale: clip.scale || 1,
+        const pageWidth = Math.ceil(view.content.width);
+        const pageHeight = Math.ceil(view.content.height);
+        const width = Math.min(MAX_SIDE, pageWidth);
+        const height = Math.min(MAX_SIDE, pageHeight);
+        const base64 = await this.shoot(tabId, view, { x: 0, y: 0, width, height }, 1, params);
+        const cut = width < pageWidth || height < pageHeight;
+        return {
+          ...done(base64),
+          page: { width, height, scrollX: Math.round(view.x), scrollY: Math.round(view.y), ...(cut ? { truncated: true, pageWidth, pageHeight } : {}) },
         };
       }
 
-      const shot = await this.session.sendCommand<{ data: string }>(tabId, 'Page.captureScreenshot', { ...captureParams });
-      const base64 = shot.data;
+      if (clip) {
+        const part = onPage(clip, view.width, view.height);
+        const base64 = await this.shoot(tabId, view, { ...part, x: view.x + part.x, y: view.y + part.y }, scale, params).catch(giveUp);
+        return base64 ? { ...done(base64), region: part } : await this.captureWindow(tabId, options);
+      }
 
-      const dpr =
-        metrics?.cssVisualViewport?.scale ||
-        metrics?.layoutViewport?.pageScaleFactor ||
-        1;
-      this.lastScreenshotScale.set(tabId, {
-        scaleX: 1 / dpr,
-        scaleY: 1 / dpr,
-      });
-
-      return {
-        base64,
-        dataUrl: `data:image/${format};base64,${base64}`,
-        viewportWidth,
-        viewportHeight,
-      };
-    } catch {
-      const tab = await chrome.tabs.get(tabId);
-      return this.windowFocus.run(tab.windowId, async () => {
-        const [prevActive] = await chrome.tabs.query({ active: true, windowId: tab.windowId }).catch(() => []);
-        try {
-          if (!tab.active) {
-            await chrome.tabs.update(tabId, { active: true });
-            await new Promise((r) => setTimeout(r, 120));
-          }
-          const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
-            format: format === 'jpeg' ? 'jpeg' : 'png',
-            quality,
-          });
-          const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-          return {
-            base64,
-            dataUrl,
-            viewportWidth: tab.width || 1280,
-            viewportHeight: tab.height || 800,
-          };
-        } finally {
-          if (prevActive && prevActive.id && prevActive.id !== tabId) {
-            await chrome.tabs.update(prevActive.id, { active: true }).catch(() => {});
-          }
-        }
-      });
+      // Without a clip: a clip makes the visible page jump on the user's screen.
+      const shot = await this.session.sendCommand<{ data: string }>(tabId, 'Page.captureScreenshot', { ...params, fromSurface: true }).catch(giveUp);
+      if (!shot) return await this.captureWindow(tabId, options);
+      const image = await decodeImage(shot.data);
+      const width = Math.round(image.width / view.ratio / view.pageScale);
+      const height = Math.round(image.height / view.ratio / view.pageScale);
+      if (width === image.width && height === image.height) return done(shot.data, width, height);
+      const whole = { x: 0, y: 0, width: image.width, height: image.height };
+      return done(await redraw(image, whole, width, height, format, quality), width, height);
     } finally {
       await tellPage(tabId, { type: 'SHOW_AFTER_TOOL_USE' });
     }
+  }
+
+  /** Without the debugger: the window as the user sees it, at the same scale. */
+  private async captureWindow(tabId: number, { format = 'png', quality, clip, scale = 1 }: ShotOptions): Promise<Screenshot> {
+    const tab = await chrome.tabs.get(tabId);
+    const zoom = await chrome.tabs.getZoom(tabId);
+    const width = Math.round((tab.width || 1280) / zoom);
+    const height = Math.round((tab.height || 800) / zoom);
+    const part = clip ? onPage(clip, width, height) : { x: 0, y: 0, width, height };
+    return this.windowFocus.run(tab.windowId, async () => {
+      holderOf(tabId)?.throwIfStopped();
+      const [prevActive] = await chrome.tabs.query({ active: true, windowId: tab.windowId }).catch(() => []);
+      try {
+        if (!tab.active) {
+          await chrome.tabs.update(tabId, { active: true });
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        const dataUrl = await inTab(tabId, 'captureVisibleTab', () => chrome.tabs.captureVisibleTab(tab.windowId, { format, quality }));
+        // The person may have switched tabs in between, and what they look at is not for the agent.
+        if (!(await chrome.tabs.get(tabId)).active) throw new Error('Another tab came to the front while the picture was taken. Try again.');
+        const image = await decodeImage(dataUrl.slice(dataUrl.indexOf(',') + 1));
+        const x = image.width / width;
+        const y = image.height / height;
+        const base64 = await redraw(
+          image,
+          { x: part.x * x, y: part.y * y, width: part.width * x, height: part.height * y },
+          Math.round(part.width * scale),
+          Math.round(part.height * scale),
+          format,
+          quality
+        );
+        return { base64, dataUrl: `data:image/${format};base64,${base64}`, viewportWidth: width, viewportHeight: height, ...(clip ? { region: part } : {}) };
+      } finally {
+        if (prevActive?.id && prevActive.id !== tabId) {
+          await chrome.tabs.update(prevActive.id, { active: true }).catch(() => {});
+        }
+      }
+    });
   }
 
   async captureElementScreenshot(
@@ -169,17 +222,10 @@ export class Screenshots {
     await tellPage(tabId, { type: 'HIDE_FOR_TOOL_USE' });
     await this.session.ensureAttached(tabId);
 
-    let isolatedApplied = false;
+    const isolate = Boolean(omitBackground && isolateElement);
     try {
-      const rect = await runInPage(
-        tabId,
-        measureElement,
-        ref || null,
-        selector || null,
-        Boolean(omitBackground && isolateElement)
-      );
+      const rect = await runInPage(tabId, measureElement, ref || null, selector || null, isolate);
       if (!rect || rect.error !== undefined) throw new Error(rect?.error || 'Failed to measure element');
-      isolatedApplied = Boolean(omitBackground && isolateElement);
 
       if (omitBackground) {
         await this.session.sendCommand(tabId, 'Emulation.setDefaultBackgroundColorOverride', {
@@ -187,39 +233,31 @@ export class Screenshots {
         });
       }
 
+      // Measuring scrolled the element into view: only now is it known what is visible.
+      const view = await this.view(tabId);
       const pad = Math.max(0, Math.min(200, Number(padding || 0)));
-      const clipX = Math.max(0, rect.x - pad);
-      const clipY = Math.max(0, rect.y - pad);
-      const clipW = Math.min(8192, rect.width + pad * 2);
-      const clipH = Math.min(8192, rect.height + pad * 2);
-
-      const shot = await this.session.sendCommand<{ data: string }>(tabId, 'Page.captureScreenshot', {
-        format: 'png',
-        fromSurface: true,
-        captureBeyondViewport: true,
-        clip: {
-          x: clipX,
-          y: clipY,
-          width: clipW,
-          height: clipH,
-          scale: Math.min(4, Math.max(1, Number(scale || 2))),
-        },
-      });
+      const perPixel = Math.min(4, Math.max(1, Number(scale || 2)));
+      const x = Math.max(0, rect.x - pad);
+      const y = Math.max(0, rect.y - pad);
+      const full = { width: rect.x + rect.width + pad - x, height: rect.y + rect.height + pad - y };
+      const area = { x, y, width: Math.min(MAX_SIDE / perPixel, full.width), height: Math.min(MAX_SIDE / perPixel, full.height) };
+      const base64 = await this.shoot(tabId, view, area, perPixel, { format: 'png' });
 
       return {
-        base64: shot.data,
-        dataUrl: `data:image/png;base64,${shot.data}`,
+        base64,
+        dataUrl: `data:image/png;base64,${base64}`,
         width: rect.width,
         height: rect.height,
+        ...(area.width < full.width || area.height < full.height ? { truncated: true, shownWidth: area.width, shownHeight: area.height } : {}),
         omitBackground: Boolean(omitBackground),
         mimeType: 'image/png',
       };
     } finally {
       if (omitBackground) {
-        await this.session.sendCommand(tabId, 'Emulation.setDefaultBackgroundColorOverride', {}).catch(() => {});
+        await this.session.undo(tabId, 'Emulation.setDefaultBackgroundColorOverride');
       }
-      if (isolatedApplied) {
-        await runInPage(tabId, dropIsolationStyle).catch(() => {});
+      if (isolate) {
+        await putBack(tabId, chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: dropIsolationStyle }));
       }
       await tellPage(tabId, { type: 'SHOW_AFTER_TOOL_USE' });
     }
@@ -233,7 +271,7 @@ export class Screenshots {
       printBackground: options.printBackground !== false,
       scale: typeof options.scale === 'number' ? options.scale : 1,
       preferCSSPageSize: true,
-    }, 60_000);
+    }, LONG_TIMEOUT_MS);
     return {
       base64: pdf.data,
       mimeType: 'application/pdf',

@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { urlMatchesPattern } from '../extension-src/background/userscript-manager.ts';
-import { openBrowser } from './browser.ts';
+import { openBrowser } from './sites.ts';
 
 const APP = 'http://localhost:3000/app';
 const SITE = 'https://site.example/';

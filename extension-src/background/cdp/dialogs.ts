@@ -86,7 +86,9 @@ export class Dialogs {
     return last && !last.handled ? last : null;
   }
 
-  setDialogPolicy(tabId: number, { accept = true, promptText }: DialogAnswer = {}) {
+  async setDialogPolicy(tabId: number, { accept = true, promptText }: DialogAnswer = {}) {
+    // Only the debugger tells that a dialog opens.
+    await this.session.ensureAttached(tabId);
     this.dialogPolicies.set(tabId, { accept: Boolean(accept), promptText });
     return { tabId, policy: this.dialogPolicies.get(tabId) };
   }

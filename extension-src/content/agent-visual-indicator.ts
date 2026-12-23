@@ -760,7 +760,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     ] as const;
     for (const [dec, cls, text] of btns) {
       const b = el('button', `nsm-btn-ui ${cls}`, text);
-      b.addEventListener('click', () => {
+      b.addEventListener('click', (e) => {
+        if (!e.isTrusted) return;
         permissionBanner.classList.remove('visible');
         lastPermPayload = null;
         send({ type: 'PERMISSION_PROMPT_RESPONSE', requestId: msg.requestId, decision: dec });
@@ -1400,7 +1401,8 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     });
 
     const allowBtn = el('button', 'nsm-btn-ui primary', tr('page_tab_ask_allow'));
-    allowBtn.addEventListener('click', () => {
+    allowBtn.addEventListener('click', (e) => {
+      if (!e.isTrusted) return;
       tabAskBar.classList.remove('visible');
       send({ type: 'TAB_ASK_RESPONSE', requestId: msg.requestId, decision: 'allow' });
     });

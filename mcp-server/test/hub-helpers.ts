@@ -3,7 +3,7 @@ import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { after, afterEach, beforeEach } from 'node:test';
+import { after, afterEach, beforeEach, mock } from 'node:test';
 import { WebSocket } from 'ws';
 import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, pairedKey } from '../../protocol/handshake.ts';
 import { PROTOCOL_VERSION } from '../../protocol/messages.ts';
@@ -167,6 +167,12 @@ export async function pair(options: BrowserOptions = {}) {
   const ext = await browser({ ...options, secret: code, mode: 'pairing' });
   assert.equal((await asked).paired, true);
   return ext;
+}
+
+/** Makes one timer of the hub, known by its length, short enough for a test. */
+export function shorten(timer: 'setTimeout' | 'setInterval', longMs: number, ms: number) {
+  const real = globalThis[timer] as (act: () => void, delay: number) => unknown;
+  return mock.method(globalThis, timer, ((act: () => void, delay: number) => real(act, delay === longMs ? ms : delay)) as never);
 }
 
 /** The outcome within `ms`, so that a call that hangs fails here and not after minutes. */

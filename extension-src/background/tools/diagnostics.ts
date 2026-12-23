@@ -1,3 +1,4 @@
+import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
@@ -55,7 +56,9 @@ export class DiagnosticsTools {
 
   async handleSessionTrace(sessionId: string, args: ToolArgs<'session_trace'>) {
     const action = args.action || 'export_jsonl';
-    const targetSession = args.allSessions ? undefined : args.targetSessionId || sessionId;
+    if (args.allSessions || (args.targetSessionId && args.targetSessionId !== sessionId)) {
+      throw new NsmError('INVALID_ARGS', 'InvalidArgsError: session_trace: only the calls of your own session are available. The user can export all of them in the side panel.');
+    }
 
     if (action === 'toggle_pill') {
       this.ctx.traces.showTracePill = Boolean(args.enabled);
@@ -64,21 +67,21 @@ export class DiagnosticsTools {
         await tellPage(args.tabId, {
           type: 'UPDATE_TRACE_PILL',
           visible: this.ctx.traces.showTracePill,
-          spanCount: this.ctx.traces.getSpans({ sessionId: targetSession }).length,
+          spanCount: this.ctx.traces.getSpans({ sessionId }).length,
         });
       }
       return { showTracePill: this.ctx.traces.showTracePill };
     }
 
     if (action === 'clear') {
-      return this.ctx.traces.clear(targetSession);
+      return this.ctx.traces.clear(sessionId);
     }
 
     if (action === 'list_spans') {
-      const spans = this.ctx.traces.getSpans({ sessionId: targetSession, limit: args.limit || 100 });
+      const spans = this.ctx.traces.getSpans({ sessionId, limit: args.limit || 100 });
       return { count: spans.length, spans };
     }
 
-    return this.ctx.traces.exportJsonl({ sessionId: targetSession, limit: args.limit || 1000 });
+    return this.ctx.traces.exportJsonl({ sessionId, limit: args.limit || 1000 });
   }
 }

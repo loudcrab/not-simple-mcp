@@ -38,6 +38,10 @@ export function measureElement(targetRef: string | null, sel: string | null, sho
   };
 }
 
+export function pixelRatio() {
+  return window.devicePixelRatio;
+}
+
 export function dropIsolationStyle() {
   document.getElementById('nsm-temp-isolate-bg')?.remove();
 }

@@ -1,7 +1,7 @@
 // Every export here runs inside the page through executeScript: it may use only its own arguments and page globals.
 
 /** An input, select or textarea; each branch below checks which one it has. */
-type FormControl = HTMLInputElement & Pick<HTMLSelectElement, 'options'>;
+type FormControl = HTMLInputElement & Pick<HTMLSelectElement, 'options' | 'selectedIndex'>;
 
 type FillResult =
   | { error: string }
@@ -14,14 +14,19 @@ type FillResult =
       x: number;
       y: number;
       label: string;
+      /** What the control holds now, when the page or the browser wrote it differently. */
+      value?: string;
+      /** Why the browser will not let the form be sent with this value. */
+      invalid?: string;
       submitted?: boolean;
     };
 
-export function fillControl(
+/** Fills one control like a person would, and leaves the page as it was when the value cannot be taken. */
+export async function fillControl(
   targetRef: string | null,
   targetSel: string | null,
   inputVal: unknown
-): FillResult {
+): Promise<FillResult> {
   let el: FormControl | null | undefined = null;
   let resolved: { x: number; y: number; label: string } | null = null;
   if (targetRef) {
@@ -32,13 +37,17 @@ export function fillControl(
     resolved = found;
     el = window.__nsmElementMap?.[targetRef]?.deref() as FormControl | undefined;
   } else if (targetSel) {
-    el = document.querySelector<FormControl>(targetSel);
+    try {
+      el = document.querySelector<FormControl>(targetSel);
+    } catch {
+      return { error: `'${targetSel}' is not a valid CSS selector.` };
+    }
     if (el) {
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       const r = el.getBoundingClientRect();
       resolved = {
-        x: Math.round(r.left + r.width / 2),
-        y: Math.round(r.top + r.height / 2),
+        x: Math.round(r.left + r.width / 2 - (window.visualViewport?.offsetLeft ?? 0)),
+        y: Math.round(r.top + r.height / 2 - (window.visualViewport?.offsetTop ?? 0)),
         label: el.getAttribute('aria-label') || el.getAttribute('name') || targetSel,
       };
     }
@@ -56,105 +65,219 @@ export function fillControl(
     if (control) el = control as FormControl;
   }
 
-  el.focus();
-  const tag = el.tagName.toLowerCase();
-
-  if (tag === 'select') {
-    const strVal = String(inputVal);
-    let matched = false;
-    for (const opt of el.options) {
-      if (opt.value === strVal || (opt.textContent || '').trim() === strVal) {
-        el.value = opt.value;
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) el.value = strVal;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  } else if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
-    const shouldCheck = Boolean(inputVal) && String(inputVal).toLowerCase() !== 'false';
-    if (el.checked !== shouldCheck) {
-      el.click();
-    }
-    el.checked = shouldCheck;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  } else if (el.getAttribute('contenteditable') === 'true') {
-    el.textContent = String(inputVal);
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: String(inputVal) }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  } else {
-    const proto =
-      tag === 'textarea'
-        ? window.HTMLTextAreaElement.prototype
-        : window.HTMLInputElement.prototype;
-    const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    if (nativeSetter) {
-      nativeSetter.call(el, String(inputVal));
-    } else {
-      el.value = String(inputVal);
-    }
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-
-  return {
+  const control = el;
+  const tag = control.tagName.toLowerCase();
+  const type = tag === 'input' ? control.type : tag;
+  const text = String(inputVal);
+  const refuse = (why: string) => ({ error: `${targetRef || targetSel} (${tag === 'input' ? `input type=${type}` : tag}) was not filled: ${why}` });
+  // A page that writes the value itself does it right after the event: look once it had its turn.
+  const pageHadItsTurn = () =>
+    new Promise<void>((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve();
+      };
+      port2.postMessage(0);
+    });
+  const announce = () => {
+    control.dispatchEvent(new Event('input', { bubbles: true }));
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const done = (extra: { value?: string; invalid?: string } = {}): FillResult => ({
     success: true,
-    ref: targetRef || (typeof window.__nsmGetOrAssignRef === 'function' ? window.__nsmGetOrAssignRef(el) : undefined),
+    ref: targetRef || (typeof window.__nsmGetOrAssignRef === 'function' ? window.__nsmGetOrAssignRef(control) : undefined),
     selector: targetSel || undefined,
     tag,
     x: resolved?.x ?? 0,
     y: resolved?.y ?? 0,
     label: resolved?.label || '',
+    ...extra,
+  });
+
+  if (control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true') return refuse('it is disabled.');
+
+  const isNativeCheck = type === 'checkbox' || type === 'radio';
+  const role = control.getAttribute('role') || '';
+  if (isNativeCheck || (/^(?:checkbox|switch|radio|menuitemcheckbox|menuitemradio)$/.test(role) && control.hasAttribute('aria-checked'))) {
+    const isOn = () => (isNativeCheck ? control.checked : control.getAttribute('aria-checked') === 'true');
+    const word = text.trim().toLowerCase();
+    const wanted = /^(?:true|on|yes|1|checked)$/.test(word) || (isNativeCheck && text === control.getAttribute('value'));
+    if (!wanted && !/^(?:false|off|no|0|unchecked|)$/.test(word)) return refuse(`use true or false, not "${text}".`);
+    if (isOn() === wanted) return done();
+    if (!wanted && /radio$/.test(isNativeCheck ? type : role)) return refuse('a radio button goes off only when another one of its group is chosen.');
+    control.focus();
+    // A real click sends input and change itself.
+    control.click();
+    await pageHadItsTurn();
+    if (control.isConnected && isOn() !== wanted) return refuse(`the page did not accept the click, it is still ${wanted ? 'off' : 'on'}.`);
+    return done();
+  }
+
+  if (tag === 'select') {
+    const nameOf = (option: HTMLOptionElement) => (option.textContent || '').replace(/\s+/g, ' ').trim();
+    const options = [...control.options];
+    const wanted = text.replace(/\s+/g, ' ').trim();
+    const option =
+      options.find((o) => o.value === text) ||
+      options.find((o) => nameOf(o) === wanted) ||
+      options.find((o) => nameOf(o).toLowerCase() === wanted.toLowerCase());
+    if (!option) {
+      const names = options.slice(0, 30).map((o) => `"${nameOf(o) || o.value}"`);
+      return refuse(`there is no option "${text}". The options: ${names.join(', ')}${options.length > 30 ? ` and ${options.length - 30} more` : ''}.`);
+    }
+    if (option.disabled || option.closest('optgroup')?.disabled) return refuse(`the option "${nameOf(option)}" is disabled.`);
+    control.focus();
+    control.selectedIndex = options.indexOf(option);
+    announce();
+    await pageHadItsTurn();
+    if (control.isConnected && control.options[control.selectedIndex]?.value !== option.value) {
+      return refuse(`the page did not keep the choice, it shows "${control.options[control.selectedIndex] ? nameOf(control.options[control.selectedIndex]) : ''}".`);
+    }
+    return done();
+  }
+
+  if (control.isContentEditable) {
+    control.focus();
+    control.textContent = text;
+    control.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+    await pageHadItsTurn();
+    const squeeze = (s: string) => s.replace(/\s+/g, '');
+    if (control.isConnected && !squeeze(control.textContent || '').includes(squeeze(text))) {
+      return refuse('the editor did not keep the text. Click into it and use computer with action="type".');
+    }
+    return done();
+  }
+
+  if (type === 'file') return refuse('it takes files, use file_upload.');
+  if (/^(?:button|submit|reset|image)$/.test(type)) return refuse('it is a button, click it.');
+  if (tag !== 'input' && tag !== 'textarea') return refuse('it is not a form field. Pass the field itself, or click it.');
+  if (control.readOnly) return refuse('it is read-only. If the page has its own picker for it, click the field.');
+  if (control.maxLength >= 0 && text.length > control.maxLength) {
+    return refuse(`it takes at most ${control.maxLength} characters, the value has ${text.length}.`);
+  }
+  // The browser drops or changes what does not fit the type: try it on a copy, not on the page.
+  const copy = control.cloneNode() as HTMLInputElement;
+  copy.value = text;
+  const formats: Record<string, string> = {
+    number: 'a number like 1.5',
+    date: 'YYYY-MM-DD',
+    time: 'HH:MM',
+    'datetime-local': 'YYYY-MM-DDTHH:MM',
+    month: 'YYYY-MM',
+    week: 'YYYY-Www',
+    color: '#rrggbb',
+    range: `a number from ${control.min || 0} to ${control.max || 100} in steps of ${control.step || 1}`,
   };
+  const isChanged = type === 'range' ? Number(copy.value) !== Number(text) || !text.trim() : type === 'color' ? copy.value !== text.toLowerCase() : text !== '' && copy.value === '';
+  if (formats[type] && isChanged) return refuse(`"${text}" does not fit, it takes ${formats[type]}.`);
+
+  const before = control.value;
+  control.focus();
+  const proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+  // Past the setter a framework puts on the element: otherwise it does not see that the value changed.
+  Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(control, text);
+  const written = control.value;
+  announce();
+  await pageHadItsTurn();
+  if (!control.isConnected) return done();
+  const isSecret = Boolean(window.__nsmIsSensitive?.(control));
+  if (control.value !== written && (control.value === before || control.value === '')) {
+    return refuse(`the page did not keep the value${isSecret ? '' : `, it shows "${control.value}"`}.`);
+  }
+  return done({
+    ...(control.value !== text && !isSecret ? { value: control.value } : {}),
+    ...(control.validity && !control.validity.valid ? { invalid: control.validationMessage || 'The browser does not accept this value.' } : {}),
+  });
 }
 
 /** What a click or a fill is about to touch, for the dangerous-action guard. */
-export function labelTargets(refList: string[], selList: string[], pt: number[] | null) {
-  const candidates: HTMLInputElement[] = [];
-  for (const r of refList || []) {
-    const el = window.__nsmElementMap?.[r]?.deref() as HTMLInputElement | undefined;
-    if (el) candidates.push(el);
-  }
-  for (const s of selList || []) {
+/** One of the ways a call points at an element. */
+export interface TargetPointer {
+  ref?: string;
+  selector?: string;
+  point?: number[];
+  focused?: true;
+}
+export type PressKey = 'Enter' | 'Space' | null;
+
+/**
+ * What the page calls the elements a call acts on, and whether one of them holds a secret. `key` is pressed on the last
+ * of them, or on the focused one: on a button it is a click, and Enter in a field sends its form.
+ */
+export function labelTargets(targets: TargetPointer[], key: PressKey) {
+  const BUTTONS = 'button, a[href], summary, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
+  const SUBMITS = 'button:not([type="button"], [type="reset"]), input[type="submit"], input[type="image"]';
+  const focused = () => {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  };
+  const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
+  const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
+    if (ref) return window.__nsmElementMap?.[ref]?.deref();
+    if (point) return elementAt(point[0], point[1]);
+    if (isFocused) return focused();
     try {
-      const el = document.querySelector<HTMLInputElement>(s);
-      if (el) candidates.push(el);
-    } catch {}
-  }
-  if (Array.isArray(pt) && pt.length >= 2) {
-    const el = document.elementFromPoint(pt[0], pt[1]) as HTMLInputElement | null;
-    if (el) candidates.push(el);
-  }
-  if (candidates.length === 0) return { targetLabel: '' };
-  const labels: string[] = [];
-  let isSensitiveField = false;
-  for (const el of candidates) {
-    const secret = Boolean(window.__nsmIsSensitive?.(el));
-    const text = (
-      (!secret && (el.innerText || el.value)) ||
-      el.getAttribute('aria-label') ||
-      el.getAttribute('name') ||
-      el.getAttribute('placeholder') ||
-      ''
-    )
-      .trim()
-      .slice(0, 100);
-    if (text) labels.push(text);
-    if (
-      secret ||
-      (el.tagName?.toLowerCase() === 'input' &&
-        (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))
-    ) {
-      isSensitiveField = true;
+      return document.querySelector(selector as string);
+    } catch {
+      return null;
     }
+  };
+
+  // An icon says nothing, the button around it does.
+  const found = targets.map(find).filter((el) => el != null).map((el) => el.closest(BUTTONS) ?? el);
+  const at = key && ((found.at(-1) ?? focused()) as HTMLInputElement | null);
+  if (at?.matches(BUTTONS)) found.push(at);
+  else if (at?.tagName === 'INPUT' && key === 'Enter' && at.form) {
+    const submit = [...at.form.elements, ...at.form.querySelectorAll('input[type="image"]')].find((el) => el.matches(SUBMITS));
+    if (submit) found.push(submit);
   }
+
+  let isSensitiveField = false;
+  const nameOf = (el: HTMLInputElement): string => {
+    const isSecret = Boolean(window.__nsmIsSensitive?.(el));
+    if (isSecret || (el.tagName === 'INPUT' && (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))) isSensitiveField = true;
+    const attr = (name: string, from: Element | null = el) => from?.getAttribute(name);
+    const icon = el.querySelector('[alt], [aria-label], svg title');
+    const said = [!isSecret && (el.innerText || (el.matches(BUTTONS) && el.value)), attr('aria-label'), attr('title'), attr('alt'), attr('alt', icon) || attr('aria-label', icon) || icon?.textContent];
+    const words = said.map((text) => String(text || '').trim().slice(0, 100)).filter(Boolean);
+    if (words.length) return [...new Set(words)].join(', ');
+    // The text of a web component is in its host.
+    const { host } = el.getRootNode() as ShadowRoot;
+    return attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
+  };
+  const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
   return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField };
 }
 
-export function resolveRef(ref: string) {
-  return window.__nsmResolveRef(ref, true);
+export function resolveRef(ref: string, scroll: boolean) {
+  return window.__nsmResolveRef(ref, scroll);
+}
+
+/** Why a click at this point, or on this element, would do nothing. */
+export function checkPoint(x: number, y: number, ref: string | null, isClick: boolean): { error?: string; warning?: string } {
+  const scale = Math.max(1, window.visualViewport?.scale ?? 1);
+  const width = Math.round(window.innerWidth / scale);
+  const height = Math.round(window.innerHeight / scale);
+  const what = ref ? `${ref} at (${x}, ${y})` : `(${x}, ${y})`;
+  if (x < 0 || y < 0 || x >= width || y >= height) {
+    return { error: `${what} is outside the visible page, which is ${width}x${height}. Scroll first.` };
+  }
+  if (!isClick) return {};
+  const el = ref ? window.__nsmElementMap?.[ref]?.deref() : window.__nsmElementAt?.(x, y);
+  const name = (found: Element) => `<${found.tagName.toLowerCase()}> "${((found as HTMLElement).innerText || found.getAttribute('aria-label') || '').trim().slice(0, 60)}"`;
+  const control = el?.closest('button, input, select, textarea, option');
+  if (control?.matches(':disabled')) return { error: `${ref ?? what} is ${name(control)}, which is disabled: a click does nothing.` };
+  const marked = el?.closest('[aria-disabled="true"]');
+  return marked ? { warning: `${name(marked)} is marked as disabled (aria-disabled), the page may ignore the click.` } : {};
+}
+
+/** The middle of the visible page, in the coordinates of a screenshot. */
+export function middleOfPage() {
+  const scale = Math.max(1, window.visualViewport?.scale ?? 1);
+  return [Math.round(window.innerWidth / scale / 2), Math.round(window.innerHeight / scale / 2)];
 }
 
 export function hitTest(ref: string, x: number, y: number) {
@@ -166,47 +289,65 @@ export function recenterRef(targetRef: string) {
   if (!el) return null;
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const r = el.getBoundingClientRect();
-  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  const seen = window.visualViewport;
+  return { x: Math.round(r.left + r.width / 2 - (seen?.offsetLeft ?? 0)), y: Math.round(r.top + r.height / 2 - (seen?.offsetTop ?? 0)) };
 }
 
 /** Mouse events without the debugger, for pages where CDP input fails. */
-export function dispatchMouse(cx: number, cy: number, targetRef: string | null, act: string) {
-  const weak = targetRef && window.__nsmElementMap ? window.__nsmElementMap[targetRef] : null;
-  const el = ((weak && weak.deref()) || document.elementFromPoint(cx, cy)) as HTMLElement | null;
-  if (!el) return;
+export function dispatchMouse(x: number, y: number, targetRef: string | null, act: string) {
+  const el = (window.__nsmElementMap?.[targetRef ?? '']?.deref() || window.__nsmElementAt?.(x, y)) as HTMLElement | null | undefined;
+  if (!el) return false;
+  const at = { clientX: x + (window.visualViewport?.offsetLeft ?? 0), clientY: y + (window.visualViewport?.offsetTop ?? 0) };
   for (const ev of ['pointerover', 'mouseover', 'pointermove', 'mousemove']) {
-    el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+    el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, ...at }));
   }
   if (act !== 'hover') {
     for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
-      el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+      el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, ...at }));
     }
     if (typeof el.click === 'function') el.click();
   }
+  return true;
 }
 
-/** CDP mouse moves do not start HTML5 drag and drop: replay it for draggable sources. */
-export function dispatchDragDrop(
-  sRef: string,
-  eRef: string | null,
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number
-) {
-  const src = window.__nsmElementMap?.[sRef]?.deref() as HTMLElement | undefined;
-  const dst = eRef ? window.__nsmElementMap?.[eRef]?.deref() : document.elementFromPoint(x1, y1);
-  if (!src || !dst || !src.draggable) return;
-  const dt = new DataTransfer();
-  src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, clientX: x0, clientY: y0, dataTransfer: dt }));
-  dst.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, dataTransfer: dt }));
-  dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, dataTransfer: dt }));
-  dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, dataTransfer: dt }));
-  src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, clientX: x1, clientY: y1, dataTransfer: dt }));
+/** Notes whether the browser itself starts a drag and drops, which it does for mouse input in a visible window. */
+export function watchDrag() {
+  const seen = { started: false, dropped: false, ended: false };
+  window.__nsmDrag = seen;
+  const listen = (type: string, note: () => void) => window.addEventListener(type, note, { capture: true, once: true });
+  listen('dragstart', () => { seen.started = true; });
+  listen('drop', () => { seen.dropped = true; });
+  listen('dragend', () => { seen.ended = true; });
+}
+
+export function readDrag() {
+  return window.__nsmDrag ?? null;
+}
+
+/** For a draggable source whose drag the browser did not start: the same events, sent by hand. Returns whether something took the drop. */
+export function replayDrag(sRef: string | null, eRef: string | null, x0: number, y0: number, x1: number, y1: number): boolean | null {
+  const at = (ref: string | null, x: number, y: number) => (ref ? window.__nsmElementMap?.[ref]?.deref() : window.__nsmElementAt?.(x, y));
+  const src = at(sRef, x0, y0)?.closest<HTMLElement>('[draggable="true"], a[href], img');
+  const dst = at(eRef, x1, y1);
+  if (!src || !dst || !src.draggable) return null;
+  const left = window.visualViewport?.offsetLeft ?? 0;
+  const top = window.visualViewport?.offsetTop ?? 0;
+  const dataTransfer = new DataTransfer();
+  const send = (el: Element, type: string, x: number, y: number) =>
+    !el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x + left, clientY: y + top, dataTransfer }));
+  const refused = send(src, 'dragstart', x0, y0);
+  if (refused) return null;
+  send(dst, 'dragenter', x1, y1);
+  // As in the browser: only a target that cancels dragover gets the drop.
+  const accepts = send(dst, 'dragover', x1, y1);
+  if (accepts) send(dst, 'drop', x1, y1);
+  else send(dst, 'dragleave', x1, y1);
+  send(src, 'dragend', x1, y1);
+  return accepts;
 }
 
 export function scrollAtPoint(cx: number, cy: number, dx: number, dy: number) {
-  let el = document.elementFromPoint(cx, cy);
+  let el: Element | null = window.__nsmElementAt?.(cx, cy) ?? null;
   while (el && el !== document.body && el !== document.documentElement) {
     const st = window.getComputedStyle(el);
     const canY = (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
@@ -244,11 +385,28 @@ export interface PageFile {
   base64: string;
 }
 
-export function putFiles(
-  items: PageFile[],
-  targetRef: string | null,
-  coord: number[] | null
-): { error: string } | { error?: undefined; success: true; mode: string; count: number } {
+type PutResult = { error: string } | { error?: undefined; success: true; mode: string; count: number };
+
+export function putFiles(items: PageFile[], targetRef: string | null, coord: number[] | null): PutResult {
+  const refuse = (why: string) => {
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')].slice(0, 5);
+    const listed = inputs.map((input) => `[${window.__nsmGetOrAssignRef?.(input)}]${input.accept ? ` accept="${input.accept}"` : ''}${input.multiple ? ' multiple' : ''}`);
+    return { error: `Nothing was uploaded: ${why}${listed.length ? ` File inputs on the page: ${listed.join(', ')}.` : ' There is no file input on the page.'}` };
+  };
+
+  let target: Element | null | undefined;
+  if (targetRef) {
+    const found = window.__nsmResolveRef(targetRef, false);
+    if (found.error !== undefined) return { error: found.error };
+    target = window.__nsmElementMap[targetRef]?.deref();
+  } else if (Array.isArray(coord) && coord.length >= 2) {
+    target = window.__nsmElementAt?.(coord[0], coord[1]);
+    if (!target) return refuse(`(${coord[0]}, ${coord[1]}) is outside the visible page.`);
+  } else {
+    return { error: 'Provide either ref or coordinate for file upload' };
+  }
+  if (!target) return refuse(`${targetRef} is gone.`);
+
   const dt = new DataTransfer();
   for (const f of items) {
     const bin = atob(f.base64);
@@ -261,37 +419,36 @@ export function putFiles(
     dt.items.add(fileObj);
   }
 
-  if (targetRef) {
-    const weak = window.__nsmElementMap && window.__nsmElementMap[targetRef];
-    const el = weak?.deref() as HTMLInputElement | undefined;
-    if (!el) return { error: `Element ${targetRef} not found` };
-    if (el.tagName.toLowerCase() === 'input' && el.type === 'file') {
-      el.files = dt.files;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      return { success: true, mode: 'input_files', count: dt.files.length };
-    }
-    for (const evType of ['dragenter', 'dragover', 'drop']) {
-      el.dispatchEvent(new DragEvent(evType, { bubbles: true, cancelable: true, dataTransfer: dt }));
-    }
-    return { success: true, mode: 'drop_on_ref', count: dt.files.length };
-  }
-
-  if (Array.isArray(coord) && coord.length >= 2) {
-    const targetEl = document.elementFromPoint(coord[0], coord[1]) || document.body;
-    for (const evType of ['dragenter', 'dragover', 'drop']) {
-      targetEl.dispatchEvent(
-        new DragEvent(evType, {
-          bubbles: true,
-          cancelable: true,
-          clientX: coord[0],
-          clientY: coord[1],
-          dataTransfer: dt,
-        })
+  // The file input itself is often hidden behind its label.
+  const input = (target.closest('label')?.control ?? target) as HTMLInputElement;
+  if (input.tagName.toLowerCase() === 'input' && input.type === 'file') {
+    if (input.matches(':disabled')) return refuse('the file input is disabled.');
+    if (items.length > 1 && !input.multiple) return refuse(`this input takes one file, ${items.length} were given.`);
+    const kinds = input.accept.toLowerCase().split(',').map((kind) => kind.trim()).filter(Boolean);
+    const isAccepted = ({ name, mimeType = '' }: PageFile) =>
+      kinds.length === 0 ||
+      kinds.some((kind) =>
+        kind.startsWith('.')
+          ? name.toLowerCase().endsWith(kind)
+          : !mimeType || mimeType === 'application/octet-stream' || kind === '*/*' || (kind.endsWith('/*') ? mimeType.toLowerCase().startsWith(kind.slice(0, -1)) : mimeType.toLowerCase() === kind)
       );
-    }
-    return { success: true, mode: 'drop_at_coordinate', count: dt.files.length };
+    const wrong = items.filter((file) => !isAccepted(file)).map((file) => `${file.name} (${file.mimeType || 'unknown type'})`);
+    if (wrong.length) return refuse(`this input takes ${input.accept}, not ${wrong.join(', ')}.`);
+    input.files = dt.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return { success: true, mode: 'input_files', count: dt.files.length };
   }
 
-  return { error: 'Provide either ref or coordinate for file upload' };
+  const at = coord ? { clientX: coord[0] + (window.visualViewport?.offsetLeft ?? 0), clientY: coord[1] + (window.visualViewport?.offsetTop ?? 0) } : {};
+  const zone = target;
+  const send = (type: string) => !zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, ...at }));
+  send('dragenter');
+  // As in the browser: only an element that cancels dragover gets the drop.
+  if (!send('dragover')) {
+    send('dragleave');
+    return refuse(`<${zone.tagName.toLowerCase()}> does not take dropped files.`);
+  }
+  send('drop');
+  return { success: true, mode: targetRef ? 'drop_on_ref' : 'drop_at_coordinate', count: dt.files.length };
 }

@@ -55,12 +55,14 @@ export const pick_from_page = defineTool({
   name: 'pick_from_page',
   description:
     'Interactive human-in-the-loop visual picker: let the user click a DOM element (mode="element", piercing Shadow DOM and returning [ref_N], CSS selector, styles & cropped PNG), drag-select a screenshot area (mode="region"), or fetch the latest user pick from Context Menu / Side Panel (mode="get_last").',
-  scope: 'session',
+  scope: 'tab',
   risk: 'safe_read',
   waitsForUser: () => true,
   params: {
     mode: z.enum(['element', 'region', 'get_last']).describe('Picker mode (default: element).').optional(),
-    tabId: z.number().describe('Optional session tabId (defaults to active focused Chrome tab).').optional(),
+    tabId: z.number().describe(
+      'Tab of the session; may be left out when it has only one. To let the user pick on a page of their own, get that tab with request_user_tab first.'
+    ).optional(),
     prompt: z.string().describe('Instruction banner displayed at the top of the page during selection.').optional(),
     includeCrop: z.boolean().describe('Include 2x cropped PNG of the picked element (default: true).').optional(),
     timeoutSec: z.number().describe('Wait timeout in seconds (default: 180).').optional(),

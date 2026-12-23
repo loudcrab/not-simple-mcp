@@ -10,6 +10,8 @@ const worker = await startWorker(({ fake, tabs, addTab }) => {
   fake.debugger.sendCommand = async (...[target, method, params]: unknown[]) => {
     const tab = tabs.get((target as { tabId: number }).tabId);
     if (method === 'Page.navigate' && tab) tab.url = land((params as { url: string }).url);
+    const to = method === 'Runtime.evaluate' && /^location = "(.+)"$/.exec((params as { expression: string }).expression);
+    if (to && tab) tab.url = to[1];
     return {};
   };
   fake.tabs.create = async (props) => ({ ...addTab({ ...props, url: land(props.url ?? 'about:blank') }) });
@@ -136,10 +138,8 @@ test('a search through all tabs leaves blocked sites out', async () => {
 });
 
 test('a script on a blank page cannot lead to a new site unasked', async () => {
-  const running = call(session, 'javascript_tool', { tabId, action: 'javascript_exec', text: 'location = "https://far.test"' });
+  const running = call(session, 'javascript_tool', { tabId, action: 'javascript_exec', text: 'location = "https://far.test/"' });
   await answer('allow_once');
-  const tab = tabs.get(tabId);
-  if (tab) tab.url = 'https://far.test/';
   await settle();
   assert.match((await answer('deny')).summary, /blank page → far\.test/);
   await assert.rejects(running, /DomainTransitionPausedError/);

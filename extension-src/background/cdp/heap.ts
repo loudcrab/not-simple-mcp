@@ -2,6 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { detachedTrees } from '../../page/detached-dom.ts';
 import type { CdpSession } from './session.ts';
 import type { Tracing } from './tracing.ts';
+import { LONG_TIMEOUT_MS } from '../running-call.ts';
 
 interface HeapSnapshot {
   snapshot?: {
@@ -118,7 +119,7 @@ export class Heap {
       if (exceptionDetails) throw new Error(`The page could not look through its objects: ${exceptionDetails.exception?.description || exceptionDetails.text}`);
       return result?.value;
     } finally {
-      await this.session.sendCommand(tabId, 'Runtime.releaseObjectGroup', { objectGroup }).catch(() => {});
+      await this.session.undo(tabId, 'Runtime.releaseObjectGroup', { objectGroup });
     }
   }
 
@@ -168,7 +169,7 @@ export class Heap {
       await this.session.sendCommand(tabId, 'HeapProfiler.takeHeapSnapshot', {
         reportProgress: false,
         captureNumericValue: false,
-      }, 120_000);
+      }, LONG_TIMEOUT_MS);
       const hc = this.heapChunks.get(tabId);
       if (!hc || hc.chunks.length === 0) {
         throw new Error('Empty V8 heap snapshot received');
@@ -187,7 +188,7 @@ export class Heap {
       };
     } finally {
       this.heapChunks.delete(tabId);
-      await this.session.sendCommand(tabId, 'HeapProfiler.disable', {}).catch(() => {});
+      await this.session.undo(tabId, 'HeapProfiler.disable');
     }
   }
 }

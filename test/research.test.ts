@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { openBrowser, type Site } from './browser.ts';
+import { openBrowser, type Site } from './sites.ts';
 
 const sample = (name: string) => fs.readFileSync(path.join(import.meta.dirname, 'serp', `${name}.html`), 'utf8');
 const article = '<title>Doc</title><main><h1>Doc</h1><p>Body</p></main>';

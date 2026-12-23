@@ -1,14 +1,15 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import { meetsCondition } from '../../page/read.ts';
+import { httpStatus, listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage } from '../in-page.ts';
+import { runInPage, runIsolated } from '../in-page.ts';
 import { holderOf } from '../running-call.ts';
 import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { waitForTabLoad } from './page-scripts.ts';
+import { framesNotRead } from './read.ts';
 
 export class NavigationTools {
   constructor(private readonly ctx: ToolContext) {}
@@ -22,6 +23,7 @@ export class NavigationTools {
       await this.ctx.cdp.ensureAttached(tabId);
       cdpAttached = true;
     } catch {}
+    holderOf(tabId)?.throwIfStopped();
 
     let initScriptMeta: Awaited<ReturnType<CDPDebuggerManager['addInitScript']>> | null = null;
     if (cdpAttached && args.clearInitScripts) {
@@ -38,10 +40,8 @@ export class NavigationTools {
     });
 
     try {
-      if (target === 'back') {
-        await chrome.tabs.goBack(tabId);
-      } else if (target === 'forward') {
-        await chrome.tabs.goForward(tabId);
+      if (target === 'back' || target === 'forward') {
+        await this.stepInHistory(tabId, target, cdpAttached);
       } else if (target === 'reload') {
         if (cdpAttached) {
           await this.ctx.cdp.reloadTab(tabId, { ignoreCache: Boolean(args.ignoreCache) });
@@ -78,11 +78,13 @@ export class NavigationTools {
             .catch(() => {});
         }
         if (cdpAttached) {
-          const navRes = await this.ctx.cdp.sendCommand<{ errorText?: string }>(tabId, 'Page.navigate', { url: target });
-          if (navRes?.errorText && /ERR_ABORTED|DOWNLOAD/i.test(String(navRes.errorText))) {
+          const { errorText = '', isDownload } = await this.ctx.cdp.sendCommand<{ errorText?: string; isDownload?: boolean }>(tabId, 'Page.navigate', { url: target });
+          const blocked = this.blockedByPage(tabId, force);
+          if (blocked) return blocked;
+          if (isDownload || /ERR_ABORTED|DOWNLOAD/i.test(errorText)) {
             await new Promise((r) => setTimeout(r, 400));
             const dls = this.ctx.downloads.getRecentForTab(tabId, Date.now() - 3000);
-            if (dls.length > 0) {
+            if (isDownload || dls.length > 0) {
               return {
                 status: 'download_started',
                 tabId,
@@ -92,24 +94,27 @@ export class NavigationTools {
               };
             }
           }
+          if (errorText) {
+            const why = /ERR_ABORTED/.test(errorText) ? ' (the server answered without a page, or another navigation took over)' : '';
+            throw new Error(`${target} was not opened: ${errorText}${why}.`);
+          }
         } else {
           await chrome.tabs.update(tabId, { url: target });
         }
       }
 
       await new Promise((r) => setTimeout(r, 250));
-      const unloadState = this.ctx.cdp.beforeUnloadState.get(tabId);
-      if (unloadState && unloadState.triggered && !force) {
-        return {
-          status: 'navigate_beforeunload_blocked',
-          message:
-            unloadState.message ||
-            'Navigation was blocked by a beforeunload dialog (unsaved changes). Retry with force=true to proceed.',
-          tabId,
-        };
-      }
+      const blocked = this.blockedByPage(tabId, force);
+      if (blocked) return blocked;
 
       const updatedTab = await waitForTabLoad(tabId, 12000);
+      const tree = await this.ctx.cdp
+        .sendCommand<{ frameTree: { frame: { unreachableUrl?: string } } }>(tabId, 'Page.getFrameTree')
+        .catch(() => null);
+      const failed = tree?.frameTree?.frame.unreachableUrl;
+      if (failed) throw new Error(`${failed} could not be loaded: Chrome shows its error page.`);
+      const code = await runIsolated(tabId, httpStatus).catch(() => undefined);
+      const isLoading = updatedTab?.status === 'loading';
       if (updatedTab) {
         await this.ctx.tabGroups.injectMinimizedClickGuardIfNeeded(tabId, updatedTab.windowId);
       }
@@ -124,16 +129,44 @@ export class NavigationTools {
       await this.ctx.gif.record(tabId, { label: `Navigate → ${target.slice(0, 45)}` });
 
       return {
-        status: target === 'reload' ? 'reloaded' : 'navigated',
+        status: code && code >= 400 ? 'http_error' : target === 'reload' ? 'reloaded' : 'navigated',
         tabId,
         url: updatedTab?.url || target,
         title: updatedTab?.title || '',
+        ...(code ? { httpStatus: code } : {}),
+        ...(isLoading ? { stillLoading: true, message: 'The page has not finished loading after 12 s: use wait_for before you read it.' } : {}),
         ...(args.ignoreCache ? { ignoreCache: true } : {}),
         ...(initScriptMeta ? { initScript: initScriptMeta } : {}),
       };
     } finally {
       this.ctx.cdp.beforeUnloadState.delete(tabId);
     }
+  }
+
+  /** The page asked about unsaved changes, and the navigation was not forced. */
+  private blockedByPage(tabId: number, force: boolean) {
+    const state = this.ctx.cdp.beforeUnloadState.get(tabId);
+    if (!state?.triggered || force) return null;
+    return {
+      status: 'navigate_beforeunload_blocked',
+      message:
+        state.message ||
+        'Navigation was blocked by a beforeunload dialog (unsaved changes). Retry with force=true to proceed.',
+      tabId,
+    };
+  }
+
+  /** Not chrome.tabs.goBack: like the button of the browser, it skips pages on which nobody clicked. */
+  private async stepInHistory(tabId: number, direction: 'back' | 'forward', cdpAttached: boolean) {
+    if (!cdpAttached) {
+      await (direction === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId));
+      return;
+    }
+    const { currentIndex, entries } = await this.ctx.cdp.sendCommand<{ currentIndex: number; entries: { id: number; url: string }[] }>(tabId, 'Page.getNavigationHistory');
+    const entry = entries[currentIndex + (direction === 'back' ? -1 : 1)];
+    if (!entry) throw new Error(`There is no page to go ${direction} to in the history of this tab.`);
+    this.ctx.permissions.assertNotBlocked(entry.url);
+    await this.ctx.cdp.sendCommand(tabId, 'Page.navigateToHistoryEntry', { entryId: entry.id });
   }
 
   async handleWaitFor(tabId: number, args: ToolArgs<'wait_for'>) {
@@ -165,6 +198,7 @@ export class NavigationTools {
 
       if (ok && (selector || text)) {
         const checkRes = await runInPage(tabId, meetsCondition, selector, state, text).catch(() => false);
+        if (typeof checkRes === 'object') throw new Error(checkRes.error);
         if (!checkRes) ok = false;
       }
 
@@ -186,7 +220,8 @@ export class NavigationTools {
       await new Promise((r) => setTimeout(r, 150));
     }
 
-    throw new NsmError('TIMEOUT', `wait_for timed out after ${timeoutMs}ms`);
+    const frames = selector || text ? framesNotRead(await runInPage(tabId, listFrames).catch(() => [])) : '';
+    throw new NsmError('TIMEOUT', `wait_for timed out after ${timeoutMs}ms. ${frames}`.trim());
   }
 
   async handleDialog(tabId: number, args: ToolArgs<'handle_dialog'>) {

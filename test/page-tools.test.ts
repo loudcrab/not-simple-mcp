@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openBrowser } from './browser.ts';
+import { openBrowser } from './sites.ts';
 
 const SHOP = 'https://shop.example/';
 const DECLARED = '<script type="application/mcp+json">{"tools":[{"name":"add_to_cart","description":"Adds"}]}</script>';

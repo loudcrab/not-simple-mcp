@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
 import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
-import { openBrowser } from './browser.ts';
+import { openBrowser } from './sites.ts';
 import { openPage } from './page.ts';
 
 const SITE = 'https://a.example/';

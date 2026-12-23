@@ -15,6 +15,8 @@ import {
 } from '../page/audits.ts';
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { runInPage } from './in-page.ts';
+import { isLocalPage } from './security/address.ts';
+import { tellPage } from './to-page.ts';
 
 interface AuditCdp {
   startTrace(tabId: number, categories?: string[]): Promise<object>;
@@ -121,7 +123,7 @@ export async function handlePageAnnotate(
   if (action === 'freeze_animations' || action === 'unfreeze_animations') {
     const frozen = action === 'freeze_animations';
     await stickerManager.ensureVisualIndicator(tabId);
-    await chrome.tabs.sendMessage(tabId, { type: 'NSM_SET_ANIMATION_FREEZE', frozen }).catch(() => {});
+    await tellPage(tabId, { type: 'NSM_SET_ANIMATION_FREEZE', frozen });
     return { status: frozen ? 'animations_frozen' : 'animations_resumed', tabId, frozen };
   }
 
@@ -144,10 +146,16 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
     return String(v ?? '');
   };
 
+  // Cookies do not know ports, whatever opens on this host gets them all.
+  const sharedCookies = isLocalPage(args.url || tabUrl)
+    ? { note: 'Cookies belong to the host, not to the port: some of these may come from another app on this computer.' }
+    : {};
+
   if (action === 'get_cookies') {
     const cookies = await chrome.cookies.getAll({ url: args.url || tabUrl });
     return {
       count: cookies.length,
+      ...sharedCookies,
       cookies: cookies.map((c) => ({
         name: c.name,
         value: redactValue(c.name, c.value),
@@ -201,6 +209,7 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
     if (!localData) throw refusedStorage('localStorage');
     return {
       origin: localData.origin,
+      ...sharedCookies,
       cookies: cookies.map((c) => ({
         ...c,
         value: redactValue(c.name, c.value),

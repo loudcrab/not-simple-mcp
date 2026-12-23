@@ -40,6 +40,7 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
         return { tab: { id: tabId, url: 'https://a.example/' } as chrome.tabs.Tab, session: { sessionId: 's' } };
       },
       ownTabId: async () => 42,
+      onlyTabId: async () => 43,
       markRunning: async () => log.push('running'),
       scheduleIdle: () => log.push('completed'),
     },
@@ -54,8 +55,9 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
     },
     traceManager: { recordSpan: ({ status }) => log.push(`trace ${status}`) },
     downloadTracker: { noteTabAction: () => {}, getRecentForTab: () => [] },
-    resolveTargetLabel: async () => ({}),
+    aim: async (_name, _tabId, args) => ({ args }),
     openDialog,
+    attachDebugger: async () => {},
     handlers: { session: {}, tab: { navigate: handler, read_page: handler, ...extra } } as unknown as ToolHandlers,
   };
   return { log, dispatcher: new ToolDispatcher(deps) };
@@ -177,4 +179,20 @@ test('nothing starts after the deadline of the call, a late permission included'
   const call = new RunningCall('s', { expiresAt: Date.now() + 20 });
   await assert.rejects(call.race(new Promise((r) => setTimeout(r, 60))), { code: 'TIMEOUT' });
   assert.equal(ran, false);
+});
+
+test('a call whose time runs out in the queue ends there, and the ones behind it still wait their turn', async () => {
+  const { promise: busy, resolve: done } = Promise.withResolvers<void>();
+  const order: string[] = [];
+  let n = 0;
+  const { dispatcher } = harness({ handler: async () => (++n === 1 ? (await busy, order.push('first')) : order.push('third')) });
+  const first = dispatcher.execute('s', 'read_page', { tabId: 7 });
+  const late = dispatcher.execute('s', 'read_page', { tabId: 7 }, { call: new RunningCall('s', { expiresAt: Date.now() + 20 }) });
+  const third = dispatcher.execute('s', 'read_page', { tabId: 7 });
+  await assert.rejects(late, { code: 'TIMEOUT' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(order, []);
+  done();
+  await Promise.all([first, third]);
+  assert.deepEqual(order, ['first', 'third']);
 });

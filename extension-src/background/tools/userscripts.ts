@@ -1,12 +1,26 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
-import { formatUserScript, type SyntaxCheck } from '../userscript-manager.ts';
+import { formatUserScript, type SyntaxCheck, type Userscript } from '../userscript-manager.ts';
 import type { ToolContext } from './context.ts';
 
 export class UserscriptTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async runUserscriptManager(args: ToolArgs<'userscript_manager'>, { sessionId, startTs, call }: SessionCall) {
+  /** The script the call is about, as it will be after `create` and `update`. */
+  private scriptMeant(args: Partial<ToolArgs<'userscript_manager'>>): Userscript | undefined {
+    const { userscripts } = this.ctx;
+    if (args.action === 'create' || args.action === 'update') return userscripts.draft(args);
+    if (args.action !== 'toggle' && args.action !== 'delete' && args.action !== 'run_now') return undefined;
+    const script = userscripts.findScript(args.scriptId || args.name);
+    if (!script) throw new Error(`Userscript '${args.scriptId || args.name || ''}' not found`);
+    return script;
+  }
+
+  async runUserscriptManager(rawArgs: ToolArgs<'userscript_manager'>, { sessionId, startTs, call }: SessionCall) {
+    await this.ctx.userscripts.init();
+    const script = this.scriptMeant(rawArgs);
+    // Without `enabled` it is the other way round from now, not from whenever the person answers.
+    const args = rawArgs.action === 'toggle' ? { ...rawArgs, enabled: rawArgs.enabled ?? !script?.enabled } : rawArgs;
     let targetTabUrl: string | null = null;
     if (typeof args.tabId === 'number') {
       const asserted = await this.ctx.tabGroups.assertTabConfinement(sessionId, args.tabId);
@@ -18,10 +32,10 @@ export class UserscriptTools {
       'userscript_manager',
       targetTabUrl,
       args,
-      { call }
+      { call, script }
     );
     assertAllowed(perm);
-    const res = await this.handleUserscriptManager(args, targetTabUrl, (code) => this.syntaxError(sessionId, args.tabId, code));
+    const res = await this.handleUserscriptManager(args, targetTabUrl, script, (code) => this.syntaxError(sessionId, args.tabId, code));
     this.ctx.permissions.recordAudit({
       sessionId,
       tabId: args.tabId || null,
@@ -41,7 +55,12 @@ export class UserscriptTools {
     return readIn ? this.ctx.cdp.syntaxError(readIn, code).catch(() => undefined) : undefined;
   }
 
-  async handleUserscriptManager(args: Partial<ToolArgs<'userscript_manager'>>, currentTabUrl: string | null, syntaxError?: SyntaxCheck) {
+  async handleUserscriptManager(
+    args: Partial<ToolArgs<'userscript_manager'>>,
+    currentTabUrl: string | null,
+    script = this.scriptMeant(args),
+    syntaxError?: SyntaxCheck
+  ) {
     await this.ctx.userscripts.init();
     const action = args.action || 'list';
 
@@ -65,7 +84,7 @@ export class UserscriptTools {
     }
 
     if (action === 'create' || action === 'update') {
-      return this.ctx.userscripts.createOrUpdate(args, syntaxError);
+      return this.ctx.userscripts.save(script as Userscript, args.applyToOpenTabs, syntaxError);
     }
 
     if (action === 'toggle') {

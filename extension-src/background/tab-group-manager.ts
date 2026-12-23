@@ -9,6 +9,8 @@ import { localStore, sessionStore } from './storage.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AgentName, AgentState } from './notifications.ts';
+import { runIsolated } from './in-page.ts';
+import { askedInPage } from './page-questions.ts';
 
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
 export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
@@ -641,6 +643,21 @@ export class TabGroupManager {
     });
   }
 
+  /** The one tab the session has, its own or one of the person's. */
+  async onlyTabId(sessionId = 'default'): Promise<number> {
+    await this.init();
+    const session = this.sessions.get(sessionId);
+    const tabs = session ? await this.getSessionTabsWithShared(session) : [];
+    if (tabs.length === 1) return tabs[0].id as number;
+    const why = tabs.length ? `the session has several tabs (${tabs.map((t) => t.id).join(', ')})` : 'the session has no tab yet';
+    throw new NsmError('INVALID_ARGS', `InvalidArgsError: tabId is required, ${why}.`);
+  }
+
+  /** The agent that did something last: who a person means who shares a tab without saying with whom. */
+  latestSessionId(): string | undefined {
+    return [...this.sessions.values()].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0]?.sessionId;
+  }
+
   async waitForTabComplete(tabId: number, timeoutMs = 6000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
@@ -666,16 +683,7 @@ export class TabGroupManager {
       throw new Error(`Tab ${tabId} does not exist.`);
     }
 
-    let session = this.sessions.get(sessionId);
-    if (!session) {
-      if (tab.groupId && tab.groupId !== -1) {
-        const existingByGroup = this.findSessionByGroupId(tab.groupId);
-        if (existingByGroup) {
-          session = existingByGroup;
-        }
-      }
-    }
-
+    const session = this.sessions.get(sessionId);
     if (!session) {
       throw confinementError(tabId, sessionId, null);
     }
@@ -759,7 +767,7 @@ export class TabGroupManager {
   async whileWaiting<T>(sessionId: string, tabId: number, answer: Promise<T>): Promise<T> {
     await this.markWaitingForAck(sessionId, tabId);
     try {
-      return await answer;
+      return await askedInPage(tabId, answer);
     } finally {
       await this.markRunning(sessionId);
       this.scheduleIdle(sessionId);
@@ -978,7 +986,8 @@ export class TabGroupManager {
         session.lifecycle = lifecycle;
       }
       await this.updateGroupBadge(sessionId, status || session.status, { color, collapsed });
-    } else if (action === 'adopt_tab' && typeof tabId === 'number') {
+    } else if (action === 'adopt_tab') {
+      if (typeof tabId !== 'number') throw new NsmError('INVALID_ARGS', 'InvalidArgsError: tabs_manage_mcp: tabId is required for adopt_tab.');
       const ctx = await this.getOrCreateSessionTabContext(sessionId, {
         createIfEmpty: true,
         displayName: title || 'Not Simple',
@@ -996,9 +1005,9 @@ export class TabGroupManager {
       const toClose: number[] = [];
       for (const id of rawToClose) {
         const { isShared } = await this.assertTabConfinement(sessionId, id);
-        if (isShared && !forceCloseShared) {
+        if (!forceCloseShared && (isShared || !(await this.isAgentOpenedTab(id)))) {
           throw new Error(
-            `Tab ${id} was shared by the user (request_user_tab). Do not close user-shared tabs unless explicitly requested (pass forceCloseShared=true).`
+            `Tab ${id} was shared by the user or taken over from them. Do not close such tabs unless explicitly requested (pass forceCloseShared=true).`
           );
         }
         toClose.push(id);
@@ -1039,10 +1048,7 @@ export class TabGroupManager {
         (this.lifecycleSettings.guardUnfocusedWindows !== false && win.focused === false);
       if (!shouldGuard) return;
 
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        func: installClickGuard,
-      });
+      await runIsolated(tabId, installClickGuard);
     } catch {}
   }
 

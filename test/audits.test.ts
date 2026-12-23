@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openBrowser } from './browser.ts';
+import { openBrowser } from './sites.ts';
 
 const SHOP = 'https://shop.example/';
 

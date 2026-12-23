@@ -804,8 +804,8 @@ export class UserscriptManager {
     }
   }
 
-  async createOrUpdate(payload: Partial<ToolArgs<'userscript_manager'>> = {}, syntaxError?: SyntaxCheck) {
-    await this.init();
+  /** The script as `create` or `update` will leave it. Nothing is saved yet: this is what the person is asked about. */
+  draft(payload: Partial<ToolArgs<'userscript_manager'>>): Userscript {
     const rawCode = payload.code !== undefined ? String(payload.code) : payload.js !== undefined ? String(payload.js) : '';
     const parsed = parseUserscriptHeader(rawCode);
 
@@ -813,7 +813,9 @@ export class UserscriptManager {
     const wanted = payload.scriptId || payload.id || (isUpdate ? payload.name : undefined);
     const existing = this.findScript(wanted);
     if (isUpdate && !existing) {
-      throw wanted ? new Error(`Userscript '${wanted}' not found`) : new NsmError('INVALID_ARGS', 'scriptId is required for update');
+      throw wanted
+        ? new Error(`Userscript '${wanted}' not found. Pass the scriptId that action="list" shows.`)
+        : new NsmError('INVALID_ARGS', 'scriptId is required for update');
     }
     const id =
       existing?.id ||
@@ -832,7 +834,6 @@ export class UserscriptManager {
           ? parsed.meta.matches
           : existing?.matches || [];
     const matches = rawMatches.map(normalizeMatchPattern).filter((p) => p !== null);
-    this.validateScriptTargets(matches);
 
     const rawExcludes =
       Array.isArray(payload.excludeMatches)
@@ -856,7 +857,7 @@ export class UserscriptManager {
     const rules: DomRule[] = Array.isArray(payload.rules) ? payload.rules : existing?.rules || [];
     payload.rules?.forEach(assertRule);
 
-    const script: Userscript = {
+    return {
       id,
       name,
       namespace: String(payload.namespace || parsed.meta.namespace || existing?.namespace || 'not-simple-mcp').slice(0, 80),
@@ -876,10 +877,20 @@ export class UserscriptManager {
       createdAt: existing?.createdAt || Date.now(),
       updatedAt: Date.now(),
     };
+  }
 
-    const problem = js.trim() ? await syntaxError?.(buildGmPrelude(script)) : null;
+  async createOrUpdate(payload: Partial<ToolArgs<'userscript_manager'>> = {}) {
+    await this.init();
+    return this.save(this.draft(payload), payload.applyToOpenTabs);
+  }
+
+  async save(script: Userscript, applyToOpenTabs = true, syntaxError?: SyntaxCheck) {
+    this.validateScriptTargets(script.matches);
+    const problem = script.js.trim() ? await syntaxError?.(buildGmPrelude(script)) : null;
     if (problem) throw new NsmError('INVALID_ARGS', `The code of the userscript cannot run: ${problem}`);
 
+    const { id } = script;
+    const existing = this.scripts.get(id);
     this.scripts.set(id, script);
     const syncRes = await this.syncRegisteredUserScripts();
     const refused = syncRes?.registrationErrors?.find((e) => e.id === id);
@@ -891,7 +902,7 @@ export class UserscriptManager {
     }
     await this.persist();
 
-    if (payload.applyToOpenTabs !== false && script.enabled && typeof chrome !== 'undefined' && chrome.tabs?.query) {
+    if (applyToOpenTabs && script.enabled && typeof chrome !== 'undefined' && chrome.tabs?.query) {
       const openTabs = await chrome.tabs.query({}).catch(() => []);
       for (const t of openTabs) {
         if (t.id && t.url && scriptMatchesUrl(script, t.url)) {

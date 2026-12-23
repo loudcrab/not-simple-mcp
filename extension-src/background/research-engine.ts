@@ -2,7 +2,7 @@
 
 import { NsmError } from '../../protocol/errors.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
-import type { RunningCall } from './running-call.ts';
+import { holdTab, type RunningCall, withTimeout } from './running-call.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { Lifecycle } from '../shared/messages.ts';
@@ -79,6 +79,19 @@ function decodeHtmlEntities(str = '') {
     .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
 }
 
+/** Inner lists first: they are text already when the outer one is numbered. */
+function listsToMd(html: string): string {
+  const innermost = /<(ol|ul)\b([^>]*)>((?:(?!<[ou]l\b)[\s\S])*?)<\/\1>/gi;
+  for (let before = ''; before !== html; ) {
+    before = html;
+    html = html.replace(innermost, (_, tag: string, attrs: string, body: string) => {
+      let number = Number(/\bstart=["']?(-?\d+)/i.exec(attrs)?.[1] ?? 1);
+      return body.replace(/<li\b[^>]*>/gi, () => (tag.toLowerCase() === 'ol' ? `\n${number++}. ` : '\n- '));
+    });
+  }
+  return html;
+}
+
 export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractArgs = {}): FetchedPage {
   const mode = args.mode || 'all';
   const maxChars = Number(args.max_chars || args.maxChars || 25000);
@@ -151,7 +164,7 @@ export function parseHtmlToStructured(html = '', originUrl = '', args: ExtractAr
       .replace(/<svg\b[\s\S]*?<\/svg>/gi, ' ');
 
     if (mode !== 'text') {
-      cleaned = cleaned
+      cleaned = listsToMd(cleaned)
         .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, inner) => `\n\n${'#'.repeat(Number(lvl))} ${inner}\n\n`)
         .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1')
         .replace(/<br\s*\/?>/gi, '\n')
@@ -343,7 +356,7 @@ export async function handleParallelExtract(
           url,
           active: false,
         });
-        createdTabId = created.id as number;
+        const tabId = (createdTabId = created.id as number);
         await tabGroupManager.markAgentOpenedTab(createdTabId);
         await chrome.tabs.group({ tabIds: [createdTabId], groupId: ctx.groupId });
 
@@ -353,12 +366,12 @@ export async function handleParallelExtract(
         }
         // The address may have led to a blocked site.
         securityManager.assertNotBlocked(loadedTab.url);
-        const extracted = await extractPageStructured(createdTabId, {
+        const extracted = await withTimeout('Reading the page', timeoutMs, holdTab(createdTabId, call, () => extractPageStructured(tabId, {
           mode,
           maxChars,
           linkPattern: args.linkPattern,
           cssSelectors: args.cssSelectors,
-        });
+        })));
         // The page may have moved on by itself since it was checked.
         securityManager.assertNotBlocked(extracted.url || '');
 
@@ -462,12 +475,13 @@ export async function handleWebSearch(
       await chrome.tabs.group({ tabIds: [targetTabId], groupId: ctx.groupId });
     }
 
+    const tabId = targetTabId;
     try {
-      const loadedTab = await call.race(waitForTabReady(targetTabId, 12000));
+      const loadedTab = await call.race(waitForTabReady(tabId, 12000));
       securityManager.assertNotBlocked(loadedTab?.url || '');
-      serp = await call.race(readSerp(securityManager, targetTabId, engine, searchUrl, maxResults));
+      serp = await call.race(holdTab(tabId, call, () => readSerp(securityManager, tabId, engine, searchUrl, maxResults)));
     } finally {
-      if (closeAfter && createdTempTab) await chrome.tabs.remove(targetTabId).catch(() => {});
+      if (closeAfter && createdTempTab) await chrome.tabs.remove(tabId).catch(() => {});
     }
 
     if (openTopN > 0 && serp.results.length > 0) {
@@ -526,8 +540,9 @@ export async function handleSemanticTabSearch(
 
     let snippetData: { url?: string; title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
     try {
-      await ensureAccessibilityScript(tabId);
-      snippetData = (await runInPage(tabId, previewForSearch, tokens)) || snippetData;
+      // One tab that does not answer must not cost the search the others.
+      const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
+      snippetData = (await withTimeout('Reading the tab', 3000, read)) || snippetData;
     } catch {}
     // The tab may have moved on since the list was made.
     if (securityManager.blockedBy(snippetData.url || url)) continue;

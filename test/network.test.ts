@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isSecretName } from '../extension-src/shared/sensitive.ts';
-import { openBrowser, type Options } from './browser.ts';
+import { openBrowser, type Options } from './sites.ts';
 
 const SHOP = 'https://shop.example/';
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLW9mLXRva2Vu';

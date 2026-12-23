@@ -1,5 +1,6 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import type { LayoutMetrics } from './screenshots.ts';
 import type { CdpSession } from './session.ts';
 
 const NETWORK_PRESETS = {
@@ -83,12 +84,17 @@ export async function emulateEnvironment(session: CdpSession, tabId: number, opt
     const height = Number(opts.height || vp?.height || 0);
     const dsf = Number(opts.deviceScaleFactor || vp?.deviceScaleFactor || 1);
     const mobile = opts.mobile != null ? Boolean(opts.mobile) : Boolean(vp?.mobile);
-    await session.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
-      width,
-      height,
-      deviceScaleFactor: dsf,
-      mobile,
-    });
+    await session.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dsf, mobile });
+    const zoom = (await session.sendCommand<LayoutMetrics>(tabId, 'Page.getLayoutMetrics')).cssVisualViewport.zoom || 1;
+    if (zoom !== 1) {
+      // Browser zoom shrinks the emulated screen as it does a real one: take it out, so the page gets the size asked for.
+      await session.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
+        width: Math.round(width * zoom),
+        height: Math.round(height * zoom),
+        deviceScaleFactor: dsf / zoom,
+        mobile,
+      });
+    }
     await session.sendCommand(tabId, 'Emulation.setTouchEmulationEnabled', {
       enabled: opts.touch != null ? Boolean(opts.touch) : Boolean(vp?.touch || mobile),
     });
