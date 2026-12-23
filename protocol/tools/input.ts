@@ -22,7 +22,7 @@ export const smart_act = defineTool({
   description:
     'Act on an element by its name in 1 step: "click Submit", "fill Search with mcp tools", "hover Profile". Every word of the name has to be on the element: otherwise nothing is done and the error lists the nearest ones. Supports includeSnapshot="diff" to return resulting DOM delta immediately.',
   scope: 'tab',
-  risk: 'interact',
+  risk: 'acts_on_page',
   params: {
     tabId: z.number(),
     instruction: z.string(),
@@ -36,7 +36,7 @@ export const form_input = defineTool({
   description:
     'Fill a single form control (ref or selector + value) OR batch-fill an entire form in one call via fields: [{ ref?, selector?, query?, value }], with optional submitKey (e.g. "Enter"), submitRef, and includeSnapshot="diff".',
   scope: 'tab',
-  risk: 'interact',
+  risk: 'acts_on_page',
   params: {
     tabId: z.number(),
     ref: z.string().describe('Target [ref_N] for single-field input.').optional(),
@@ -70,8 +70,8 @@ export const computer = defineTool({
   description:
     'Execute CDP mouse clicks and long presses (with Shadow-piercing occlusion/hit-test verification), element-to-element Drag & Drop (start_ref -> ref), wheel scrolls, keyboard shortcuts, text typing, viewport screenshots, or 2x region zoom.',
   scope: 'tab',
-  risk: ({ action }) =>
-    ['screenshot', 'zoom', 'wait', 'scroll_to'].includes(String(action)) ? 'safe_read' : 'interact',
+  risk: 'acts_on_page',
+  harmless: ['screenshot', 'zoom', 'wait', 'scroll_to'],
   params: {
     tabId: z.number(),
     action: z.enum([
@@ -124,7 +124,7 @@ export const javascript_tool = defineTool({
   description:
     'Execute JavaScript in page context via CDP Runtime.evaluate (supports await & top-level return, redacts sensitive keys/JWTs).',
   scope: 'tab',
-  risk: 'safe_read',
+  risk: 'runs_code',
   params: {
     tabId: z.number(),
     text: z.string(),
@@ -140,7 +140,7 @@ export const upload_image = defineTool({
   description:
     'Upload a previously captured screenshot (imageId) or base64 PNG to a file input or drop zone.',
   scope: 'tab',
-  risk: 'safe_read',
+  risk: 'acts_on_page',
   params: {
     tabId: z.number(),
     imageId: z.string().optional(),
@@ -157,7 +157,7 @@ export const file_upload = defineTool({
   description:
     'Read local files from disk and inject them via DataTransfer into <input type="file"> or a drop zone.',
   scope: 'tab',
-  risk: 'safe_read',
+  risk: 'acts_on_page',
   params: {
     tabId: z.number(),
     paths: z.array(z.string()),

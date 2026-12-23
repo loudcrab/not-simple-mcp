@@ -169,15 +169,7 @@ const MAY_START_DOWNLOAD = new Set<ToolName>([
   'browser_batch',
 ]);
 /** Runs code of the page: it may open a dialog, which only the debugger sees, or lead to another site. */
-const ACTS_ON_PAGE = new Set<ToolName>([
-  'computer',
-  'form_input',
-  'smart_act',
-  'javascript_tool',
-  'execute_page_tool',
-  'upload_image',
-  'file_upload',
-]);
+const actsOnPage = (name: ToolName) => TOOLS[name].risk === 'acts_on_page' || TOOLS[name].risk === 'runs_code';
 
 /** Works while the page is stuck behind a dialog. */
 const WORKS_BEHIND_DIALOG = new Set<ToolName>(['handle_dialog', 'read_console_messages', 'read_network_requests']);
@@ -381,14 +373,15 @@ export class ToolDispatcher {
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
       if (aim.error) throw aim.error;
-      if (ACTS_ON_PAGE.has(name)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
+      if (actsOnPage(name)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
       const out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
       // A new address has had its question; where it leads may be another site.
-      if (ACTS_ON_PAGE.has(name) || name === 'navigate') await this.checkDomainTransition(call, tabId, goesTo ?? urlBefore, agentName, out);
+      if (actsOnPage(name) || name === 'navigate') await
+ this.checkDomainTransition(call, tabId, goesTo ?? urlBefore, agentName, out);
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       if (isObject(out)) {
         const lost = held.takeLost(tabId);

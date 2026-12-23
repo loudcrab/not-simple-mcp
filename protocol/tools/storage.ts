@@ -6,7 +6,7 @@ export const storage_manager = defineTool({
   description:
     'Read, set, delete, export or import cookies, localStorage, and sessionStorage (redacts auth secrets unless includeSecrets=true).',
   scope: 'tab',
-  risk: 'safe_read',
+  risk: 'interact',
   params: {
     tabId: z.number(),
     action: z.enum([
@@ -56,7 +56,8 @@ export const chrome_context = defineTool({
   description:
     'Inspect browser-wide workspace context: list all open tabs, search browsing history, search/add/delete bookmarks, check downloads, or list/reload unpacked dev Chrome extensions.',
   scope: 'session',
-  risk: 'safe_read',
+  risk: 'interact',
+  harmless: ['list_all_tabs', 'search_history', 'search_bookmarks', 'search_downloads', 'list_extensions'],
   params: {
     action: contextAction,
     query: z.string().optional(),

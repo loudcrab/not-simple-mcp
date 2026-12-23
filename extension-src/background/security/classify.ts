@@ -1,5 +1,7 @@
 // How much a call can do, and the words of the question about it. Pure: the settings come in as arguments.
+import type { Risk, ToolDef } from '../../../protocol/define.ts';
 import type { ErrorCode } from '../../../protocol/errors.ts';
+import { isToolName, TOOLS } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
 import type { Userscript } from '../userscript-manager.ts';
@@ -81,9 +83,13 @@ export interface Classification {
 }
 
 const INPUT_TOOLS = new Set(['computer', 'smart_act', 'form_input']);
-const PASSIVE_COMPUTER = new Set(['screenshot', 'zoom', 'wait', 'scroll_to']);
 const PRESSES = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'left_click_drag', 'type', 'key']);
-const INTERACTIVE = new Set(['navigate', 'form_input', 'smart_act', 'resize_window', 'gif_creator', 'handle_dialog', 'configure_webauthn']);
+
+/** What the tool says about itself. */
+function riskOf(toolName: string, action: unknown): Risk {
+  const tool: ToolDef | undefined = isToolName(toolName) ? TOOLS[toolName] : undefined;
+  return !tool ? 'interact' : tool.harmless?.includes(String(action)) ? 'safe_read' : tool.risk;
+}
 
 const SETS_ON_NETWORK = new Set(['add', 'mock', 'block', 'set_extra_headers']);
 
@@ -153,6 +159,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   }
 
   const act = args.action;
+  const risk = riskOf(toolName, act);
 
   if (toolName === 'network_intercept' && SETS_ON_NETWORK.has(String(act)) && urls.every((url) => !url || url.startsWith('about:blank'))) {
     return { ...blocked('Open the page first: a mock or a header holds for the site it is set on, and a blank page has none.', ''), code: 'INVALID_ARGS' };
@@ -193,8 +200,8 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     if (toolName === 'navigate' && args.initScript) {
       return ask('Injecting pre-document initScript on navigation', t('ask_init_script', { place }), args.initScript);
     }
-    if (toolName === 'javascript_tool') {
-      return ask('Arbitrary JavaScript execution in page context', t('ask_js', { place }), args.text, toolName);
+    if (risk === 'runs_code') {
+      return ask('Arbitrary JavaScript execution in page context', t('ask_js', { place }), args.text ?? listed(args), toolName);
     }
   }
 
@@ -242,7 +249,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     }
   }
 
-  if (toolName === 'computer' && !PASSIVE_COMPUTER.has(String(act))) {
+  if (toolName === 'computer' && risk !== 'safe_read') {
     return {
       tier: 'interact',
       reason: `Input action computer.${act}`,
@@ -251,10 +258,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     };
   }
 
-  const interactive =
-    INTERACTIVE.has(toolName) ||
-    (toolName === 'workflow_recorder' && act === 'run') ||
-    (toolName === 'execute_page_tool' && (act || 'call') === 'call');
+  const interactive = risk !== 'safe_read';
   if (interactive || opensPages(toolName, args)) {
     return {
       tier: interactive ? 'interact' : 'safe_read',
