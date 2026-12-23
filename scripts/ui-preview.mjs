@@ -29,7 +29,7 @@ const securitySettings = {
   confirmDomainTransition: true, enableInteractiveTabUi: false, allowedDomains: ['localhost', '127.0.0.1'], blockedDomains: ['*.example.net', 'example.com/admin'],
 };
 const base = {
-  name: 'Not Simple MCP', version: '2.4.0', extensionId: 'preview',
+  name: 'Not Simple MCP', version: '3.0.0', extensionId: 'preview',
   securitySettings, ownBlockedDomains: securitySettings.blockedDomains, lockedSettings: { switches: [], presets: [], blockedDomains: [] },
   soundSettings: { enabled: true, volume: 0.6 }, permissionMode: 'smart_guard', lifecycleSettings: { defaultLifecycle: 'auto', idleCollapseMinutes: 10 },
   workflows: [{ id: 'w1', name: 'checkout', stepCount: 12, startUrl: 'https://shop.example.com' }], activeRecordings: [], schedules: [],
@@ -41,7 +41,7 @@ const base = {
   tracePillEnabled: false, traceSpanCount: 0, auditLog,
 };
 const bridge = (health, extra = {}) => ({
-  health, detail: '', url: 'ws://127.0.0.1:18991/extension', hubVersion: '2.4.0', browserId: 'brw_7f3a', browserLabel: 'Chrome · Work', protocolVersion: 2, paired: true, pairing: null, nativeHost: { used: false, problem: '' }, ...extra,
+  health, detail: '', url: 'ws://127.0.0.1:18991/extension', hubVersion: '3.0.0', browserId: 'brw_7f3a', browserLabel: 'Chrome · Work', protocolVersion: 2, paired: true, pairing: null, nativeHost: { used: false, problem: '' }, ...extra,
 });
 const pairing = { code: '0123456789abcdef0123456789abcdef', expiresAt: now + 15 * 60_000 };
 const online = { ...base, bridge: bridge('connected'), sessions, pendingApprovals: [] };

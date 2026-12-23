@@ -1,10 +1,10 @@
-# ⚡ Not Simple MCP v2.4 — Browser Agent, DevTools & Userscripts Orchestrator
+# ⚡ Not Simple MCP v3.0 — Browser Agent, DevTools & Userscripts Orchestrator
 
 A local Model Context Protocol (MCP) DevTools & browser automation orchestrator for your real Google Chrome (**48 tools**, **Stdio + Streamable HTTP `/mcp`**), combining isolated multi-agent Chrome Tab Groups, deep Chrome DevTools Protocol telemetry, React/Vue/Svelte component & CSS cascade inspection, a built-in **Persistent `.user.js` Automation & QA Userscripts Studio** (`chrome.userScripts` + `GM_*` API), visual feedback stickers, Playwright `.spec.ts` codegen, and human-in-the-loop security guards inside an **Obsidian Craft** Manifest V3 extension (**12 languages**).
 
 ---
 
-## 🚀 What's New in v2.3 (48 Tools)
+## 🚀 Highlights (48 Tools)
 
 1. **Persistent `.user.js` Automation & QA Userscripts Engine (`userscript_manager` + Options Studio + Side Panel)**
    - Persistent `// ==UserScript==` scripts via MV3 `chrome.userScripts` (`USER_SCRIPT` / `MAIN` worlds, `document_start` / `document_end` / `document_idle`) with `GM_addStyle`, `GM_getValue`/`GM_setValue`, `GM_deleteValue`, `GM_listValues`, `GM_xmlhttpRequest` (domain-guarded), `GM_notification`, `GM_setClipboard`, and `.user.js` import/export.

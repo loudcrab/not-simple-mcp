@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — Comprehensive End-to-End Self-Test Suite (15 Suites)
+// Comprehensive End-to-End Self-Test Suite (15 Suites)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1030,7 +1030,7 @@ async function testCwsManifestAndBrandScrubGate() {
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf-8'));
 
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.4.0');
+  assert.equal(manifest.version, '3.0.0');
   assert.ok(
     manifest.description.length > 20 && manifest.description.length <= 132,
     `CWS manifest description must be <= 132 chars (got ${manifest.description.length})`
@@ -1173,7 +1173,7 @@ async function testCwsManifestAndBrandScrubGate() {
       'Deleted dead file must not exist in CWS ZIP'
     );
     const zipManifest = JSON.parse(cwsEntries.get('manifest.json')!.toString('utf-8'));
-    assert.equal(zipManifest.version, '2.4.0');
+    assert.equal(zipManifest.version, '3.0.0');
     assert.ok(zipManifest.description.length <= 132);
     for (const [entryName, content] of cwsEntries.entries()) {
       if (!/\.(js|json|html|css|md)$/i.test(entryName)) continue;
@@ -1584,7 +1584,7 @@ async function testStreamableHttpMcpEndpoint() {
     const mcpSid = initResp.headers.get('mcp-session-id') || '';
     assert.ok(mcpSid.startsWith('mcp_http_'), `Expected Mcp-Session-Id header, got "${mcpSid}"`);
     const initBody = (await initResp.json()) as any;
-    assert.equal(initBody.result.serverInfo.version, '2.4.0');
+    assert.equal(initBody.result.serverInfo.version, '3.0.0');
 
     // 3. Notification returns 202 Accepted
     const notifResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
@@ -1641,7 +1641,7 @@ async function runAll() {
   process.env.HOME = process.env.USERPROFILE = home;
   fs.mkdirSync(path.join(home, '.not-simple-mcp'));
   fs.writeFileSync(path.join(home, '.not-simple-mcp', 'bridge-token'), 'a'.repeat(32));
-  console.log('=== Running Not Simple MCP v2.4 Self-Test Suite (15 Suites) ===');
+  console.log('=== Running Not Simple MCP v3.0 Self-Test Suite (15 Suites) ===');
   await testCursorMotionScript();
   await testToolSchemas();
   await testFileUploadPreprocessing();

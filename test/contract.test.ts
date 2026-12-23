@@ -11,6 +11,7 @@ import { BrowserToolExecutor } from '../extension-src/background/tools.ts';
 import type { ToolDef } from '../protocol/define.ts';
 import { MCP_TOOLS } from '../protocol/json-schema.ts';
 import { TOOLS } from '../protocol/tools/index.ts';
+import { VERSION } from '../protocol/version.ts';
 
 const read = (rel: string) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -27,6 +28,27 @@ test('every tool is handled by the extension or lives in the hub', () => {
   assert.deepEqual(Object.keys(sessionOnly).sort(), named('session').sort());
   assert.deepEqual(Object.keys(tab).sort(), named('tab').sort());
   assert.deepEqual(named('hub'), ['browser_targets']);
+});
+
+test('the documents say what the code has: tools and their fields, permissions, version', () => {
+  const texts = Object.fromEntries(
+    ['README.md', 'INSTALL.md', 'AGENT_PROMPT.md', 'CHROME_WEB_STORE.md', 'skill/not-simple-mcp/SKILL.md', 'package.json', 'install.ps1'].map((name) => [name, read(`../${name}`)])
+  );
+  for (const [name, text] of Object.entries(texts)) {
+    for (const [said, count] of text.matchAll(/(\d+)[- ]tools?\b/gi)) assert.equal(Number(count), MCP_TOOLS.length, `${name}: ${said}`);
+    for (const [said, version] of text.matchAll(/\bv(\d+\.\d+(?:\.\d+)?)\b/g)) assert.ok(VERSION === version || VERSION.startsWith(`${version}.`), `${name}: ${said}`);
+  }
+
+  const described = [...texts['AGENT_PROMPT.md'].matchAll(/^\d+\. `(\w+)`: `(.*?)`/gm)];
+  assert.deepEqual(described.map(([, name]) => name).sort(), MCP_TOOLS.map((tool) => tool.name).sort());
+  for (const [, name, fields] of described) {
+    const { properties } = MCP_TOOLS.find((tool) => tool.name === name)!.inputSchema as { properties: object };
+    for (const [, field] of fields.replace(/"[^"]*"|\[.*?\]/g, '').matchAll(/[{,]\s*(\w+)/g)) assert.ok(field in properties, `AGENT_PROMPT.md: ${name} has no ${field}`);
+  }
+
+  const manifest = JSON.parse(read('../extension-src/manifest.json')) as Record<'permissions' | 'optional_permissions', string[]>;
+  const explained = [...texts['CHROME_WEB_STORE.md'].matchAll(/^\| \*\*(.*?)\*\* \|/gm)].map(([, what]) => what).join();
+  for (const permission of [...manifest.permissions, ...manifest.optional_permissions]) assert.match(explained, new RegExp(`\\b${permission}\\b`));
 });
 
 test('the built server lists the same tools over stdio', async () => {

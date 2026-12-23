@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — Closed Shadow DOM Visual Indicator, Per-Agent Color Accent,
+// Closed Shadow DOM Visual Indicator, Per-Agent Color Accent,
 // Phantom Cursor, 4-Button Risk Confirmation Card, Multi-Sticker Annotations & In-Tab Widgets
 import type {
   AskPayload,

@@ -1,6 +1,6 @@
 # Privacy Policy — Not Simple MCP
 
-**Effective Date:** 2026-12-15
+**Effective Date:** 2026-12-23
 
 **Not Simple MCP** is a local-first Chrome browser automation, DevTools debugging, and user-script orchestration extension designed to connect your own browser session exclusively to local Model Context Protocol (MCP) tools running on your machine (`127.0.0.1`).
 
@@ -13,8 +13,8 @@
 
 ## 2. Local On-Device Storage
 All settings and user artifacts remain strictly on your device. What the extension stores can be edited or deleted at any time in Options Studio:
-- **`chrome.storage.local`**: Security preset & policy (`nsmSecuritySettings`), UI language with its texts & sound preferences (`nsmUiLang`, `nsmUiPack`, `nsmSoundSettings`), tab-group lifecycle settings (`nsmLifecycleSettings`), address of the local hub, identity of this browser and its pairing key, user-created site scripts & `GM_*` key-value data (`nsmUserscripts`, `nsmUserscriptValues`), user-recorded workflows & local schedules (`nsmWorkflows`, `nsmWorkflowSchedules`), temporary GIF preview blobs (`nsmGif_*`, deleted after viewing), and the local Audit Log (`nsmAuditLog`, capped at 500 entries).
-- **`chrome.storage.session`**: Ephemeral tab-group session mapping (`nsmSessions`, `sessionOpenedTab.*`), the permissions you gave for a session or an hour (`nsmGrants`), and which open pages hold a value you typed for an agent or ran code of an agent (`nsmPageMarks`: numbers of tabs and documents and site addresses, never the value), and the number of a new version that waits (`nsmUpdateVersion`), cleared automatically when Chrome closes.
+- **`chrome.storage.local`**: Security preset & policy (`nsmSecuritySettings`), UI language with its texts & sound preferences (`nsmUiLang`, `nsmUiPack`, `nsmSoundSettings`), tab-group lifecycle settings (`nsmLifecycleSettings`), address of the local hub, identity of this browser and its pairing key, user-created site scripts & `GM_*` key-value data (`nsmUserscripts`, `nsmUserscriptValues`), user-recorded workflows & local schedules (`nsmWorkflows`, `nsmWorkflowSchedules`), and the local Audit Log (`nsmAuditLog`, capped at 500 entries).
+- **`chrome.storage.session`** (kept in memory, gone when Chrome closes): the tab groups of agents (`nsmSessions`, `sessionOpenedTab.*`), the permissions you gave for a session or an hour (`nsmGrants`), which open pages hold a value you typed for an agent or ran code of an agent (`nsmPageMarks`: numbers of tabs and documents and site addresses, never the value), the pairing code while it is valid (`nsmPairingCode`), a workflow recording that has not ended (`nsmRecordings`), your notes on pages (`nsmStickers`), the last element or area you picked for an agent, without its picture (`nsmLastPick`), and the number of a new version that waits (`nsmUpdateVersion`).
 - **`chrome.storage.managed`** (read-only): rules an administrator of your computer or organisation set for this extension. They can only make your settings stricter; Settings shows what is locked.
 - **`~/.not-simple-mcp` on your disk (written by the hub, not by the extension)**: the hub key and, for each paired browser, its key, name and extension id. Files that a tool saves go where the agent's `savePath` says.
 

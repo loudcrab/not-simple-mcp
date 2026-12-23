@@ -1,4 +1,4 @@
-# 📦 Installation & Setup Guide — Not Simple MCP v2.4
+# 📦 Installation & Setup Guide — Not Simple MCP v3.0
 
 This bundle includes everything needed to control your real Google Chrome browser via **MCP Stdio**, **Streamable HTTP (`/mcp`)**, **the command line**, or **local HTTP API** (**48 tools**) from any MCP-compatible AI coding assistant (Claude Code, Cursor, Windsurf, Codex, Cline, Gemini CLI, etc.).
 
