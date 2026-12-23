@@ -4,6 +4,7 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { runInPage } from './in-page.ts';
+import { ensureAccessibilityScript } from './tools/page-scripts.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';
 import type { ExtractMode, PageMetadata, StructuredPage } from '../page/research.ts';
 
@@ -225,6 +226,7 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
   } catch {}
 
   try {
+    await ensureAccessibilityScript(tabId);
     const extracted = await runInPage(tabId, extractStructured, { mode, maxChars, linkPattern, cssSelectors });
     return extracted || { error: 'Failed to extract page content' };
   } catch (err) {
@@ -471,6 +473,7 @@ export async function handleSemanticTabSearch(
 
     let snippetData: { title: string; headings: string; excerpt: string; bodyPreview?: string } = { title: t.title || '', headings: '', excerpt: '' };
     try {
+      await ensureAccessibilityScript(tabId);
       snippetData = (await runInPage(tabId, previewForSearch, tokens)) || snippetData;
     } catch {}
 

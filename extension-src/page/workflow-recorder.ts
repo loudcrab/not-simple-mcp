@@ -14,6 +14,10 @@ export function startWorkflowRecorder(skipSens: boolean) {
     if (!el || !el.tagName) return false;
     const type = (el.getAttribute('type') || '').toLowerCase();
     if (type === 'password') return true;
+    // Drawn as dots by a style or a font, see shared/sensitive.ts.
+    const style = window.getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string };
+    if (style.webkitTextSecurity && style.webkitTextSecurity !== 'none') return true;
+    if (/text-security|password|dotsfont/i.test(style.fontFamily || '')) return true;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     if (ac.includes('password') || ac.startsWith('cc-') || ac === 'one-time-code') return true;
     const attrs = `${el.getAttribute('name') || ''} ${el.id || ''} ${el.getAttribute('aria-label') || ''}`;
@@ -59,8 +63,7 @@ export function startWorkflowRecorder(skipSens: boolean) {
     return (
       el.getAttribute?.('aria-label') ||
       el.getAttribute?.('placeholder') ||
-      el.innerText ||
-      (el as HTMLInputElement).value ||
+      (!isSensitive(el) && (el.innerText || (el as HTMLInputElement).value)) ||
       el.getAttribute?.('name') ||
       el.id ||
       el.tagName?.toLowerCase() ||

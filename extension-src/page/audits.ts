@@ -241,10 +241,11 @@ export function readPerformanceInsights() {
     else if (typeof el.className === 'string' && el.className.trim()) {
       sel += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
     }
+    const raw = String((el as HTMLElement).innerText || el.getAttribute?.('alt') || '');
     return {
       ref: assignRef(el),
       selector: sel,
-      text: String((el as HTMLElement).innerText || el.getAttribute?.('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      text: (window.__nsmRedactText?.(el, raw) ?? raw).replace(/\s+/g, ' ').trim().slice(0, 80),
     };
   };
 
@@ -408,7 +409,9 @@ export function describeElement(targetRef: string | null, sel: string | null, wa
   const st = window.getComputedStyle(el);
   const rect = el.getBoundingClientRect();
   const attrs: Record<string, string> = {};
-  for (const a of el.attributes) attrs[a.name] = a.value.slice(0, 120);
+  const secret = Boolean(window.__nsmIsSensitive?.(el));
+  for (const a of el.attributes) attrs[a.name] = secret && a.name === 'value' ? '[REDACTED]' : a.value.slice(0, 120);
+  const rawText = el.innerText || el.textContent || '';
 
   const pathParts: string[] = [];
   let cur: Element | null = el;
@@ -433,7 +436,7 @@ export function describeElement(targetRef: string | null, sel: string | null, wa
     tagName: el.tagName.toLowerCase(),
     domPath: pathParts.join(' > '),
     attributes: attrs,
-    textPreview: (el.innerText || el.textContent || '').trim().slice(0, 200),
+    textPreview: (window.__nsmRedactText?.(el, rawText) ?? rawText).trim().slice(0, 200),
     rect: {
       x: Math.round(rect.left),
       y: Math.round(rect.top),
@@ -502,11 +505,12 @@ export function drawElementBadges(act: string, limit: number) {
     box.appendChild(tag);
     sr.appendChild(box);
 
+    const raw = el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
     legend.push({
       index: idx,
       ref,
       tag: el.tagName.toLowerCase(),
-      name: (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '')
+      name: (window.__nsmRedactText?.(el, raw) ?? raw)
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 80),

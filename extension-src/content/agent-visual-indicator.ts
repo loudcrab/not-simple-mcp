@@ -12,6 +12,7 @@ import type {
   Sticker,
   StickerSessionResult,
 } from '../shared/messages.ts';
+import { redactText } from '../shared/sensitive.ts';
 
 declare global {
   interface Window {
@@ -1481,7 +1482,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           id: elNode.id || '',
           className: typeof elNode.className === 'string' ? elNode.className.slice(0, 160) : '',
           selector: buildCssPath(elNode),
-          text: (elNode.innerText || elNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240),
+          text: redactText(elNode, elNode.innerText || elNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240),
           ariaLabel: elNode.getAttribute?.('aria-label') || '',
           placeholder: elNode.getAttribute?.('placeholder') || '',
           href: elNode.getAttribute?.('href') || '',
@@ -1691,7 +1692,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           tagName: target.tagName.toLowerCase(),
           elementId: target.id || '',
           className: typeof target.className === 'string' ? target.className.slice(0, 120) : '',
-          text: String(target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+          text: redactText(target, target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
           coordinate: [Math.round(e.clientX), Math.round(e.clientY)],
           rect: {
             x: Math.round(r.left),
