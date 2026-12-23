@@ -8,7 +8,7 @@ import {
 } from './audits-and-inspect.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { ToolDispatcher, type ToolHandlers } from './dispatch.ts';
-import { guardForms } from './in-page.ts';
+import { guardForms, withoutSecret } from './in-page.ts';
 import { assertNoSecret } from './page-marks.ts';
 import { extractPageStructured } from './research-engine.ts';
 import type { SecurityManager } from './security-manager.ts';
@@ -122,9 +122,10 @@ export class BrowserToolExecutor {
     });
   }
 
-  setDevToolsSelection(tabId: number, selection: DevToolsSelection) {
+  /** Checked at once: it is still an answer when its page is gone. */
+  async setDevToolsSelection(tabId: number, selection: DevToolsSelection) {
     if (typeof tabId === 'number' && selection) {
-      this.devToolsSelections.set(tabId, selection);
+      this.devToolsSelections.set(tabId, await withoutSecret(tabId, selection));
     }
   }
 

@@ -18,6 +18,7 @@ export async function waitForTabLoad(tabId: number, timeoutMs = 10000) {
 export async function ensureAccessibilityScript(tabId: number) {
   if (await runInPage(tabId, hasAccessibilityTree).catch(() => false)) return;
   await injectFiles(tabId, ['content/accessibility-tree.js']);
+  await runInPage(tabId, hasAccessibilityTree).catch(() => {});
 }
 
 /** The ref and the framework component of an element the person has picked. */

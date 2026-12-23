@@ -337,13 +337,38 @@ test('a password that is opened while the picture is taken is not given out', as
   await assert.rejects(site.screenshot(), /No picture was taken/);
 });
 
-test('a password that is shown only for the moment of the picture is not given out', async () => {
-  // The page shows it while its button is pressed: open after the cover, hidden again before the last look.
-  const site: Site = openSite('<input id="closed" type="password" name="password" value="hunter2">', {
-    reply: (method) => void (method === 'Page.captureScreenshot' && (site.field('closed').type = 'text')),
-    meanwhile: () => { site.field('closed').type = 'password'; },
+/** The page shows it while its button is pressed: open after the cover, hidden again before the last look. */
+const CLOSED = '<input id="closed" type="password" name="password" value="hunter2">';
+const OPEN = '<input id="open" name="password" value="hunter2">';
+const shadowOf = (host: Element, html: string) => Object.assign(host.attachShadow({ mode: 'closed' }), { innerHTML: html });
+const MOMENTS: Record<string, (site: Site) => { show: () => unknown; hide: () => unknown }> = {
+  'the same field': ({ field }) => ({ show: () => (field('closed').type = 'text'), hide: () => (field('closed').type = 'password') }),
+  'another field in its place': ({ field }) => ({ show: () => (field('closed').outerHTML = OPEN), hide: () => (field('open').outerHTML = CLOSED) }),
+  'another component in its place': ({ document, field }) => {
+    const box = document.createElement('div');
+    const login = document.createElement('my-login');
+    box.append(login);
+    shadowOf(login, OPEN);
+    return { show: () => field('closed').replaceWith(box), hide: () => (box.outerHTML = CLOSED) };
+  },
+  'a field in a closed shadow root': ({ document }) => {
+    const field = shadowOf(document.querySelector('my-login')!, CLOSED).querySelector('input')!;
+    return { show: () => (field.type = 'text'), hide: () => (field.type = 'password') };
+  },
+};
+for (const [what, moment] of Object.entries(MOMENTS)) {
+  test(`a password that is shown only for the moment of the picture is not given out: ${what}`, async () => {
+    let page: ReturnType<typeof moment>;
+    const site = openSite(`<my-login></my-login>${CLOSED}`, { reply: (method) => void (method === 'Page.captureScreenshot' && page.show()), meanwhile: () => void page.hide() });
+    page = moment(site);
+    await assert.rejects(site.screenshot(), /No picture was taken: a password, a card number or a code was open on the page/);
+    assert.ok(site.pictures.flat().includes('hunter2'), 'the picture had it');
   });
-  await assert.rejects(site.screenshot(), /No picture was taken: a password, a card number or a code was open on the page/);
+}
+
+test('a page that adds ordinary fields in the middle of a picture does not cost the picture', async () => {
+  const site: Site = openSite(FORM, { reply: (method) => void (method === 'Page.captureScreenshot' && site.document.body.insertAdjacentHTML('beforeend', '<p>new <input name="street" value="Main"></p>')) });
+  assert.match((await site.screenshot()).note, NOTE);
 });
 
 /** Everything that gives an agent the text of a field. */
@@ -353,11 +378,19 @@ const READS: Record<string, (site: Site) => Promise<unknown>> = {
   find: ({ call }) => call('find', { query: 'field' }),
   inspect_element: ({ call }) => call('inspect_element', { selector: '#field1' }),
 };
-for (const first of ['a picture', 'read_page', 'a click elsewhere']) {
+const FIRST: Record<string, (site: Site) => Promise<unknown>> = {
+  'a picture': READS['a picture'],
+  read_page: READS.read_page,
+  'a click elsewhere': ({ call }) => call('computer', { action: 'left_click', coordinate: [20, 15] }),
+  wait_for: ({ call }) => call('wait_for', { selector: '#city' }),
+  a11y_seo_audit: ({ call }) => call('a11y_seo_audit', {}),
+  page_annotate: ({ call }) => call('page_annotate', { action: 'show' }),
+};
+for (const [first, act] of Object.entries(FIRST)) {
   test(`a password with a name that does not say it stays hidden after its "show" button when an agent came before: ${first}`, async () => {
     const site = openSite('<button id="city">Next</button><input id="field1" type="password"><input id="field2" value="hunter3">');
     // The field is still empty.
-    await (READS[first]?.(site) ?? site.call('computer', { action: 'left_click', coordinate: [20, 15] }));
+    await act(site);
     site.pictures.length = 0;
     const field = site.field('field1');
     field.value = 'hunter2';
@@ -369,6 +402,35 @@ for (const first of ['a picture', 'read_page', 'a click elsewhere']) {
       if (['a picture', 'read_page'].includes(name)) assert.match(got, /hunter3/, name);
     }
   });
+}
+
+/** A page uses the element of a password again for its next field, as React does for two fields in the same place. */
+const AGAIN: Record<string, { label: string } & Partial<HTMLInputElement>> = {
+  'the city': { type: 'text', name: 'city', value: 'Riga-123', label: 'City' },
+  'the city, without a type': { type: '', name: 'city', value: 'Riga-123', label: 'City' },
+  'an e-mail': { type: 'email', name: 'email', value: 'ann@example.com', label: 'Email' },
+  'a search': { type: 'search', name: 'q', value: 'flights', label: 'Search' },
+  'a number': { type: 'number', name: 'port', value: '8080', label: 'Port' },
+};
+for (const [what, { label, ...next }] of Object.entries(AGAIN)) {
+  for (const attributes of ['name="password" id="field1"', '']) {
+    test(`the element of a password that asks for ${what} is an ordinary field${attributes ? '' : ', also when only its label is new'}`, async () => {
+      const site = openSite(`<label>Password <input ${attributes} type="password" value="hunter2"></label>`);
+      await READS.read_page(site);
+      const field = site.document.querySelector('input')!;
+      const { name, ...rest } = next;
+      Object.assign(field, rest, attributes ? { name } : {});
+      field.parentElement!.firstChild!.textContent = label;
+      assert.match(JSON.stringify(await READS.read_page(site)), new RegExp(next.value!));
+      assert.equal((await site.screenshot()).note, undefined);
+      // The page asks for the password again.
+      Object.assign(field, { type: 'password', name: 'field1' });
+      field.parentElement!.firstChild!.textContent = 'Phrase';
+      await READS.read_page(site);
+      Object.assign(field, { type: 'text', value: 'hunter3' });
+      assert.doesNotMatch(JSON.stringify(await READS.read_page(site)), /hunter3/);
+    });
+  }
 }
 
 /** The person marks a region on the tab an agent works in: that picture is the first one, and it does not wait for the calls of the agent. */
@@ -556,7 +618,7 @@ test('a picture does not wait for a page that is still loading', async () => {
 });
 
 test('a drawing on the page does not stop the search for fields', async () => {
-  const site = openSite(`<svg><path d="M0 0"/></svg>${FORM}`);
+  const site = openSite(`<svg><path d="M0 0"/><font-face/></svg>${FORM}`);
   // As in Chrome: only HTML elements are taken.
   const { dom } = site.page.chrome;
   const real = dom.openOrClosedShadowRoot;

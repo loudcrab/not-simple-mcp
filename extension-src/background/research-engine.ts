@@ -7,7 +7,7 @@ import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { Lifecycle } from '../shared/messages.ts';
 import { fullAddress, hostOf } from './security/address.ts';
-import { runInPage } from './in-page.ts';
+import { runInPage, tabWithoutSecret } from './in-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';
 import type { ExtractMode, PageMetadata, StructuredPage } from '../page/research.ts';
@@ -553,22 +553,23 @@ export async function handleSemanticTabSearch(
   for (const t of tabsToScan) {
     call.throwIfStopped();
     const tabId = t.id || t.tabId;
-    const url = t.url || '';
-    if (!tabId || securityManager.blockedBy(url)) continue;
+    const address = t.url || '';
+    if (!tabId || securityManager.blockedBy(address)) continue;
     // Whoever allowed a search over all tabs has answered for them.
-    const isNew = (address: string) => args.scope !== 'all_tabs' && securityManager.isNewSite(sessionId, tabId, address);
+    const isNew = (now: string) => args.scope !== 'all_tabs' && securityManager.isNewSite(sessionId, tabId, now);
     if (args.scope !== 'all_tabs') await tabGroupManager.assertTabConfinement(sessionId, tabId);
-    if (isNew(url)) {
+    if (isNew(address)) {
       notAllowed.push(tabId);
       continue;
     }
+    const { title, url } = await tabWithoutSecret(tabId, { title: t.title || '', url: address });
 
     // One tab that does not answer must not cost the search the others.
     const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
     const page = await withTimeout('Reading the tab', 3000, read).catch(() => undefined);
-    const snippetData = page || { title: t.title || '', headings: '', excerpt: '' };
+    const snippetData = page || { title, headings: '', excerpt: '' };
     // The tab may have moved on since the list was made.
-    if (securityManager.blockedBy(page?.url || url) || isNew(page?.url || url)) continue;
+    if (securityManager.blockedBy(page?.url || address) || isNew(page?.url || address)) continue;
     if (page) scannedTabs++;
     else unread.push(tabId);
 
@@ -584,7 +585,7 @@ export async function handleSemanticTabSearch(
     if (score > 0) {
       matches.push({
         tabId,
-        title: snippetData.title || t.title || '',
+        title: snippetData.title || title,
         url,
         groupId: t.groupId,
         score,

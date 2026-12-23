@@ -201,8 +201,8 @@ export function createUiApi(deps: UiApiDeps) {
     UI_RESOLVE_APPROVAL: (msg) => ({ ok: securityManager.handlePromptResponse(msg.requestId, msg.decision) }),
     UI_GET_PROTECTED_INPUT: (msg) => ({ form: toolExecutor.protectedInput.formOf(msg.requestId) }),
     UI_PROTECTED_INPUT_DONE: (msg) => ({ ok: toolExecutor.protectedInput.done(msg.requestId, msg.filled) }),
-    DEVTOOLS_SELECTION_UPDATED(msg) {
-      toolExecutor.setDevToolsSelection(msg.tabId, msg.selection);
+    async DEVTOOLS_SELECTION_UPDATED(msg) {
+      await toolExecutor.setDevToolsSelection(msg.tabId, msg.selection);
       return { ok: true };
     },
     async UI_START_STICKERS() {

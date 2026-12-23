@@ -105,6 +105,9 @@ test('a field that is not there yet: which one it will be nobody knows, so the a
   for (const value of ['send it', 'send it', 'send all']) assert.match(await env.run(later(value)), /Field 2 of 2 \(Later\)/);
   assert.equal(env.questions.length, 2);
   assert.match(env.questions[1].detailPreview, /City: Riga\nLater: send all/);
+  // By its name a field may be one for a secret, and a cookie of the same name another thing.
+  await env.run(['form_input', { fields: [{ query: 'Session', value: 'send it at noon' }, { query: 'Access code', value: 'hunter2' }] }]);
+  assert.match(env.questions[2].detailPreview, /Session: send it at noon\nAccess code: \[REDACTED\]/);
 });
 
 test('the question about typing says how far a longer answer goes, and names the field instead of the text', async () => {

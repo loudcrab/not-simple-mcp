@@ -4,7 +4,7 @@ import type { ErrorCode } from '../../../protocol/errors.ts';
 import { isToolName, TOOLS } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
-import { hideMembers, isSecretName, REDACTED } from '../../shared/sensitive.ts';
+import { hideMembers, isSecretFieldName, REDACTED } from '../../shared/sensitive.ts';
 import type { Aim } from '../tools/input.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
@@ -154,7 +154,7 @@ function listed(args: ActionArgs, { fields = [], isSensitiveField = false }: Act
       if (name === 'fields' && Array.isArray(value)) {
         return (value as FieldArgs[]).map((given, i) => {
           const called = fields[i]?.name || asCalled(given);
-          return [called, (fields[i]?.isSecret ?? isSecretName(called)) ? REDACTED : given.value];
+          return [called, (fields[i]?.isSecret ?? isSecretFieldName(called)) ? REDACTED : given.value];
         });
       }
       return [[name, isSensitiveField && HOLDS_INPUT.has(name) ? REDACTED : value]];
