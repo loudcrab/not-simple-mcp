@@ -53,7 +53,8 @@
     "declarativeNetRequestWithHostAccess"
   ],
   "optional_permissions": [
-    "management"
+    "management",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"

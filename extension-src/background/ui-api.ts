@@ -1,6 +1,7 @@
 import type { RuntimeMessage } from '../shared/messages.ts';
 import type { HubBridge } from './bridge.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
+import { nativeAllowed } from './hub-link.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
@@ -50,10 +51,11 @@ export function createUiApi(deps: UiApiDeps) {
     const [activeTab] = await chrome.tabs
       .query({ active: true, lastFocusedWindow: true })
       .catch((): chrome.tabs.Tab[] => []);
-    const [sessions, usList, hasMgmtPerm] = await Promise.all([
+    const [sessions, usList, hasMgmtPerm, nativeHostAllowed] = await Promise.all([
       tabGroupManager.listAllSessions(),
       userscriptManager.list({ url: activeTab?.url || '' }),
       chrome.permissions.contains({ permissions: ['management'] }).catch(() => false),
+      nativeAllowed(),
     ]);
     return {
       name: 'Not Simple MCP',
@@ -80,6 +82,7 @@ export function createUiApi(deps: UiApiDeps) {
       userscripts: usList.scripts,
       userScriptsApiAvailable: usList.userScriptsApiAvailable,
       managementPermissionGranted: Boolean(hasMgmtPerm),
+      nativeHostAllowed,
       activeTabId: activeTab?.id || null,
       activeTabUrl: activeTab?.url || '',
       lastUserPick: toolExecutor.picker.lastUserPick,

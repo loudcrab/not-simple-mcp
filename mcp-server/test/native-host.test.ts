@@ -1,15 +1,12 @@
 // The host process as Chrome talks to it. Nothing here starts it through its launcher, as Chrome does: only its text is checked.
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import path from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import { newPairingCode } from '../../protocol/handshake.ts';
-import { ChunkJoiner, chunksOf, type NativeMessage } from '../../protocol/native.ts';
+import { ChunkJoiner, chunksOf } from '../../protocol/native.ts';
 import { launcherText } from '../src/native-host.ts';
-import { EXTENSION_ID, FakeExtension, auth, giveCode, hub, open, port, post, sleep, until, useHub, type Json } from './hub-helpers.ts';
+import { FakeExtension, auth, giveCode, hub, port, post, sleep, startNativeHost, until, useHub, type Json } from './hub-helpers.ts';
 
-const ENTRY = path.resolve(import.meta.dirname, '../src/index.ts');
 /** What Chrome takes from a host. */
 const CHROME_LIMIT = 1024 * 1024;
 
@@ -18,48 +15,27 @@ class NativePort extends EventEmitter {
   readonly sizes: number[] = [];
   port = 0;
   code: number | null = null;
-  private constructor(readonly host: ChildProcess) {
-    super();
-  }
+  private readonly joiner = new ChunkJoiner(100 * 1024 * 1024);
+  private readonly process = startNativeHost((message, bytes) => {
+    this.sizes.push(bytes);
+    if (message.type === 'NATIVE_OPEN') this.port = message.port;
+    const frame = message.type === 'NATIVE_CHUNK' ? this.joiner.add(message) : null;
+    if (frame !== null) this.emit('message', frame);
+  });
+  readonly write = this.process.write;
 
   static async open(): Promise<NativePort> {
-    const host = spawn(process.execPath, [ENTRY, 'native-host', `chrome-extension://${EXTENSION_ID}/`, '--parent-window=0'], {
-      env: { ...process.env, NSM_PORT: String(port), NODE_OPTIONS: `--import=${import.meta.resolve('tsx')}` },
-      stdio: ['pipe', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
-    const native = new NativePort(host);
-    open.push({ close: () => host.kill() });
-    const joiner = new ChunkJoiner(100 * 1024 * 1024);
-    let rest = Buffer.alloc(0);
-    host.stdout?.on('data', (data: Buffer) => {
-      rest = Buffer.concat([rest, data]);
-      while (rest.length >= 4 && rest.length >= 4 + rest.readUInt32LE()) {
-        const size = rest.readUInt32LE();
-        const message = JSON.parse(rest.toString('utf8', 4, 4 + size)) as NativeMessage;
-        rest = rest.subarray(4 + size);
-        native.sizes.push(size);
-        if (message.type === 'NATIVE_OPEN') native.port = message.port;
-        const frame = message.type === 'NATIVE_CHUNK' ? joiner.add(message) : null;
-        if (frame !== null) native.emit('message', frame);
-      }
-    });
-    host.on('close', (code) => native.emit('close', (native.code = code)));
+    const native = new NativePort();
+    native.process.host.on('close', (code) => native.emit('close', (native.code = code)));
     await until('the host is open', () => native.port || native.code !== null, 10_000);
     return native;
   }
 
-  write(message: unknown) {
-    const body = Buffer.from(JSON.stringify(message));
-    const length = Buffer.alloc(4);
-    length.writeUInt32LE(body.length);
-    this.host.stdin?.write(Buffer.concat([length, body]));
-  }
   send(frame: string) {
     for (const chunk of chunksOf(frame)) this.write(chunk);
   }
   close() {
-    this.host.stdin?.end();
+    this.process.host.stdin.end();
   }
 }
 

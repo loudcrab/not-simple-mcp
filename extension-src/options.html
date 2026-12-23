@@ -643,6 +643,18 @@
           </section>
 
           <section class="studio-card">
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label">
+                <span id="native-title" class="nsm-switch-title" data-i18n="opt_native_title">Start the hub from Chrome</span>
+                <span id="native-desc" class="nsm-switch-desc" data-i18n="opt_native_desc">Then the hub is there before your agent starts. Pair this browser first and run this command once:</span>
+                <code class="nsm-mono" style="font-size: 12px; user-select: all">npx -y not-simple-mcp@latest setup --native-host</code>
+                <span id="native-status" class="nsm-switch-desc" role="status"></span>
+              </div>
+              <label class="nsm-switch"><input type="checkbox" id="opt-native-host" aria-labelledby="native-title" aria-describedby="native-desc" /><span class="nsm-switch-track"></span></label>
+            </div>
+          </section>
+
+          <section class="studio-card">
             <h2 data-i18n="opt_mgmt_perm_title">Unpacked Extension Dev Reload (Optional)</h2>
             <p style="margin: 0 0 12px; font-size: 12px; color: var(--ink-2)" data-i18n="opt_mgmt_perm_desc">
               Grant optional chrome.management access so agents can list &amp; reload local unpacked extensions.

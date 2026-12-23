@@ -18,6 +18,7 @@ const pairing = { code, expiresAt: new Date(2026, 11, 23, 14, 35).getTime() };
 const bridge = {
   health: 'no-hub' as Health, detail: 'Nothing answers at 127.0.0.1:18991.', url: 'ws://127.0.0.1:18991/extension', hubVersion: '',
   browserId: 'brw_7f3a21', browserLabel: 'Chrome', protocolVersion: 2, paired: false, pairing: null as typeof pairing | null,
+  nativeHost: { used: false, problem: '' },
 };
 const stateOf = (change: Partial<typeof bridge>) => ({
   version: '9.8.7', bridge: { ...bridge, ...change }, securitySettings: DEFAULT_SECURITY_SETTINGS, ownBlockedDomains: [],

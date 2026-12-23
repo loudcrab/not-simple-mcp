@@ -14,7 +14,7 @@ const builtIn = ['en', 'ru'];
 /** What the service worker keeps next to a chosen language. */
 export const languagePack = (lang: string) => (builtIn.includes(lang) ? null : JSON.parse(readFileSync(path.join(SRC, `shared/locales/${lang}.json`), 'utf8')));
 
-export async function openExtensionPage(name: string, { reply, lang = 'en', search = '', executeScript }: { reply: (message: Message) => unknown; lang?: string; search?: string; executeScript?: (injection: never) => Promise<unknown> }) {
+export async function openExtensionPage(name: string, { reply, lang = 'en', search = '', executeScript, permissions }: { reply: (message: Message) => unknown; lang?: string; search?: string; executeScript?: (injection: never) => Promise<unknown>; permissions?: object }) {
   const html = readFileSync(path.join(SRC, `${name}.html`), 'utf8');
   const { window } = new JSDOM(html, { url: `https://self.example/${name}.html${search}`, runScripts: 'outside-only', pretendToBeVisual: true });
   const sent: Message[] = [];
@@ -42,6 +42,7 @@ export async function openExtensionPage(name: string, { reply, lang = 'en', sear
       windows: { getCurrent: (done: (window: object) => void) => done({ id: 1 }) },
       tabs: { query: async () => [] },
       scripting: { executeScript },
+      permissions,
       storage: { local: { get: async () => ({ nsmUiLang: lang, nsmUiPack: languagePack(lang) }), set: async (values: object) => void Object.assign(saved, values) }, onChanged: event },
     },
   });

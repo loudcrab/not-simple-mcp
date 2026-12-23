@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import type { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
@@ -8,6 +9,7 @@ import { after, afterEach, beforeEach, mock } from 'node:test';
 import { WebSocket, WebSocketServer } from 'ws';
 import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, pairedKey } from '../../protocol/handshake.ts';
 import { PROTOCOL_VERSION } from '../../protocol/messages.ts';
+import type { NativeMessage } from '../../protocol/native.ts';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 
 export { WebSocket, WebSocketServer };
@@ -160,6 +162,34 @@ export const auth = () => ({ Authorization: `Bearer ${hubKey()}`, 'Content-Type'
 export const post = (at: string, body: unknown, headers: Record<string, string> = auth()) =>
   fetch(`http://127.0.0.1:${port}${at}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) });
 export const call = (tool: string, args: Json = {}, session = 's1') => hub.callExtensionTool(session, tool, args) as Promise<Json>;
+
+/** The host process as Chrome starts it, only without its launcher: JSON with its length in 4 bytes before it. */
+export function startNativeHost(onMessage: (message: NativeMessage, bytes: number) => void) {
+  const entry = path.resolve(import.meta.dirname, '../src/index.ts');
+  const host = spawn(process.execPath, [entry, 'native-host', `${ORIGIN}/`, '--parent-window=0'], {
+    env: { ...process.env, NSM_PORT: String(port), NODE_OPTIONS: `--import=${import.meta.resolve('tsx')}` },
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  open.push({ close: () => host.kill() });
+  let rest = Buffer.alloc(0);
+  host.stdout.on('data', (data: Buffer) => {
+    rest = Buffer.concat([rest, data]);
+    while (rest.length >= 4 && rest.length >= 4 + rest.readUInt32LE()) {
+      const size = rest.readUInt32LE();
+      const message = JSON.parse(rest.toString('utf8', 4, 4 + size)) as NativeMessage;
+      rest = rest.subarray(4 + size);
+      onMessage(message, size);
+    }
+  });
+  const write = (message: unknown) => {
+    const body = Buffer.from(JSON.stringify(message));
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(body.length);
+    host.stdin.write(Buffer.concat([length, body]));
+  };
+  return { host, write };
+}
 
 type BrowserOptions = Parameters<typeof FakeExtension.connect>[1];
 export async function browser(options: BrowserOptions = {}) {

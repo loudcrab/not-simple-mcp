@@ -199,6 +199,12 @@ chrome.runtime.onUpdateAvailable.addListener(({ version }) => {
   sessionStore.set({ nsmUpdateVersion: version }).catch(console.error);
 });
 
+for (const changed of [chrome.permissions.onAdded, chrome.permissions.onRemoved]) {
+  changed.addListener(({ permissions }) => {
+    if (permissions?.includes('nativeMessaging')) bridge.start().then(() => bridge.reconnect(), console.error);
+  });
+}
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === WS_WATCHDOG_ALARM) {
     bridge.ensureConnected();

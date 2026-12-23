@@ -24,6 +24,8 @@ test('every event that can wake the service worker has its listener before the f
     'runtime.onInstalled',
     'runtime.onStartup',
     'runtime.onUpdateAvailable',
+    'permissions.onAdded',
+    'permissions.onRemoved',
     'alarms.onAlarm',
     'tabs.onCreated',
     'tabs.onUpdated',

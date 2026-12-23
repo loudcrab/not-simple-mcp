@@ -125,7 +125,7 @@ export function installFakeChrome() {
       onButtonClicked: event('notifications.onButtonClicked'),
     },
     action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
-    permissions: { contains: async () => false },
+    permissions: { contains: async () => false, onAdded: event('permissions.onAdded'), onRemoved: event('permissions.onRemoved') },
     commands: { onCommand: event('commands.onCommand') },
     contextMenus: { create() {}, removeAll: (done: () => void) => done(), onClicked: event('contextMenus.onClicked') },
     debugger: {

@@ -104,6 +104,8 @@ not-simple-mcp setup --native-host
 not-simple-mcp native-host --remove
 ```
 
+Then turn on **Start the hub from Chrome** in the extension's Settings → Hub. Chrome asks for the permission to talk to programs on this computer at that moment, and turning the switch off gives it back. When the host cannot be used, the extension connects as usual and the settings show the reason.
+
 Pair the browser first: only paired extensions may start the host. It is registered for the current user, its files are in `~/.not-simple-mcp/native-host`, and `setup` never does this without the flag. On Windows, Chrome starts such a host through `cmd.exe`, and an antivirus may question that. Do not add an exclusion for it: remove the host, everything else works without it.
 
 ---

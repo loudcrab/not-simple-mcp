@@ -128,6 +128,10 @@ inputById('btn-prev-error').addEventListener('click', () => previewSound('error'
 function showBridge(state: UiState) {
   showHealth('opt-bridge-status', 'opt-bridge-status-text', state.bridge);
   updateSetupCard(state);
+  const { used, problem } = state.bridge.nativeHost;
+  const status = used ? t('opt_native_used') : problem && t('opt_native_failed', { reason: problem });
+  // Said once by a screen reader, and not every two seconds.
+  if (byId('native-status').textContent !== status) byId('native-status').textContent = status;
 }
 
 async function loadState() {
@@ -170,6 +174,8 @@ async function loadState() {
 
   inputById('opt-bridge-url').value = state.bridge.url;
   showBridge(state);
+
+  inputById('opt-native-host').checked = state.nativeHostAllowed;
 
   const mgmtBtn = inputById('opt-grant-mgmt-btn');
   if (mgmtBtn) {
@@ -482,6 +488,14 @@ inputById('opt-grant-mgmt-btn').addEventListener('click', () => {
       await loadState();
     }
   });
+});
+
+inputById('opt-native-host').addEventListener('change', async (e) => {
+  const box = e.target as HTMLInputElement;
+  const permissions: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
+  // Chrome asks the person here. The service worker hears of the answer by itself.
+  await (box.checked ? chrome.permissions.request(permissions) : chrome.permissions.remove(permissions)).catch((err) => showToast(String(err)));
+  box.checked = await chrome.permissions.contains(permissions);
 });
 
 (async () => {

@@ -2,7 +2,7 @@
 import { newPairingCode } from '../../protocol/handshake.ts';
 import { type ExtensionToHub, HubToExtension, PAIRING_CODE_TTL_MS, parseMessage, PROTOCOL_VERSION, RECONNECT_GRACE_MS } from '../../protocol/messages.ts';
 import { HubCalls } from './hub-calls.ts';
-import { hubAddress, type HubPipe, LinkError, openSocket, shakeHands } from './hub-link.ts';
+import { hubAddress, type HubPipe, LinkError, nativeAllowed, openNative, openSocket, shakeHands } from './hub-link.ts';
 import { localStore, sessionStore } from './storage.ts';
 
 const DEFAULT_URL = 'ws://127.0.0.1:18991/extension';
@@ -39,6 +39,9 @@ export class HubBridge {
   /** The hub does not know the stored key. It stays: this may be another hub, or a broken file. */
   private keyRefused = false;
   private pairing: PairingCode | null = null;
+  /** The host is a process: one start for each lost connection, or a broken one would start every few seconds. */
+  private hostTried = false;
+  private hostProblem = '';
 
   private loading?: Promise<void>;
   private started = false;
@@ -86,7 +89,7 @@ export class HubBridge {
   /** For the popup, the side panel, the settings and the welcome page. */
   view() {
     const { health, detail, url, hubVersion, browserId, browserLabel } = this;
-    return { health, detail, url, hubVersion, browserId, browserLabel, protocolVersion: PROTOCOL_VERSION, paired: Boolean(this.key), pairing: this.liveCode() };
+    return { health, detail, url, hubVersion, browserId, browserLabel, protocolVersion: PROTOCOL_VERSION, paired: Boolean(this.key), pairing: this.liveCode(), nativeHost: { used: Boolean(this.pipe?.native), problem: this.hostProblem } };
   }
 
   /** Something happened in the browser: a good moment to try without waiting for the end of the pause. */
@@ -95,8 +98,10 @@ export class HubBridge {
     else this.start().catch(console.error);
   }
 
-  private reconnect() {
+  /** Now, and with everything that was wrong before forgotten. */
+  reconnect() {
     this.show('connecting');
+    this.forgetHost();
     this.attempt.abort();
     this.endPause();
   }
@@ -167,6 +172,27 @@ export class HubBridge {
     });
   }
 
+  private forgetHost() {
+    this.hostTried = false;
+    this.hostProblem = '';
+  }
+
+  /** Chrome lets only a paired extension start the host, so pairing always takes the WebSocket. */
+  private async open(address: URL, mode: 'pairing' | 'paired', signal: AbortSignal): Promise<HubPipe> {
+    const native = mode === 'paired' && !this.hostTried && (await nativeAllowed());
+    signal.throwIfAborted();
+    if (native) {
+      this.hostTried = true;
+      try {
+        return await openNative(signal);
+      } catch (err) {
+        signal.throwIfAborted();
+        this.hostProblem = messageOf(err);
+      }
+    }
+    return openSocket(address, signal);
+  }
+
   /** Ends when the connection does. The code goes first: the person has asked for it, and the hub may know it by now. */
   private async connect(signal: AbortSignal): Promise<void> {
     const address = hubAddress(this.url);
@@ -175,7 +201,7 @@ export class HubBridge {
     let refusal: unknown;
     for (const { mode, secret } of [{ mode: 'pairing', secret: code }, { mode: 'paired', secret: this.key }] as const) {
       if (!secret) continue;
-      const pipe = await openSocket(address, signal);
+      const pipe = await this.open(address, mode, signal);
       try {
         const who = { extensionVersion: chrome.runtime.getManifest().version, browserId: this.browserId, browserLabel: this.browserLabel };
         const { key, hubVersion } = await shakeHands(pipe, who, { mode, secret }, () => this.calls.ids);
@@ -209,6 +235,7 @@ export class HubBridge {
       }
     } finally {
       this.pipe = null;
+      this.forgetHost();
       this.calls.dropFileRequests();
       this.graceTimer = setTimeout(() => this.calls.stopAll(), RECONNECT_GRACE_MS);
     }
