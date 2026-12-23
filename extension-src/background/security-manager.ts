@@ -130,6 +130,10 @@ export class SecurityManager {
     return this.saveSettings({ preset: preset as SecurityPreset });
   }
 
+  asksBeforeRisk() {
+    return this.settings.confirmDangerousClicks && this.settings.preset !== 'autopilot';
+  }
+
   extractDomain(url?: string | null) {
     return hostOf(url);
   }

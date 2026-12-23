@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Approval } from '../extension-src/background/security/approvals.ts';
+import { holdSecret, releaseSecret } from '../extension-src/background/page-marks.ts';
 import { isDangerous } from '../extension-src/background/security/risky-words.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
@@ -19,6 +20,7 @@ function openShop(html: string, options: BrowserOptions = {}) {
     checkToolPermission: policy.checkToolPermission.bind(policy),
     checkSiteInTab: policy.checkSiteInTab.bind(policy),
     closedFor: policy.closedFor.bind(policy),
+    asksBeforeRisk: policy.asksBeforeRisk.bind(policy),
   };
   const browser = openBrowser(html, { permissions, ...options });
   policy.own.allowedDomains = ['a.example'];
@@ -277,4 +279,64 @@ test('a button that comes to lie on top after the question is not pressed', asyn
   assert.deepEqual(questions, []);
   assert.match(outcome, /filled in, but the form was not submitted: ElementOccludedError.*would press "Delete account" now/);
   assert.deepEqual(clicks(), []);
+});
+
+test('"OK" in a dialog of the page is asked about by its text, as a button with these words would be', async () => {
+  const { run, emit, sent } = openShop('<button>Go</button>');
+  const answers = () => sent.filter((c) => c.method === 'Page.handleJavaScriptDialog').map((c) => c.params.accept);
+  const shows = async (type: string, message: string) => {
+    emit('Page.javascriptDialogOpening', { type, message, url: 'https://a.example/' });
+    await settle();
+    sent.length = 0;
+  };
+  const respond = (args: object = {}, decision: ApprovalDecision = 'deny') => run('handle_dialog', { action: 'respond', ...args }, decision);
+
+  await shows('confirm', 'Delete the account for good?');
+  const refused = await respond({ accept: true });
+  assert.equal(refused.questions.length, 1);
+  assert.match(refused.questions[0], /Delete the account for good\?/);
+  assert.equal((await respond()).questions.length, 1, 'without accept it is a yes');
+  assert.deepEqual(answers(), []);
+  assert.deepEqual(await respond({ accept: false }), { outcome: 'done', questions: [] });
+  assert.deepEqual(answers(), [false]);
+
+  await shows('confirm', 'Delete the account for good?');
+  assert.equal((await respond({}, 'allow_once')).outcome, 'done');
+  assert.deepEqual(answers(), [true]);
+  await shows('prompt', 'Type the name of the project');
+  assert.equal((await respond({ promptText: 'delete all' })).questions.length, 1);
+  assert.deepEqual((await respond({ promptText: 'my notes' })).questions, []);
+
+  // The person reads that the text is hidden, and is asked all the same.
+  const page = { tabId: 1, documentId: 'd1', origin: 'https://a.example' };
+  holdSecret(page);
+  await shows('confirm', 'Send hunter2 to ann@mail.example?');
+  assert.match((await respond()).questions[0], /REDACTED/);
+  await respond({ accept: false });
+  releaseSecret(page);
+
+  // Nothing is decided in an alert, and most questions are harmless.
+  for (const [type, message] of [['alert', 'The file was removed: delete the copy too'], ['confirm', 'Leave the page?']]) {
+    await shows(type, message);
+    assert.deepEqual(await respond(), { outcome: 'done', questions: [] });
+  }
+});
+
+test('a dialog that needs the answer of the person waits for it, also when the agent has set to accept all', async () => {
+  const { run, emit, sent } = openShop('<button>Go</button>');
+  const answers = () => sent.filter((c) => c.method === 'Page.handleJavaScriptDialog').map((c) => c.params.accept);
+  await run('handle_dialog', { action: 'set_policy', accept: true });
+  emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Leave the page?' });
+  emit('Page.javascriptDialogClosed');
+  emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete the account for good?' });
+  await settle();
+  assert.deepEqual(answers(), [true]);
+  assert.match((await run('read_page', {})).outcome, /DialogOpenError.*Delete the account/);
+  assert.equal((await run('handle_dialog', { action: 'respond', accept: true })).questions.length, 1);
+  await run('handle_dialog', { action: 'respond', accept: false });
+
+  await run('handle_dialog', { action: 'set_policy', accept: false });
+  emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete the account for good?' });
+  await settle();
+  assert.deepEqual(answers(), [true, false, false]);
 });

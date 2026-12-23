@@ -16,6 +16,7 @@ export interface ActionArgs {
   action?: string;
   applyPresetId?: string;
   approach?: string;
+  promptText?: string;
   arguments?: unknown;
   code?: string;
   cookies?: { url?: string; domain?: string }[];
@@ -257,7 +258,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   if (settings.confirmDangerousClicks && (INPUT_TOOLS.has(toolName) || context.targetLabel) && (toolName !== 'computer' || PRESSES.has(String(act)))) {
     const fields = Array.isArray(args.fields) ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`) : [];
-    const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
+    const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, args.promptText, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
     if (context.isSensitiveField || isDangerous(words)) {
       // The value of a secret field is for that field alone, neither for the screen nor for the log.
       const shown = context.isSensitiveField ? context.targetLabel || args.selector || args.ref || '' : words;

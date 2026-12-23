@@ -15,6 +15,8 @@ export class CdpSession {
   readonly attachedTabs = new Set<number>();
   /** Why a page may not be shown to an agent, or null. */
   closedSite: (tab: chrome.tabs.Tab) => string | null = () => null;
+  /** The person is asked before a dangerous button is pressed. */
+  asksBeforeRisk = () => true;
   readonly held = new HeldState();
   private readonly usedAt = new Map<number, number>();
   private readonly attachPromises = new Map<number, Promise<void>>();

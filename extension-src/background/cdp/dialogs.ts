@@ -1,9 +1,12 @@
 import { REDACTED } from '../../shared/sensitive.ts';
 import { holdsSecret } from '../page-marks.ts';
 import { holderOf, type PageDialog, withTimeout } from '../running-call.ts';
+import { isDangerous } from '../security/risky-words.ts';
 import type { CdpSession } from './session.ts';
 
-interface DialogRecord extends PageDialog {
+export interface DialogRecord extends PageDialog {
+  /** "OK" does what the words of the dialog say, and a button with these words is asked about. An alert only tells something. */
+  isRisky: boolean;
   timestamp: number;
   handled: boolean;
 }
@@ -44,6 +47,7 @@ export class Dialogs {
       message: shown(event.message),
       defaultPrompt: shown(event.defaultPrompt),
       url: event.url || '',
+      isRisky: dialogType !== 'alert' && isDangerous(event.message || ''),
       timestamp: Date.now(),
       handled: false,
     };
@@ -65,7 +69,7 @@ export class Dialogs {
     }
 
     const policy = this.dialogPolicies.get(tabId);
-    if (policy) {
+    if (policy && !(policy.accept && dialogRecord.isRisky && this.session.asksBeforeRisk())) {
       dialogRecord.handled = true;
       chrome.debugger
         .sendCommand({ tabId }, 'Page.handleJavaScriptDialog', {
@@ -84,7 +88,7 @@ export class Dialogs {
   }
 
   /** The dialog the page is showing right now. */
-  getOpenDialog(tabId: number): PageDialog | null {
+  getOpenDialog(tabId: number): DialogRecord | null {
     const last = this.lastDialogs.get(tabId);
     return last && !last.handled ? last : null;
   }

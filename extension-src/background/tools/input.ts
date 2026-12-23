@@ -20,6 +20,7 @@ import {
   watchDrag,
 } from '../../page/input.ts';
 import '../../shared/i18n.ts';
+import { REDACTED } from '../../shared/sensitive.ts';
 import { forAgent, timesTooLarge } from '../cdp/image.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
@@ -164,6 +165,11 @@ export class InputTools {
         if (keys !== undefined) return { args, smartAct, ...(await this.labelOf(tabId, [], pressKey(keys))) };
         const { act, match: { ref } } = smartAct;
         return { args, smartAct, ...(await this.labelOf(tabId, [act === 'hover' || rolesFor(act) ? { ref } : await this.landing(tabId, { ref })])) };
+      }
+      if (name === 'handle_dialog') {
+        const dialog = args.action === 'respond' && args.accept !== false ? this.ctx.cdp.getOpenDialog(tabId) : null;
+        // The words may be hidden because the page holds a secret.
+        return { args, ...(dialog && dialog.type !== 'alert' && { targetLabel: dialog.message, isSensitiveField: dialog.isRisky && dialog.message === REDACTED }) };
       }
       if (name === 'form_input') {
         const form = args as FormArgs;
