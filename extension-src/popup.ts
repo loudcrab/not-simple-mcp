@@ -161,28 +161,23 @@ inputById('btn-cleanup').addEventListener('click', async () => {
 });
 
 inputById('btn-create-group').addEventListener('click', async () => {
-  const sessionId = `session_${Math.random().toString(36).slice(2, 6)}`;
-  await perform({
-    type: 'POPUP_EXECUTE_TOOL',
-    sessionId,
-    tool: 'tabs_create_mcp',
-    arguments: { url: 'https://example.com', displayName: 'Not Simple', active: true },
-  });
+  await perform({ type: 'UI_NEW_GROUP' });
   await refreshState();
 });
 
 inputById('btn-test-cursor').addEventListener('click', async () => {
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!activeTab?.id) return;
-  await chrome.tabs
+  const isShown = await chrome.tabs
     .sendMessage(activeTab.id, {
       type: 'CURSOR_ACTION',
       action: 'left_click',
       x: Math.round(200 + Math.random() * 400),
       y: Math.round(150 + Math.random() * 250),
-      label: 'Cursor Test',
+      label: t('test_cursor_btn'),
     } satisfies PageMessage)
-    .catch(() => {});
+    .then(() => true, () => false);
+  byId('page-error').textContent = isShown ? '' : t('test_cursor_failed');
 });
 
 inputById('btn-reconnect').addEventListener('click', async () => {

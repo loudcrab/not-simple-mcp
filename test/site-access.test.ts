@@ -167,3 +167,12 @@ test('a link of a page does not open a blocked site in the group of the agent', 
   assert.deepEqual(openUrls(), before);
   assert.equal(await open('https://shop.example/next'), true);
 });
+
+test('"New group" of the popup opens a group and asks nobody: the person has just pressed it', async () => {
+  const before = openUrls().length;
+  assert.equal((await ask({ type: 'UI_NEW_GROUP' })).ok, true);
+  assert.deepEqual(questions(), []);
+  assert.deepEqual(openUrls().slice(before), ['https://example.com']);
+  const { sessions } = (await ask({ type: 'UI_GET_STATE' })) as { sessions: { sessionId: string; status: string; tabCount: number }[] };
+  assert.equal(sessions.at(-1)?.tabCount, 1);
+});

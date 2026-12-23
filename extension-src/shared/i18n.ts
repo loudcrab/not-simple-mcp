@@ -97,6 +97,8 @@ declare global {
       no_sessions: 'No agent tab groups yet',
       new_group_btn: 'New group',
       test_cursor_btn: 'Test cursor',
+      test_cursor_failed: 'The test cursor does not reach this page. Open an ordinary web page, or reload this one.',
+      no_answer: 'The extension does not answer. Reload it at chrome://extensions.',
       hub_label: 'Hub address',
       reconnect_btn: 'Reconnect',
       pin_title: 'Keep this group',
@@ -123,6 +125,7 @@ declare global {
       protected_field: 'Value',
       protected_show: 'Show',
       protected_fill: 'Fill in',
+      protected_over: 'Nothing was filled in: the page has changed, or five minutes are over. The agent can ask again.',
       managed_note: 'Set by your administrator',
       managed_blocked: 'Also blocked by your administrator:',
       audit_title: 'Activity',
@@ -246,6 +249,7 @@ declare global {
       page_note_placeholder: 'Comment for the agent, Enter pins it',
       page_note_pin: 'Pin note',
       page_trace_title: 'Download the trace as JSONL',
+      page_trace_calls: 'Calls: {n}',
       page_handoff_badge: 'Your turn',
       page_handoff_default_title: 'Your step',
       page_handoff_default_desc: 'Finish this step on the page (sign in, 2FA or a check), then press Continue.',
@@ -418,6 +422,8 @@ declare global {
       no_sessions: 'Групп вкладок пока нет',
       new_group_btn: 'Новая группа',
       test_cursor_btn: 'Тест курсора',
+      test_cursor_failed: 'Тест курсора на этой странице не работает. Откройте обычный сайт или обновите эту страницу.',
+      no_answer: 'Расширение не отвечает. Перезагрузите его на chrome://extensions.',
       hub_label: 'Адрес хаба',
       reconnect_btn: 'Подключить',
       pin_title: 'Оставить группу',
@@ -444,6 +450,7 @@ declare global {
       protected_field: 'Значение',
       protected_show: 'Показать',
       protected_fill: 'Вставить',
+      protected_over: 'Ничего не вставлено: страница изменилась или прошло пять минут. Агент может спросить ещё раз.',
       managed_note: 'Задано администратором',
       managed_blocked: 'Ещё заблокировано администратором:',
       audit_title: 'История',
@@ -567,6 +574,7 @@ declare global {
       page_note_placeholder: 'Комментарий для агента, Enter закрепит',
       page_note_pin: 'Закрепить',
       page_trace_title: 'Скачать запись в JSONL',
+      page_trace_calls: 'Вызовов: {n}',
       page_handoff_badge: 'Ваш ход',
       page_handoff_default_title: 'Ваш шаг',
       page_handoff_default_desc: 'Выполните действие на странице (вход, 2FA или проверку) и нажмите «Продолжить».',
@@ -684,6 +692,8 @@ declare global {
   const listeners = new Set<LangListener>();
   let storageBound = false;
 
+  // The keys of the manifest and of copying have Command there.
+  const isMac = globalThis.navigator?.platform.startsWith('Mac');
   const normalizeLang = (lang: unknown): Lang => (Object.hasOwn(LANGUAGES, String(lang)) ? (lang as Lang) : 'en');
 
   function use(lang: unknown, loaded?: Texts | null) {
@@ -694,7 +704,7 @@ declare global {
   /** In one pass, so a value that looks like a placeholder stays as it is. */
   function t(key: string, vars: Record<string, unknown> = {}) {
     const text = texts[key] ?? DICT.en[key] ?? key;
-    return text.replace(/\{(\w+)\}/g, (all, name) => (Object.hasOwn(vars, name) ? String(vars[name] ?? '') : all));
+    return (isMac ? text.replaceAll('Ctrl+', 'Cmd+') : text).replace(/\{(\w+)\}/g, (all, name) => (Object.hasOwn(vars, name) ? String(vars[name] ?? '') : all));
   }
 
   function applyDom(root: ParentNode = document) {

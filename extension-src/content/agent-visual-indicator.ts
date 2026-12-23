@@ -1995,7 +1995,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         if (msg.visible === false) {
           tracePill.classList.remove('visible');
         } else {
-          tracePill.textContent = `${msg.spanCount || 0} spans${msg.lastDurationMs !== undefined ? ` · ${msg.lastDurationMs}ms` : ''}`;
+          tracePill.textContent = `${tr('page_trace_calls', { n: msg.spanCount || 0 })}${msg.lastDurationMs !== undefined ? ` · ${msg.lastDurationMs}ms` : ''}`;
           tracePill.classList.add('visible');
         }
       }

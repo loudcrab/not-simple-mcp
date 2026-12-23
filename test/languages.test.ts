@@ -13,6 +13,7 @@ const { ask, call, answer, areas, fire } = await startWorker(({ fake, areas: sto
 });
 const { DICT, LANGUAGES, t } = globalThis.NsmI18n;
 const loaded = readdirSync('extension-src/shared/locales').map((file) => file.replace('.json', ''));
+const i18nSource = buildSync({ entryPoints: ['extension-src/shared/i18n.ts'], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
 const placeholders = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
 
 test('every language is offered and has every text with its placeholders', () => {
@@ -95,9 +96,42 @@ test('a site keeps its own texts and language, also when it uses data-i18n itsel
   Object.assign(window, {
     chrome: { runtime: { id: 'self', getURL: (file: string) => `chrome-extension://self/${file}` }, storage: { local: { get: async () => ({ nsmUiLang: 'ru' }) }, onChanged: { addListener() {} } } },
   });
-  window.eval(buildSync({ entryPoints: ['extension-src/shared/i18n.ts'], bundle: true, write: false, format: 'iife' }).outputFiles[0].text);
+  window.eval(i18nSource);
   const { NsmI18n } = window as unknown as { NsmI18n: typeof globalThis.NsmI18n };
   await NsmI18n.init();
   assert.equal(NsmI18n.t('app_name'), DICT.ru.app_name);
   assert.deepEqual([document.documentElement.lang, document.querySelector('p')!.textContent, document.querySelector('input')!.placeholder], ['fr', 'Bonjour', 'Nom']);
+});
+
+test('on a Mac the hints name the keys that work there', async () => {
+  const title = async (platform: string, lang: string) => {
+    const { window } = openPage('<p>page</p>');
+    Object.defineProperty(window.navigator, 'platform', { value: platform });
+    Object.assign(window, { chrome: { storage: { local: { get: async () => ({ nsmUiLang: lang }) } } } });
+    window.eval(i18nSource);
+    const { NsmI18n } = window as unknown as { NsmI18n: typeof globalThis.NsmI18n };
+    await NsmI18n.init();
+    return NsmI18n.t('emergency_stop_title');
+  };
+  assert.match(await title('MacIntel', 'en'), /\(Cmd\+Shift\+X\)/);
+  assert.match(await title('MacIntel', 'ru'), /\(Cmd\+Shift\+X\)/);
+  assert.match(await title('Win32', 'en'), /\(Ctrl\+Shift\+X\)/);
+});
+
+test('the first start speaks the language of the browser, an update keeps the chosen one', async () => {
+  globalThis.fetch = (async (url: string) => ({ json: async () => languagePack(/(\S+)\.json/.exec(url.split('/').at(-1)!)![1]) })) as never;
+  const start = async (browser: string, reason = 'install') => {
+    chrome.i18n.getUILanguage = () => browser;
+    await fire('runtime.onInstalled', { reason, previousVersion: '3.0.0' });
+    await settle();
+    return areas.local.nsmUiLang;
+  };
+  assert.equal(await start('ru'), 'ru');
+  assert.equal(await start('de', 'update'), 'ru');
+  assert.equal(await start('de'), 'de');
+  assert.deepEqual(areas.local.nsmUiPack, languagePack('de'));
+  assert.equal(await start('es-419'), 'es-419');
+  assert.equal(await start('pt-PT'), 'pt-BR', 'the nearest one');
+  assert.equal(await start('en-GB'), 'en');
+  assert.equal(await start('nb'), 'en');
 });

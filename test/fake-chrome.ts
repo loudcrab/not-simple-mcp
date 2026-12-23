@@ -185,6 +185,7 @@ export function installFakeChrome() {
       onUpdateAvailable: event('runtime.onUpdateAvailable'),
       reload: () => {},
     },
+    i18n: { getUILanguage: () => 'en-US' },
   };
   Object.assign(globalThis, { chrome: fake });
   return { fake, tabs, areas, attached, addTab, fire, closeWindow, documentOf, showPage, listeners, notifications, alarms, toPages, toExtension, focus: (windowId: number) => void (focusedWindow = windowId) };

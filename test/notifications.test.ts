@@ -197,6 +197,35 @@ test('the switch "when an agent finishes" silences that sound and nothing else',
   assert.deepEqual(sounds(), ['error']);
 });
 
+test('"Show tab" and a question on the page only show the tab: the group of the agent stays as it was', async () => {
+  const group = async (sessionId: string) => {
+    const { sessions } = (await ask({ type: 'UI_GET_STATE' })) as { sessions: { sessionId: string; status: string; lifecycle: string }[] };
+    const { status, lifecycle } = sessions.find((s) => s.sessionId === sessionId)!;
+    return { status, lifecycle };
+  };
+  const first = await agent('looked');
+  const last = Number((await call('looked', 'tabs_create_mcp')).createdTabId);
+  const before = await group('looked');
+  Object.assign(tabs.get(first) as object, { active: true });
+  Object.assign(tabs.get(last) as object, { active: false, windowId: 7 });
+  assert.equal((await ask({ type: 'UI_FOCUS_SESSION', sessionId: 'looked' })).ok, true);
+  assert.equal(tabs.get(last)?.active, true, 'the tab it used last');
+  assert.equal((await chrome.windows.get(7)).focused, true);
+  assert.deepEqual(await group('looked'), before);
+  worker.focus(1);
+  const gone = await ask({ type: 'UI_FOCUS_SESSION', sessionId: 'nobody' });
+  assert.equal(gone.ok, false);
+  assert.match(String(gone.error), /tab/);
+
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { enableInteractiveTabUi: true } });
+  const answer = call('looked', 'tab_ui_overlay', { tabId: first, action: 'ask', title: 'Which one?', options: [{ id: 'a', label: 'A' }] });
+  await settle();
+  assert.equal(tabs.get(first)?.active, true, 'the tab with the question');
+  await ask({ type: 'TAB_UI_RESPONSE', requestId: requestTo(first, 'TAB_UI_SHOW_ASK'), payload: { status: 'submitted', values: {} } }, { tab: tabs.get(first) });
+  await answer;
+  assert.equal((await group('looked')).lifecycle, before.lifecycle);
+});
+
 test('the id of a notification leads back to its tab and session', () => {
   assert.deepEqual(parseAgentNotification('nsm-agent:42:mcp:1:a'), { tabId: 42, sessionId: 'mcp:1:a' });
   assert.equal(parseAgentNotification('perm_1_x'), null);

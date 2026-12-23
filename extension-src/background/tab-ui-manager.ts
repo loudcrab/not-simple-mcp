@@ -21,6 +21,7 @@ import type {
 } from '../shared/messages.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import type { SessionInfo } from './dispatch.ts';
+import { showTab } from './notifications.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import { tellPage } from './to-page.ts';
 import { ensureVisualIndicator } from './tools/page-scripts.ts';
@@ -270,17 +271,6 @@ export class TabUiOverlayManager {
     ];
   }
 
-  async focusTabIfRequested(session: SessionInfo | undefined, tabId: number, focus = true) {
-    if (!focus || !this.tabGroupManager || !session?.sessionId) return;
-    await this.tabGroupManager
-      .manageSessionGroup(session.sessionId, {
-        action: 'present_result',
-        tabId,
-        focusWindow: true,
-      })
-      .catch(() => {});
-  }
-
   async execute(session: SessionInfo, tabId: number, args: OverlayArgs = {}) {
     const action = args.action || 'ask';
     if (action === 'ask') return this.handleAsk(session, tabId, args);
@@ -294,7 +284,7 @@ export class TabUiOverlayManager {
 
   async handleAsk(session: SessionInfo, tabId: number, args: OverlayArgs) {
     const sessionId = session?.sessionId || 'default';
-    await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
+    if (args.focusTab !== false) await showTab(tabId);
     if (this.tabGroupManager) {
       await this.tabGroupManager.markWaitingForAck(sessionId, tabId).catch(() => {});
     }
@@ -349,7 +339,7 @@ export class TabUiOverlayManager {
 
   async handleHandoff(session: SessionInfo, tabId: number, args: OverlayArgs) {
     const sessionId = session?.sessionId || 'default';
-    await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
+    if (args.focusTab !== false) await showTab(tabId);
     if (this.tabGroupManager) {
       await this.tabGroupManager.markWaitingForAck(sessionId, tabId).catch(() => {});
     }
@@ -415,7 +405,7 @@ export class TabUiOverlayManager {
     const requestId = args.blocking ? `mock_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` : null;
     if (requestId) {
       mockState.blockingRequestId = requestId;
-      await this.focusTabIfRequested(session, tabId, args.focusTab !== false);
+      if (args.focusTab !== false) await showTab(tabId);
       if (this.tabGroupManager) {
         await this.tabGroupManager.markWaitingForAck(sessionId, tabId).catch(() => {});
       }
