@@ -14,7 +14,7 @@ let script: (name: string) => unknown = () => undefined;
 let attached = 0;
 let attach = async () => {};
 
-const { ask, call, tabs, fire, toPages } = await startWorker(({ fake }) => {
+const { ask, call, tabs, fire, toPages, questions } = await startWorker(({ fake }) => {
   fake.debugger.attach = async () => (attached++, attach());
   fake.debugger.sendCommand = (async (_target: object, method: string, params: Params) => {
     sent.push({ method, params });
@@ -245,4 +245,18 @@ test('a stop ends parallel_extract while a page is read', async () => {
   await ended;
   assert.ok(Date.now() - started < 1000);
   assert.equal([...tabs.values()].some((tab) => tab.url?.startsWith('https://a.example/')), false, 'the second page was not opened');
+});
+
+test('a question that a stop ended is in the log as refused', async () => {
+  const tabId = await newTab('asked');
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'strict_ask' });
+  const running = assert.rejects(call('asked', 'javascript_tool', { tabId, text: '1' }), /CancelledError/);
+  await settle();
+  assert.equal(questions().length, 1);
+  await ask({ type: 'UI_EMERGENCY_STOP' });
+  await running;
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'autopilot' });
+  const { auditLog } = await ask({ type: 'UI_GET_AUDIT_LOG', sessionId: 'asked' });
+  const [last] = auditLog as { tool: string; status: string; decision: string }[];
+  assert.deepEqual([last?.tool, last?.status, last?.decision], ['javascript_tool', 'denied', 'cancelled']);
 });
