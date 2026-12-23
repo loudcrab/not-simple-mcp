@@ -7,7 +7,7 @@ import { tellPage } from '../to-page.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { forAgent } from '../cdp/image.ts';
 import { onlyForFile, type ToolContext } from './context.ts';
-import { describePicked, ensureAccessibilityScript, ensureVisualIndicator } from './page-scripts.ts';
+import { describePicked, ensureAccessibilityScript, ensureVisualIndicator, messageOf } from './page-scripts.ts';
 
 export interface UserPick {
   /** The agent that asked for it; none when the person picked something on their own, for any agent. */
@@ -23,6 +23,8 @@ export interface UserPick {
   cssPerPixel?: number;
   base64?: string;
   mimeType?: string;
+  /** What to know about the picture, or why there is none. */
+  note?: string;
 }
 
 export class PickerTools {
@@ -110,8 +112,9 @@ export class PickerTools {
           format: 'png',
           ...(picked.fullViewport ? {} : { clip: { x: Math.min(x0, x1), y: Math.min(y0, y1), width: w, height: h }, scale: 2 }),
         })
-        .catch(() => null);
+        .catch((err) => void (out.note = messageOf(err)));
       if (shot?.base64) {
+        if (shot.note) out.note = shot.note;
         out.imageId = this.ctx.images.add(shot);
         out.region = cropRegion;
         Object.assign(out, await forAgent(shot.base64, { scale: picked.fullViewport ? 1 : 2, fullSize: onlyForFile(args) }));

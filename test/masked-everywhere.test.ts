@@ -102,6 +102,16 @@ for (const [tool, args, sees] of readers) {
   });
 }
 
+test('a component shows no beginning of a masked text where a long value is cut', async () => {
+  const hidden = at('#line span').textContent;
+  const cutAt = (length: number) => `${'x'.repeat(length - 4)}${hidden}`;
+  const props = { children: cutAt(80), hint: cutAt(140), nested: { children: cutAt(140), list: [cutAt(80)] }, title: 'Cut' };
+  Object.assign(at('#go'), { __reactFiber$x: { type: Object.assign(() => {}, { displayName: 'Row' }), memoizedProps: props } });
+  const out = JSON.stringify(await call('s', 'inspect_element', { tabId, selector: '#go' }));
+  assert.match(out, /"title":"Cut"/);
+  assert.doesNotMatch(out, /xh/, 'the first letters are there');
+});
+
 test('wait_for does not confirm a guess', async () => {
   const wait = (text: string) => call('s', 'wait_for', { tabId, text, timeoutMs: 200 }).then((out) => out.matched, (err: Error) => err.message);
   assert.equal(await wait('shown'), true);

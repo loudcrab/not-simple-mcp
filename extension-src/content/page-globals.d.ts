@@ -117,6 +117,9 @@ declare global {
     __nsmRedactText?: (root: Element, text: string) => string;
     /** `text` without what a person typed into a protected field. */
     __nsmHideProtected?: (text: string) => string;
+    /** See content/cover-secrets.ts. */
+    __nsmCoverSecrets?: (ms: number) => Promise<number>;
+    __nsmUncoverSecrets?: () => number;
     /** What `inspectFramework` has to hide around this element. */
     __nsmSecretFor?: (el: Element) => PageSecret;
     __nsmCheckHitTest?: (ref: string | null, x: number, y: number) => NsmHitTest;

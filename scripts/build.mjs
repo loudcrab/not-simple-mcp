@@ -77,6 +77,7 @@ await esbuild.build({
   entryPoints: [
     'content/accessibility-tree',
     'content/form-send-guard',
+    'content/cover-secrets',
     'content/cursor-motion',
     'content/agent-visual-indicator',
     'shared/i18n',

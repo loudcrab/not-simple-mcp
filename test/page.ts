@@ -170,7 +170,7 @@ export type Page = ReturnType<typeof openPage>;
 const asJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value ?? null));
 
 export interface Injection {
-  target: { tabId: number; documentIds?: string[] };
+  target: { tabId: number; documentIds?: string[]; allFrames?: boolean };
   func?: (...args: unknown[]) => unknown;
   args?: unknown[];
   files?: string[];

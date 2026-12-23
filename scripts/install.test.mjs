@@ -14,6 +14,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-install-')));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
+const untracked = () => spawnSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).stdout;
+const before = untracked();
+after(() => assert.equal(untracked(), before, 'the installer tests left files in the repository'));
+
 /** Setup looks for a hub, and must not find the one of this computer. */
 async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
@@ -74,6 +78,8 @@ function install(shell, s, failingNpm = '') {
       `[Console]::OutputEncoding = [Text.Encoding]::UTF8; function Set-Clipboard {}; & '${script}'; exit $LASTEXITCODE`],
     {
       encoding: 'utf8',
+      // Without a real home folder Windows PowerShell writes a list of the modules of this computer into the current one.
+      cwd: path.dirname(repo),
       env: testEnv(s, failingNpm),
       // It ends when everything that holds its output has ended, so a process left behind would hang here.
       timeout: 60_000,
@@ -192,7 +198,7 @@ describe('install.cmd', { skip: process.platform !== 'win32' && 'Windows only' }
   // stdin stays open, as in a script that never answers a "press any key" prompt
   async function runCmd(s, { hidden, failingNpm = '' }) {
     const child = spawn('cmd.exe', ['/d', '/c', path.join(s.repo, 'install.cmd')], {
-      env: testEnv(s, failingNpm), windowsHide: hidden, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: path.dirname(s.repo), env: testEnv(s, failingNpm), windowsHide: hidden, stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '';
     child.stdout.on('data', (d) => (out += d));

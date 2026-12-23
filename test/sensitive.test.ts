@@ -95,6 +95,13 @@ test('a field is sensitive when its text is drawn as dots, by a style or by a fo
   assert.equal(sensitive({ attrs: { name: 'city' } }), false);
 });
 
+test('a field is sensitive by the label a screen reader says, as people write it', () => {
+  openPage(el('body'));
+  const sensitive = (label: string) => isSensitiveField(asElement(el('input', { attrs: { 'aria-label': label } })));
+  for (const label of ['API key', 'Security code', 'Credit card', 'Card number*', 'Social Security number', 'Password:', 'api_key', 'card-number']) assert.equal(sensitive(label), true, label);
+  for (const label of ['Passenger', 'Cardholder', 'Security questions', 'Access to the building', 'Social media', 'Promo code']) assert.equal(sensitive(label), false, label);
+});
+
 test('no page reader returns masked text, and the text around it stays', () => {
   const secret = el('span', { style: dots, children: ['hunter2'] });
   const line = el('p', { children: ['Key: ', secret, ' shown'] });

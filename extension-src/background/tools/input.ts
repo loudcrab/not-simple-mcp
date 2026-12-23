@@ -386,6 +386,7 @@ export class InputTools {
         imageId,
         viewportWidth: shot.viewportWidth,
         viewportHeight: shot.viewportHeight,
+        ...(shot.note ? { note: shot.note } : {}),
         ...(await screenshotForAgent(shot, fullSize)),
       };
     }
@@ -411,6 +412,7 @@ export class InputTools {
         action: 'zoom',
         region: [shown.x, shown.y, shown.x + shown.width, shown.y + shown.height],
         coordinates: `To click something at (x, y) in this picture, send coordinate [${shown.x} + x * ${picture.cssPerPixel}, ${shown.y} + y * ${picture.cssPerPixel}] and cssPerPixel: 1.${more}`,
+        ...(shot.note ? { note: shot.note } : {}),
         ...picture,
       };
     }

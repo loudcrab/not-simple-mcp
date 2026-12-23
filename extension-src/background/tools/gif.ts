@@ -2,6 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { GifFrame } from '../../shared/messages.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import { askOffscreen } from '../to-page.ts';
+import { messageOf } from './page-scripts.ts';
 
 interface EncodedGif {
   base64: string;
@@ -19,10 +20,16 @@ interface Recording {
   frames: GifFrame[];
   chars: number;
   missed: number;
+  /** What to know about its frames, and why some are not there. */
+  notes: Set<string>;
 }
 
-const noteOn = ({ missed }: Recording) =>
-  missed ? { note: `The recording is full: ${missed} later steps are missing. Record a shorter flow, or export in parts.` } : {};
+const noteOn = ({ missed, notes }: Recording) => {
+  const full = missed ? [`The recording is full: ${missed} later steps are missing. Record a shorter flow, or export in parts.`] : [];
+  return full.length || notes.size ? { note: [...full, ...notes].join(' ') } : {};
+};
+
+const withoutFrame = (err: unknown) => `Some steps have no frame. ${messageOf(err)}`;
 
 const frameOf = (
   shot: { dataUrl: string },
@@ -61,7 +68,10 @@ export class GifRecorder {
       }
       rec.chars += shot.dataUrl.length;
       rec.frames.push(frameOf(shot, 850, label, coordinate, startCoordinate));
-    } catch {}
+      if (shot.note) rec.notes.add(shot.note);
+    } catch (err) {
+      rec.notes.add(withoutFrame(err));
+    }
   }
 
   /** Once: the page keeps it from then on. */
@@ -84,6 +94,7 @@ export class GifRecorder {
         frames: [frameOf(shot, 900, 'Start recording')],
         chars: shot.dataUrl.length,
         missed: 0,
+        notes: new Set(shot.note ? [shot.note] : []),
       });
       return { status: 'recording_started', tabId, frameCount: 1 };
     }
@@ -91,9 +102,10 @@ export class GifRecorder {
     if (action === 'stop_recording') {
       const rec = this.gifRecorders.get(tabId);
       if (!rec) return { status: 'not_recording', frameCount: 0 };
-      const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' }).catch(() => null);
+      const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' }).catch((err) => void rec.notes.add(withoutFrame(err)));
       if (shot) {
         rec.frames.push(frameOf(shot, 1100, 'Completed'));
+        if (shot.note) rec.notes.add(shot.note);
       }
       rec.active = false;
       return { status: 'recording_stopped', tabId, frameCount: rec.frames.length, ...noteOn(rec) };

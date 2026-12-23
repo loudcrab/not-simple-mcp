@@ -1,6 +1,7 @@
 // Not Simple MCP: the page tree, the refs of elements and the check of what lies over them.
 // Runs in the isolated world: scripts of the page see none of it and cannot take its place.
 import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText, secretTexts } from '../shared/sensitive.ts';
+import { shadowRootOf } from '../shared/shadow-root.ts';
 
 (function () {
   if (!window.__nsmElementMap) {
@@ -24,18 +25,6 @@ import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText,
     for (let n = 0; cur?.nodeType === 1 && n < 512; n++) {
       yield cur as T;
       cur = cur.parentElement;
-    }
-  }
-
-  /** The shadow root of an element, a closed one too. The panels of the extension are not a part of the page. */
-  function getShadowRootSafe(el: Element | null) {
-    if (!el || typeof el !== 'object') return null;
-    if (idOf(el).startsWith('nsm-')) return null;
-    try {
-      return chrome.dom.openOrClosedShadowRoot(el as HTMLElement);
-    } catch {
-      // Not an HTML element.
-      return el.shadowRoot || null;
     }
   }
 
@@ -345,7 +334,7 @@ import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText,
     let hit = document.elementFromPoint(x, y);
     let guard = 0;
     while (hit && guard++ < 10) {
-      const sr = getShadowRootSafe(hit);
+      const sr = shadowRootOf(hit);
       if (!sr || typeof sr.elementFromPoint !== 'function') break;
       const inner = sr.elementFromPoint(x, y);
       if (!inner || inner === hit) break;
@@ -453,7 +442,7 @@ import { hideProtected, isMaskedByStyle, isSensitiveField, REDACTED, redactText,
           if (assigned && assigned.length > 0) return assigned;
         }
         if (readShadowRoots) {
-          const sr = getShadowRootSafe(el);
+          const sr = shadowRootOf(el);
           if (sr && sr.children && sr.children.length > 0) {
             if (visitedNodes > MAX_TRAVERSE_NODES || Date.now() > shadowDeadline) {
               shadowTruncated = true;
