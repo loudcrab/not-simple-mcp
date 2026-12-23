@@ -99,6 +99,7 @@ function addMissingApis(window: DOMWindow) {
     }
   }
   Object.assign(window, { DataTransfer, DragEvent, MessageChannel });
+  window.document.elementFromPoint ??= () => null;
   const files = new WeakMap<object, unknown>();
   Object.defineProperty(window.HTMLInputElement.prototype, 'files', {
     get(this: HTMLInputElement) { return this.type === 'file' ? (files.get(this) ?? []) : null; },

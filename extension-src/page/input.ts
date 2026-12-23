@@ -215,8 +215,7 @@ export async function fillControl(
   });
 }
 
-/** What a click or a fill is about to touch, for the dangerous-action guard. */
-/** One of the ways a call points at an element. */
+/** One of the ways a call points at an element. With both, `ref` is what was named and `point` is where the click lands. */
 export interface TargetPointer {
   ref?: string;
   selector?: string;
@@ -253,7 +252,16 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
   };
 
   // An icon says nothing, the button around it does.
-  const found = targets.map(find).filter((el) => el != null).map((el) => el.closest(BUTTONS) ?? el);
+  let cover: Element | null | undefined;
+  const pressed = (target: TargetPointer) => {
+    const el = find(target);
+    const button = el?.closest(BUTTONS) ?? el;
+    const { ref, point } = target;
+    const onTop = ref && point && elementAt(point[0], point[1])?.closest(BUTTONS);
+    if (!onTop || onTop === button) return button;
+    return (cover = onTop);
+  };
+  const found = targets.map(pressed).filter((el) => el != null);
   const at = key && ((found.at(-1) ?? focused()) as HTMLInputElement | null);
   if (at?.matches(BUTTONS)) found.push(at);
   else if (at?.tagName === 'INPUT' && key === 'Enter' && at.form) {
@@ -277,7 +285,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
-  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(unseenIn && { unseenIn }) };
+  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(unseenIn && { unseenIn }), ...(cover && { coveredBy: nameOf(cover as HTMLInputElement) }) };
 }
 
 export function resolveRef(ref: string, scroll: boolean) {

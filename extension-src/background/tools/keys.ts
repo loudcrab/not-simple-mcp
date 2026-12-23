@@ -89,6 +89,12 @@ function parseKey(combo: string, extraModifiers: number): KeyPress {
   return { ...key, modifiers, ...(bare ? { text: key.key } : {}) };
 }
 
+/** The keys up to the last Enter or Space, which press what has the focus. Empty when nothing goes before them. */
+export function keysBeforePress(keys: KeyPress[]): KeyPress[] {
+  const last = keys.findLastIndex(({ code }) => code === 'Enter' || code === 'Space');
+  return keys.slice(0, Math.max(0, last));
+}
+
 const MAC_COMMANDS = new Map([
   ['KeyA', 'selectAll'], ['KeyC', 'copy'], ['KeyX', 'cut'], ['KeyV', 'paste'], ['KeyZ', 'undo'],
   ['ArrowLeft', 'moveToLeftEndOfLine'], ['ArrowRight', 'moveToRightEndOfLine'],
