@@ -226,6 +226,8 @@ export interface Workflow {
   updatedAt?: number;
   stepCount?: number;
   steps: WorkflowStep[];
+  /** Recorded since the recorder itself leaves secrets out. */
+  withoutSecrets?: boolean;
 }
 
 export interface Schedule {
@@ -364,7 +366,7 @@ export class WorkflowManager {
     for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
     if (Array.isArray(data.nsmWorkflows)) {
       for (const wf of data.nsmWorkflows) {
-        if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: withoutSecrets(wf.steps || []) });
+        if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: wf.withoutSecrets ? wf.steps : withoutSecrets(wf.steps || []) });
       }
     }
     if (Array.isArray(data.nsmWorkflowSchedules)) {
@@ -517,6 +519,7 @@ export class WorkflowManager {
       updatedAt: Date.now(),
       stepCount: rec.steps.length,
       steps: rec.steps,
+      withoutSecrets: true,
     };
 
     // Not saved: the recording stays, for another stop when there is room.

@@ -1,6 +1,7 @@
 // "Is this the name of a secret" is asked in eight places. One table goes through the real way of every one of them.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { WorkflowManager } from '../extension-src/background/workflow-manager.ts';
 import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
 import { openPage } from './page.ts';
 import { openBrowser, type Options } from './sites.ts';
@@ -263,6 +264,20 @@ test('a recording says which secret it has left out: to the person, in the workf
   assert.equal(batch.steps.length, 3);
   assert.match(batch.note ?? '', /step 3 /);
   assert.match((await use<{ specCode: string }>('export_playwright')).specCode, /\/\/ .*pw.*left out/);
+});
+
+test('a recording is after a restart what it was before: an ordinary field keeps its text also beside a word like password', async () => {
+  const env = await site([
+    '<form id="password-reset"><div><input type="email" placeholder="E-mail"></div></form>',
+    '<div id="api-keys"><div><input placeholder="Name"></div></div>',
+    '<section id="secrets-manager"><input type="search" placeholder="Search"></section>',
+    '<form id="login"><input type="password" name="password"></form>',
+  ].join(''));
+  const { id, steps } = await record(env, (person) => env.page.document.querySelectorAll('input').forEach((field, i) => { field.value = `typed-${i}`; person('change', field); }));
+  assert.deepEqual(steps.slice(1).map((s) => [s.value, s.leftOut]), [['typed-0', undefined], ['typed-1', undefined], ['typed-2', undefined], [undefined, true]]);
+  const again = new WorkflowManager();
+  await again.init();
+  assert.deepEqual(again.workflows.get(id)?.steps, steps);
 });
 
 test('a scheduled run writes down which secret it did not fill', async () => {
