@@ -350,6 +350,16 @@ describe('setup', () => {
     for (const name of ['Claude Code', 'Cursor']) assert.match(again.out, new RegExp(`^ +${name} +: OK$`, 'm'));
   });
 
+  test('of two entries only the one that is switched off is called so, and the agent is not', async (t) => {
+    const entry = (name: string, ...more: string[]) => [`[mcp_servers.${name}]`, 'command = "npx"', 'args = ["not-simple-mcp"]', ...more];
+    toml(...entry('chrome', 'enabled = false'), ...entry('not-simple-mcp'));
+    const { out } = await run(t);
+    assert.match(out, /✔ Codex: added to .*\. chrome is switched off there/);
+    assert.match(out, /^ +Codex +: OK, chrome is switched off$/m);
+    toml(...entry('chrome', 'enabled = false'), ...entry('not-simple-mcp', 'enabled = false'));
+    assert.match((await run(t)).out, /^ +Codex +: SWITCHED OFF, Codex does not start chrome, not-simple-mcp$/m);
+  });
+
   test('the reason why the command of an agent failed comes before its warnings', async (t) => {
     fs.writeFileSync(at('bin/agent.mjs'), 'console.error("WARNING: a long one.\\nError: the table has no end\\n"); process.exit(1);');
     assert.match((await run(t)).out, /✖ Codex: .* is not changed: ".* mcp list --json" failed: Error: the table has no end\nWARNING: a long one\.$/m);

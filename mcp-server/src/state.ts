@@ -271,10 +271,21 @@ export function savePairing(browserId: string, pairing: Pairing, codeId: string)
   if (rest.length) retried(() => fs.truncateSync(file('hub-key'), Buffer.byteLength(`${key}\n`)));
   if (exists('bridge-token')) move(file('bridge-token'), file('bridge-token.retired'));
   if (known === null) move(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
-  const next: Pairings = {
+  writePairings({
     browsers: { ...known?.browsers, [browserId]: pairing },
     usedCodes: { ...known?.usedCodes, [codeId]: browserId },
-  };
+  });
+}
+
+/** The name that a paired browser has now. Does nothing for any other browser. */
+export function saveLabel(browserId: string, label: string) {
+  const known = loadPairings();
+  if (!known || !Object.hasOwn(known.browsers, browserId) || known.browsers[browserId].label === label) return;
+  known.browsers[browserId].label = label;
+  writePairings(known);
+}
+
+function writePairings(next: Pairings) {
   const temp = writeTemp('pairings.json', JSON.stringify(next, null, 2) + '\n');
   try {
     move(temp, file('pairings.json'));

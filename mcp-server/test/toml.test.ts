@@ -32,7 +32,8 @@ test('an entry in one line has nothing to lose when it holds only the program', 
   for (const inside of [' command = "npx", args = ["-y", "not-simple-mcp"] ', 'command="npx"', ' "command" = "a, cwd = 1", env = { A = "b", C = "d" }, args = [] ', ' url = "http://127.0.0.1:18991/mcp" ', ' command = "npx", env.A = "b" ']) {
     assert.equal(has(inside), true, inside);
   }
-  for (const inside of [' command = "npx", args = ["a"], tool_timeout_sec = 600 ', ' enabled = false, command = "npx" ', ' command = "npx", tools = { read_page = { approval_mode = "prompt" } } ', ' command = "npx", tools.read_page.approval_mode = "prompt" ']) {
+  for (const inside of [' command = "npx", args = ["a"], tool_timeout_sec = 600 ', ' enabled = false, command = "npx" ', ' command = "npx", tools = { read_page = { approval_mode = "prompt" } } ', ' command = "npx", tools.read_page.approval_mode = "prompt" ', ' command = "npx", env_vars = ["TOKEN"] ']) {
     assert.equal(has(inside), false, inside);
   }
+  assert.equal(hasOnlyProgram('[mcp_servers]\nnot-simple-mcp.command = "npx"\nnot-simple-mcp.env_vars = ["TOKEN"]\n', NAME), false);
 });

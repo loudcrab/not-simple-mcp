@@ -43,9 +43,9 @@ function agentState(agent: Agent) {
       ? 'NOT SET UP'
       : broken.length
         ? `BROKEN, the program of ${broken.join(', ')} is gone`
-        : off.length
+        : off.length === servers.length
           ? `SWITCHED OFF, ${agent.name} does not start ${off.join(', ')}`
-          : 'OK';
+          : `OK${off.length ? `, ${off.join(', ')} is switched off` : ''}`;
     return { name: agent.name, config: agent.config, ok: !broken.length, state, skill };
   } catch (err) {
     return { name: agent.name, config: agent.config, ok: false, state: `UNREADABLE, ${messageOf(err)}`, skill };
