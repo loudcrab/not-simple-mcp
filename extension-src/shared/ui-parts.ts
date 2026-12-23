@@ -1,3 +1,4 @@
+import { ClickGuard } from './click-guard.ts';
 import type { ApprovalDecision, Lifecycle } from './messages.ts';
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string;
@@ -121,14 +122,18 @@ function createUiParts() {
 
   /**
    * Fills a list that is drawn again every second or two. A row with a known key stays the same element with its first
-   * listeners, or the redraw would take the focus and the click a person has begun.
+   * listeners, or the redraw would take the focus and the click a person has begun. True when a row has come, gone or moved.
    */
-  function renderRows(container: HTMLElement, rows: [key: string, row: HTMLElement][]) {
+  function renderRows(container: HTMLElement, rows: [key: string, row: HTMLElement][]): boolean {
+    let changed = false;
     const keys = new Set(rows.map(([key]) => key));
     const known = new Map<string | undefined, HTMLElement>();
     for (const row of [...container.children] as HTMLElement[]) {
       if (keys.has(row.dataset.key ?? '')) known.set(row.dataset.key, row);
-      else row.remove();
+      else {
+        row.remove();
+        changed = true;
+      }
     }
     let place = container.firstElementChild;
     for (const [key, fresh] of rows) {
@@ -136,9 +141,15 @@ function createUiParts() {
       const row = known.get(key) ?? fresh;
       if (row !== fresh) morph(row, fresh);
       if (row === place) place = place.nextElementSibling;
-      else container.insertBefore(row, place);
+      else {
+        container.insertBefore(row, place);
+        changed = true;
+      }
     }
+    return changed;
   }
+
+  const guards = new WeakMap<HTMLElement, ClickGuard>();
 
   function renderApprovals(
     container: HTMLElement,
@@ -146,8 +157,9 @@ function createUiParts() {
     t: Translate,
     onResolve: (requestId: string, decision: ApprovalDecision) => void
   ) {
-    const shownAt = performance.now();
-    renderRows(container, approvals.map((app) => {
+    const guard = guards.get(container) ?? new ClickGuard();
+    guards.set(container, guard);
+    const changed = renderRows(container, approvals.map((app) => {
       const box = el('div', `nsm-approval-card ${app.riskTier === 'sensitive' ? 'sensitive' : ''}`.trim());
       const title = t('approval_title', { agent: app.agentName, tool: app.toolName });
       box.role = 'group';
@@ -166,13 +178,12 @@ function createUiParts() {
         ['allow_session', '', 'allow_session'],
         ['allow_domain', '', 'allow_domain'],
       ] as const) {
-        // A click meant for what was here a moment ago answers nothing.
-        const answer = () => performance.now() - shownAt > 500 && onResolve(app.requestId, decision);
-        btns.append(textButton(t(key), answer, cls));
+        btns.append(textButton(t(key), () => guard.counts() && onResolve(app.requestId, decision), cls));
       }
       box.append(btns);
       return [app.requestId, box];
     }));
+    if (changed) guard.changed();
   }
 
   function renderSessions(
@@ -182,7 +193,7 @@ function createUiParts() {
     lang: string | undefined,
     handlers: SessionHandlers
   ) {
-    if (sessions.length === 0) return renderRows(container, [['', el('div', 'nsm-empty', t('no_sessions'))]]);
+    if (sessions.length === 0) return void renderRows(container, [['', el('div', 'nsm-empty', t('no_sessions'))]]);
     renderRows(container, sessions.map((s) => {
       const row = el('div', 'nsm-row');
       const avatar = el('span', 'nsm-avatar', (s.groupTitle || '?').trim().charAt(0).toUpperCase());
