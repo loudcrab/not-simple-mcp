@@ -82,7 +82,7 @@ describe('the hub changes between the two connections, and another program has t
     process.env.NSM_PORT = String(port);
     let command!: Promise<Response>;
     const between = await changeHub(() => (command = api('/api/tool', { tool: 'browser_targets', arguments: { label: 'private' } })), '"proof"', () => (data) => data);
-    assert.equal((await soon(command)).status, 200);
+    assert.equal((await soon(command, 15_000)).status, 200);
     assert.doesNotMatch(between.toHub, /authorization|private/i);
   });
 

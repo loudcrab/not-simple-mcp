@@ -29,7 +29,7 @@ import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing, type Pairi
 const PING_EVERY_MS = 15_000;
 /** A browser that lost its hub needs a moment to find the new one. */
 const CONNECT_WAIT_MS = 2000;
-/** The same for a hub that has just started: a paired browser looks for it every 5 seconds. */
+/** The same for a hub that has just started: a browser looks for it every 5 seconds, one with an extension of 2.4 every 6.4. */
 const START_WAIT_MS = 8000;
 const CALL_TIMEOUT_MS = 95_000;
 const MAX_CALL_TIMEOUT_MS = 620_000;
@@ -123,6 +123,7 @@ export class BrowserLinks {
   /** See HelloChallenge: there is one of these objects for each time a hub takes the port. */
   readonly listenId = newNonce();
   private readonly since = Date.now();
+  private closed = false;
   private readonly peers = new Map<string, Peer>();
   private readonly pending = new Map<string, PendingCall>();
   private readonly codes = new Map<string, PairingCode>();
@@ -420,23 +421,30 @@ export class BrowserLinks {
 
   // ─── calls ──────────────────────────────────────────────────────────────────
 
-  /** Whether a browser is paired, also when that cannot be read now. */
-  private anyPaired(): boolean {
+  /** Whether a browser is paired or one with an extension of 2.4 may connect. A list that cannot be read now does not say no. */
+  private oneMayCome(): boolean {
     try {
-      return Object.keys(loadPairings()?.browsers ?? {}).length > 0;
+      return legacyToken() !== null || Object.keys(loadPairings()?.browsers ?? {}).length > 0;
     } catch {
       return true;
     }
   }
 
-  private async anyBrowser() {
+  /** Waits for a browser, but not longer than somebody waits for the call. */
+  private async anyBrowser({ timeoutMs = Infinity, signal }: CallOptions = {}) {
     if (this.connected().length > 0) return;
-    const end = Math.max(Date.now() + CONNECT_WAIT_MS, this.anyPaired() ? this.since + START_WAIT_MS : 0);
-    while (this.connected().length === 0 && Date.now() < end) await sleep(50);
+    const now = Date.now();
+    const end = Math.min(now + timeoutMs, Math.max(now + CONNECT_WAIT_MS, this.oneMayCome() ? this.since + START_WAIT_MS : 0));
+    while (this.connected().length === 0 && Date.now() < end) {
+      if (this.closed) throw this.shuttingDown();
+      if (signal?.aborted) throw new NsmError('CANCELLED', 'The call was cancelled');
+      await sleep(50);
+    }
   }
+
   async call(sessionId: string, tool: string, args: Args, { timeoutMs = callTimeoutMs(tool, args), signal }: CallOptions = {}): Promise<unknown> {
     for (const ended of this.away.values()) ended.delete(sessionId);
-    await this.anyBrowser();
+    await this.anyBrowser({ timeoutMs, signal });
     const peer = this.target(sessionId, args.browserId);
     const prepared = prepareCall(tool, args, { legacy: peer.legacy });
     const paths = new Set<string>();
@@ -490,10 +498,10 @@ export class BrowserLinks {
   }
 
   /** The browser_targets tool. */
-  async targets(sessionId: string, args: Args): Promise<unknown> {
+  async targets(sessionId: string, args: Args, options?: CallOptions): Promise<unknown> {
     const action = args.action || 'list';
     const label = String(args.label || '').trim();
-    await this.anyBrowser();
+    await this.anyBrowser(options);
     if (action === 'list') {
       const browsers = this.list(sessionId);
       return { connectedCount: browsers.length, selectedBrowserId: browsers.find((b) => b.selected)?.browserId ?? null, browsers };
@@ -531,11 +539,14 @@ export class BrowserLinks {
     this.sessionBrowser.delete(sessionId);
   }
 
+  private shuttingDown = () => new NsmError('CONNECTION_LOST', 'The hub is shutting down');
+
   close() {
+    this.closed = true;
     clearInterval(this.heartbeat);
     for (const [requestId, call] of [...this.pending]) {
       if (!call.legacy) this.send(call.ws, { type: 'CANCEL_CALL', requestId, reason: 'client-disconnected' });
-      call.reject(new NsmError('CONNECTION_LOST', 'The hub is shutting down'));
+      call.reject(this.shuttingDown());
     }
   }
 }

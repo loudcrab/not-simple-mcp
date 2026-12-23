@@ -103,9 +103,9 @@ describe('a program that had the port before the hub and passes on what it took'
     between.letGo();
     await startHub();
     between.passOn();
-    assert.equal((await soon(command)).status, 200);
+    assert.equal((await soon(command, 15_000)).status, 200);
     assert.equal((await started).mode, 'secondary-client');
-    assert.equal(((await soon(agent.callExtensionTool('s', 'browser_targets') as Promise<Json>))).connectedCount, 0);
+    assert.equal((await soon(agent.callExtensionTool('s', 'browser_targets') as Promise<Json>, 15_000)).connectedCount, 0);
     // It did pass the questions and the proofs on.
     assert.equal(between.passed.toClients.match(/"proof"/g)?.length, 2);
     assert.doesNotMatch(between.passed.toHub, /authorization|private|mcp-client/i);

@@ -419,7 +419,7 @@ export class NotSimpleMcpCoordinator {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (this.browsers) {
-      const result = tool === 'browser_targets' ? await this.browsers.targets(sessionId, args) : await this.browsers.call(sessionId, tool, args, options);
+      const result = tool === 'browser_targets' ? await this.browsers.targets(sessionId, args, options) : await this.browsers.call(sessionId, tool, args, options);
       return markUntrusted(tool, result);
     }
     if (!this.link.connected) throw this.lastError ?? new NsmError('NOT_CONNECTED', `Not connected to the hub on port ${this.port}`);
