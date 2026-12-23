@@ -226,8 +226,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
-// Global Emergency Stop keyboard shortcut
-chrome.commands?.onCommand?.addListener((command) => {
+chrome.commands?.onCommand?.addListener((command, tab) => {
+  // Chrome opens the panel only while the key press counts: nothing may be awaited before this call.
+  if (command === 'open-side-panel' && tab) chrome.sidePanel.open({ windowId: tab.windowId }).catch(console.error);
   if (command === 'emergency-stop-all') {
     emergencyStopAll().catch(console.error);
   }

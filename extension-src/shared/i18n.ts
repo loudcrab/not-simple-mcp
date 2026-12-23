@@ -34,7 +34,7 @@ declare global {
       tabs_other: '{n} tabs',
       // Common & Header
       app_name: 'Not Simple MCP',
-      open_sidepanel_title: 'Open side panel',
+      open_sidepanel_title: 'Open side panel (Ctrl+Shift+Y)',
       open_options_title: 'Settings',
       emergency_stop_title: 'Stop all agents (Ctrl+Shift+X)',
       emergency_stop_btn: 'Stop all',
@@ -296,7 +296,7 @@ declare global {
       tabs_other: '{n} вкладки',
       // Common & Header
       app_name: 'Not Simple MCP',
-      open_sidepanel_title: 'Боковая панель',
+      open_sidepanel_title: 'Боковая панель (Ctrl+Shift+Y)',
       open_options_title: 'Настройки',
       emergency_stop_title: 'Остановить всех агентов (Ctrl+Shift+X)',
       emergency_stop_btn: 'Остановить всех',

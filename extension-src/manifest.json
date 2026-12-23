@@ -59,6 +59,13 @@
     "<all_urls>"
   ],
   "commands": {
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Open the Not Simple MCP side panel"
+    },
     "emergency-stop-all": {
       "suggested_key": {
         "default": "Ctrl+Shift+X",
