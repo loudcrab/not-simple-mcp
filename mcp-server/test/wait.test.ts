@@ -78,6 +78,17 @@ describe('a call that waits for the browser', () => {
     assert.ok(ms > 900 && ms < 5000, `${ms} ms`);
   });
 
+  test('and asks for the list of browsers ends within its own time limit, and when it is cancelled', async () => {
+    const list = (options: { timeoutMs?: number; signal?: AbortSignal }) => failure(hub.callExtensionTool('s', 'browser_targets', { action: 'list' }, options));
+    const { ms } = await list({ timeoutMs: 500 });
+    assert.ok(ms > 400 && ms < 1500, `${ms} ms`);
+    const stop = new AbortController();
+    const work = list({ signal: stop.signal });
+    await sleep(200);
+    stop.abort();
+    assert.match((await soon(work)).message, /was cancelled/);
+  });
+
   test('ends when its hub closes', async () => {
     const work = failure(hub.callExtensionTool('s', 'read_page', { tabId: 1 }));
     await sleep(200);
@@ -114,6 +125,62 @@ describe('a call that waits for the browser', () => {
     if (sent) second.send({ type: 'TOOL_RESULT', requestId: sent.requestId, success: true, result: { held: true } });
     assert.equal((await soon(work)).held, true);
     assert.equal(calls(second).length, 0);
+  });
+});
+
+describe('a call that names its browser, while another one is connected', () => {
+  let key = '';
+  let other: Awaited<ReturnType<typeof browser>>;
+  beforeEach(async () => {
+    key = (await pair({ id: 'brw_a', label: 'Work' })).key;
+    const second = (await pair({ id: 'brw_b', label: 'Work laptop' })).key;
+    await restartHub();
+    other = await browser({ id: 'brw_b', label: 'Work laptop', secret: second });
+  });
+  const comes = (label = 'Work') => browser({ id: 'brw_a', label, secret: key });
+
+  test('waits for that browser when it is paired and has not come yet, by its id or its name', async () => {
+    const work = ['brw_a', 'Work', 'work'].map((browserId, i) => call('read_page', { tabId: 1, browserId }, `s${i}`));
+    const select = call('browser_targets', { action: 'select', label: 'Work' }, 's3');
+    await sleep(300);
+    const ext = await comes();
+    assert.deepEqual((await soon(Promise.all(work))).map((r) => r.from), ['brw_a', 'brw_a', 'brw_a']);
+    assert.equal((await soon(select)).browserId, 'brw_a');
+    assert.deepEqual([calls(ext).length, calls(other).length], [3, 0]);
+  });
+
+  test('also waits when the browser got another name after it was paired', async () => {
+    const work = call('read_page', { tabId: 1, browserId: 'Home' });
+    await sleep(300);
+    await comes('Home');
+    assert.equal((await soon(work)).from, 'brw_a');
+  });
+
+  test('does not wait for a browser that is there, or when all of them are', async () => {
+    const { ms } = await failure(call('read_page', { tabId: 1, browserId: 'laptop' }));
+    assert.ok(ms < 1000, `${ms} ms`);
+    await comes();
+    const wrong = await failure(call('read_page', { tabId: 1, browserId: 'nobody' }));
+    assert.match(wrong.message, /No connected browser matches 'nobody'/);
+    assert.ok(wrong.ms < 1000, `${wrong.ms} ms`);
+  });
+
+  test('ends in its time and never goes to the other browser', async () => {
+    const { message, ms } = await failure(hub.callExtensionTool('s', 'read_page', { tabId: 1, browserId: 'Work' }, { timeoutMs: 1000 }));
+    assert.match(message, /No connected browser matches 'Work'\. Connected: brw_b \(Work laptop\)/);
+    assert.ok(ms > 900 && ms < 3000, `${ms} ms`);
+    assert.equal(calls(other).length, 0);
+  });
+
+  test('ends when it is cancelled, and does not start when the browser comes', async () => {
+    const stop = new AbortController();
+    const work = failure(hub.callExtensionTool('s', 'read_page', { tabId: 1, browserId: 'brw_a' }, { signal: stop.signal }));
+    await sleep(200);
+    stop.abort();
+    assert.match((await soon(work)).message, /was cancelled/);
+    const ext = await comes();
+    await sleep(200);
+    assert.equal(calls(ext).length, 0);
   });
 });
 

@@ -10,13 +10,19 @@ interface Statement {
   value?: number;
 }
 
-const TOKEN = /"""(?:\\[^]|[^\\])*?"""+|'''[^]*?'''+|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#.*|\n|[[\]{}=.,]|[^\s[\]{}=.,#"']+/g;
+const TOKEN = /"""(?:\\[^]|[^\\])*?"""+|'''[^]*?'''+|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|\n|[[\]{}=.,]|[^\s[\]{}=.,#"']+/g;
 
 function plain(word: string): string {
   if (word.startsWith("'")) return word.slice(1, -1);
-  return word.startsWith('"') ? String(JSON.parse(word)) : word;
+  try {
+    return word.startsWith('"') ? String(JSON.parse(word)) : word;
+  } catch {
+    // An escape that only TOML has. The names looked for here have none.
+    return word;
+  }
 }
 
+/** Those of a file, or of the inside of a table in one line, where a comma ends them. */
 function statements(text: string): Statement[] {
   const found: Statement[] = [];
   let table: string[] = [];
@@ -35,7 +41,10 @@ function statements(text: string): Statement[] {
   };
   for (const token of text.matchAll(TOKEN)) {
     const word = token[0];
-    if (word === '\n' && depth === 0) finish();
+    if ((word === '\n' || word === ',') && depth === 0) {
+      finish();
+      continue;
+    }
     if (word === '\n' || word.startsWith('#')) continue;
     if (word === '[' || word === '{') depth++;
     if (word === ']' || word === '}') depth--;
@@ -53,8 +62,10 @@ const ofServer = (text: string, server: string) =>
 
 /** Whether the entry has nothing that `codex mcp add` would take away. False also for a form that is not known here. */
 export function hasOnlyProgram(text: string, server: string): boolean {
+  const isProgram = (key: string) => /^(command|args|url|env(\..*)?)$/.test(key);
+  const inOneLine = (from: number, to: number) => statements(text.slice(from + 1, to - 1)).every(({ name }) => isProgram(name.join('.')));
   const own = ofServer(text, server);
-  return own.length > 0 && own.every(({ key, value }) => (key ? /^(command|args|url|env(\..*)?)$/.test(key) : value === undefined));
+  return own.length > 0 && own.every(({ key, value, end }) => (key ? isProgram(key) : value === undefined || inOneLine(value, end)));
 }
 
 export interface Program {
