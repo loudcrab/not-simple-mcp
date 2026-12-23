@@ -40,6 +40,12 @@ test('the archive for the store is the extension and nothing else', () => {
   assert.deepEqual(namesIn('not-simple-mcp-cws-extension.zip').sort(), files.toSorted());
 });
 
+test('the licences of the code of others go along, and no script names a map that is not there', () => {
+  const licences = read('THIRD-PARTY-LICENSES.txt');
+  for (const owner of ['Johan Nordberg', 'Anthony Dekker', 'Colin McDonnell']) assert.ok(licences.includes(owner), owner);
+  assert.deepEqual(files.filter((f) => f.endsWith('.js') && read(f).includes('sourceMappingURL=')), []);
+});
+
 test('the bundle has the built program and the built extension, and no sources of the extension', () => {
   const names = namesIn('not-simple-mcp-bundle.zip');
   for (const file of ['extension/manifest.json', 'mcp-server/dist/index.js', 'install.cmd', 'install.ps1']) assert.ok(names.includes(file), file);
