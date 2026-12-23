@@ -36,6 +36,7 @@ description: >-
 - Give every concurrent agent a distinct `--session <id>` (`lifecycle`: `"ephemeral"` auto-closes temp tabs, `"keep"` pins with `📌`, `"auto"` collapses idle groups).
 - When the work is done, call **`tabs_manage_mcp`** `{"action":"complete"}`: the group gets `✅` and the person is told that you finished. A pause in calls only makes the group idle.
 - Call **`request_user_tab`** (`{"hint":"Inspect open dashboard"}`) to request access to an already-open personal tab outside your Tab Group (`shared: true`, protected from auto-close).
+- A tab with unsaved changes is not closed: the answer names it. Ask the user before you discard them (`navigate` with `force: true`, then close again).
 - Call **`update_plan`** (`{"domains":[...],"approach":"..."}`) upfront for multi-domain flows.
 
 ---
@@ -62,9 +63,9 @@ Use **`userscript_manager`** whenever the user wants persistent site modificatio
 ### C. Incremental DOM Diffs, Fast Batch Forms, Ref Drag & Occlusion Hit-Testing
 - **`read_page`**: Pierces open & closed Shadow DOM + `<slot>`. Pass **`diff: true`** after interactions to receive compact `added` / `removed` / `changed` `[ref_N]` deltas (~85% fewer tokens).
 - **`form_input`**: Fill single controls (`ref` or `selector`) OR an entire form in one call via **`fields: [{ ref, value }, ...]`** + **`submitRef` / `submitKey: "Enter"`** + **`includeSnapshot: "diff"`**.
-- **`computer`**: Supports **`start_ref` -> `ref`** drag-and-drop (`left_click_drag`), **`includeSnapshot`**, `noFocusWarning` on `type`, and automatic Shadow-piercing **occlusion hit-testing** (`occlusionWarning` when a modal, backdrop, or sticky header covers the click target).
+- **`computer`**: Supports **`start_ref` -> `ref`** drag-and-drop (`left_click_drag`), **`includeSnapshot`**, `noFocusWarning` on `type`, **`long_press`** (`duration` in seconds, 1 by default, up to 10), and automatic Shadow-piercing **occlusion hit-testing** (`occlusionWarning` when a modal, backdrop, or sticky header covers the click target).
 - **`protected_input`** (`tabId`, `ref` or `selector`): never ask the user to send a password or a code in the chat. This opens a window of the extension where they type it, and the value goes straight into the field: you only learn that it is filled, then press the sign-in button yourself. Do not run `javascript_tool`, userscripts, logpoints, mocks or an `initScript` on that page before (reload it if you did). While the page is open, those tools and raw data (cookies, storage, heap, request bodies) are closed for that site.
-- **`navigate`**: Supports **`initScript`** (`Page.addScriptToEvaluateOnNewDocument` before app hydration), `clearInitScripts`, **`ignoreCache: true`** hard reload, and `relaxCoop: true`.
+- **`navigate`**: Without `tabId` it opens the address in the only tab of your session or in a new one, and names the tab. Supports **`initScript`** (`Page.addScriptToEvaluateOnNewDocument` before app hydration), `clearInitScripts`, **`ignoreCache: true`** hard reload, and `relaxCoop: true`.
 
 ### D. Runtime Logpoints, Preserve-Log, Memory Leaks, CWV Insights, Video & WebAuthn
 - **`set_logpoints`**: Non-breaking runtime logpoints (`add`, `list`, `remove`, `clear`) via `Debugger.setBreakpointByUrl` (`urlPattern`, `lineNumber`, `expression`, `condition`) — outputs `[NSM Logpoint]` straight to `read_console_messages`.
@@ -78,4 +79,4 @@ Use **`userscript_manager`** whenever the user wants persistent site modificatio
 - **`chrome_context`**: `list_all_tabs`, `search_history`, `search_bookmarks`, `add_bookmark`, `delete_bookmark`, `search_downloads`, plus **`list_extensions`** & **`reload_extension`** (zero-permission self-reload or optional `management` permission for other unpacked extensions).
 
 ### E. Turbo Search, Extraction, Storage, Files, WebMCP & Tracing
-- **`web_search`** (11 engines + `openTopN`), **`parallel_extract`** & **`extract_markdown`** (with Service Worker `fetch()` fallback on non-scriptable pages like Chrome Web Store), **`semantic_tab_search`**, **`execute_page_tool`** (WebMCP), **`a11y_seo_audit`**, **`emulate_environment`**, **`resize_window`**, **`storage_manager`**, **`upload_image`**, **`file_upload`**, **`gif_creator`**, **`pick_from_page`**, **`tab_ui_overlay`**, **`browser_batch`**, and **`session_trace`** (`savePath` supported for zero-context disk writes).
+- **`web_search`** (11 engines + `openTopN`), **`parallel_extract`** & **`extract_markdown`** (with Service Worker `fetch()` fallback on non-scriptable pages like Chrome Web Store), **`semantic_tab_search`**, **`execute_page_tool`** (WebMCP), **`a11y_seo_audit`**, **`emulate_environment`**, **`resize_window`**, **`storage_manager`**, **`upload_image`**, **`file_upload`**, **`gif_creator`**, **`pick_from_page`**, **`tab_ui_overlay`**, **`browser_batch`** (up to several of your own tabs: a step may have its own `tabId`), and **`session_trace`** (`savePath` supported for zero-context disk writes).

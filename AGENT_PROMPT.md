@@ -31,6 +31,7 @@ If a call says that the extension is not paired or not connected, run `doctor` a
   - **`keep`**: Pins group with `📌` and preserves tabs for the user (`present_result`).
   - **`auto`**: Collapses after 18 s without a call (the group is idle, not finished), auto-cleans after idle timeout.
 - Call `tabs_manage_mcp` with `action: "complete"` when the work is done: the group gets `✅` and the person is told that you finished. Silence never counts as finished.
+- A tab with unsaved changes is not closed: the answer names it. Ask the user before you discard them.
 
 ---
 
