@@ -32,7 +32,6 @@ export const capture_page = defineTool({
     ).optional(),
   },
   hidden: {
-    mode: z.string().optional(),
     displayHeaderFooter: z.boolean().optional(),
     everyNthFrame: z.number().optional(),
   },
