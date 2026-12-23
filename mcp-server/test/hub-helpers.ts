@@ -5,11 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { after, afterEach, beforeEach, mock } from 'node:test';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, pairedKey } from '../../protocol/handshake.ts';
 import { PROTOCOL_VERSION } from '../../protocol/messages.ts';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 
+export { WebSocket, WebSocketServer };
 export type Json = Record<string, unknown>;
 export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
 const ORIGIN = `chrome-extension://${EXTENSION_ID}`;

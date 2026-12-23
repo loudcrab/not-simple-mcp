@@ -87,6 +87,7 @@ await esbuild.build({
     'options',
     'popup',
     'sidepanel',
+    'welcome',
   ].map(source),
   format: 'iife',
 });

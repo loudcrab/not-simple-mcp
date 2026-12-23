@@ -22,7 +22,7 @@ import {
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { assertNoQuestion } from '../page-questions.ts';
-import { holderOf, inTab } from '../running-call.ts';
+import { holderOf, inTab, type RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { pickElement, TARGETS } from './find.ts';
@@ -663,11 +663,10 @@ export class InputTools {
     });
   }
 
-  async handleFileUpload(tabId: number, args: ToolArgs<'file_upload'>) {
-    const files = args.files;
-    if (!Array.isArray(files) || files.length === 0) {
-      throw new Error('files array ([{ name, mimeType, base64 }]) is required for file_upload');
-    }
+  /** The contents come only now, when the user has allowed the call. */
+  async handleFileUpload(tabId: number, args: ToolArgs<'file_upload'>, call?: RunningCall) {
+    const files = args.files ?? (args.paths?.length && call?.readFiles ? await call.race(call.readFiles(args.paths)) : []);
+    if (files.length === 0) throw new NsmError('INVALID_ARGS', 'InvalidArgsError: file_upload: paths is required');
     return this.injectFilesIntoPage(tabId, files, { ref: args.ref, coordinate: args.coordinate });
   }
 
