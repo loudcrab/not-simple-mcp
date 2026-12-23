@@ -1,6 +1,6 @@
 // Not Simple MCP: while a picture is taken for an agent, the sensitive fields of this frame that show their text show dots.
 // cdp/take-picture.ts puts it into every frame before the first picture of a page.
-import { isMaskedByStyle, isSensitiveField } from '../shared/sensitive.ts';
+import { isSensitiveField } from '../shared/sensitive.ts';
 import { shadowRootOf } from '../shared/shadow-root.ts';
 
 (function () {
@@ -22,11 +22,14 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     (el.value !== '' || el.validity.badInput) &&
     el.offsetWidth > 0;
 
+  /** A font of dots is not enough: when its file has not come, Chrome draws the letters. */
+  const hasDots = (el: Element) => (getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string }).webkitTextSecurity !== 'none';
+
   function openFields(root: Document | ShadowRoot = document): TextField[] {
     types.observe(root, { subtree: true, attributeFilter: ['type'], attributeOldValue: true });
     return [...root.querySelectorAll('*')].flatMap((el) => {
       const inner = shadowRootOf(el);
-      return [...(showsText(el) && isSensitiveField(el) && !isMaskedByStyle(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
+      return [...(showsText(el) && isSensitiveField(el) && !hasDots(el) ? [el] : []), ...(inner ? openFields(inner) : [])];
     });
   }
 

@@ -113,6 +113,15 @@ test('what reading hides is what a picture hides, in every kind of field', async
   assert.deepEqual(site.pictures, [others]);
 });
 
+test('a field that only a font hides has dots too: the file of the font may not have come', async () => {
+  const seen: string[] = [];
+  const site: Site = openSite('<style>.font { font-family: text-security-disc, Arial }</style><input id="pw" class="font" name="password" value="hunter2">', {
+    meanwhile: () => seen.push(site.field('pw').style.getPropertyValue(DOTS)),
+  });
+  assert.match((await site.screenshot()).note, NOTE);
+  assert.deepEqual(seen, ['disc']);
+});
+
 test('a half-typed number has no value, and is covered all the same', async () => {
   const site = openSite('<input id="code" type="number" name="cvv">');
   Object.defineProperty(site.field('code'), 'validity', { value: { badInput: true } });
