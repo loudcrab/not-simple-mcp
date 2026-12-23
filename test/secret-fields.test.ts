@@ -143,6 +143,9 @@ test('a field for a mail, a name or an address holds no secret, whatever its lab
   for (const words of ['one-time-code', 'cc-number', 'off', 'on', 'nope']) assert.deepEqual(await hiddenLabels(labels, `autocomplete="${words}"`), labels, words);
   assert.deepEqual(await hiddenLabels(['City'], 'type="email" autocomplete="current-password"'), ['City']);
   assert.deepEqual(await hiddenLabels(['City'], 'autocomplete="email" name="access_token"'), ['City']);
+  // In India the PIN code is a postal code.
+  assert.deepEqual(await hiddenLabels(['City'], 'autocomplete="shipping postal-code" name="pin_code"'), []);
+  assert.deepEqual(await hiddenLabels(['City'], 'name="pin_code"'), ['City']);
 });
 
 const FILLED: Record<string, string> = {

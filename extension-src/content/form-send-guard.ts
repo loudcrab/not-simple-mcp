@@ -2,7 +2,7 @@
 // The value is found under up to 3 layers of %XX percent-encoding, '+' space encoding, or Base64.
 // Put into a page when an agent first acts there, in the isolated world: other pages have none of it.
 import type { ContentMessage } from '../shared/messages.ts';
-import { isSecretField } from '../shared/sensitive.ts';
+import { isPasswordField, isSecretField } from '../shared/sensitive.ts';
 
 (function () {
   if ('__nsmSendGuard' in window && window.__nsmSendGuard) return;
@@ -76,7 +76,7 @@ import { isSecretField } from '../shared/sensitive.ts';
   function rememberSecret(field: TextField) {
     const clean = String(field.value || '').trim();
     if (clean.length < 6 || clean.length > 512) return;
-    capturedSecrets.set(clean, { isPassword: isPasswordField(field) || capturedSecrets.get(clean)?.isPassword === true });
+    capturedSecrets.set(clean, { isPassword: isForPassword(field) || capturedSecrets.get(clean)?.isPassword === true });
     const [oldest] = capturedSecrets.keys();
     if (capturedSecrets.size > 40) capturedSecrets.delete(oldest);
   }
@@ -113,9 +113,8 @@ import { isSecretField } from '../shared/sensitive.ts';
   /** A person typed into it for an agent, see page/protected-field.ts. */
   const isProtected = (el: Element) => Boolean(window.__nsmProtectedFields?.includes(el as TextField));
 
-  function isPasswordField(el: Element) {
-    if (isProtected(el)) return true;
-    return (el.getAttribute('type') || '').toLowerCase() === 'password' || /password|(?:^|\s)cc-/i.test(el.getAttribute('autocomplete') || '');
+  function isForPassword(el: Element) {
+    return isProtected(el) || isPasswordField(el) || /password|(?:^|\s)cc-/i.test(el.getAttribute('autocomplete') || '');
   }
 
   function isSensitiveInput(node: EventTarget | null): node is TextField {
@@ -125,7 +124,7 @@ import { isSecretField } from '../shared/sensitive.ts';
     if (tag !== 'input' && tag !== 'textarea') return false;
     // The page itself has put it there, nobody typed it.
     if ((el.getAttribute('type') || '').toLowerCase() === 'hidden') return false;
-    return isSecretField(el) || isPasswordField(el);
+    return isSecretField(el) || isForPassword(el);
   }
 
   if (typeof document !== 'undefined' && document.addEventListener) {

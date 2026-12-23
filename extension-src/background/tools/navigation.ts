@@ -188,7 +188,7 @@ export class NavigationTools {
 
     const startedAt = Date.now();
     let idleSince: number | null = null;
-    if (text) await ensureAccessibilityScript(tabId);
+    if (selector || text) await ensureAccessibilityScript(tabId);
     // Requests are counted only while the debugger is attached; those sent before that end before the page is complete.
     if (networkIdle) await this.ctx.cdp.ensureAttached(tabId);
 

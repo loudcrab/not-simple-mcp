@@ -238,6 +238,23 @@ test('several words in autocomplete are read one by one: in a read, by the form 
   assert.deepEqual(forms.map((form) => form.dispatchEvent(new env.page.window.Event('submit', { bubbles: true, cancelable: true }))), words.map((_, i) => i === 6));
 });
 
+test('the form guard knows a password that the page shows, and an element that is no password any more', async () => {
+  /** Whether a form with this field goes to `action` after the page has changed it and a person has typed into it. */
+  const goes = async (action: string, change: (field: HTMLInputElement) => void, value: string) => {
+    const { page } = await site(`<form action="${action}"><input name="field1" type="password"></form>`);
+    page.inject('content/form-send-guard.js');
+    const field = page.document.querySelector('input')!;
+    change(field);
+    field.value = value;
+    field.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+    return field.form!.dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
+  };
+  assert.equal(await goes('/sign-in', () => {}, 'made-up-1'), false);
+  assert.equal(await goes('/sign-in', (field) => { field.type = 'text'; }, 'made-up-1'), false);
+  assert.equal(await goes('https://maps.example/', (field) => { Object.assign(field, { type: 'text', name: 'city' }); }, 'Trondheim'), true);
+  assert.equal(await goes('https://search.example/', (field) => { field.type = 'search'; }, 'flights to Riga'), true);
+});
+
 const LOGIN = '<label>Email <input id="mail"></label><label>Password <input id="pw" type="password"></label><button>Sign in</button>';
 test('a recording says which secret it has left out: to the person, in the workflow and in every use of it', async () => {
   const env = await site(LOGIN);

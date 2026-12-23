@@ -10,10 +10,11 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
   const WITHOUT_TEXT = ['password', 'hidden', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'image'];
   let restore: (() => () => void)[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Password fields the page has shown since the cover, also when it has hidden them again. */
+  /** Fields the page has opened since the cover, also when it has hidden them again or put them out: some pages put another field in the place of a password. */
   let shown = 0;
-  const types = new MutationObserver((changes) => {
+  const watcher = new MutationObserver((changes) => {
     shown += changes.filter(({ oldValue }) => oldValue?.toLowerCase() === 'password').length;
+    for (const node of changes.flatMap(({ addedNodes }) => [...addedNodes])) if (node instanceof Element) shown += openFields(node).length;
   });
 
   /** A half-typed number or date has no value, and the person sees it all the same. */
@@ -25,9 +26,9 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
   /** A font of dots is not enough: when its file has not come, Chrome draws the letters. */
   const hasDots = (el: Element) => (getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string }).webkitTextSecurity !== 'none';
 
-  function openFields(root: Document | ShadowRoot = document): TextField[] {
-    types.observe(root, { subtree: true, attributeFilter: ['type'], attributeOldValue: true });
-    return [...root.querySelectorAll('*')].flatMap((el) => {
+  function openFields(root: Document | ShadowRoot | Element = document): TextField[] {
+    watcher.observe(root, { subtree: true, childList: true, attributeFilter: ['type'], attributeOldValue: true });
+    return [...(root instanceof Element ? [root] : []), ...root.querySelectorAll('*')].flatMap((el) => {
       const inner = shadowRootOf(el);
       // The rule remembers it, also an empty one, for the time after its "show" button.
       if (el instanceof HTMLInputElement && el.type === 'password') isSensitiveField(el);
@@ -64,7 +65,7 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   function putBack() {
     clearTimeout(timer);
-    types.disconnect();
+    watcher.disconnect();
     restore.map((undo) => undo()).forEach((scrollBack) => scrollBack());
     restore = [];
   }

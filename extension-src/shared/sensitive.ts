@@ -203,17 +203,26 @@ function isSecretLabel(label: string): boolean {
   return ![ORDINARY_RE, ABOUT_LABEL_RE, CONTACT_LABEL_RE, OTHER_LABEL_RE].some((other) => other.test(words));
 }
 
+/** What a page calls a field. */
+const nameOf = (el: Element): string => `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''}`.trim() || labelsOf(el).join(' ').trim();
+
+/** A password field, also while a "show" button of the page makes a text field of it. With another name the page uses the element for another field. */
+export function isPasswordField(el: Element): boolean {
+  const type = el.getAttribute('type')?.toLowerCase() || 'text';
+  const known = (window.__nsmPasswordFields ??= new WeakMap());
+  if (type === 'password') known.set(el, nameOf(el));
+  return type === 'password' || (type === 'text' && known.has(el) && known.get(el) === nameOf(el));
+}
+
 /** The page says that a field is for a secret: by its look, its type, its autocomplete, its names in code or its label. */
 export function isSecretField(el: Element): boolean {
   const tag = el.tagName ? el.tagName.toLowerCase() : '';
   const type = (tag === 'input' && el.getAttribute('type')?.toLowerCase()) || '';
   if ((tag !== 'input' && tag !== 'textarea') || WITHOUT_TEXT.has(type)) return isMaskedByStyle(el);
-  // A "show" button makes a text field of it, and it is still the same password.
-  if (type === 'password') (window.__nsmPasswordFields ??= new WeakSet()).add(el);
-  if (type === 'hidden' || window.__nsmPasswordFields?.has(el)) return true;
+  if (type === 'hidden' || isPasswordField(el)) return true;
   const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
   if (autocomplete.some((word) => SENSITIVE_AUTOCOMPLETE.has(word))) return true;
-  if (['name', 'id'].some((name) => isSecretName(el.getAttribute(name) || ''))) return true;
+  if (!autocomplete.includes('postal-code') && ['name', 'id'].some((name) => isSecretName(el.getAttribute(name) || ''))) return true;
   const isOrdinary = type === 'search' || type === 'email' || autocomplete.some((word) => ORDINARY_AUTOCOMPLETE_RE.test(word));
   return (!isOrdinary && labelsOf(el).some(isSecretLabel)) || isMaskedByStyle(el);
 }
