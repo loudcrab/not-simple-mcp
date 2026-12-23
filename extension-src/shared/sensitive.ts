@@ -13,7 +13,7 @@ const SENSITIVE_AUTOCOMPLETE = new Set([
   'one-time-code',
 ]);
 const SENSITIVE_NAME_RE =
-  /(?:^|[\s_\-.])(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|bearer|credit[_-]?card|card[_-]?num(?:ber)?|cc[_-]?num|cvv|cvc|csc|ssn|social[_-]?sec|pin[_-]?code|security[_-]?code)(?:$|[\s_\-.])/i;
+  /(?:^|[\s_\-.])(?:pass(?:word|wd|phrase)?|secret|token|api[\s_-]?key|access[\s_-]?key|private[\s_-]?key|client[\s_-]?secret|auth[\s_-]?token|bearer|credit[\s_-]?card|card[\s_-]?num(?:ber)?|cc[\s_-]?num|cvv|cvc|csc|ssn|social[\s_-]?sec(?:urity)?|pin[\s_-]?code|security[\s_-]?code)(?:$|[\s_\-.:*,()])/i;
 /** Names in data and code: accessToken, csrfmiddlewaretoken, XSRF-TOKEN, PHPSESSID, X-Amz-Signature. */
 const SECRET_END_RE =
   /(?:token|secret|password|passwd|pwd|passcode|passphrase|cookie|authorization|jwt|sess(?:ion)?_?id|-signature|api_?key|(?:^|[_-])(?:sid|auth|otp|sig))s?_*\d*$/i;
