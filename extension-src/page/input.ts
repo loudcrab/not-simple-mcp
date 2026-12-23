@@ -139,15 +139,38 @@ export async function fillControl(
 
   if (control.isContentEditable) {
     control.focus();
-    control.textContent = text;
-    control.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
-    control.dispatchEvent(new Event('change', { bubbles: true }));
-    await pageHadItsTurn();
-    const squeeze = (s: string) => s.replace(/\s+/g, '');
-    if (control.isConnected && !squeeze(control.textContent || '').includes(squeeze(text))) {
-      return refuse('the editor did not keep the text. Click into it and use computer with action="type".');
+    getSelection()?.selectAllChildren(control);
+    // An editor with a model of its own takes the text from this event. Text that is only put into the page it draws over.
+    const isTaken = !control.dispatchEvent(
+      new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, inputType: text ? 'insertText' : 'deleteContentBackward', data: text || null })
+    );
+    // execCommand writes where the focus is, and a page can move it.
+    const hasFocus = (control.getRootNode() as Document).activeElement?.contains(control);
+    if (!isTaken && !(hasFocus && document.execCommand?.(text ? 'insertText' : 'delete', false, text))) {
+      control.textContent = text;
+      control.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
     }
-    return done();
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+    const wanted = text.replace(/\s+/g, '');
+    /** Without a placeholder and what else the editor shows between the text. */
+    const typed = () => {
+      const copy = control.cloneNode(true) as HTMLElement;
+      for (const own of copy.querySelectorAll('[contenteditable="false"]')) own.remove();
+      return copy.textContent.replace(/[\s\u200b]+/g, '');
+    };
+    // Some draw the new text a little later.
+    const until = performance.now() + 500;
+    do await pageHadItsTurn();
+    while (control.isConnected && typed() !== wanted && performance.now() < until);
+    if (!control.isConnected || typed() === wanted) return done();
+    if (!wanted || !typed().includes(wanted)) {
+      return refuse(
+        text
+          ? 'the editor did not keep the text. Click into it and use computer with action="type".'
+          : 'the editor is not empty. Click into it and use computer with action="key": ctrl+a, then Delete.'
+      );
+    }
+    return done({ value: window.__nsmRedactText?.(control, control.innerText) ?? control.innerText });
   }
 
   if (type === 'file') return refuse('it takes files, use file_upload.');
