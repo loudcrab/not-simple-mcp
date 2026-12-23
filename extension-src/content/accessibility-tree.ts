@@ -175,6 +175,8 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
       const text = el.getAttribute(attr)?.trim();
       if (text) return text;
     }
+    const drawn = tag === 'svg' && el.querySelector(':scope > title')?.textContent?.trim();
+    if (drawn) return drawn;
     const caption = type && isButton && el.getAttribute('value')?.trim();
     if (caption) return caption;
     // What is chosen in a list is its value, not its name.
@@ -258,6 +260,14 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
       return true;
     }
     return false;
+  }
+
+  /** Most icons are decoration, or repeat the name of the button around them. */
+  function saysMoreThanItsControl(svg: Element) {
+    const role = svg.getAttribute('role');
+    if ((!role && !svg.getAttribute('aria-label')) || role === 'presentation' || role === 'none') return false;
+    const control = svg.parentElement?.closest('a, button, [role="button"], [role="link"]');
+    return !control || !getLabel(control);
   }
 
   function isLandmarkOrSemantic(el: Element) {
@@ -456,9 +466,10 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
       function includeElement(el: Element) {
         const tag = el.tagName ? el.tagName.toLowerCase() : '';
-        if (['script', 'style', 'meta', 'link', 'title', 'noscript', 'svg', 'path'].includes(tag)) {
+        if (['script', 'style', 'meta', 'link', 'title', 'noscript', 'path'].includes(tag)) {
           return false;
         }
+        if (tag === 'svg' && !saysMoreThanItsControl(el)) return false;
         if (idOf(el).startsWith('nsm-')) {
           return false;
         }

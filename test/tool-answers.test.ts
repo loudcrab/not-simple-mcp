@@ -217,3 +217,71 @@ test('the categories of a trace add up to its events, and the slowest events are
   assert.deepEqual([eventCount, categoryCounts], [15_990, { early: 14_990, middle: 500, late: 500 }]);
   assert.deepEqual([slowEvents.length, slowEvents[0].cat, slowEventCount], [25, 'late', 15_490]);
 });
+
+/** Types into the element that `focus` has given the focus. */
+const typed = async (html: string, focus: (document: Any) => void) => {
+  const { b, tabId, document } = await tab(html);
+  focus(document);
+  return b.call<Any>('computer', { tabId, action: 'type', text: 'hello' });
+};
+const inFrame = (html: string, selector: string) => (document: Any) => {
+  const frame = document.querySelector('iframe');
+  frame.contentDocument.body.innerHTML = html;
+  // jsdom gives the focus inside a frame to nobody.
+  Object.defineProperty(frame.contentDocument, 'activeElement', { value: frame.contentDocument.querySelector(selector) ?? frame.contentDocument.body });
+  frame.focus();
+};
+
+test('typing into a field inside a shadow root or a frame of the same site has no warning', async () => {
+  for (const mode of ['open', 'closed']) {
+    const out = await typed('<my-field></my-field>', (document) => {
+      const outer = document.querySelector('my-field').attachShadow({ mode });
+      outer.innerHTML = '<my-input></my-input>';
+      const inner = outer.querySelector('my-input').attachShadow({ mode });
+      inner.innerHTML = '<input>';
+      inner.querySelector('input').focus();
+    });
+    assert.deepEqual(out, { action: 'type', length: 5 }, mode);
+  }
+  assert.deepEqual(await typed('<iframe></iframe>', inFrame('<input id="q">', '#q')), { action: 'type', length: 5 });
+  assert.deepEqual(await typed('<iframe></iframe>', (document) => {
+    inFrame('<p>text</p>', '#none')(document);
+    document.querySelector('iframe').contentDocument.designMode = 'on';
+  }), { action: 'type', length: 5 }, 'an editor that is a whole frame');
+});
+
+test('typing where no field has the focus has a warning, and a frame of another site is named as such', async () => {
+  assert.match((await typed('<p>x</p>', () => {})).noFocusWarning, /No editable field/);
+  assert.match((await typed('<iframe></iframe>', inFrame('<p>x</p>', '#none'))).noFocusWarning, /No editable field/);
+  const other = await typed('<iframe></iframe>', (document) => {
+    const frame = document.querySelector('iframe');
+    Object.defineProperty(frame, 'contentDocument', { value: null });
+    frame.focus();
+  });
+  assert.equal(other.noFocusWarning, undefined);
+  assert.match(other.note, /frame of another site.*cannot be seen/);
+  assert.equal(other.focusedElement, 'iframe');
+});
+
+test('an icon that is a control or a picture with a name is on the list, once', async () => {
+  const listed = async (html: string) => {
+    const { call, window } = await tab(html);
+    // jsdom has no boxes, and an svg has no offsetWidth.
+    window.SVGElement.prototype.getClientRects = () => [{}];
+    const { pageContent } = await call('read_page');
+    const { matches } = await call('find', { query: 'close' });
+    assert.equal(matches.length, pageContent.split('\n').filter((line: string) => /close/i.test(line)).length);
+    return matches.map((m: Any) => m.role);
+  };
+  assert.deepEqual(await listed('<svg role="button" aria-label="Close" tabindex="0"><path d=""></path></svg>'), ['button']);
+  assert.equal((await listed('<svg role="img" aria-label="Close of the month"></svg>')).length, 1);
+  assert.equal((await listed('<svg role="img"><title>Close</title></svg>')).length, 1);
+  assert.deepEqual(await listed('<svg><title>Close</title><path d=""></path></svg>'), [], 'a picture without a role is a decoration');
+  assert.deepEqual(await listed('<svg role="presentation" aria-label="Close"></svg>'), []);
+  assert.deepEqual(await listed('<button><svg role="img" aria-label="Close"></svg></button>'), ['img'], 'the button has no name of its own');
+  for (const inside of ['role="img" aria-label="Close"', 'aria-label="Close"', 'tabindex="-1" aria-label="Close"']) {
+    for (const [open, end] of [['<button aria-label="Close">', '</button>'], ['<a href="#" aria-label="Close">', '</a>'], ['<div role="button" aria-label="Close"><span>', '</span></div>'], ['<div role="link" tabindex="0" aria-label="Close">', '</div>']]) {
+      assert.equal((await listed(`${open}<svg ${inside}></svg>${end}`)).length, 1, `${open} ${inside}`);
+    }
+  }
+});

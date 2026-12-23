@@ -631,14 +631,17 @@ export class InputTools {
 
       await this.ctx.cdp.sendCommand(tabId, 'Input.insertText', { text });
       // Inside a frame of another page the field is not known: it may be a password.
-      const shown = focusCheck?.hasEditableFocus && focusCheck.tag !== 'input[password]';
+      const shown = focusCheck?.hasEditableFocus && !focusCheck.isSecret;
       await this.ctx.gif.record(tabId, { label: shown ? `Type "${text.slice(0, 28)}"` : `Type ${text.length} characters` });
 
-      const out: { action: string; length: number; noFocusWarning?: string; focusedElement?: string } = {
+      const out: { action: string; length: number; noFocusWarning?: string; note?: string; focusedElement?: string } = {
         action: 'type',
         length: text.length,
       };
-      if (focusCheck && focusCheck.hasEditableFocus === false) {
+      if (focusCheck?.inOtherSite) {
+        out.note = 'The focus is inside a frame of another site, whose fields cannot be seen from here. A screenshot shows what was typed.';
+        out.focusedElement = focusCheck.tag;
+      } else if (focusCheck?.hasEditableFocus === false) {
         out.noFocusWarning = `No editable field was focused before typing (activeElement=${focusCheck.tag}). Typed characters may have been ignored; click a target [ref_N] or use form_input.`;
         out.focusedElement = focusCheck.tag;
       }
