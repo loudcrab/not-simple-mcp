@@ -1,6 +1,6 @@
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { getCssCascadeForElement } from './cdp/css-cascade.ts';
-import { emulateEnvironment } from './cdp/emulation.ts';
+import { type Emulated, emulateEnvironment } from './cdp/emulation.ts';
 import { PageLog } from './cdp/page-log.ts';
 import { NetworkRoutes } from './cdp/network-routes.ts';
 import { Dialogs } from './cdp/dialogs.ts';
@@ -29,7 +29,7 @@ export class CDPDebuggerManager extends CdpSession {
   private readonly screenshots = new Screenshots(this);
   private readonly screencast = new Screencast(this);
   private readonly webAuthn = new WebAuthn(this);
-  private readonly emulated = new Map<number, true>();
+  private readonly emulated = new Map<number, Emulated>();
 
   constructor() {
     super();
