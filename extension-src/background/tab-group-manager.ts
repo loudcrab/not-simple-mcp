@@ -565,6 +565,7 @@ export class TabGroupManager {
     }: Omit<GroupOptions, 'createIfEmpty'> & { active?: boolean } = {}
   ) {
     await this.init();
+    const before = await this.getOrCreateSessionTabContext(sessionId, { createIfEmpty: false });
     const ctx = await this.getOrCreateSessionTabContext(sessionId, {
       createIfEmpty: true,
       displayName,
@@ -573,16 +574,13 @@ export class TabGroupManager {
       isolatedWindow,
     });
 
-    // If the group was just created with a blank tab and url was provided, navigate the existing blank tab
-    if (
-      ctx.tabs.length === 1 &&
-      ctx.tabs[0].url === 'about:blank' &&
-      url &&
-      url !== 'about:blank'
-    ) {
+    // A new group comes with a blank tab: that is the tab asked for.
+    const isNew = before.tabs.length === 0;
+    const hasUrl = Boolean(url && url !== 'about:blank');
+    if (ctx.tabs.length === 1 && ctx.tabs[0].url === 'about:blank' && (isNew || hasUrl)) {
       const tabId = ctx.tabs[0].id;
-      await chrome.tabs.update(tabId, { url, active: Boolean(active) });
-      const updated = await this.waitForTabComplete(tabId, 6000);
+      await chrome.tabs.update(tabId, { ...(hasUrl ? { url } : {}), active: Boolean(active) });
+      const updated = hasUrl ? await this.waitForTabComplete(tabId, 6000) : null;
       await this.injectMinimizedClickGuardIfNeeded(tabId, ctx.windowId);
       const groupTabs = await chrome.tabs.query({ groupId: ctx.groupId });
       return {

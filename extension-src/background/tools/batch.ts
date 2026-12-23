@@ -36,6 +36,10 @@ export class BatchTools {
     }
     const screenshotOnFailure = args.screenshotOnFailure !== false;
 
+    // An address, a picture or a message is only for a tab the session may use at that moment.
+    const ownTab = (tabId: number) =>
+      this.ctx.tabGroups.assertTabConfinement(sessionId, tabId).then(({ tab }) => tab, () => null);
+    const told = new Set<number>();
     const results: object[] = [];
     let failureShot: { imageId: string; failedStep: number; shot: Screenshot } | null = null;
     try {
@@ -46,11 +50,11 @@ export class BatchTools {
         const tabId = tabOf(step, batchTabId);
         const stepArgs = { ...argsOf(step), tabId };
         const where = tabId === batchTabId ? {} : { tabId };
-        const beforeTab =
-          typeof chrome !== 'undefined' ? await chrome.tabs?.get?.(tabId).catch(() => null) : null;
+        const beforeTab = await ownTab(tabId);
         const urlBefore = beforeTab?.url || '';
 
-        if (typeof chrome !== 'undefined' && chrome.tabs) {
+        if (beforeTab) {
+          told.add(tabId);
           await tellPage(tabId, {
             type: 'UPDATE_PHANTOM_CURSOR_STEP',
             step: i + 1,
@@ -67,8 +71,7 @@ export class BatchTools {
           await waitForTabLoad(tabId, 3000);
         } catch (err) {
           call?.throwIfStopped();
-          const afterTab =
-            typeof chrome !== 'undefined' ? await chrome.tabs?.get?.(tabId).catch(() => null) : null;
+          const afterTab = await ownTab(tabId);
           const urlAfter = afterTab?.url || '';
           const redirected = Boolean(urlBefore && urlAfter && urlBefore !== urlAfter && stepTool !== 'navigate');
           const msg = messageOf(err);
@@ -78,9 +81,9 @@ export class BatchTools {
             ...where,
             status: 'error',
             error: redirected ? `${msg} (Note: page redirected from ${urlBefore} to ${urlAfter})` : msg,
-            urlAtFailure: urlAfter || urlBefore,
+            ...(beforeTab ? { urlAtFailure: urlAfter || urlBefore } : {}),
           };
-          if (screenshotOnFailure && this.ctx.cdp?.captureScreenshot) {
+          if (screenshotOnFailure && afterTab) {
             const shot = await this.ctx.cdp.captureScreenshot(tabId, { format: 'png' }).catch(() => null);
             if (shot?.base64) {
               const imageId = this.ctx.images.add(shot);
@@ -93,11 +96,7 @@ export class BatchTools {
         }
       }
     } finally {
-      if (typeof chrome !== 'undefined' && chrome.tabs) {
-        for (const tabId of new Set(steps.map((step) => tabOf(step, batchTabId)))) {
-          await tellPage(tabId, { type: 'UPDATE_PHANTOM_CURSOR_STEP', step: 0, total: 0 });
-        }
-      }
+      for (const tabId of told) await tellPage(tabId, { type: 'UPDATE_PHANTOM_CURSOR_STEP', step: 0, total: 0 });
     }
 
     return {
