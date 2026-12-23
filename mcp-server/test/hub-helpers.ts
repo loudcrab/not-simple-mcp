@@ -181,8 +181,8 @@ export async function pair(options: BrowserOptions = {}) {
 
 /** Makes one timer of the hub, known by its length, short enough for a test. */
 export function shorten(timer: 'setTimeout' | 'setInterval', longMs: number, ms: number) {
-  const real = globalThis[timer] as (act: () => void, delay: number) => unknown;
-  return mock.method(globalThis, timer, ((act: () => void, delay: number) => real(act, delay === longMs ? ms : delay)) as never);
+  const real = globalThis[timer] as (act: () => void, delay: number, ...given: unknown[]) => unknown;
+  return mock.method(globalThis, timer, ((act: () => void, delay: number, ...given: unknown[]) => real(act, delay === longMs ? ms : delay, ...given)) as never);
 }
 
 /** The outcome within `ms`, so that a call that hangs fails here and not after minutes. */
