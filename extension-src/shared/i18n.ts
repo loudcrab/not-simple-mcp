@@ -71,6 +71,7 @@ declare global {
 
       // Approval actions
       allow_once: 'Allow once',
+      allow_hour: 'For 1 hour',
       allow_session: 'This session',
       allow_domain: 'Whole site',
       deny_btn: 'Deny',
@@ -297,6 +298,7 @@ declare global {
 
       // Approval actions
       allow_once: 'Разрешить раз',
+      allow_hour: 'На 1 час',
       allow_session: 'На сессию',
       allow_domain: 'Весь сайт',
       deny_btn: 'Запретить',

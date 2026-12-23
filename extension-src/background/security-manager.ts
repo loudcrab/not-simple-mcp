@@ -3,7 +3,7 @@
 import type { ErrorCode } from '../../protocol/errors.ts';
 import type { PermissionPromptPayload, RiskTierName, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionResult, TransitionResult } from './dispatch.ts';
-import { localStore } from './storage.ts';
+import { localStore, sessionStore } from './storage.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
 /** The arguments of any tool that the risk rules look at. */
@@ -100,6 +100,15 @@ const PROTECTED_SCHEMES = [
 ];
 
 const MAX_AUDIT_ENTRIES = 500;
+const TIMED_PERMISSION_MS = 60 * 60_000;
+
+/** One tool on one site for one session. Compared with the clock at every use, so no timer has to survive. */
+export interface TimedPermission {
+  sessionId: string;
+  toolName: string;
+  domain: string;
+  expiresAt: number;
+}
 
 export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   preset: 'smart_guard',
@@ -170,6 +179,7 @@ export class SecurityManager {
   private readonly sessionAllowedDomains = new Map<string, Set<string>>();
   private readonly sessionPlans = new Map<string, { domains: string[]; approach: string; approvedAt: number }>();
   private readonly sessionAllowedTools = new Map<string, Set<string>>();
+  private timedPermissions: TimedPermission[] = [];
   private readonly pendingApprovals = new Map<string, Approval & { resolve(decision: string): void }>();
   auditLog: AuditItem[] = [];
   uiLang: 'en' | 'ru' = 'en';
@@ -225,6 +235,7 @@ export class SecurityManager {
         if (Array.isArray(data.nsmAuditLog)) {
           this.auditLog = data.nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
         }
+        this.timedPermissions = (await sessionStore.get('nsmTimedPermissions')).nsmTimedPermissions || [];
       } catch {}
       this.loaded = true;
     })();
@@ -352,8 +363,36 @@ export class SecurityManager {
     for (const pat of this.settings.allowedDomains || []) {
       if (matchDomainPattern(domain, pat)) return true;
     }
+    if (this.hasTimedPermission(sessionId, domain)) return true;
     const set = this.sessionAllowedDomains.get(sessionId);
     return Boolean(set && set.has(domain));
+  }
+
+  private hasTimedPermission(sessionId: string, domain: string, toolName?: string) {
+    return this.timedPermissions.some(
+      (p) =>
+        p.sessionId === sessionId &&
+        p.domain === domain &&
+        (toolName === undefined || p.toolName === toolName) &&
+        Date.now() < p.expiresAt
+    );
+  }
+
+  private async allowForAnHour(sessionId: string, toolName: string, domain: string) {
+    const now = Date.now();
+    this.timedPermissions = this.timedPermissions.filter((p) => now < p.expiresAt);
+    this.timedPermissions.push({ sessionId, toolName, domain, expiresAt: now + TIMED_PERMISSION_MS });
+    await sessionStore.set({ nsmTimedPermissions: this.timedPermissions }).catch(() => {});
+  }
+
+  async endTimedPermissions() {
+    this.timedPermissions = [];
+    await sessionStore.remove('nsmTimedPermissions').catch(() => {});
+  }
+
+  /** After a call nobody was asked about. A permission that ends must not turn into one for the session. */
+  private rememberDomain(sessionId: string, domain: string) {
+    if (!this.hasTimedPermission(sessionId, domain)) this.allowDomainForSession(sessionId, domain);
   }
 
   allowDomainForSession(sessionId: string, domain: string) {
@@ -777,7 +816,7 @@ export class SecurityManager {
     if (classification.tier === 'blocked') return 'block';
     if (this.settings.preset === 'autopilot') return 'allow';
 
-    if (this.isToolAllowedForSession(sessionId, toolName)) {
+    if (this.isToolAllowedForSession(sessionId, toolName) || this.hasTimedPermission(sessionId, domain, toolName)) {
       return 'allow';
     }
 
@@ -795,7 +834,7 @@ export class SecurityManager {
     if (classification.tier === 'interact') {
       if (toolName === 'navigate') {
         if (!domain || this.isDomainAllowed(sessionId, domain) || !this.settings.confirmNewDomains) {
-          if (domain) this.allowDomainForSession(sessionId, domain);
+          if (domain) this.rememberDomain(sessionId, domain);
           return 'allow';
         }
         return 'prompt';
@@ -851,7 +890,7 @@ export class SecurityManager {
 
     if (policyDecision === 'allow') {
       if (toolName === 'navigate' && domain) {
-        this.allowDomainForSession(sessionId, domain);
+        this.rememberDomain(sessionId, domain);
       }
       return { allowed: true, tier: classification.tier, decision: 'auto' };
     }
@@ -958,6 +997,10 @@ export class SecurityManager {
     if (decision === 'allow_session') {
       if (domain) this.allowDomainForSession(sessionId, domain);
       this.allowToolForSession(sessionId, toolName);
+      return { allowed: true, tier: classification.tier, decision };
+    }
+    if (decision === 'allow_hour') {
+      await this.allowForAnHour(sessionId, toolName, domain);
       return { allowed: true, tier: classification.tier, decision };
     }
     if (decision === 'allow_once') {
@@ -1126,7 +1169,7 @@ export class SecurityManager {
       !this.settings.confirmDomainTransition ||
       this.isDomainAllowed(sessionId, toDomain)
     ) {
-      this.allowDomainForSession(sessionId, toDomain);
+      this.rememberDomain(sessionId, toDomain);
       return { ok: true, fromDomain, toDomain };
     }
 
@@ -1151,7 +1194,7 @@ export class SecurityManager {
         error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain}' to unapproved domain '${toDomain}'.`,
       };
     }
-    this.allowDomainForSession(sessionId, toDomain);
+    this.rememberDomain(sessionId, toDomain);
     return { ok: true, fromDomain, toDomain };
   }
 }
