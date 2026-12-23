@@ -399,7 +399,6 @@ export async function handleWebSearch(
   });
 
   if (targetTabId) {
-    await tabGroupManager.assertTabConfinement(sessionId, targetTabId);
     await chrome.tabs.update(targetTabId, { url: searchUrl });
   } else {
     const newTab = await chrome.tabs.create({

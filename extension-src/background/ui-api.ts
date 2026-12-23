@@ -212,11 +212,11 @@ export function createUiApi(deps: UiApiDeps) {
     },
     UI_START_PICKER: async (msg) => ({
       ok: true,
-      result: await toolExecutor.picker.handlePickFromPage('ui-picker', { mode: msg.mode || 'element' }),
+      result: await toolExecutor.picker.pick((await requireActiveTab()).id, { mode: msg.mode || 'element' }),
     }),
     async UI_SHARE_ACTIVE_TAB(msg) {
       const tab = await requireActiveTab();
-      const sessionId = msg.sessionId || tabGroupManager.sessions.keys().next().value || 'nsm-default';
+      const sessionId = msg.sessionId || tabGroupManager.latestSessionId() || 'nsm-default';
       await tabGroupManager.grantSharedTab(sessionId, tab.id);
       return { ok: true, tabId: tab.id, sessionId };
     },

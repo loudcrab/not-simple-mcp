@@ -160,7 +160,7 @@ export class BrowserToolExecutor {
         userscript_manager: (args, call) => this.userscripts.runUserscriptManager(args, call),
         session_trace: (args, { sessionId }) => this.diagnostics.handleSessionTrace(sessionId, args),
         request_user_tab: (args, call) => this.tabs.handleRequestUserTab(args, call),
-        pick_from_page: (args, { sessionId, call }) => this.picker.handlePickFromPage(sessionId, args, call),
+        pick_from_page: (_args, { sessionId }) => this.picker.lastPick(sessionId),
         wipe_logs: (args, { sessionId }) => this.diagnostics.wipeSessionTraces(sessionId, args),
       },
       tab: {
@@ -208,6 +208,7 @@ export class BrowserToolExecutor {
           if (!this.ctx.tabUi) throw new Error('TabUiOverlayManager is not initialized');
           return this.ctx.tabUi.execute(session, tabId, args);
         },
+        pick_from_page: (args, { tabId, sessionId, call }) => this.picker.pick(tabId, args, sessionId, call),
         execute_page_tool: (args, { tabId }) => this.script.handleExecutePageTool(tabId, args),
       },
     };

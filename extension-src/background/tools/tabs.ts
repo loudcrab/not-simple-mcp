@@ -1,6 +1,5 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import type { PageMessage } from '../../shared/messages.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { PendingAnswers } from '../pending-answers.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
@@ -65,6 +64,8 @@ export class TabTools {
 
   async runTabsManage(args: ToolArgs<'tabs_manage_mcp'>, { sessionId, call }: SessionCall) {
     if (args.action === 'adopt_tab') {
+      const tab = await this.userTab(sessionId, args.tabId);
+      if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
       const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call });
       assertAllowed(perm);
     }
@@ -87,51 +88,34 @@ export class TabTools {
     return { status: 'plan_approved', sessionId, domains, approach: args.approach || '', approvedAt: Date.now() };
   }
 
+  /** The tab the agent asks for, and no other instead of it. */
+  private async userTab(sessionId: string, tabId: number | undefined): Promise<chrome.tabs.Tab> {
+    if (tabId == null) throw new NsmError('INVALID_ARGS', 'InvalidArgsError: tabId is required.');
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) throw new NsmError('INVALID_ARGS', `InvalidArgsError: Tab ${tabId} does not exist. tabs_context_mcp lists the tabs of the session, chrome_context those of the user.`);
+    const owner = this.ctx.tabGroups.findSessionByTab(tab);
+    if (owner && owner.sessionId !== sessionId) throw new NsmError('TAB_CONFINEMENT', `TabConfinementError: Tab ${tabId} belongs to another agent.`);
+    return tab;
+  }
+
+  /** Without a number: a tab the hint names, or the one the person has in front. Either way they are asked on that very page. */
+  private async guessUserTab(hint = ''): Promise<chrome.tabs.Tab> {
+    const { tabGroups, permissions } = this.ctx;
+    const isUsers = (tab: chrome.tabs.Tab) => Boolean(tab.id) && !tabGroups.findSessionByTab(tab) && !permissions.blockedBy(tab.url || '');
+    const query = hint.toLowerCase();
+    const named = query && (await chrome.tabs.query({})).find((tab) => isUsers(tab) && `${tab.title}\n${tab.url}`.toLowerCase().includes(query));
+    const [inFront] = named ? [named] : await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!inFront || !isUsers(inFront)) {
+      throw new NsmError('INVALID_ARGS', 'InvalidArgsError: No tab of the user matches the hint, and the one in front cannot be shared. Ask the user which tab to open, or pass its tabId.');
+    }
+    return inFront;
+  }
+
   async handleRequestUserTab(args: ToolArgs<'request_user_tab'>, { sessionId, call }: SessionCall) {
-    let targetTab: chrome.tabs.Tab | null = null;
-    if (typeof args.tabId === 'number') {
-      targetTab = await chrome.tabs.get(args.tabId).catch(() => null);
-    } else if (args.hint) {
-      const q = String(args.hint).toLowerCase();
-      const all = await chrome.tabs.query({});
-      targetTab =
-        all.find(
-          (t) =>
-            !String(t.url || '').startsWith('chrome://') &&
-            (String(t.title || '').toLowerCase().includes(q) || String(t.url || '').toLowerCase().includes(q))
-        ) || null;
-    }
-    if (!targetTab) {
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      targetTab = activeTab || null;
-    }
-    if (!targetTab || !targetTab.id) {
-      throw new Error('No candidate user tab found to share.');
-    }
-    const targetTabId = targetTab.id;
-
-    const blockedScheme = this.ctx.permissions.isBlockedScheme(targetTab.url || '');
-    if (blockedScheme) {
-      throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Tab #${targetTab.id} uses protected scheme '${blockedScheme}'.`);
-    }
+    const targetTab = args.tabId != null ? await this.userTab(sessionId, args.tabId) : await this.guessUserTab(args.hint);
+    const targetTabId = targetTab.id as number;
+    this.ctx.permissions.assertNotBlocked(targetTab.url || '');
     const domain = this.ctx.permissions.extractDomain(targetTab.url || '');
-    const blockedDomain = this.ctx.permissions.isUrlBlocked(targetTab.url);
-    if (blockedDomain) {
-      throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: Tab #${targetTab.id} domain '${domain}' is blocked (${blockedDomain}).`);
-    }
-
-    if (this.ctx.permissions.getSettings().preset === 'autopilot') {
-      const { tab } = await this.ctx.tabGroups.grantSharedTab(sessionId, targetTabId, {
-        adoptIntoGroup: Boolean(args.adoptIntoGroup),
-      });
-      return {
-        status: 'shared',
-        sharedTabId: tab.id,
-        title: tab.title || '',
-        url: tab.url || '',
-        note: 'The user shared this tab. Do not close it or navigate away from it unless explicitly asked.',
-      };
-    }
 
     const session = this.ctx.tabGroups.sessions.get(sessionId);
     const agentName = session?.agentName || session?.baseTitle || sessionId;
@@ -143,27 +127,20 @@ export class TabTools {
     this.ctx.playSound('action_required');
 
     const answer = this.tabAsks.wait(requestId, timeoutMs, 'timeout', call);
-    chrome.tabs
-      .sendMessage(targetTabId, {
-        type: 'SHOW_TAB_ASK',
-        requestId,
-        agentName,
-        accentColor,
-        hint: args.hint || `Allow ${agentName} to read and interact with "${targetTab.title || domain}"?`,
-        position: args.position === 'bottom' ? 'bottom' : 'top',
-      } satisfies PageMessage)
-      .catch(async () => {
-        // Fallback to Popup / Side Panel / OS Notification approval queue if page is non-scriptable
-        const perm = await this.ctx.permissions.checkToolPermission(
-          sessionId,
-          targetTabId,
-          'tabs_manage_mcp',
-          targetTab.url,
-          { action: 'adopt_tab', tabId: targetTabId },
-          { call }
-        );
-        this.tabAsks.answer(requestId, perm.allowed ? 'allow' : 'deny');
-      });
+    void tellPage(targetTabId, {
+      type: 'SHOW_TAB_ASK',
+      requestId,
+      agentName,
+      accentColor,
+      hint: args.hint || `Allow ${agentName} to read and interact with "${targetTab.title || domain}"?`,
+      position: args.position === 'bottom' ? 'bottom' : 'top',
+    }).then(async (shown) => {
+      if (shown) return;
+      // Chrome allows no banner on this page: the popup, the side panel and a notification ask instead.
+      const ask = { action: 'adopt_tab', tabId: targetTabId };
+      const perm = await this.ctx.permissions.checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call }).catch(() => null);
+      this.tabAsks.answer(requestId, perm?.allowed ? 'allow' : 'deny');
+    });
     const decision = await this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer);
 
     await tellPage(targetTabId, { type: 'HIDE_TAB_ASK' });
