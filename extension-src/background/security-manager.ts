@@ -10,7 +10,7 @@ import type { RunningCall } from './running-call.ts';
 import { closedScheme, hostOf } from './security/address.ts';
 import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
-import { Grants } from './security/grants.ts';
+import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
 import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
 import { localStore, managedRules } from './storage.ts';
@@ -164,7 +164,7 @@ export class SecurityManager {
   }
 
   private async rememberSite(sessionId: string, domain: string) {
-    if (!this.isDomainAllowed(sessionId, domain)) await this.grants.add({ sessionId, toolName: '', sensitive: false, expiresAt: null }, [domain]);
+    if (!this.isDomainAllowed(sessionId, domain)) await this.approvePlanDomains(sessionId, [domain]);
   }
 
   async endGrants() {
@@ -176,14 +176,14 @@ export class SecurityManager {
     return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url) });
   }
 
-  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[]): 'allow' | 'ask' | 'block' {
+  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subject: string): 'allow' | 'ask' | 'block' {
     const { preset, confirmNewDomains } = this.settings;
     if (tier === 'blocked') return 'block';
     const sensitive = tier === 'sensitive';
     // A tab of the person is theirs to give in every mode.
     const takesTab = toolName === 'tabs_manage_mcp' && sensitive;
     if (preset === 'autopilot' && !takesTab) return 'allow';
-    if (domains.every((domain) => this.grants.hasTool(sessionId, toolName, domain, sensitive))) return 'allow';
+    if (domains.every((domain) => this.grants.has(sessionId, subject, domain))) return 'allow';
     const known = domains.every((domain) => this.isDomainAllowed(sessionId, domain));
     if (preset === 'strict_ask') return tier === 'safe_read' && known ? 'allow' : 'ask';
     if (sensitive) return 'ask';
@@ -205,7 +205,8 @@ export class SecurityManager {
     const siteBefore = hostOf(await inTab());
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
-    const { tier, code, reason, summary, detailPreview } = classify(this.settings, toolName, args, { ...context, urls });
+    const { tier, code, reason, summary, detailPreview, covers } = classify(this.settings, toolName, args, { ...context, urls });
+    const subject = covers === undefined ? toolName : await printOf(covers);
     const session = this.tabGroupManager?.sessions?.get(sessionId);
     const agentName = context.agentName || session?.agentName || session?.baseTitle || sessionId;
     const logRefusal = (asked: string[], decision: string, why: string) =>
@@ -215,7 +216,7 @@ export class SecurityManager {
       return { allowed: false, tier, code: errorCode, error };
     };
 
-    const verdict = this.decide(sessionId, toolName, args, tier, domains);
+    const verdict = this.decide(sessionId, toolName, args, tier, domains, subject);
     if (verdict === 'block') return refuse(domains, 'blocked_policy', reason, code || 'SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
     if (verdict === 'allow') {
       if (toolName === 'navigate') for (const domain of domains) await this.rememberSite(sessionId, domain);
@@ -236,7 +237,7 @@ export class SecurityManager {
       });
     await this.tabGroupManager?.markRunning(sessionId).catch(() => {});
 
-    const grant = { sessionId, toolName, sensitive: tier === 'sensitive' };
+    const grant = { sessionId, subject };
     if (decision === 'allow_hour') await this.grants.add({ ...grant, expiresAt: Date.now() + HOUR_MS }, asked);
     else if (decision === 'allow_session' || decision === 'allow_domain') {
       await this.grants.add({ ...grant, expiresAt: null }, asked);
@@ -356,8 +357,9 @@ export class SecurityManager {
 
   /** The sites of an approved plan need no answer of their own. */
   async approvePlanDomains(sessionId: string, domains: string[]) {
-    await this.grants.add({ sessionId, toolName: '', sensitive: false, expiresAt: null }, domains);
+    await this.grants.add({ sessionId, subject: '', expiresAt: null }, domains);
   }
+
 
   async checkUnexpectedDomainTransition(
     sessionId: string,

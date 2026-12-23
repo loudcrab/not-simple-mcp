@@ -25,6 +25,7 @@ export interface ActionArgs {
   fields?: { selector?: string; value?: unknown }[];
   filename?: string;
   imageId?: string;
+  includeSecrets?: boolean;
   initScript?: string;
   instruction?: string;
   js?: string;
@@ -69,6 +70,8 @@ export interface Classification {
   reason: string;
   summary: string;
   detailPreview: string;
+  /** Set when an answer is always needed: what a longer one holds for. In full, where the question may cut it. */
+  covers?: string;
 }
 
 const DANGEROUS_WORDS = [
@@ -92,8 +95,9 @@ export const opensPages = (toolName: string, args: ActionArgs) =>
 
 /** Every address the call reaches: it has to be allowed on all of them. */
 export function addressesOf(toolName: string, args: ActionArgs, url: string): string[] {
-  if (toolName !== 'storage_manager') return [url];
   const site = (domain: string) => `https://${domain.replace(/^\./, '')}/`;
+  if (toolName === 'update_plan') return (args.domains ?? []).map(site);
+  if (toolName !== 'storage_manager') return [url];
   const cookies = Array.isArray(args.cookies) ? args.cookies : [];
   return [
     args.url || url,
@@ -113,11 +117,13 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   const { urls = [] } = context;
   const site = [...new Set(urls.map(hostOf).filter(Boolean))].join(', ');
   const place = site || t('ask_page');
-  const ask = (reason: string, summary: string, detail: unknown): Classification => ({
+  // An answer holds for exactly what was asked, unless the question itself speaks of more.
+  const ask = (reason: string, summary: string, detail: unknown, covers = `${summary}\n${detail}`): Classification => ({
     tier: 'sensitive',
     reason,
     summary,
     detailPreview: shorten(String(detail ?? '')),
+    covers,
   });
 
   if (toolName === 'tab_ui_overlay') {
@@ -152,7 +158,9 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     return ask(
       'Agent plan approval for multi-domain navigation',
       t('ask_plan', { n: domains.length }),
-      `Domains: ${domains.join(', ') || '(current)'}\nApproach: ${args.approach || ''}`
+      `Domains: ${domains.join(', ') || '(current)'}\nApproach: ${args.approach || ''}`,
+      // The sites are kept one by one next to it.
+      toolName
     );
   }
 
@@ -177,40 +185,35 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
       return ask('Injecting pre-document initScript on navigation', t('ask_init_script', { place }), args.initScript);
     }
     if (toolName === 'javascript_tool') {
-      return ask('Arbitrary JavaScript execution in page context', t('ask_js', { place }), args.text);
+      return ask('Arbitrary JavaScript execution in page context', t('ask_js', { place }), args.text, toolName);
     }
   }
 
   if ((toolName === 'file_upload' || toolName === 'upload_image') && settings.confirmFileUpload) {
     const { files: contents, paths } = args as { files?: { name?: string }[]; paths?: string[] };
     const files = contents?.map((f) => f.name).join(', ') || paths?.join(', ') || args.filename || args.imageId || 'image';
-    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place }), files);
+    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place, files }), files);
   }
 
   if (toolName === 'read_network_body' && settings.confirmNetworkBody) {
-    const id = args.requestId || '';
-    return ask('Reading raw HTTP response body via CDP', t('ask_response', { id }), `requestId: ${id || 'unknown'}`);
+    return ask('Reading raw HTTP response body via CDP', t('ask_response', { place }), `requestId: ${args.requestId || 'unknown'}`, toolName);
   }
 
   if (toolName === 'network_intercept' && settings.confirmNetworkMock && ['add', 'mock', 'block', 'set_extra_headers'].includes(String(act))) {
-    const pattern = args.urlPattern || '*';
-    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), `${act}: ${pattern} → ${args.routeAction || 'fulfill'}`);
+    const kind = act === 'set_extra_headers' ? act : act === 'block' ? 'abort' : args.routeAction || 'fulfill';
+    const pattern = `${kind}: ${args.urlPattern || '*'}`;
+    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), JSON.stringify(args));
   }
 
   if (toolName === 'storage_manager' && settings.confirmStorageAccess) {
-    return ask(
-      'Accessing or modifying browser cookies / web storage',
-      t('ask_storage', { act, place }),
-      `${act} ${args.url || ''} ${args.name || args.key || ''}`.trim()
-    );
+    const summary = t('ask_storage', { act: args.includeSecrets ? `${act}, ${t('ask_secrets')}` : act, place });
+    return ask('Accessing or modifying browser cookies / web storage', summary, `${act} ${args.url || ''} ${args.name || args.key || ''}`.trim(), summary);
   }
 
   if (toolName === 'chrome_context' && settings.confirmWorkspaceRead) {
-    return ask(
-      'Reading browser-wide tabs, bookmarks, history or downloads',
-      context.summary || t('ask_context', { act }),
-      args.query ? `query: ${args.query}` : act
-    );
+    const summary = context.summary || t('ask_context', { act });
+    const isRead = /^(?:list|search)_/.test(act || 'list_all_tabs');
+    return ask('Reading browser-wide tabs, bookmarks, history or downloads', summary, isRead ? (args.query ? `query: ${args.query}` : act) : JSON.stringify(args), isRead ? summary : undefined);
   }
 
   if (toolName === 'tabs_manage_mcp' && act === 'adopt_tab' && settings.confirmAdoptTab) {
@@ -222,11 +225,8 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
     if (context.isSensitiveField || isDangerous(words)) {
       const what = words.trim().slice(0, 60);
-      return ask(
-        'Potentially irreversible or financial action detected',
-        t('ask_risky', { place, what }),
-        `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || args.instruction || args.ref || ''}"`
-      );
+      const detail = `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || args.instruction || args.ref || ''}"`;
+      return ask('Potentially irreversible or financial action detected', t('ask_risky', { place, what }), detail, `${detail}\n${words}`);
     }
   }
 

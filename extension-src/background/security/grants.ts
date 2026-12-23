@@ -1,12 +1,16 @@
 // What the person has allowed to a session. Kept until the browser closes, so a restarted service worker still knows it.
 import { sessionStore } from '../storage.ts';
 
+/** A question that is always asked, as it is kept: a script is long, and what is typed may be a secret. */
+export async function printOf(covers: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(covers));
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export interface Grant {
   sessionId: string;
-  /** '' is the visit alone: the agent may open the site and use it, but no tool that needs an answer. */
-  toolName: string;
-  /** Given for an action that always needs an answer. One for the plain use of a tool does not cover that. */
-  sensitive: boolean;
+  /** The name of a tool is its plain use, the print of a question only that. '' is the visit alone: the agent may open the site. */
+  subject: string;
   /** '' for tools that belong to no site. */
   domain: string;
   /** null lasts as long as the browser runs. Compared with the clock at every use, so no timer has to survive. */
@@ -22,10 +26,8 @@ export class Grants {
 
   private live = () => this.grants.filter((g) => g.expiresAt === null || Date.now() < g.expiresAt);
 
-  hasTool(sessionId: string, toolName: string, domain: string, sensitive: boolean) {
-    return this.live().some(
-      (g) => g.sessionId === sessionId && g.toolName === toolName && g.domain === domain && (g.sensitive || !sensitive)
-    );
+  has(sessionId: string, subject: string, domain: string) {
+    return this.live().some((g) => g.sessionId === sessionId && g.subject === subject && g.domain === domain);
   }
 
   /** A tool allowed on a site includes the visit. */
@@ -35,8 +37,7 @@ export class Grants {
 
   async add(grant: Omit<Grant, 'domain'>, domains: string[]) {
     const added = domains.map((domain) => ({ ...grant, domain }));
-    const isReplaced = (old: Grant) =>
-      added.some((g) => g.domain === old.domain && g.sessionId === old.sessionId && g.toolName === old.toolName && (g.sensitive || !old.sensitive));
+    const isReplaced = (old: Grant) => added.some((g) => g.domain === old.domain && g.sessionId === old.sessionId && g.subject === old.subject);
     // A longer one stays: an answer for an hour must not shorten one for the session.
     const outlives = (old: Grant) => old.expiresAt === null && grant.expiresAt !== null;
     this.grants = [...this.live().filter((old) => !isReplaced(old) || outlives(old)), ...added];

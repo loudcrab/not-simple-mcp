@@ -1,3 +1,5 @@
+import './quick-digest.ts';
+
 type Tab = chrome.tabs.Tab;
 type Listener = (...args: never[]) => unknown;
 
