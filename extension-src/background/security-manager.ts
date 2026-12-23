@@ -74,21 +74,20 @@ export class SecurityManager {
     await this.loadPromise;
   }
 
+  /** A failed read fails the call that needs the rules, and the next one reads again: without them everything would be open. */
   private async load() {
-    try {
-      const { nsmSecuritySettings: saved, nsmAuditLog } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog');
-      if (saved && typeof saved === 'object') {
-        const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
-        this.own = {
-          ...DEFAULT_SECURITY_SETTINGS,
-          ...saved,
-          allowedDomains: Array.isArray(saved.allowedDomains) ? saved.allowedDomains : [...allowedDomains],
-          blockedDomains: Array.isArray(saved.blockedDomains) ? saved.blockedDomains : [...blockedDomains],
-        };
-      }
-      if (Array.isArray(nsmAuditLog)) this.auditLog = nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
-      await this.grants.load();
-    } catch {}
+    const { nsmSecuritySettings: saved, nsmAuditLog } = await localStore.get('nsmSecuritySettings', 'nsmAuditLog');
+    if (saved && typeof saved === 'object') {
+      const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
+      this.own = {
+        ...DEFAULT_SECURITY_SETTINGS,
+        ...saved,
+        allowedDomains: Array.isArray(saved.allowedDomains) ? saved.allowedDomains : [...allowedDomains],
+        blockedDomains: Array.isArray(saved.blockedDomains) ? saved.blockedDomains : [...blockedDomains],
+      };
+    }
+    if (Array.isArray(nsmAuditLog)) this.auditLog = nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
+    await this.grants.load();
     await this.loadManagedRules();
     this.loaded = true;
   }

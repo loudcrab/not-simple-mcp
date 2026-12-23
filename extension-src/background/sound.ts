@@ -16,20 +16,22 @@ const DEFAULT_SOUND_SETTINGS: SoundSettings = {
 let settings: SoundSettings = { ...DEFAULT_SOUND_SETTINGS };
 let loaded = false;
 
-export async function loadSoundSettings(): Promise<SoundSettings> {
-  if (loaded) return settings;
+async function load() {
+  if (loaded) return;
+  const { nsmSoundSettings: saved } = await localStore.get('nsmSoundSettings');
+  if (saved && typeof saved === 'object') settings = { ...DEFAULT_SOUND_SETTINGS, ...saved };
   loaded = true;
-  try {
-    const res = await localStore.get('nsmSoundSettings');
-    if (res.nsmSoundSettings && typeof res.nsmSoundSettings === 'object') {
-      settings = { ...DEFAULT_SOUND_SETTINGS, ...res.nsmSoundSettings };
-    }
-  } catch {}
+}
+
+/** After a failed read the defaults do for now, and the next call reads again. */
+export async function loadSoundSettings(): Promise<SoundSettings> {
+  await load().catch(console.error);
   return settings;
 }
 
 export async function saveSoundSettings(partial: Partial<SoundSettings> = {}): Promise<SoundSettings> {
-  const before = await loadSoundSettings();
+  await load();
+  const before = settings;
   settings = {
     ...settings,
     ...partial,

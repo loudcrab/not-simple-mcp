@@ -350,8 +350,9 @@ export class WorkflowManager {
     this.initPromise = (async () => {
       const { nsmRecordings = [] } = await sessionStore.get('nsmRecordings');
       for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
+      // A failed read is an error here: the next save would write an empty list over what is there.
+      const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
       try {
-        const data = await localStore.get('nsmWorkflows', 'nsmWorkflowSchedules');
         if (Array.isArray(data.nsmWorkflows)) {
           for (const wf of data.nsmWorkflows) {
             if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: (wf.steps || []).map(withoutRedactedWord) });

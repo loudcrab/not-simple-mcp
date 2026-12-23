@@ -482,18 +482,18 @@ export class UserscriptManager {
     if (this.loaded) return;
     if (this.initPromise) return this.initPromise;
     this.initPromise = (async () => {
-      try {
-        const data = await localStore.get('nsmUserscripts', 'nsmUserscriptValues');
-        if (Array.isArray(data.nsmUserscripts)) {
-          for (const s of data.nsmUserscripts) {
-            if (s && s.id) this.scripts.set(s.id, s);
-          }
+      // The scripts are registered again below, without the sites these rules close.
+      await this.securityManager?.loadSettings();
+      // A failed read is an error here: the next save would write an empty list over what is there.
+      const data = await localStore.get('nsmUserscripts', 'nsmUserscriptValues');
+      if (Array.isArray(data.nsmUserscripts)) {
+        for (const s of data.nsmUserscripts) {
+          if (s && s.id) this.scripts.set(s.id, s);
         }
-        if (data.nsmUserscriptValues && typeof data.nsmUserscriptValues === 'object') {
-          this.gmValues = data.nsmUserscriptValues;
-        }
-      } catch {}
-
+      }
+      if (data.nsmUserscriptValues && typeof data.nsmUserscriptValues === 'object') {
+        this.gmValues = data.nsmUserscriptValues;
+      }
       this.loaded = true;
       await this.syncRegisteredUserScripts();
     })();
@@ -650,6 +650,8 @@ export class UserscriptManager {
   }
 
   async syncRegisteredUserScripts() {
+    // Before the scripts are read it would only take all of them away.
+    if (!this.loaded) await this.init();
     this.syncQueue = this.syncQueue.then(() => this._doSyncRegisteredUserScripts()).catch(() => {});
     return this.syncQueue;
   }

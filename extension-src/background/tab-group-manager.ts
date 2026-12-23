@@ -182,20 +182,18 @@ export class TabGroupManager {
     }
   }
 
+  private async readLifecycleSettings() {
+    const { nsmLifecycleSettings: saved } = await localStore.get('nsmLifecycleSettings');
+    if (saved && typeof saved === 'object') this.lifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS, ...saved };
+  }
+
+  /** After a failed read the ones that are there do for now, and the next call reads again. */
   async loadLifecycleSettings() {
-    try {
-      const data = await localStore.get('nsmLifecycleSettings');
-      if (data.nsmLifecycleSettings && typeof data.nsmLifecycleSettings === 'object') {
-        this.lifecycleSettings = {
-          ...DEFAULT_LIFECYCLE_SETTINGS,
-          ...data.nsmLifecycleSettings,
-        };
-      }
-    } catch {}
+    await this.readLifecycleSettings().catch(console.error);
   }
 
   async saveLifecycleSettings(partial: Partial<LifecycleSettings> = {}) {
-    await this.loadLifecycleSettings();
+    await this.readLifecycleSettings();
     const before = this.lifecycleSettings;
     this.lifecycleSettings = {
       ...this.lifecycleSettings,

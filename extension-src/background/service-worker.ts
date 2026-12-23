@@ -188,6 +188,7 @@ toolExecutor.protectedInput.registerListeners();
 chrome.storage.onChanged.addListener(async (_changes, area) => {
   if (area !== 'managed') return;
   await securityManager.loadManagedRules();
+
   if (!securityManager.getSettings().enableInteractiveTabUi) await tabUiManager.cancelAll('disabled_by_user');
   await userscriptManager.syncRegisteredUserScripts();
 });
@@ -197,10 +198,11 @@ async function bootstrap() {
   await i18n.init(registerContextMenus);
   await loadSoundSettings();
   await loadPageMarks();
-  await securityManager.loadSettings();
+  // Whoever needs what could not be read now reads it again.
+  await securityManager.loadSettings().catch(console.error);
   await tabGroupManager.init();
-  await workflowManager.init();
-  await userscriptManager.init();
+  await workflowManager.init().catch(console.error);
+  await userscriptManager.init().catch(console.error);
   await bridge.start();
   await chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});
