@@ -28,7 +28,9 @@ const pageBanner: ApprovalSurface = {
   hide: ({ tabId, requestId }) => typeof tabId === 'number' && tellPage(tabId, { type: 'HIDE_PERMISSION_PROMPT', requestId }),
 };
 
-const cleanRules = (rules: string[]) => [...new Set(rules.map((r) => String(r).trim().toLowerCase()).filter(Boolean))];
+/** The path keeps its case: Chrome minds it when it keeps userscripts off a page. */
+const cleanRules = (rules: string[]) =>
+  [...new Set(rules.map((r) => String(r).trim().replace(/^([a-z*]+:\/\/)?[^/]*/i, (site) => site.toLowerCase())).filter(Boolean))];
 
 export class SecurityManager {
   private readonly tabGroupManager: TabGroupManager | null;

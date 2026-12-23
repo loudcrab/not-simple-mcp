@@ -61,19 +61,18 @@ export function matchDomainPattern(domain: string, pattern: string) {
 /** A rule typed as `пример.рф` has to match the xn-- form that addresses carry. */
 const asciiHost = (host: string) => hostOf(`http://${host}`) || host;
 
-/** `example.com/admin*` → its host and path patterns; a scheme and a lone slash mean nothing. */
-export function splitSitePattern(pattern: string): { host: string; path: string } {
-  const [, host, path] = /^([^/]*)(.*)$/.exec(String(pattern || '').trim().toLowerCase().replace(/^[a-z*]+:\/\//, '')) || [];
-  return { host: asciiHost((host || '').replace(/:\d+$/, '')), path: path === '/' || path === '/*' ? '' : path || '' };
-}
-
-/** The address as the server reads it: `/%61dmin` and `//admin` open the same page as `/admin`. */
-function normalizedPath(url: URL): string {
-  let path = url.pathname + url.search + url.hash;
+/** The path as the server reads it: `/%61dmin` and `//admin` open the same page as `/admin`. */
+function readablePath(path: string): string {
   try {
     path = decodeURIComponent(path);
   } catch {}
-  return path.replace(/\/{2,}/g, '/').toLowerCase();
+  return path.replace(/\/{2,}/g, '/');
+}
+
+/** `example.com/admin*` → its host and path patterns; a scheme and the slash at the end mean nothing. */
+export function splitSitePattern(pattern: string): { host: string; path: string } {
+  const [, host, path] = /^([^/]*)(.*)$/s.exec(String(pattern || '').trim().replace(/^[a-z*]+:\/\//i, '')) || [];
+  return { host: asciiHost((host || '').toLowerCase().replace(/:\d+$/, '')), path: path === '/*' ? '' : readablePath(path || '').replace(/\/$/, '') };
 }
 
 /** `example.com/admin` covers that page and everything below it, on every port. */
@@ -81,6 +80,7 @@ export function matchSitePattern(url: string, pattern: string): boolean {
   const { host, path } = splitSitePattern(pattern);
   if (!matchDomainPattern(hostOf(url), host)) return false;
   if (!path) return true;
-  const wanted = path.replace(/\/$/, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp(`^${wanted}(?:[/?#].*)?$`, 's').test(normalizedPath(new URL(url)));
+  const wanted = path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  const { pathname, search, hash } = new URL(url);
+  return new RegExp(`^${wanted}(?:[/?#;].*)?$`, 'is').test(readablePath(pathname + search + hash));
 }

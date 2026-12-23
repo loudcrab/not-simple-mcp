@@ -35,6 +35,13 @@ test('a permission for an hour covers that tool on that site and ends on time', 
   assert.equal((await call(mgr, 'computer')).asked, true, 'the site itself is not remembered either');
 });
 
+test('an hour for one tool that always asks is not an hour for another', async (t) => {
+  const { mgr } = setup(t);
+  assert.equal((await call(mgr, 'javascript_tool', 'allow_hour')).asked, true);
+  assert.equal((await call(mgr, 'javascript_tool')).asked, false);
+  assert.equal((await call(mgr, 'read_network_body')).asked, true);
+});
+
 test('a restarted service worker keeps the permission and its end', async (t) => {
   const { mgr } = setup(t);
   await call(mgr, 'navigate', 'allow_hour');
