@@ -21,7 +21,8 @@ export function readVisibleText(limit: number) {
     document.querySelector<HTMLElement>('[role="main"]') ||
     document.body ||
     document.documentElement;
-  const text = (root.innerText || root.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  const raw = root.innerText || root.textContent || '';
+  const text = (window.__nsmRedactText?.(root, raw) ?? raw).replace(/\n{3,}/g, '\n\n').trim();
   return {
     title: document.title,
     url: location.href,

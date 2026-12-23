@@ -129,6 +129,7 @@ async function loadState() {
   inputById('snd-onActionRequired').checked = snd.onActionRequired !== false;
   inputById('snd-onComplete').checked = snd.onComplete !== false;
   inputById('snd-onError').checked = snd.onError !== false;
+  inputById('snd-systemNotifications').checked = snd.systemNotifications;
 
   const life = state.lifecycleSettings;
   inputById('life-default').value = life.defaultLifecycle || 'auto';
@@ -207,6 +208,7 @@ inputById('btn-save-all').addEventListener('click', async () => {
       onActionRequired: inputById('snd-onActionRequired').checked,
       onComplete: inputById('snd-onComplete').checked,
       onError: inputById('snd-onError').checked,
+      systemNotifications: inputById('snd-systemNotifications').checked,
     },
   });
 

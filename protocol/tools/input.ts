@@ -64,7 +64,7 @@ export const form_input = defineTool({
 export const computer = defineTool({
   name: 'computer',
   description:
-    'Execute CDP mouse clicks (with Shadow-piercing occlusion/hit-test verification), element-to-element Drag & Drop (start_ref -> ref), wheel scrolls, keyboard shortcuts, text typing, viewport screenshots, or 2x region zoom.',
+    'Execute CDP mouse clicks and long presses (with Shadow-piercing occlusion/hit-test verification), element-to-element Drag & Drop (start_ref -> ref), wheel scrolls, keyboard shortcuts, text typing, viewport screenshots, or 2x region zoom.',
   scope: 'tab',
   risk: ({ action }) =>
     ['screenshot', 'zoom', 'wait', 'scroll_to'].includes(String(action)) ? 'safe_read' : 'interact',
@@ -76,6 +76,7 @@ export const computer = defineTool({
       'double_click',
       'triple_click',
       'middle_click',
+      'long_press',
       'hover',
       'left_click_drag',
       'scroll',
@@ -94,7 +95,7 @@ export const computer = defineTool({
     modifiers: z.string().optional(),
     scroll_direction: z.enum(['up', 'down', 'left', 'right']).optional(),
     scroll_amount: z.number().optional(),
-    duration: z.number().optional(),
+    duration: z.number().describe('Seconds for wait (default: 1) or for holding long_press (default: 1, max: 10).').optional(),
     repeat: z.number().optional(),
     region: z.array(z.number()).optional(),
     failOnOccluded: z.boolean().describe(
@@ -165,13 +166,14 @@ export const file_upload = defineTool({
 export const browser_batch = defineTool({
   name: 'browser_batch',
   description:
-    'Execute multiple tool steps sequentially in a single round-trip on tabId, waiting for loads between steps.',
+    'Execute multiple tool steps sequentially in a single round-trip on tabId, waiting for loads between steps. A step may name another tab of the session.',
   scope: 'tab',
   risk: 'safe_read',
   params: {
     tabId: z.number(),
     steps: z.array(z.looseObject({
       tool: z.string(),
+      tabId: z.number().describe('Another tab of the session for this step (default: the batch tabId).').optional(),
       arguments: freeObject().optional(),
     })),
     stopOnError: z.boolean().optional(),
@@ -183,6 +185,7 @@ export const browser_batch = defineTool({
     steps: z.array(z.looseObject({
     tool: z.string().optional(),
     name: z.string().optional(),
+    tabId: z.number().optional(),
     arguments: freeObject().optional(),
     args: freeObject().optional(),
     })),

@@ -10,6 +10,7 @@ const DEFAULT_SOUND_SETTINGS: SoundSettings = {
   onActionRequired: true,
   onComplete: true,
   onError: true,
+  systemNotifications: true,
 };
 
 let settings: SoundSettings = { ...DEFAULT_SOUND_SETTINGS };

@@ -125,7 +125,7 @@ export function createUiApi(deps: UiApiDeps) {
       await securityManager.loadSettings();
       if (
         securityManager.isBlockedScheme(targetUrl) ||
-        securityManager.isDomainBlocked(securityManager.extractDomain(targetUrl))
+        securityManager.isUrlBlocked(targetUrl)
       ) {
         return { ok: false, error: 'Blocked destination URL' };
       }

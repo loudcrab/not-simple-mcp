@@ -71,6 +71,7 @@ declare global {
 
       // Approval actions
       allow_once: 'Allow once',
+      allow_hour: 'For 1 hour',
       allow_session: 'This session',
       allow_domain: 'Whole site',
       deny_btn: 'Deny',
@@ -113,7 +114,7 @@ declare global {
       opt_confirm_new_domain: 'Ask before opening a new untrusted domain',
       opt_allow_file_urls: 'Allow file:// pages',
       opt_allowlist_title: 'Allowed sites, one per line (*.example.com works)',
-      opt_blocklist_title: 'Blocked sites, one per line (*.example.com works)',
+      opt_blocklist_title: 'Blocked sites, one per line (*.example.com and example.com/admin work)',
 
       // Interactive In-Tab UI & Sound Settings (Options)
       opt_tab_ui_card_title: 'Agent UI on pages',
@@ -128,6 +129,11 @@ declare global {
       widget_mock_desc: 'Floating network_intercept presets (200 / 500 / Delay)',
       widget_prog_title: 'Progress & Controls',
       widget_prog_desc: 'Step tracker with Pause, Skip Step & Stop controls',
+      opt_notify_title: 'Notifications',
+      opt_notify_enabled: 'System notifications',
+      opt_notify_desc: 'When an agent finishes or waits for you. A click opens its tab.',
+      notify_finished: 'Finished',
+      notify_waiting: 'Waiting for you',
       opt_sound_studio_title: 'Sound',
       opt_sound_enabled: 'Sound alerts',
       opt_sound_volume: 'Volume',
@@ -297,6 +303,7 @@ declare global {
 
       // Approval actions
       allow_once: 'Разрешить раз',
+      allow_hour: 'На 1 час',
       allow_session: 'На сессию',
       allow_domain: 'Весь сайт',
       deny_btn: 'Запретить',
@@ -339,7 +346,7 @@ declare global {
       opt_confirm_new_domain: 'Спрашивать при первом открытии нового домена',
       opt_allow_file_urls: 'Разрешить страницы file://',
       opt_allowlist_title: 'Разрешённые сайты, по одному в строке (можно *.example.com)',
-      opt_blocklist_title: 'Заблокированные сайты, по одному в строке (можно *.example.com)',
+      opt_blocklist_title: 'Заблокированные сайты, по одному в строке (можно *.example.com и example.com/admin)',
 
       // Interactive In-Tab UI & Sound Settings (Options)
       opt_tab_ui_card_title: 'Интерфейс агента на страницах',
@@ -354,6 +361,11 @@ declare global {
       widget_mock_desc: 'Быстрое переключение network_intercept прямо на сайте',
       widget_prog_title: 'Прогресс и пауза',
       widget_prog_desc: 'Список шагов с кнопками Пауза, Пропустить и Стоп',
+      opt_notify_title: 'Уведомления',
+      opt_notify_enabled: 'Системные уведомления',
+      opt_notify_desc: 'Когда агент закончил или ждёт вас. Клик открывает его вкладку.',
+      notify_finished: 'Работа закончена',
+      notify_waiting: 'Ждёт вас',
       opt_sound_studio_title: 'Звук',
       opt_sound_enabled: 'Звуковые сигналы',
       opt_sound_volume: 'Громкость',

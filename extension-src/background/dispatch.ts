@@ -4,6 +4,7 @@ import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } fr
 import { findArgProblems } from '../../protocol/validate.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
+import { tabsOfBatch } from './tools/batch.ts';
 
 interface Refusal {
   code: ErrorCode;
@@ -92,6 +93,7 @@ export interface PermissionContext {
 export interface DispatcherDeps {
   tabGroupManager: {
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
+    ownTabId(sessionId: string): Promise<number>;
     markRunning(sessionId: string): Promise<unknown>;
     scheduleMarkCompleted(sessionId: string): void;
   };
@@ -125,7 +127,7 @@ export interface DispatcherDeps {
   handlers: ToolHandlers;
 }
 
-const CLICKS = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click']);
+const CLICKS = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press']);
 const MAY_START_DOWNLOAD = new Set<ToolName>([
   'navigate',
   'computer',
@@ -206,7 +208,8 @@ export class ToolDispatcher {
       return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs, call });
     }
 
-    const tabId = Number(args.tabId);
+    // Every other tab tool requires tabId.
+    const tabId = args.tabId == null ? await this.deps.tabGroupManager.ownTabId(sessionId) : Number(args.tabId);
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => {
       call.throwIfStopped();
@@ -215,7 +218,10 @@ export class ToolDispatcher {
     // The call that opened the dialog may still be in the queue's way.
     if (name === 'handle_dialog') return run();
     const hold = () => holdTab(tabId, call, run);
-    return skipLock ? hold() : this.tabLock.run(tabId, hold);
+    if (skipLock) return hold();
+    // In ascending order, so two batches over the same tabs cannot wait for each other.
+    const tabIds = name === 'browser_batch' ? tabsOfBatch(args, tabId) : [tabId];
+    return tabIds.reduceRight<() => Promise<unknown>>((next, id) => () => this.tabLock.run(id, next), hold)();
   }
 
   private async runInTab(

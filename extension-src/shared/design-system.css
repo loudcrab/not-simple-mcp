@@ -507,6 +507,9 @@ textarea {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+.nsm-approval-btns > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .nsm-attention {
   color: var(--accent);
 }
