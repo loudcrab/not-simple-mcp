@@ -456,10 +456,10 @@
             <h2 data-i18n="opt_notify_title">Notifications</h2>
             <div class="nsm-switch-row">
               <div class="nsm-switch-label">
-                <span class="nsm-switch-title" data-i18n="opt_notify_enabled">System notifications</span>
-                <span class="nsm-switch-desc" data-i18n="opt_notify_desc">When an agent finishes or waits for you. A click opens its tab.</span>
+                <span class="nsm-switch-title" id="notify-title" data-i18n="opt_notify_enabled">Agent finished or is waiting for you</span>
+                <span class="nsm-switch-desc" id="notify-desc" data-i18n="opt_notify_desc">A click opens its tab. Permission requests are always shown.</span>
               </div>
-              <label class="nsm-switch"><input type="checkbox" id="snd-systemNotifications" /><span class="nsm-switch-track"></span></label>
+              <label class="nsm-switch"><input type="checkbox" id="snd-systemNotifications" aria-labelledby="notify-title" aria-describedby="notify-desc" /><span class="nsm-switch-track"></span></label>
             </div>
           </section>
 

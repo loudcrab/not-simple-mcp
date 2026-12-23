@@ -33,7 +33,7 @@ export class ResearchTools {
       });
       return res;
     } finally {
-      this.ctx.tabGroups.scheduleMarkCompleted(sessionId);
+      this.ctx.tabGroups.scheduleIdle(sessionId);
     }
   }
 
@@ -52,7 +52,7 @@ export class ResearchTools {
       });
       return res;
     } finally {
-      this.ctx.tabGroups.scheduleMarkCompleted(sessionId);
+      this.ctx.tabGroups.scheduleIdle(sessionId);
     }
   }
 

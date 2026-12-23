@@ -951,7 +951,7 @@ export class SecurityManager {
           });
       }
 
-      notifyPermission(requestId, agentName, classification.summary).catch(() => {});
+      notifyPermission(requestId, agentName, classification.summary);
     });
 
     let decision: string;

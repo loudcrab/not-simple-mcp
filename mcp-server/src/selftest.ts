@@ -941,7 +941,7 @@ async function testV22GuardFallbackAndTracing() {
         session: { sessionId: 'b1', agentName: 'BatchAgent', baseTitle: 'BatchAgent' },
       }),
       markRunning: async () => {},
-      scheduleMarkCompleted: () => {},
+      scheduleIdle: () => {},
     },
     permissionManager: {
       checkToolPermission: async () => ({ allowed: true, tier: 'interact', decision: 'auto' }),
