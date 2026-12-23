@@ -720,6 +720,8 @@ export class UserscriptManager {
       if (excludeMatches.length > 0) {
         def.excludeMatches = excludeMatches;
       }
+      const excludeGlobs = this.securityManager?.getProtectedExcludeGlobs() ?? [];
+      if (excludeGlobs.length > 0) def.excludeGlobs = excludeGlobs;
       toRegister.push(def);
     }
 

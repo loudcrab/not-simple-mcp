@@ -12,7 +12,7 @@ import { type Answer, type ApprovalSurface, Approvals } from './security/approva
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
-import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
+import { blockedBy, blockedGlobs, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
 import { localStore, managedRules, once } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -159,6 +159,10 @@ export class SecurityManager {
 
   getProtectedExcludeMatchPatterns() {
     return blockedMatchPatterns(this.settings);
+  }
+
+  getProtectedExcludeGlobs() {
+    return blockedGlobs(this.settings);
   }
 
   /** Addresses without a host (a blank page, an allowed file) are not a site that needs an answer. */
