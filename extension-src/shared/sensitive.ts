@@ -107,17 +107,47 @@ export function isMaskedByStyle(el: Element): boolean {
 /** Nobody types into them, and their label says what they do: "Show password". */
 const WITHOUT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'range', 'color', 'file']);
 
+let labelsOfPage: { changes: MutationObserver; byField: Map<Element | null, Element[]> } | undefined;
+
+/**
+ * `el.labels`. For every single field Chrome goes through the whole page to find them, so here the page is gone through once
+ * for all fields, and again as soon as something has changed. Nothing is kept or watched after the running script has ended.
+ */
+function labelElementsOf(el: Element): Iterable<Element> {
+  const root = el.getRootNode?.();
+  if (!root || root !== document) return (el as HTMLInputElement).labels ?? [];
+  if (!labelsOfPage || labelsOfPage.changes.takeRecords().length) {
+    const forget = () => {
+      changes.disconnect();
+      labelsOfPage = undefined;
+    };
+    const changes = new MutationObserver(forget);
+    changes.observe(document, { subtree: true, childList: true, attributeFilter: ['for', 'id', 'type'] });
+    queueMicrotask(forget);
+    const byField = new Map<Element | null, Element[]>();
+    for (const label of document.querySelectorAll('label')) byField.set(label.control, [...(byField.get(label.control) ?? []), label]);
+    labelsOfPage = { changes, byField };
+  }
+  return labelsOfPage.byField.get(el) ?? [];
+}
+
+/**
+ * The text of a label without that of the controls in it: "Forgot password?" stands next to the login as well.
+ * Not from a clone: with every node taken out of it Chrome looks up again all the `labels` that anybody has asked for.
+ */
+function ownText(label: Node): string {
+  const textOf = (node: Node) => {
+    if (node.nodeType === Node.ELEMENT_NODE) return (node as Element).matches('input, select, textarea, button, a') ? '' : ownText(node);
+    return node instanceof Text ? node.nodeValue : '';
+  };
+  return [...label.childNodes].map(textOf).join('');
+}
+
 /** The texts a person reads as the name of a field. */
 function labelsOf(el: Element): string[] {
   const root = el.getRootNode?.() as Document | ShadowRoot | undefined;
   const labelledBy = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && root?.getElementById?.(id));
-  const texts = [...((el as HTMLInputElement).labels ?? []), ...labelledBy].map((label) => {
-    if (!label) return '';
-    const own = label.cloneNode(true) as Element;
-    // "Forgot password?" stands next to the login as well.
-    own.querySelectorAll('input, select, textarea, button, a').forEach((control) => control.remove());
-    return own.textContent || '';
-  });
+  const texts = [...labelElementsOf(el), ...labelledBy].map((label) => (label ? ownText(label) : ''));
   return [...texts, ...['aria-label', 'placeholder', 'title'].map((name) => el.getAttribute(name) || '')];
 }
 
