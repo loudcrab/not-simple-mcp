@@ -4,7 +4,7 @@ import { CDPDebuggerManager } from './cdp-manager.ts';
 import { SecurityManager } from './security-manager.ts';
 import { TabUiOverlayManager } from './tab-ui-manager.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
-import { UserscriptManager } from './userscript-manager.js';
+import { UserscriptManager } from './userscript-manager.ts';
 import { BrowserToolExecutor } from './tools.js';
 import { WebSocketBridge } from './ws-bridge.js';
 

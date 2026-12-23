@@ -1,4 +1,5 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { VERSION } from '../../../protocol/version.ts';
 import type { CdpParams, CdpSession } from './session.ts';
 
 const MAX_BUFFER_SIZE = 1000;
@@ -318,7 +319,7 @@ export class PageLog {
     return {
       log: {
         version: '1.2',
-        creator: { name: 'Not Simple MCP', version: '2.4.0' },
+        creator: { name: 'Not Simple MCP', version: VERSION },
         entries,
       },
     };

@@ -2,34 +2,87 @@
 // Combines official MV3 chrome.userScripts execution (with GM_* API bridge), persistent Custom CSS
 // injection (chrome.scripting.insertCSS), and pre-bundled Declarative DOM Rules (hide/remove/click/fill/attr/storage).
 
-const STORAGE_SCRIPTS_KEY = 'nsmUserscripts';
-const STORAGE_GM_VALUES_KEY = 'nsmUserscriptValues';
+import type { ToolArgs } from '../../protocol/tools/index.ts';
+import { VERSION } from '../../protocol/version.ts';
+import { applyDomRules, type DomRule } from '../page/dom-rules.ts';
+import type { CDPDebuggerManager } from './cdp-manager.ts';
+import { runInPage } from './in-page.ts';
+import type { SecurityManager } from './security-manager.ts';
 
-const VALID_RUN_AT = new Set(['document_start', 'document_end', 'document_idle']);
+type RunAt = 'document_start' | 'document_end' | 'document_idle';
+type World = 'MAIN' | 'USER_SCRIPT';
 
-export function normalizeRunAt(raw = 'document_idle') {
+export interface Userscript {
+  id: string;
+  name: string;
+  namespace: string;
+  version: string;
+  description: string;
+  matches: string[];
+  excludes: string[];
+  excludeMatches: string[];
+  grants: string[];
+  runAt: RunAt;
+  world: World;
+  allFrames: boolean;
+  enabled: boolean;
+  js: string;
+  css: string;
+  rules: DomRule[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+type UserscriptMeta = Omit<
+  Userscript,
+  'id' | 'allFrames' | 'enabled' | 'js' | 'css' | 'rules' | 'createdAt' | 'updatedAt'
+>;
+
+/** A GM_* call sent by a script in the USER_SCRIPT world; its fields are whatever that script passed. */
+interface GmRpc {
+  __nsmGmRpc?: boolean;
+  scriptId: string;
+  op?: string;
+  key?: unknown;
+  value?: unknown;
+  title?: unknown;
+  text?: unknown;
+  url?: unknown;
+  method?: unknown;
+  headers?: Record<string, string>;
+  data?: unknown;
+  timeout?: unknown;
+}
+
+const messageOf = (err: unknown) => (err as Error)?.message || String(err);
+
+const isRunAt = (value: string): value is RunAt =>
+  value === 'document_start' || value === 'document_end' || value === 'document_idle';
+
+export function normalizeRunAt(raw = 'document_idle'): RunAt {
   const clean = String(raw || 'document_idle')
     .trim()
     .toLowerCase()
     .replace(/-/g, '_');
   if (clean === 'document_body') return 'document_end';
-  return VALID_RUN_AT.has(clean) ? clean : 'document_idle';
+  return isRunAt(clean) ? clean : 'document_idle';
 }
 
-export function parseUserscriptHeader(code = '') {
+export function parseUserscriptHeader(code = ''): { hasHeader: boolean; meta: Partial<UserscriptMeta> } {
   const src = String(code || '');
   const blockMatch = src.match(/\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/i);
   if (!blockMatch) {
     return { hasHeader: false, meta: {} };
   }
 
-  const meta = {
+  const meta: UserscriptMeta = {
     name: '',
     namespace: 'not-simple-mcp',
     version: '1.0.0',
     description: '',
     matches: [],
     excludes: [],
+    excludeMatches: [],
     grants: [],
     runAt: 'document_idle',
     world: 'USER_SCRIPT',
@@ -60,7 +113,7 @@ export function parseUserscriptHeader(code = '') {
   return { hasHeader: true, meta };
 }
 
-export function formatUserScript(script) {
+export function formatUserScript(script: Partial<Userscript>) {
   const js = String(script.js || '').trim();
   const parsed = parseUserscriptHeader(js);
   if (parsed.hasHeader && !script.css) {
@@ -95,7 +148,7 @@ export function formatUserScript(script) {
   }
   headerLines.push('// ==/UserScript==', '');
 
-  const bodyParts = [];
+  const bodyParts: string[] = [];
   if (script.css && String(script.css).trim()) {
     bodyParts.push(`GM_addStyle(${JSON.stringify(String(script.css))});`);
   }
@@ -135,7 +188,7 @@ export function urlMatchesPattern(url = '', rawPattern = '') {
     return /^https?:/i.test(url);
   }
 
-  let parsedUrl;
+  let parsedUrl: URL;
   try {
     parsedUrl = new URL(url);
   } catch {
@@ -174,7 +227,7 @@ export function urlMatchesPattern(url = '', rawPattern = '') {
   return pathRe.test(fullPath) || pathRe.test(parsedUrl.pathname);
 }
 
-export function scriptMatchesUrl(script, url = '') {
+export function scriptMatchesUrl(script: Partial<Userscript>, url = '') {
   if (!script || !url) return false;
   const matches = Array.isArray(script.matches) && script.matches.length > 0 ? script.matches : ['<all_urls>'];
   const matched = matches.some((pat) => urlMatchesPattern(url, pat));
@@ -188,7 +241,7 @@ export function scriptMatchesUrl(script, url = '') {
   return true;
 }
 
-function buildGmPrelude(script, initialValues = {}, enableMessaging = true) {
+function buildGmPrelude(script: Userscript, initialValues: Record<string, unknown> = {}, enableMessaging = true) {
   const metaJson = JSON.stringify({
     script: {
       id: script.id,
@@ -200,7 +253,7 @@ function buildGmPrelude(script, initialValues = {}, enableMessaging = true) {
       runAt: script.runAt || 'document_idle',
     },
     scriptHandler: 'Not Simple MCP Userscripts',
-    version: '2.4.0',
+    version: VERSION,
   });
   const initStoreJson = JSON.stringify(initialValues || {});
   const scriptIdJson = JSON.stringify(script.id);
@@ -348,16 +401,16 @@ function isLoopbackOrLinkLocalHost(hostname = '') {
 }
 
 export class UserscriptManager {
-  constructor({ securityManager } = {}) {
+  private readonly securityManager: SecurityManager | null;
+  private readonly scripts = new Map<string, Userscript>();
+  private gmValues: Record<string, Record<string, unknown>> = {};
+  private loaded = false;
+  private initPromise: Promise<void> | null = null;
+  private listenersBound = false;
+  private syncQueue: Promise<unknown> = Promise.resolve();
+
+  constructor({ securityManager }: { securityManager?: SecurityManager } = {}) {
     this.securityManager = securityManager || null;
-    /** @type {Map<string, object>} */
-    this.scripts = new Map();
-    /** @type {Record<string, Record<string, any>>} */
-    this.gmValues = {};
-    this.loaded = false;
-    this.initPromise = null;
-    this.listenersBound = false;
-    this.syncQueue = Promise.resolve();
   }
 
   async isUserScriptsApiAvailable() {
@@ -378,14 +431,17 @@ export class UserscriptManager {
     this.initPromise = (async () => {
       try {
         if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-          const data = await chrome.storage.local.get([STORAGE_SCRIPTS_KEY, STORAGE_GM_VALUES_KEY]);
-          if (Array.isArray(data?.[STORAGE_SCRIPTS_KEY])) {
-            for (const s of data[STORAGE_SCRIPTS_KEY]) {
+          const data = await chrome.storage.local.get<{
+            nsmUserscripts?: Userscript[];
+            nsmUserscriptValues?: Record<string, Record<string, unknown>>;
+          }>(['nsmUserscripts', 'nsmUserscriptValues']);
+          if (Array.isArray(data?.nsmUserscripts)) {
+            for (const s of data.nsmUserscripts) {
               if (s && s.id) this.scripts.set(s.id, s);
             }
           }
-          if (data?.[STORAGE_GM_VALUES_KEY] && typeof data[STORAGE_GM_VALUES_KEY] === 'object') {
-            this.gmValues = data[STORAGE_GM_VALUES_KEY];
+          if (data?.nsmUserscriptValues && typeof data.nsmUserscriptValues === 'object') {
+            this.gmValues = data.nsmUserscriptValues;
           }
         }
       } catch {}
@@ -410,7 +466,7 @@ export class UserscriptManager {
       if (!msg || !msg.__nsmGmRpc || !msg.scriptId) return false;
       this.handleGmRpc(msg, sender)
         .then((res) => sendResponse(res))
-        .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+        .catch((err) => sendResponse({ ok: false, error: messageOf(err) }));
       return true;
     });
 
@@ -425,7 +481,7 @@ export class UserscriptManager {
   }
 
   assertSafeGmFetchUrl(rawUrl = '') {
-    let parsed;
+    let parsed: URL;
     try {
       parsed = new URL(String(rawUrl || ''));
     } catch {
@@ -447,7 +503,7 @@ export class UserscriptManager {
     return parsed.href;
   }
 
-  async handleGmRpc(msg, sender) {
+  async handleGmRpc(msg: GmRpc, sender?: chrome.runtime.MessageSender) {
     await this.init();
     if (typeof chrome !== 'undefined' && chrome.runtime?.id && sender?.id && sender.id !== chrome.runtime.id) {
       return { ok: false, error: 'Unauthorized sender' };
@@ -511,7 +567,7 @@ export class UserscriptManager {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), Math.min(30000, Number(msg.timeout || 15000)));
       try {
-        let resp = null;
+        let resp!: Response;
         for (let hop = 0; hop <= 5; hop++) {
           resp = await fetch(currentUrl, {
             method: currentMethod,
@@ -535,7 +591,7 @@ export class UserscriptManager {
           break;
         }
         const responseText = await resp.text();
-        const headerLines = [];
+        const headerLines: string[] = [];
         resp.headers.forEach((v, k) => headerLines.push(`${k}: ${v}`));
         return {
           ok: true,
@@ -556,7 +612,7 @@ export class UserscriptManager {
   async persist() {
     try {
       await chrome.storage?.local?.set({
-        [STORAGE_SCRIPTS_KEY]: Array.from(this.scripts.values()),
+        nsmUserscripts: Array.from(this.scripts.values()),
       });
     } catch {}
   }
@@ -564,7 +620,7 @@ export class UserscriptManager {
   async persistValues() {
     try {
       await chrome.storage?.local?.set({
-        [STORAGE_GM_VALUES_KEY]: this.gmValues,
+        nsmUserscriptValues: this.gmValues,
       });
     } catch {}
   }
@@ -590,12 +646,12 @@ export class UserscriptManager {
       await chrome.userScripts.unregister({ ids: nsmIds }).catch(() => {});
     }
 
-    const toRegister = [];
+    const toRegister: chrome.userScripts.RegisteredUserScript[] = [];
     for (const script of this.scripts.values()) {
       if (!script.enabled) continue;
       if (!script.js || !String(script.js).trim()) continue;
 
-      const matches = (script.matches || ['*://*/*']).map(normalizeMatchPattern).filter(Boolean);
+      const matches = (script.matches || ['*://*/*']).map(normalizeMatchPattern).filter((p) => p !== null);
       if (matches.length === 0) continue;
       const autoProtectedExcludes =
         typeof this.securityManager?.getProtectedExcludeMatchPatterns === 'function'
@@ -603,14 +659,14 @@ export class UserscriptManager {
           : [];
       const excludeMatches = Array.from(
         new Set([
-          ...(script.excludes || []).map(normalizeMatchPattern).filter(Boolean),
+          ...(script.excludes || []).map(normalizeMatchPattern).filter((p) => p !== null),
           ...autoProtectedExcludes,
         ])
       );
       const world = script.world === 'MAIN' ? 'MAIN' : 'USER_SCRIPT';
       const wrappedCode = buildGmPrelude(script, this.gmValues[script.id] || {}, world === 'USER_SCRIPT');
 
-      const def = {
+      const def: chrome.userScripts.RegisteredUserScript = {
         id: script.id,
         matches,
         runAt: normalizeRunAt(script.runAt),
@@ -625,7 +681,7 @@ export class UserscriptManager {
     }
 
     let registeredCount = 0;
-    const registrationErrors = [];
+    const registrationErrors: { id: string; error: string }[] = [];
     for (const def of toRegister) {
       try {
         await chrome.userScripts.register([def]);
@@ -633,7 +689,7 @@ export class UserscriptManager {
       } catch (err) {
         registrationErrors.push({
           id: def.id,
-          error: err && err.message ? err.message : String(err),
+          error: messageOf(err),
         });
       }
     }
@@ -644,7 +700,11 @@ export class UserscriptManager {
     };
   }
 
-  async applyCssAndRulesToTab(tabId, tabUrl, phase = 'document_idle') {
+  async applyCssAndRulesToTab(
+    tabId: number,
+    tabUrl: string,
+    phase: 'document_start' | 'document_idle' | 'immediate' = 'document_idle'
+  ) {
     await this.init();
     if (!tabUrl || !/^https?:/i.test(tabUrl)) return;
     if (this.securityManager) {
@@ -676,82 +736,15 @@ export class UserscriptManager {
     }
   }
 
-  async executeDeclarativeRulesOnTab(tabId, rules = [], scriptId = '') {
+  async executeDeclarativeRulesOnTab(tabId: number, rules: DomRule[] = [], scriptId = '') {
     if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return { applied: 0 };
-    const res = await chrome.scripting.executeScript({
-      target: { tabId },
-      world: 'MAIN',
-      args: [rules, scriptId],
-      func: (ruleList, sId) => {
-        function applyOnce() {
-          let count = 0;
-          for (const r of ruleList || []) {
-            if (!r || !r.type) continue;
-            if (r.type === 'setStorage' && r.key) {
-              try {
-                const targetStore = r.storage === 'session' ? sessionStorage : localStorage;
-                targetStore.setItem(String(r.key), String(r.value ?? ''));
-                count++;
-              } catch {}
-              continue;
-            }
-            if (!r.selector) continue;
-            const nodes = document.querySelectorAll(r.selector);
-            nodes.forEach((el) => {
-              count++;
-              if (r.type === 'hide') {
-                el.style.setProperty('display', 'none', 'important');
-              } else if (r.type === 'remove') {
-                el.remove();
-              } else if (r.type === 'click') {
-                if (!el.dataset[`nsmClicked_${sId}`]) {
-                  el.dataset[`nsmClicked_${sId}`] = '1';
-                  el.click();
-                }
-              } else if (r.type === 'setText') {
-                el.textContent = String(r.value ?? '');
-              } else if (r.type === 'setAttr' && r.attr) {
-                el.setAttribute(String(r.attr), String(r.value ?? ''));
-              } else if (r.type === 'addClass' && r.value) {
-                el.classList.add(...String(r.value).split(/\s+/).filter(Boolean));
-              } else if (r.type === 'fill') {
-                const proto =
-                  el.tagName.toLowerCase() === 'textarea'
-                    ? window.HTMLTextAreaElement.prototype
-                    : window.HTMLInputElement.prototype;
-                const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                if (setter) setter.call(el, String(r.value ?? ''));
-                else el.value = String(r.value ?? '');
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-              }
-            });
-          }
-          return count;
-        }
-
-        const applied = applyOnce();
-        if (ruleList.some((r) => r && r.persist) && !window[`__nsmRuleObserver_${sId}`]) {
-          let timer = null;
-          const obs = new MutationObserver(() => {
-            if (timer) return;
-            timer = setTimeout(() => {
-              timer = null;
-              applyOnce();
-            }, 200);
-          });
-          obs.observe(document.documentElement || document.body, { childList: true, subtree: true });
-          window[`__nsmRuleObserver_${sId}`] = obs;
-        }
-        return { applied };
-      },
-    });
-    return res?.[0]?.result || { applied: 0 };
+    return (await runInPage(tabId, applyDomRules, rules, scriptId)) || { applied: 0 };
   }
 
-  findScript(idOrName) {
+  findScript(idOrName: string | undefined): Userscript | null {
     if (!idOrName) return null;
-    if (this.scripts.has(idOrName)) return this.scripts.get(idOrName);
+    const byId = this.scripts.get(idOrName);
+    if (byId) return byId;
     const low = String(idOrName).trim().toLowerCase();
     for (const s of this.scripts.values()) {
       if (s.id.toLowerCase() === low || String(s.name || '').toLowerCase() === low) {
@@ -761,7 +754,7 @@ export class UserscriptManager {
     return null;
   }
 
-  validateScriptTargets(matches = []) {
+  validateScriptTargets(matches: string[] = []) {
     if (!this.securityManager) return;
     for (const pat of matches) {
       const low = String(pat || '').toLowerCase();
@@ -779,7 +772,7 @@ export class UserscriptManager {
     }
   }
 
-  async createOrUpdate(payload = {}) {
+  async createOrUpdate(payload: Partial<ToolArgs<'userscript_manager'>> = {}) {
     await this.init();
     const rawCode = payload.code !== undefined ? String(payload.code) : payload.js !== undefined ? String(payload.js) : '';
     const parsed = parseUserscriptHeader(rawCode);
@@ -798,12 +791,12 @@ export class UserscriptManager {
     const rawMatches =
       Array.isArray(payload.matches) && payload.matches.length > 0
         ? payload.matches
-        : parsed.meta.matches?.length > 0
+        : parsed.meta.matches?.length
           ? parsed.meta.matches
-          : existing?.matches?.length > 0
+          : existing?.matches?.length
             ? existing.matches
             : ['*://*/*'];
-    const matches = rawMatches.map(normalizeMatchPattern).filter(Boolean);
+    const matches = rawMatches.map(normalizeMatchPattern).filter((p) => p !== null);
     this.validateScriptTargets(matches);
 
     const rawExcludes =
@@ -811,19 +804,19 @@ export class UserscriptManager {
         ? payload.excludeMatches
         : Array.isArray(payload.excludes)
           ? payload.excludes
-          : parsed.meta.excludes?.length > 0
+          : parsed.meta.excludes?.length
             ? parsed.meta.excludes
             : existing?.excludeMatches || existing?.excludes || [];
-    const excludes = rawExcludes.map(normalizeMatchPattern).filter(Boolean);
+    const excludes = rawExcludes.map(normalizeMatchPattern).filter((p) => p !== null);
 
     const js =
       payload.code !== undefined || payload.js !== undefined
         ? rawCode
         : existing?.js || '';
     const css = payload.css !== undefined ? String(payload.css || '') : existing?.css || '';
-    const rules = Array.isArray(payload.rules) ? payload.rules : existing?.rules || [];
+    const rules: DomRule[] = Array.isArray(payload.rules) ? payload.rules : existing?.rules || [];
 
-    const script = {
+    const script: Userscript = {
       id,
       name,
       namespace: String(payload.namespace || parsed.meta.namespace || existing?.namespace || 'not-simple-mcp').slice(0, 80),
@@ -872,7 +865,7 @@ export class UserscriptManager {
     };
   }
 
-  async toggle(idOrName, enabled) {
+  async toggle(idOrName: string | undefined, enabled?: boolean) {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
@@ -896,7 +889,7 @@ export class UserscriptManager {
     return { id: script.id, name: script.name, enabled: script.enabled };
   }
 
-  async remove(idOrName) {
+  async remove(idOrName: string | undefined) {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
@@ -945,7 +938,7 @@ export class UserscriptManager {
     };
   }
 
-  async get(idOrName) {
+  async get(idOrName: string | undefined) {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
@@ -956,7 +949,7 @@ export class UserscriptManager {
     };
   }
 
-  async runNow(tabId, idOrName, cdpManager = null) {
+  async runNow(tabId: number, idOrName: string | undefined, cdpManager: CDPDebuggerManager | null = null) {
     await this.init();
     const script = this.findScript(idOrName);
     if (!script) throw new Error(`Userscript '${idOrName}' not found`);
@@ -973,7 +966,15 @@ export class UserscriptManager {
       }
     }
 
-    const applied = { scriptId: script.id, name: script.name, tabId, cssInjected: false, rulesApplied: 0, jsExecuted: false };
+    const applied: {
+      scriptId: string;
+      name: string;
+      tabId: number;
+      cssInjected: boolean;
+      rulesApplied: number;
+      jsExecuted: boolean;
+      jsError?: string;
+    } = { scriptId: script.id, name: script.name, tabId, cssInjected: false, rulesApplied: 0, jsExecuted: false };
 
     if (script.css && String(script.css).trim() && typeof chrome !== 'undefined' && chrome.scripting?.insertCSS) {
       await chrome.scripting.insertCSS({ target: { tabId }, css: String(script.css) });
@@ -987,7 +988,9 @@ export class UserscriptManager {
 
     if (script.js && String(script.js).trim() && cdpManager) {
       const code = buildGmPrelude(script, this.gmValues[script.id] || {}, false);
-      const evalRes = await cdpManager.sendCommand(tabId, 'Runtime.evaluate', {
+      const evalRes = await cdpManager.sendCommand<{
+        exceptionDetails?: { text?: string; exception?: { description?: string } };
+      }>(tabId, 'Runtime.evaluate', {
         expression: code,
         awaitPromise: true,
         returnByValue: true,

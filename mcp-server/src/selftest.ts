@@ -1207,7 +1207,7 @@ async function testCwsManifestAndBrandScrubGate() {
 
 async function testUserscriptManagerMv3Engine() {
   const usUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'userscript-manager.js')
+    path.join(EXT_SRC, 'background', 'userscript-manager.ts')
   ).href;
   const {
     UserscriptManager,

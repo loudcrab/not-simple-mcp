@@ -18,7 +18,7 @@ import {
   handleChromeContext,
 } from './audits-and-inspect.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
-import { UserscriptManager, formatUserScript } from './userscript-manager.js';
+import { UserscriptManager, formatUserScript } from './userscript-manager.ts';
 import { ToolDispatcher } from './dispatch.ts';
 
 const ROLE_SYNONYMS = {
