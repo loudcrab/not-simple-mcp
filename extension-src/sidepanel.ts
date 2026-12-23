@@ -1,13 +1,13 @@
 import type { UiMessage } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { ask, byId, getState, inputById, t, wireLanguageSwitch } from './shared/ui-client.ts';
+import { byId, getState, inputById, perform, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
 const updateSetupCard = mountSetupCard(byId('setup-card'));
 
 const send = async (msg: UiMessage) => {
-  await ask(msg);
+  await perform(msg);
   await refresh();
 };
 
@@ -102,7 +102,7 @@ async function refresh() {
         subClass: s.matchesCurrentTab ? 'nsm-attention' : 'nsm-mono',
         leading: sw,
         actions: [
-          ui.iconButton('play', t('sp_run_wf_btn'), () => ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'run_now', scriptId: s.id } })),
+          ui.iconButton('play', t('sp_run_wf_btn'), () => perform({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'run_now', scriptId: s.id } })),
           ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', scriptId: s.id } }), 'danger'),
         ],
       }),
@@ -122,7 +122,7 @@ async function refresh() {
 wireLanguageSwitch(refresh);
 
 inputById('chk-sp-tab-ui').addEventListener('change', async () => {
-  await ask({
+  await perform({
     type: 'UI_UPDATE_SECURITY',
     settings: { enableInteractiveTabUi: inputById('chk-sp-tab-ui').checked },
   });
@@ -130,7 +130,7 @@ inputById('chk-sp-tab-ui').addEventListener('change', async () => {
 });
 
 inputById('chk-sp-sound').addEventListener('change', async () => {
-  await ask({
+  await perform({
     type: 'UI_UPDATE_SOUND',
     settings: { enabled: inputById('chk-sp-sound').checked },
   });
@@ -138,7 +138,7 @@ inputById('chk-sp-sound').addEventListener('change', async () => {
 });
 
 inputById('chk-sp-trace-pill').addEventListener('change', async () => {
-  await ask({
+  await perform({
     type: 'UI_TOGGLE_TRACE_PILL',
     enabled: inputById('chk-sp-trace-pill').checked,
   });
@@ -146,15 +146,15 @@ inputById('chk-sp-trace-pill').addEventListener('change', async () => {
 });
 
 inputById('sp-pick-el').addEventListener('click', () => {
-  ask({ type: 'UI_START_PICKER', mode: 'element' }).catch(() => {});
+  perform({ type: 'UI_START_PICKER', mode: 'element' }).catch(() => {});
 });
 
 inputById('sp-pick-area').addEventListener('click', () => {
-  ask({ type: 'UI_START_PICKER', mode: 'region' }).catch(() => {});
+  perform({ type: 'UI_START_PICKER', mode: 'region' }).catch(() => {});
 });
 
 inputById('sp-stickers').addEventListener('click', () => {
-  ask({ type: 'UI_START_STICKERS' }).catch(() => {});
+  perform({ type: 'UI_START_STICKERS' }).catch(() => {});
 });
 
 inputById('sp-new-userscript').addEventListener('click', () => {
@@ -162,13 +162,13 @@ inputById('sp-new-userscript').addEventListener('click', () => {
 });
 
 inputById('sp-share-tab').addEventListener('click', async () => {
-  await ask({ type: 'UI_SHARE_ACTIVE_TAB' });
+  await perform({ type: 'UI_SHARE_ACTIVE_TAB' });
   await refresh();
 });
 
 inputById('sp-rec-toggle').addEventListener('click', async () => {
   const isRec = byId('sp-rec-toggle').dataset.recording === '1';
-  await ask({
+  await perform({
     type: 'UI_WORKFLOW_ACTION',
     payload: { action: isRec ? 'stop' : 'start' },
   });
@@ -176,22 +176,22 @@ inputById('sp-rec-toggle').addEventListener('click', async () => {
 });
 
 inputById('sp-export-trace').addEventListener('click', async () => {
-  await ask({ type: 'UI_EXPORT_TRACE', downloadDirect: true });
+  await perform({ type: 'UI_EXPORT_TRACE', downloadDirect: true });
 });
 
 inputById('sp-options').addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
 });
 inputById('sp-kill').addEventListener('click', async () => {
-  await ask({ type: 'UI_EMERGENCY_STOP' });
+  await perform({ type: 'UI_EMERGENCY_STOP' });
   await refresh();
 });
 inputById('sp-cleanup').addEventListener('click', async () => {
-  await ask({ type: 'UI_CLEANUP_COMPLETED' });
+  await perform({ type: 'UI_CLEANUP_COMPLETED' });
   await refresh();
 });
 inputById('sp-clear-audit').addEventListener('click', async () => {
-  await ask({ type: 'UI_CLEAR_AUDIT_LOG' });
+  await perform({ type: 'UI_CLEAR_AUDIT_LOG' });
   await refresh();
 });
 

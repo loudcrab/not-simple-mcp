@@ -99,3 +99,22 @@ test('popup: the address a person has typed stays until it is saved', async () =
   await page.become({ url: 'ws://127.0.0.1:19600/extension' });
   assert.equal(input.value, 'ws://127.0.0.1:19600/extension');
 });
+
+for (const [name, button, part] of [['popup', '[data-preset=autopilot]', 'POPUP_SET_PERMISSION_MODE'], ['sidepanel', '#sp-rec-toggle', 'UI_WORKFLOW_ACTION']] as const) {
+  test(`${name}: an action that failed says why, until the next one works`, async () => {
+    const page = await openPage(name, { health: 'connected', paired: true });
+    const { document, chrome } = page.window as unknown as { document: Document; chrome: { runtime: { sendMessage(m: { type: string }): Promise<unknown> } } };
+    const real = chrome.runtime.sendMessage;
+    const press = async () => {
+      document.querySelector<HTMLElement>(button)!.click();
+      await page.settle();
+      return document.getElementById('page-error')!.textContent;
+    };
+    chrome.runtime.sendMessage = async (message) => (message.type === part ? { ok: false, error: 'Chrome did not save this' } : real(message));
+    assert.equal(await press(), 'Chrome did not save this');
+    await page.tick();
+    assert.equal(document.getElementById('page-error')!.textContent, 'Chrome did not save this', 'a redraw must not take it away');
+    chrome.runtime.sendMessage = real;
+    assert.equal(await press(), '');
+  });
+}

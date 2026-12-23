@@ -1,6 +1,6 @@
 import type { PageMessage } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { ask, byId, errorOf, getState, inputById, t, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, getState, inputById, perform, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
@@ -53,14 +53,14 @@ async function refreshState() {
   if (urlInput.defaultValue !== state.bridge.url) urlInput.value = urlInput.defaultValue = state.bridge.url;
 
   ui.renderApprovals(byId('approvals-container'), state.pendingApprovals, t, async (requestId, decision) => {
-    await ask({ type: 'UI_RESOLVE_APPROVAL', requestId, decision });
+    await perform({ type: 'UI_RESOLVE_APPROVAL', requestId, decision });
     await refreshState();
   });
 
   const sessions = state.sessions;
   inputById('btn-cleanup').hidden = sessions.length === 0;
   const act = (type: 'UI_TOGGLE_PIN_SESSION' | 'UI_FOCUS_SESSION' | 'UI_CLOSE_SESSION_GROUP') => async (sessionId: string) => {
-    await ask({ type, sessionId });
+    await perform({ type, sessionId });
     await refreshState();
   };
   ui.renderSessions(byId('sessions-list'), sessions, t, i18n.getLang(), {
@@ -74,7 +74,7 @@ wireLanguageSwitch(refreshState);
 
 document.querySelectorAll('#perm-segmented [data-preset]').forEach((btn) => {
   btn.addEventListener('click', async () => {
-    await ask({
+    await perform({
       type: 'POPUP_SET_PERMISSION_MODE',
       mode: btn.getAttribute('data-preset') || '',
     });
@@ -83,7 +83,7 @@ document.querySelectorAll('#perm-segmented [data-preset]').forEach((btn) => {
 });
 
 inputById('chk-popup-tab-ui').addEventListener('change', async () => {
-  await ask({
+  await perform({
     type: 'UI_UPDATE_SECURITY',
     settings: { enableInteractiveTabUi: inputById('chk-popup-tab-ui').checked },
   });
@@ -91,7 +91,7 @@ inputById('chk-popup-tab-ui').addEventListener('change', async () => {
 });
 
 async function setSoundEnabled(enabled: boolean) {
-  await ask({
+  await perform({
     type: 'UI_UPDATE_SOUND',
     settings: { enabled },
   });
@@ -142,18 +142,18 @@ inputById('btn-userscripts').addEventListener('click', () => {
 });
 
 inputById('btn-kill-all').addEventListener('click', async () => {
-  await ask({ type: 'UI_EMERGENCY_STOP' });
+  await perform({ type: 'UI_EMERGENCY_STOP' });
   await refreshState();
 });
 
 inputById('btn-cleanup').addEventListener('click', async () => {
-  await ask({ type: 'UI_CLEANUP_COMPLETED' });
+  await perform({ type: 'UI_CLEANUP_COMPLETED' });
   await refreshState();
 });
 
 inputById('btn-create-group').addEventListener('click', async () => {
   const sessionId = `session_${Math.random().toString(36).slice(2, 6)}`;
-  await ask({
+  await perform({
     type: 'POPUP_EXECUTE_TOOL',
     sessionId,
     tool: 'tabs_create_mcp',
@@ -177,8 +177,7 @@ inputById('btn-test-cursor').addEventListener('click', async () => {
 });
 
 inputById('btn-reconnect').addEventListener('click', async () => {
-  const reply = await ask({ type: 'UI_SAVE_BRIDGE', bridgeUrl: inputById('bridge-url').value.trim() });
-  byId('bridge-error').textContent = errorOf(reply);
+  await perform({ type: 'UI_SAVE_BRIDGE', bridgeUrl: inputById('bridge-url').value.trim() });
   setTimeout(refreshState, 350);
 });
 
