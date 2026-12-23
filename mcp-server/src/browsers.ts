@@ -5,6 +5,7 @@ import { WebSocket, type RawData } from 'ws';
 import { NsmError } from '../../protocol/errors.ts';
 import { codeIdOf, extensionProof, hubProof, newNonce, pairedKey, sameHex } from '../../protocol/handshake.ts';
 import {
+  AnyHello,
   ExtensionToHub,
   HANDSHAKE_TIMEOUT_MS,
   Hello,
@@ -23,7 +24,7 @@ import {
 } from '../../protocol/messages.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { finishCall, mapCalls, prepareCall, readUpload, toolDef, uploadPathsOf, type Args } from './files.ts';
-import { hubIdOf, loadHubKey, loadPairings, savePairing } from './state.ts';
+import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing } from './state.ts';
 
 const PING_EVERY_MS = 15_000;
 /** A browser that lost its hub needs a moment to find the new one. */
@@ -59,6 +60,7 @@ interface PairingCode {
   expiresAt: number;
   paired: Promise<PairedBrowser>;
   done(browser: PairedBrowser): void;
+  failed(reason: unknown): void;
 }
 
 export interface PairedBrowser {
@@ -67,10 +69,15 @@ export interface PairedBrowser {
   extensionId?: string;
 }
 
+/** The reason of an abort when the agent is gone, and not just the call. */
+export const AGENT_LEFT = 'agent-left';
+
 export interface CallOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
 }
+
+const CODE_USED = 'This pairing code was already used. Get a new one in the extension.';
 
 const isOpen = (ws: WebSocket) => ws.readyState === WebSocket.OPEN;
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -110,25 +117,34 @@ export class BrowserLinks {
   private readonly codes = new Map<string, PairingCode>();
   /** The browser each session works in: chosen with browser_targets, or the one its first call went to. */
   private readonly sessionBrowser = new Map<string, string>();
+  /** Browsers that left → sessions that ended since; they hear of them when they come back. */
+  private readonly away = new Map<string, Set<string>>();
   /** Set with browser_targets setDefault. */
   private chosenDefault = '';
   private readonly heartbeat = setInterval(() => this.ping(), PING_EVERY_MS).unref();
 
-  constructor(private readonly log: (message: string) => void) {}
+  constructor(
+    private readonly port: number,
+    private readonly log: (message: string) => void
+  ) {}
 
   // ─── connecting ─────────────────────────────────────────────────────────────
 
   async accept(ws: WebSocket, extensionId?: string): Promise<void> {
     try {
-      const hello = parseMessage(Hello, await nextFrame(ws));
-      if (!hello) return ws.close(1002, 'HELLO expected');
-      if (hello.protocolVersion !== PROTOCOL_VERSION) {
-        return this.refuse(ws, 'version-mismatch', `The hub ${VERSION} speaks protocol ${PROTOCOL_VERSION}, the extension ${hello.protocolVersion}. Update the older one.`);
+      const first = await nextFrame(ws);
+      const hello = parseMessage(Hello, first);
+      if (hello?.protocolVersion !== PROTOCOL_VERSION) {
+        const other = parseMessage(AnyHello, first);
+        if (!other) return ws.close(1002, 'HELLO expected');
+        return this.refuse(ws, 'version-mismatch', `The hub ${VERSION} speaks protocol ${PROTOCOL_VERSION}, the extension ${String(other.protocolVersion)}. Update the older one.`);
       }
 
-      const code = hello.mode === 'pairing' ? this.findCode(hello.codeId) : undefined;
+      const codeId = hello.mode === 'pairing' ? (hello.codeId ?? '') : '';
+      const code = this.findCode(codeId);
       const pairings = loadPairings();
-      const known = pairings && Object.hasOwn(pairings, hello.browserId) ? pairings[hello.browserId] : undefined;
+      if (codeId && pairings && Object.hasOwn(pairings.usedCodes, codeId)) return this.refuse(ws, 'code-used', CODE_USED);
+      const known = pairings && Object.hasOwn(pairings.browsers, hello.browserId) ? pairings.browsers[hello.browserId] : undefined;
       const secret = hello.mode === 'pairing' ? code?.code : known?.key;
       if (!secret) {
         const why = pairings ? 'This browser is not paired with the hub.' : 'The list of paired browsers is damaged.';
@@ -143,7 +159,7 @@ export class BrowserLinks {
         nonce: newNonce(),
         proof: '',
       };
-      const transcript = { hello, challenge };
+      const transcript = { port: this.port, hello, challenge };
       challenge.proof = await hubProof(secret, transcript);
       const answer = nextFrame(ws);
       this.send(ws, challenge);
@@ -153,12 +169,16 @@ export class BrowserLinks {
       }
 
       if (code) {
-        // One use: a second connection with the same code finds it gone.
-        const codeId = hello.codeId ?? '';
-        if (this.codes.get(codeId) !== code) return this.refuse(ws, 'unpaired', 'This pairing code is already used.');
-        this.codes.delete(codeId);
         const key = await pairedKey(secret, transcript);
-        savePairing(hello.browserId, { key, label: hello.browserLabel, pairedAt: new Date().toISOString(), extensionId });
+        // One use: a second connection with the same code finds it gone.
+        if (this.codes.get(codeId) !== code) return this.refuse(ws, 'code-used', CODE_USED);
+        this.codes.delete(codeId);
+        try {
+          savePairing(hello.browserId, { key, label: hello.browserLabel, pairedAt: new Date().toISOString(), extensionId }, codeId);
+        } catch (err) {
+          code.failed(err);
+          throw err;
+        }
         for (const peer of this.peers.values()) if (peer.legacy) peer.ws.close(1008, 'Pairing required');
         code.done({ browserId: hello.browserId, label: hello.browserLabel, extensionId });
         this.log(`Paired with ${hello.browserId}`);
@@ -179,6 +199,8 @@ export class BrowserLinks {
     const raw = await nextFrame(ws).catch(() => null);
     const hello = raw && parseMessage(LegacyExtensionToHub, raw);
     if (hello?.type !== 'HELLO_EXTENSION') return ws.close(1002, 'HELLO_EXTENSION expected');
+    // A browser may have been paired while this connection was silent.
+    if (legacyToken() === null) return ws.close(1008, 'Pairing required');
     const browserId = hello.browserId?.trim() || 'brw_default';
     const current = this.peers.get(browserId);
     if (current && isOpen(current.ws)) return ws.close(1008, 'This browser is already connected');
@@ -215,9 +237,10 @@ export class BrowserLinks {
 
     ws.on('message', (raw) => this.onMessage(peer, raw));
     ws.on('close', () => this.onClose(peer));
-    if (peer.legacy) return;
-    this.send(ws, { type: 'HELLO_OK' });
+    if (!peer.legacy) this.send(ws, { type: 'HELLO_OK' });
     for (const requestId of held) this.send(ws, { type: 'CANCEL_CALL', requestId, reason: 'timeout' });
+    for (const sessionId of this.away.get(browserId) ?? []) this.send(ws, { type: 'SESSION_DISCONNECTED', sessionId });
+    this.away.delete(browserId);
   }
 
   private onMessage(peer: Peer, raw: RawData) {
@@ -250,7 +273,10 @@ export class BrowserLinks {
   }
 
   private onClose(peer: Peer) {
-    if (this.peers.get(peer.browserId) === peer) this.peers.delete(peer.browserId);
+    if (this.peers.get(peer.browserId) === peer) {
+      this.peers.delete(peer.browserId);
+      this.away.set(peer.browserId, new Set());
+    }
     for (const call of this.pending.values()) {
       if (call.ws !== peer.ws) continue;
       if (peer.legacy) call.reject(this.lost());
@@ -275,14 +301,26 @@ export class BrowserLinks {
 
   // ─── pairing ────────────────────────────────────────────────────────────────
 
+  /** The browser a code has paired, null for a code that was not used yet. */
+  async usedBy(code: string): Promise<PairedBrowser | null> {
+    const pairings = loadPairings();
+    const browserId = pairings?.usedCodes[await codeIdOf(code)];
+    if (!browserId || !pairings.browsers[browserId]) return null;
+    const { label, extensionId } = pairings.browsers[browserId];
+    return { browserId, label, extensionId };
+  }
+
   /** Resolves when a browser has paired with the code. */
   async addCode(code: string): Promise<PairedBrowser> {
     const codeId = await codeIdOf(code);
     const existing = this.findCode(codeId);
     if (existing) return existing.paired;
     let done: PairingCode['done'] = () => {};
-    const paired = new Promise<PairedBrowser>((resolve) => (done = resolve));
-    this.codes.set(codeId, { code, expiresAt: Date.now() + PAIRING_CODE_TTL_MS, paired, done });
+    let failed: PairingCode['failed'] = () => {};
+    const paired = new Promise<PairedBrowser>((resolve, reject) => ([done, failed] = [resolve, reject]));
+    // Whoever asked may have stopped waiting.
+    paired.catch(() => {});
+    this.codes.set(codeId, { code, expiresAt: Date.now() + PAIRING_CODE_TTL_MS, paired, done, failed });
     return paired;
   }
 
@@ -350,6 +388,7 @@ export class BrowserLinks {
   // ─── calls ──────────────────────────────────────────────────────────────────
 
   async call(sessionId: string, tool: string, args: Args, { timeoutMs = callTimeoutMs(tool, args), signal }: CallOptions = {}): Promise<unknown> {
+    for (const ended of this.away.values()) ended.delete(sessionId);
     for (const end = Date.now() + CONNECT_WAIT_MS; this.connected().length === 0 && Date.now() < end; ) await sleep(50);
     const peer = this.target(sessionId, args.browserId);
     const prepared = prepareCall(tool, args, { inlineFiles: peer.legacy });
@@ -395,7 +434,7 @@ export class BrowserLinks {
         call.reject(error);
       };
       const timer = setTimeout(() => stop('timeout', new NsmError('TIMEOUT', `${what} timed out after ${timeoutMs}ms`)), timeoutMs);
-      const onAbort = () => stop('client-cancelled', new NsmError('CANCELLED', `${what} was cancelled`));
+      const onAbort = () => stop(signal?.reason === AGENT_LEFT ? 'client-disconnected' : 'client-cancelled', new NsmError('CANCELLED', `${what} was cancelled`));
       this.pending.set(requestId, call);
       if (signal?.aborted) return onAbort();
       signal?.addEventListener('abort', onAbort);
@@ -434,6 +473,7 @@ export class BrowserLinks {
 
   sessionDisconnected(sessionId: string) {
     this.sessionBrowser.delete(sessionId);
+    for (const ended of this.away.values()) ended.add(sessionId);
     for (const peer of this.connected()) this.send(peer.ws, { type: 'SESSION_DISCONNECTED', sessionId });
   }
 

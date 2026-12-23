@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import assert from 'node:assert/strict';
+import { after, afterEach, beforeEach } from 'node:test';
 import { WebSocket } from 'ws';
-import { codeIdOf, extensionProof, hubProof, newNonce, pairedKey } from '../../protocol/handshake.ts';
+import { codeIdOf, extensionProof, hubProof, newNonce, newPairingCode, pairedKey } from '../../protocol/handshake.ts';
 import { PROTOCOL_VERSION } from '../../protocol/messages.ts';
+import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 
 export type Json = Record<string, unknown>;
 export const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
@@ -82,7 +85,7 @@ export class FakeExtension {
     ext.send(hello);
     const first = await ext.next('HELLO_CHALLENGE', 'HELLO_REJECTED');
     if (first.type === 'HELLO_REJECTED') throw new Error(`rejected: ${String(first.reason)}`);
-    const transcript = { hello, challenge: { hubId: String(first.hubId), nonce: String(first.nonce) } };
+    const transcript = { port, hello, challenge: { hubId: String(first.hubId), nonce: String(first.nonce) } };
     if (first.proof !== (await hubProof(secret, transcript))) throw new Error('the hub did not prove the secret');
     ext.send({ type: 'HELLO_PROOF', proof: await extensionProof(secret, transcript), calls });
     const second = await ext.next('HELLO_OK', 'HELLO_REJECTED');
@@ -105,3 +108,71 @@ export class FakeExtension {
     this.ws.close();
   }
 }
+
+// ─── a hub for each test, on its own port and in its own home ───────────────
+
+export let home = '';
+export let port = 0;
+export let hub: NotSimpleMcpCoordinator;
+/** Closed after the test, the last one first. */
+export const open: { close(): unknown }[] = [];
+
+export function useHub() {
+  const homes: string[] = [];
+  beforeEach(async () => {
+    home = tempHome();
+    homes.push(home);
+    port = await freePort();
+    hub = await startHub();
+  });
+  afterEach(async () => {
+    for (const item of open.splice(0).reverse()) await item.close();
+  });
+  after(() => {
+    for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+export async function startHub() {
+  const started = new NotSimpleMcpCoordinator(port);
+  open.push(started);
+  await started.start();
+  return started;
+}
+export async function restartHub(meanwhile = () => {}) {
+  await hub.close();
+  meanwhile();
+  hub = await startHub();
+}
+
+export const stateFile = (name: string) => path.join(home, '.not-simple-mcp', name);
+const hubKey = () => (fs.existsSync(stateFile('hub-key')) ? fs.readFileSync(stateFile('hub-key'), 'utf8').split('\n')[0] : 'none');
+export const auth = () => ({ Authorization: `Bearer ${hubKey()}`, 'Content-Type': 'application/json' });
+export const post = (at: string, body: unknown, headers: Record<string, string> = auth()) =>
+  fetch(`http://127.0.0.1:${port}${at}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) });
+export const call = (tool: string, args: Json = {}, session = 's1') => hub.callExtensionTool(session, tool, args) as Promise<Json>;
+
+type BrowserOptions = Parameters<typeof FakeExtension.connect>[1];
+export async function browser(options: BrowserOptions = {}) {
+  const ext = await FakeExtension.connect(port, options);
+  open.push(ext);
+  return ext;
+}
+/** What `setup --pair` does: gives the hub the code and waits for the browser. */
+export const giveCode = async (code: string) => (await (await post('/api/pair', { code })).json()) as Json;
+export async function pair(options: BrowserOptions = {}) {
+  const code = newPairingCode();
+  const asked = giveCode(code);
+  await sleep(50);
+  const ext = await browser({ ...options, secret: code, mode: 'pairing' });
+  assert.equal((await asked).paired, true);
+  return ext;
+}
+
+/** The outcome within `ms`, so that a call that hangs fails here and not after minutes. */
+export const soon = <T>(promise: Promise<T>, ms = 3000): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms)));
+  // A timer left behind would keep the test process alive for its whole time.
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};

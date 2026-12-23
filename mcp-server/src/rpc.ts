@@ -1,6 +1,7 @@
 // MCP over JSON-RPC, the same for stdio and HTTP.
 import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 import { VERSION } from '../../protocol/version.ts';
+import { AGENT_LEFT } from './browsers.ts';
 import { formatToolContent, formatToolError, resultError } from './content.ts';
 import type { Args } from './files.ts';
 
@@ -17,7 +18,8 @@ export type CallTool = (sessionId: string, tool: string, args: Args, options: { 
 export const rpcError = (id: Id | null, code: number, message: string): RpcResponse => ({ jsonrpc: '2.0', id, error: { code, message } });
 
 export class RpcServer {
-  private readonly running = new Map<string, AbortController>();
+  /** By session and by the id of the request. */
+  private readonly running = new Map<string, Map<Id, AbortController>>();
 
   constructor(private readonly callTool: CallTool) {}
 
@@ -26,7 +28,7 @@ export class RpcServer {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return rpcError(null, -32600, 'Invalid Request');
     const { id, method, params } = msg as { id?: Id | null; method?: string; params?: Record<string, unknown> };
     if (id === undefined || id === null) {
-      if (method === 'notifications/cancelled') this.running.get(this.keyOf(sessionId, params?.requestId as Id))?.abort();
+      if (method === 'notifications/cancelled') this.running.get(sessionId)?.get(params?.requestId as Id)?.abort();
       return null;
     }
     const ok = (result: unknown): RpcResponse => ({ jsonrpc: '2.0', id, result });
@@ -46,24 +48,28 @@ export class RpcServer {
       case 'prompts/list':
         return ok({ prompts: [] });
       case 'tools/call':
-        return ok(await this.call(this.keyOf(sessionId, id), sessionId, String(params?.name), (params?.arguments ?? {}) as Args));
+        return ok(await this.call(id, sessionId, String(params?.name), (params?.arguments ?? {}) as Args));
       default:
         return rpcError(id, -32601, `Method not found: ${method}`);
     }
   }
 
-  private keyOf = (sessionId: string, id: Id) => JSON.stringify([sessionId, id]);
+  endSession(sessionId: string) {
+    for (const controller of this.running.get(sessionId)?.values() ?? []) controller.abort(AGENT_LEFT);
+  }
 
-  private async call(key: string, sessionId: string, tool: string, args: Args) {
+  private async call(id: Id, sessionId: string, tool: string, args: Args) {
     const controller = new AbortController();
-    this.running.set(key, controller);
+    const own = this.running.get(sessionId) ?? new Map<Id, AbortController>();
+    this.running.set(sessionId, own.set(id, controller));
     try {
       const result = await this.callTool(sessionId, tool, args, { signal: controller.signal });
       return { content: formatToolContent(tool, result), isError: resultError(result) !== null };
     } catch (err) {
       return { content: formatToolError(tool, err instanceof Error ? err.message : String(err)), isError: true };
     } finally {
-      if (this.running.get(key) === controller) this.running.delete(key);
+      if (own.get(id) === controller) own.delete(id);
+      if (own.size === 0) this.running.delete(sessionId);
     }
   }
 }
