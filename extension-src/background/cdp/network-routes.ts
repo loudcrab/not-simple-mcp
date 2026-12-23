@@ -15,6 +15,8 @@ interface Route {
   errorReason: string;
   delayMs: number;
   hitCount: number;
+  /** Why Chrome did not let this route answer the last time. */
+  refused?: string;
 }
 
 type RouteConfig = Omit<Partial<ToolArgs<'network_intercept'>>, 'action' | 'tabId'> & { action?: string };
@@ -30,6 +32,11 @@ function globToRegex(pattern: string) {
   if (pattern.includes('*')) return new RegExp(`^${escaped}$`, 'i');
   return new RegExp(pattern.includes('://') ? `^${escaped}/?$` : escaped, 'i');
 }
+
+/** Of two headers with one name, in whatever case, the later one stays. */
+const mergeHeaders = (...all: Record<string, unknown>[]) => [
+  ...new Map(all.flatMap((headers) => Object.entries(headers)).map(([name, value]) => [name.toLowerCase(), { name, value: String(value) }])).values(),
+];
 
 function toBase64Utf8(str: string) {
   const bytes = new TextEncoder().encode(String(str ?? ''));
@@ -55,12 +62,23 @@ export class NetworkRoutes {
     session.held.register('extra headers', this.extraHttpHeaders);
   }
 
+  /** A request that Chrome refuses to answer this way would wait for ever, so it ends as failed. */
+  private async answer(tabId: number, route: Route, method: string, params: { requestId: string } & Record<string, unknown>) {
+    try {
+      await chrome.debugger.sendCommand({ tabId }, method, params);
+      delete route.refused;
+    } catch (err) {
+      route.refused = err instanceof Error ? err.message : String(err);
+      await chrome.debugger.sendCommand({ tabId }, 'Fetch.failRequest', { requestId: params.requestId, errorReason: 'Failed' }).catch(() => {});
+    }
+  }
+
   private async handleFetchPaused(tabId: number, params: PausedRequest) {
     const requestId = params.requestId;
     const req = params.request || {};
     const routes = this.networkRoutes.get(tabId) || [];
 
-    const matched = routes.find((r) => {
+    const matched = routes.findLast((r) => {
       if (r.method && r.method.toUpperCase() !== (req.method || 'GET').toUpperCase()) {
         return false;
       }
@@ -88,17 +106,7 @@ export class NetworkRoutes {
     }
 
     if (matched.action === 'modify_headers') {
-      const merged = { ...(req.headers || {}), ...(matched.headers || {}) };
-      const headersArr = Object.entries(merged).map(([name, value]) => ({
-        name,
-        value: String(value),
-      }));
-      await chrome.debugger
-        .sendCommand({ tabId }, 'Fetch.continueRequest', {
-          requestId,
-          headers: headersArr,
-        })
-        .catch(() => {});
+      await this.answer(tabId, matched, 'Fetch.continueRequest', { requestId, headers: mergeHeaders(req.headers || {}, matched.headers) });
       return;
     }
 
@@ -110,24 +118,12 @@ export class NetworkRoutes {
     const defaultContentType =
       typeof matched.body === 'object' && matched.body !== null ? 'application/json' : 'text/plain; charset=utf-8';
 
-    const respHeadersObj = {
-      'Content-Type': defaultContentType,
-      'Access-Control-Allow-Origin': '*',
-      ...(matched.headers || {}),
-    };
-    const responseHeaders = Object.entries(respHeadersObj).map(([name, value]) => ({
-      name,
-      value: String(value),
-    }));
-
-    await chrome.debugger
-      .sendCommand({ tabId }, 'Fetch.fulfillRequest', {
-        requestId,
-        responseCode: Number(matched.status || 200),
-        responseHeaders,
-        body: toBase64Utf8(rawBody),
-      })
-      .catch(() => {});
+    await this.answer(tabId, matched, 'Fetch.fulfillRequest', {
+      requestId,
+      responseCode: Number(matched.status || 200),
+      responseHeaders: mergeHeaders({ 'Content-Type': defaultContentType, 'Access-Control-Allow-Origin': '*' }, matched.headers),
+      body: toBase64Utf8(rawBody),
+    });
   }
 
   async addNetworkRoute(tabId: number, routeConfig: RouteConfig) {
