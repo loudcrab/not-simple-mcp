@@ -2,10 +2,11 @@
 import type { AuditItem } from './background/security-manager.ts';
 import type { UserscriptTools } from './background/tools/userscripts.ts';
 import type { Userscript } from './background/userscript-manager.ts';
-import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind } from './shared/messages.ts';
+import type { Lifecycle, SecurityPreset, SecuritySettings, SoundKind, UiMessage } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { ask, byId, errorOf, getState, inputById, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
+import { ask, byId, errorOf, getState, inputById, mayDeleteFlow, showUpdate, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
 
+const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
 const updateSetupCard = mountSetupCard(byId('setup-card'));
 
@@ -75,6 +76,13 @@ function showErrors(...replies: object[]): boolean {
   const errors = [...new Set(replies.map(errorOf).filter(Boolean))].join(' ');
   if (errors) showToast(errors, 10_000);
   return errors !== '';
+}
+
+/** Does one thing at once, without "Save". False when it failed. */
+async function act(message: UiMessage) {
+  const reply = await ask(message);
+  await refreshLists();
+  return !showErrors(reply);
 }
 
 function setActivePreset(preset: string | null) {
@@ -247,6 +255,7 @@ async function showLists(state: UiState) {
   }
 
   renderUserscriptsStudio(state);
+  showFlows(state);
 
   const auditRes = await ask({ type: 'UI_GET_AUDIT_LOG', limit: 250 }).catch(() => null);
   currentAuditLog = auditRes && 'auditLog' in auditRes ? auditRes.auditLog : state.auditLog;
@@ -297,9 +306,7 @@ inputById('opt-reconnect-btn').addEventListener('click', async () => {
 });
 
 inputById('opt-clear-audit').addEventListener('click', async () => {
-  const reply = await ask({ type: 'UI_CLEAR_AUDIT_LOG' });
-  await refreshLists();
-  if (!showErrors(reply)) showToast(t('toast_audit_cleared'));
+  if (confirm(t('confirm_clear_audit')) && (await act({ type: 'UI_CLEAR_AUDIT_LOG' }))) showToast(t('toast_audit_cleared'));
 });
 
 inputById('opt-export-audit').addEventListener('click', () => {
@@ -319,86 +326,53 @@ function renderUserscriptsStudio(state: UiState) {
     banner.textContent = state.userScriptsApiAvailable ? t('opt_us_api_ok') : t('opt_us_api_off');
   }
 
-  const listEl = byId('us-list');
-  if (!listEl) return;
-  listEl.replaceChildren();
-  if (state.userscripts.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'nsm-empty';
-    empty.textContent = t('sp_no_userscripts');
-    listEl.append(empty);
-    return;
-  }
+  const scripts = state.userscripts.map((s): [string, HTMLElement] => [
+    s.id,
+    ui.listRow({
+      title: `${s.name} (v${s.version || '1.0.0'})`,
+      sub: (s.matches || []).join(', '),
+      subClass: 'nsm-mono',
+      hint: `${s.runAt}, ${s.world}`,
+      leading: ui.toggle(s.name, s.enabled, (enabled) => act({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'toggle', scriptId: s.id, enabled } })),
+      actions: [
+        ui.textButton(t('opt_us_edit_btn'), async () => {
+          const full = scriptOf(await ask({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'get', scriptId: s.id } }));
+          if (full) showInEditor(full);
+        }),
+        ui.textButton(t('sp_del_wf_btn'), () => confirm(t('confirm_delete', { name: s.name })) && act({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', scriptId: s.id } }), 'danger'),
+      ],
+    }),
+  ]);
+  ui.renderRows(byId('us-list'), scripts.length ? scripts : [['', ui.el('div', 'nsm-empty', t('sp_no_userscripts'))]]);
+}
 
-  for (const s of state.userscripts) {
-    const row = document.createElement('div');
-    row.className = 'nsm-row';
+/** Recorded flows and the times they start at by themselves. */
+function showFlows({ workflows, schedules }: UiState) {
+  const flows = workflows.map((wf): [string, HTMLElement] => [
+    wf.id,
+    ui.listRow({
+      title: wf.name,
+      sub: t('sp_wf_steps', { n: wf.stepCount }),
+      actions: [ui.textButton(t('sp_del_wf_btn'), async () => (await mayDeleteFlow(wf)) && act({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'delete', workflowId: wf.id } }), 'danger')],
+    }),
+  ]);
+  ui.renderRows(byId('opt-workflows'), flows.length ? flows : [['', ui.el('div', 'nsm-empty', t('opt_workflows_empty'))]]);
 
-    const left = document.createElement('div');
-    left.className = 'opt-us-left';
-    const sw = document.createElement('label');
-    sw.className = 'nsm-switch';
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.checked = Boolean(s.enabled);
-    chk.setAttribute('aria-label', s.name);
-    const track = document.createElement('span');
-    track.className = 'nsm-switch-track';
-    sw.append(chk, track);
-    chk.addEventListener('change', async () => {
-      const reply = await ask({
-        type: 'UI_USERSCRIPT_ACTION',
-        payload: { action: 'toggle', scriptId: s.id, enabled: chk.checked },
-      });
-      await refreshLists();
-      showErrors(reply);
-    });
-
-    const meta = document.createElement('div');
-    meta.className = 'nsm-row-main';
-    const title = document.createElement('div');
-    title.className = 'nsm-row-title';
-    title.textContent = `${s.name} (v${s.version || '1.0.0'})`;
-    const sub = document.createElement('div');
-    sub.className = 'nsm-row-sub nsm-mono';
-    sub.textContent = (s.matches || []).join(', ');
-    sub.title = `${s.runAt}, ${s.world}`;
-    meta.append(title, sub);
-    left.append(sw, meta);
-
-    const acts = document.createElement('div');
-    acts.className = 'nsm-row-actions';
-
-    const editB = document.createElement('button');
-    editB.type = 'button';
-    editB.className = 'nsm-btn sm';
-    editB.textContent = t('opt_us_edit_btn');
-    editB.addEventListener('click', async () => {
-      const res = await ask({
-        type: 'UI_USERSCRIPT_ACTION',
-        payload: { action: 'get', scriptId: s.id },
-      });
-      const full = scriptOf(res);
-      if (full) showInEditor(full);
-    });
-
-    const delB = document.createElement('button');
-    delB.type = 'button';
-    delB.className = 'nsm-btn danger sm';
-    delB.textContent = t('sp_del_wf_btn');
-    delB.addEventListener('click', async () => {
-      const reply = await ask({
-        type: 'UI_USERSCRIPT_ACTION',
-        payload: { action: 'delete', scriptId: s.id },
-      });
-      await refreshLists();
-      showErrors(reply);
-    });
-
-    acts.append(editB, delB);
-    row.append(left, acts);
-    listEl.append(row);
-  }
+  const times = schedules.map((sc): [string, HTMLElement] => {
+    const when = sc.dailyAt ? t('sched_daily', { time: sc.dailyAt }) : t('sched_every', { n: sc.intervalMinutes });
+    const reason = sc.lastStatus === 'ok' ? '' : sc.lastStatus?.replace(/^error: /, '');
+    const last = sc.lastRunAt ? t(reason ? 'sched_failed' : 'sched_ran', { time: new Date(sc.lastRunAt).toLocaleString(), reason }) : '';
+    return [
+      sc.id,
+      ui.listRow({
+        title: sc.workflowName,
+        sub: [when, last].filter(Boolean).join('. '),
+        leading: ui.toggle(sc.workflowName, !sc.paused, (isOn) => act({ type: 'UI_PAUSE_SCHEDULE', scheduleId: sc.id, paused: !isOn })),
+        actions: [ui.textButton(t('sp_del_wf_btn'), () => confirm(t('confirm_delete', { name: `${sc.workflowName}, ${when}` })) && act({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'unschedule', scheduleId: sc.id } }), 'danger')],
+      }),
+    ];
+  });
+  ui.renderRows(byId('opt-schedules'), times.length ? times : [['', ui.el('div', 'nsm-empty', t('opt_schedules_empty'))]]);
 }
 
 function showInEditor(script: Userscript) {
@@ -529,9 +503,11 @@ inputById('opt-native-host').addEventListener('change', async (e) => {
   }
   await i18n.init();
   await loadState();
-  // Only the connection changes by itself. The fields belong to the person who edits them.
+  // The connection and the schedules change by themselves. The fields belong to the person who edits them.
   setInterval(async () => {
     const state = await getState();
-    if (state) showBridge(state);
+    if (!state) return;
+    showBridge(state);
+    showFlows(state);
   }, 1800);
 })();

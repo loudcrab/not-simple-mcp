@@ -1,6 +1,6 @@
 import type { UiMessage } from './shared/messages.ts';
 import { mountSetupCard, showHealth } from './shared/setup-card.ts';
-import { byId, getState, inputById, perform, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
+import { byId, getState, inputById, mayDeleteFlow, perform, showUpdate, t, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
 const i18n = globalThis.NsmI18n;
@@ -10,31 +10,6 @@ const send = async (msg: UiMessage) => {
   await perform(msg);
   await refresh();
 };
-
-interface ListRow {
-  title: string;
-  sub?: string;
-  subClass?: string;
-  leading?: HTMLElement;
-  trailing?: HTMLElement;
-  actions?: HTMLElement[];
-}
-
-function listRow({ title, sub, subClass = '', leading, trailing, actions = [] }: ListRow) {
-  const row = ui.el('div', 'nsm-row');
-  if (leading) row.append(leading);
-  const main = ui.el('div', 'nsm-row-main');
-  main.append(ui.el('span', 'nsm-row-title', title));
-  if (sub) main.append(ui.el('span', `nsm-row-sub ${subClass}`.trim(), sub));
-  row.append(main);
-  if (trailing) row.append(trailing);
-  if (actions.length) {
-    const acts = ui.el('div', 'nsm-row-actions');
-    acts.append(...actions);
-    row.append(acts);
-  }
-  return row;
-}
 
 async function refresh() {
   const state = await getState();
@@ -76,46 +51,37 @@ async function refresh() {
     byId('sp-workflows'),
     state.workflows.slice(0, 8).map((wf) => [
       wf.id,
-      listRow({
+      ui.listRow({
         title: wf.name,
         sub: t('sp_wf_steps', { n: wf.stepCount }),
         actions: [
           ui.iconButton('play', t('sp_run_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'run', workflowId: wf.id } })),
-          ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'delete', workflowId: wf.id } }), 'danger'),
+          ui.iconButton('trash', t('sp_del_wf_btn'), async () => (await mayDeleteFlow(wf)) && send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'delete', workflowId: wf.id } }), 'danger'),
         ],
       }),
     ])
   );
 
-  const scripts = state.userscripts.map((s): [string, HTMLElement] => {
-    const sw = ui.el('label', 'nsm-switch');
-    const chk = ui.el('input');
-    chk.type = 'checkbox';
-    chk.checked = Boolean(s.enabled);
-    chk.setAttribute('aria-label', s.name);
-    chk.addEventListener('change', () => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'toggle', scriptId: s.id, enabled: chk.checked } }));
-    sw.append(chk, ui.el('span', 'nsm-switch-track'));
-    return [
-      s.id,
-      listRow({
-        title: s.name,
-        sub: s.matchesCurrentTab ? t('sp_us_on_tab') : (s.matches || []).join(', '),
-        subClass: s.matchesCurrentTab ? 'nsm-attention' : 'nsm-mono',
-        leading: sw,
-        actions: [
-          ui.iconButton('play', t('sp_run_wf_btn'), () => perform({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'run_now', scriptId: s.id } })),
-          ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', scriptId: s.id } }), 'danger'),
-        ],
-      }),
-    ];
-  });
+  const scripts = state.userscripts.map((s): [string, HTMLElement] => [
+    s.id,
+    ui.listRow({
+      title: s.name,
+      sub: s.matchesCurrentTab ? t('sp_us_on_tab') : (s.matches || []).join(', '),
+      subClass: s.matchesCurrentTab ? 'nsm-attention' : 'nsm-mono',
+      leading: ui.toggle(s.name, s.enabled, (enabled) => send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'toggle', scriptId: s.id, enabled } })),
+      actions: [
+        ui.iconButton('play', t('sp_run_wf_btn'), () => perform({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'run_now', scriptId: s.id } })),
+        ui.iconButton('trash', t('sp_del_wf_btn'), () => confirm(t('confirm_delete', { name: s.name })) && send({ type: 'UI_USERSCRIPT_ACTION', payload: { action: 'delete', scriptId: s.id } }), 'danger'),
+      ],
+    }),
+  ]);
   ui.renderRows(byId('sp-userscripts'), scripts.length ? scripts : [['', ui.el('div', 'nsm-empty', t('sp_no_userscripts'))]]);
 
   const logs = state.auditLog.slice(0, 30).map((entry): [string, HTMLElement] => {
     const ok = entry.status === 'ok' || entry.status === 'allowed';
     const trailing = ui.el('span', `sp-trailing ${ok ? '' : 'err'}`.trim(), ok ? new Date(entry.ts).toLocaleTimeString() : entry.status);
     trailing.title = `${entry.durationMs} ms`;
-    return [entry.id, listRow({ title: entry.tool, sub: entry.domain ? t('sp_audit_sub', { agent: entry.agentName, domain: entry.domain }) : entry.agentName, trailing })];
+    return [entry.id, ui.listRow({ title: entry.tool, sub: entry.domain ? t('sp_audit_sub', { agent: entry.agentName, domain: entry.domain }) : entry.agentName, trailing })];
   });
   ui.renderRows(byId('sp-audit'), logs.length ? logs : [['', ui.el('div', 'nsm-empty', t('audit_empty'))]]);
 }
@@ -192,6 +158,7 @@ inputById('sp-cleanup').addEventListener('click', async () => {
   await refresh();
 });
 inputById('sp-clear-audit').addEventListener('click', async () => {
+  if (!confirm(t('confirm_clear_audit'))) return;
   await perform({ type: 'UI_CLEAR_AUDIT_LOG' });
   await refresh();
 });

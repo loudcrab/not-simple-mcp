@@ -88,6 +88,28 @@ test('side panel: the workflows, the userscripts and the log keep their elements
   assert.equal(box.checked, true, 'the switch shows what is saved');
 });
 
+test('sidepanel: a recorded flow, a script and the history are deleted only after a question', async () => {
+  const page = await openPage('sidepanel', { health: 'connected', paired: true });
+  const { document } = page.window;
+  page.state.workflows = [{ id: 'w1', name: 'checkout', stepCount: 2 }];
+  page.state.schedules = [{ id: 'sc1', workflowId: 'w1' }];
+  page.state.userscripts = [{ id: 'u1', name: 'Hide banners', enabled: true, matches: ['*://*/*'] }];
+  await page.tick();
+  const asked: string[] = [];
+  const press = async (selector: string, answer: boolean) => {
+    page.window.confirm = (text) => (asked.push(text ?? ''), answer);
+    page.sent.length = 0;
+    document.querySelector<HTMLElement>(selector)!.click();
+    await page.settle();
+    return page.sent.map((m) => m.type).filter((type) => type !== 'UI_GET_STATE');
+  };
+  for (const [button, message] of [['#sp-workflows .danger', 'UI_WORKFLOW_ACTION'], ['#sp-userscripts .danger', 'UI_USERSCRIPT_ACTION'], ['#sp-clear-audit', 'UI_CLEAR_AUDIT_LOG']]) {
+    assert.deepEqual(await press(button, false), [], button);
+    assert.deepEqual(await press(button, true), [message], button);
+  }
+  assert.deepEqual(asked.filter((_, i) => i % 2 === 0), ['Delete "checkout" and its schedules?', 'Delete "Hide banners"?', 'Clear the whole history?']);
+});
+
 test('popup: the address a person has typed stays until it is saved', async () => {
   const page = await openPage('popup');
   const input = page.window.document.getElementById('bridge-url') as HTMLInputElement;

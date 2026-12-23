@@ -210,12 +210,9 @@
       .opt-banner.warn {
         border: 1px solid var(--warn);
       }
-      .opt-us-left {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        flex: 1;
-        min-width: 0;
+      #opt-schedules .nsm-row-sub {
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
       .sound-vol-row {
         display: flex;
@@ -310,6 +307,10 @@
         <button type="button" class="rail-item" data-tab="userscripts">
           <svg class="nsm-ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           <span data-i18n="opt_nav_userscripts">Userscripts</span>
+        </button>
+        <button type="button" class="rail-item" data-tab="workflows">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span data-i18n="opt_nav_workflows">Recorded flows</span>
         </button>
         <button type="button" class="rail-item" data-tab="lifecycle">
           <svg class="nsm-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
@@ -660,6 +661,18 @@
               Grant optional chrome.management access so agents can list &amp; reload local unpacked extensions.
             </p>
             <button id="opt-grant-mgmt-btn" type="button" class="nsm-btn" data-i18n="opt_mgmt_perm_btn">Enable Dev Extension Management</button>
+          </section>
+        </div>
+
+        <!-- RECORDED FLOWS AND SCHEDULES -->
+        <div id="tab-workflows" class="panel">
+          <section class="studio-card">
+            <h2 data-i18n="opt_nav_workflows">Recorded flows</h2>
+            <div id="opt-workflows"></div>
+          </section>
+          <section class="studio-card">
+            <h2 data-i18n="opt_schedules_title">Schedules</h2>
+            <div id="opt-schedules"></div>
           </section>
         </div>
 
