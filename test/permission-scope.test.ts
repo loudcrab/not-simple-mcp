@@ -51,6 +51,8 @@ const OTHER: Record<string, [allowed: Step, next: Step]> = {
   'another file': [upload('report.pdf'), upload('id_rsa')],
   'a userscript for other sites': [script({ css: 'p{}' }), script({ css: 'p{}', matches: ['<all_urls>'] })],
   'a userscript of the same name with other code': [script({ js: 'a()' }), script({ js: 'b()' })],
+  'another long userscript with the same beginning and length': [script({ js: `${'a();'.repeat(2000)}good()` }), script({ js: `${'a();'.repeat(2000)}evil()` })],
+  'a script on a site of the plan': [plan('a.example'), inTab('javascript_tool', { text: '1' })],
   'a plan with other sites': [plan('docs.example'), plan('shop.example')],
   'a plan with one more site': [plan('docs.example'), plan('docs.example', 'shop.example')],
   'a change after a read of the bookmarks': [['chrome_context', { action: 'search_bookmarks', query: 'x' }], ['chrome_context', { action: 'delete_bookmark', bookmarkId: '7' }]],

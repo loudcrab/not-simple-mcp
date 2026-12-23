@@ -133,6 +133,23 @@ test('an alarm that rings while everything is being stopped starts nothing', asy
   assert.deepEqual(opened, []);
 });
 
+test('a schedule that is paused while its run makes the group opens no page', async () => {
+  const sc = await schedule('hourly', { intervalMinutes: 30, lifecycle: 'ephemeral' });
+  const { group } = fake.tabs;
+  const save = slowStorage();
+  let pausing: Promise<unknown> = Promise.resolve();
+  // The pause is known, and the disk still writes it down.
+  fake.tabs.group = async (options) => (pausing = pause(sc.id, true), await settle(), group(options));
+  await rings(sc);
+  await ranOrOpened(sc.id);
+  save();
+  await pausing;
+  fake.tabs.group = group;
+  await ended(sc.id);
+  assert.ok(!opened.includes(SITE));
+  assert.match(String((await listed())[0].lastStatus), /^error: .*stopped/i);
+});
+
 test('a run that had only begun when everything was stopped opens no page, and its schedule stays paused', async () => {
   const sc = await schedule('hourly');
   const { group } = fake.tabs;
