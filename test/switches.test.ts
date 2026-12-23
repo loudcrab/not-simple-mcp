@@ -77,7 +77,7 @@ test('"Strict ask" asks before every step, and before a read of secret data only
   assert.equal(await outcome(...read), 'asked');
   await set({ confirmWorkspaceRead: false, confirmStorageAccess: false, confirmJsExecution: false });
   assert.equal(await outcome(...read), 'done');
-  for (const step of [['javascript_tool', { tabId, text: '1' }], ['storage_manager', { tabId, action: 'get_cookies' }]] as const) assert.equal(await outcome(...step), 'asked', step[0]);
+  for (const [tool, args] of [['javascript_tool', { text: '1' }], ['storage_manager', { action: 'get_cookies' }]] as const) assert.equal(await outcome(tool, { tabId, ...args }), 'asked', tool);
   assert.match(DICT.en.opt_preset_strict_desc, /sensitive reads that are switched on below/);
 });
 

@@ -1,4 +1,4 @@
-// Goes into test/. "Stop all" and a run the person started in the side panel; pausing or deleting while a scheduled run is going on.
+// "Stop all" and a run the person started in the side panel; pausing or deleting while a scheduled run is going on.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import type { Schedule } from '../extension-src/background/workflow-manager.ts';

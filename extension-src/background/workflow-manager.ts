@@ -9,6 +9,7 @@ import { REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
+import { KeyedLock } from './keyed-lock.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import { RunningCall, stoppedByUser } from './running-call.ts';
 import { localStore, once, sessionStore } from './storage.ts';
@@ -366,18 +367,32 @@ export class WorkflowManager {
     }
   });
 
-  /** Without room on the disk there is no change either: what the agent sees is what a restart will find. */
-  private async change(act: () => void) {
-    const { workflows, schedules } = this;
-    this.workflows = new Map(workflows);
-    this.schedules = new Map(schedules);
-    act();
-    await localStore
-      .set({ nsmWorkflows: [...this.workflows.values()], nsmWorkflowSchedules: [...this.schedules.values()] })
-      .catch((err) => {
-        Object.assign(this, { workflows, schedules });
-        throw err;
-      });
+  private readonly inOrder = new KeyedLock<string>();
+
+  /**
+   * Without room on the disk there is no change either: what the agent sees is what a restart will find. One after another,
+   * so a change that fails takes back itself and no other.
+   */
+  private change(act: () => void) {
+    return this.inOrder.run('', async () => {
+      const { workflows, schedules } = this;
+      this.workflows = new Map(workflows);
+      this.schedules = new Map(schedules);
+      act();
+      await localStore
+        .set({ nsmWorkflows: [...this.workflows.values()], nsmWorkflowSchedules: [...this.schedules.values()] })
+        .catch((err) => {
+          Object.assign(this, { workflows, schedules });
+          throw err;
+        });
+    });
+  }
+
+  /** What goes on now, and the schedule that has started it. */
+  private readonly runs = new Map<RunningCall, string>();
+
+  private endRuns(scheduleId: string) {
+    for (const [call, id] of this.runs) if (id === scheduleId) call.stop(stoppedByUser());
   }
 
   private async keepRecordings() {
@@ -791,6 +806,7 @@ export class WorkflowManager {
     const sc = this.schedules.get(scheduleId || '');
     if (!sc) throw new Error(`Schedule '${scheduleId}' not found`);
     await this.change(() => this.schedules.delete(sc.id));
+    this.endRuns(sc.id);
     if (typeof chrome !== 'undefined' && chrome.alarms?.clear) {
       await chrome.alarms.clear(sc.alarmName);
     }
@@ -800,15 +816,19 @@ export class WorkflowManager {
   /** Several are saved at once, so without room on the disk every one of them stays as it was. */
   async setSchedulePaused(scheduleId: string | string[], paused: boolean) {
     await this.init();
-    const changed = [scheduleId].flat().map((id) => {
-      const sc = this.schedules.get(id);
-      if (!sc) throw new Error(`Schedule '${id}' not found`);
-      return { ...sc, paused };
+    const ids = [scheduleId].flat();
+    for (const id of ids) if (!this.schedules.has(id)) throw new Error(`Schedule '${id}' not found`);
+    const changed: Schedule[] = [];
+    await this.change(() => {
+      // One may have been deleted while this change waited for its turn.
+      for (const sc of ids.flatMap((id) => this.schedules.get(id) ?? [])) changed.push({ ...sc, paused });
+      for (const sc of changed) this.schedules.set(sc.id, sc);
     });
-    await this.change(() => changed.forEach((sc) => this.schedules.set(sc.id, sc)));
     for (const sc of changed) {
-      if (paused) await chrome.alarms.clear(sc.alarmName);
-      else await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
+      if (paused) {
+        this.endRuns(sc.id);
+        await chrome.alarms.clear(sc.alarmName);
+      } else await chrome.alarms.create(sc.alarmName, alarmTimes(sc));
     }
   }
 
@@ -830,6 +850,7 @@ export class WorkflowManager {
     const sessionId = `sched_${scheduleId}_${Date.now().toString(36)}`;
     // One call for the whole run: a stop between two steps ends it too.
     const call = new RunningCall(sessionId);
+    this.runs.set(call, scheduleId);
     try {
       const executor = this.getToolExecutor();
       if (executor && sc.lifecycle === 'ephemeral') {
@@ -847,6 +868,7 @@ export class WorkflowManager {
       lastStatus = `error: ${(err as Error)?.message || String(err)}`;
     } finally {
       call.finish();
+      this.runs.delete(call);
       if (sc.lifecycle === 'ephemeral' && this.tabGroupManager) {
         await this.tabGroupManager.closeSessionGroup(sessionId).catch(() => {});
       }
