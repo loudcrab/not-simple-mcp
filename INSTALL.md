@@ -169,5 +169,5 @@ An administrator can lock settings of the extension with Chrome's policies for e
 ```
 
 - A rule can only make the settings stricter. One that would loosen them (`"confirmJsExecution": false`, `"allowFileUrls": true`) does nothing.
-- A locked question also rules out Autopilot, which asks nothing.
+- A locked question also rules out Autopilot, which asks only before an agent takes or closes a tab of the person.
 - Settings and the popup show what is locked. `chrome://policy` shows what Chrome has read.
