@@ -5,6 +5,7 @@
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import { installClickGuard } from '../page/click-guard.ts';
 import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
+import { KeyedLock } from './keyed-lock.ts';
 
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
 export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
@@ -106,6 +107,7 @@ export class TabGroupManager {
   private readonly completionTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private colorCursor = 0;
+  private readonly ownTabQueue = new KeyedLock<string>();
   private readonly onSessionCompleted: (sessionId: string, tabIds: number[]) => void;
   lifecycleSettings: LifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
   private initialized = false;
@@ -592,6 +594,22 @@ export class TabGroupManager {
       tab: this.serializeTab(newTab),
       ...this.formatTabContext(session as AgentSession, groupTabs),
     };
+  }
+
+  /** The tab a call without tabId acts on: the only one the session opened itself, or a new one. Never a user's tab. */
+  ownTabId(sessionId = 'default'): Promise<number> {
+    // Two calls at once must not open two tabs.
+    return this.ownTabQueue.run(sessionId, async () => {
+      const { tabs } = await this.getOrCreateSessionTabContext(sessionId);
+      const own: number[] = [];
+      for (const tab of tabs) {
+        if (!tab.shared && (await this.isAgentOpenedTab(tab.id))) own.push(tab.id);
+      }
+      if (own.length > 1) {
+        throw new Error(`tabId is required: the session has several tabs (${own.join(', ')}).`);
+      }
+      return own[0] ?? (await this.createTabInSession(sessionId)).createdTabId;
+    });
   }
 
   async waitForTabComplete(tabId: number, timeoutMs = 6000) {

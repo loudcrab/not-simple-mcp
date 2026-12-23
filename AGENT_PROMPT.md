@@ -48,7 +48,7 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 10. `semantic_tab_search`: `{ query, scope?: "session"|"all_tabs", limit? }`
 
 ### Navigation, Incremental DOM Diffs & High-Velocity Interaction
-11. `navigate`: `{ tabId, url, force?, relaxCoop?, ignoreCache?, initScript?, clearInitScripts? }`
+11. `navigate`: `{ tabId?, url, force?, relaxCoop?, ignoreCache?, initScript?, clearInitScripts? }`
 12. `wait_for`: `{ tabId, selector?, state?: "visible"|"attached"|"hidden", text?, urlPattern?, networkIdle?, idleMs?, timeoutMs? }`
 13. `read_page`: `{ tabId, filter?: "all"|"interactive", depth?, max_chars?, ref_id?, boxes?, diff? }`
 14. `find`: `{ tabId, query }`

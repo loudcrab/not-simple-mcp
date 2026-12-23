@@ -8,7 +8,9 @@ export const navigate = defineTool({
   scope: 'tab',
   risk: 'interact',
   params: {
-    tabId: z.number(),
+    tabId: z.number().describe(
+      "Default: the session's only tab, or a new one. Required when the session has several tabs."
+    ).optional(),
     url: z.string().describe('Destination URL, "back", "forward", or "reload".').optional(),
     reload: z.boolean().describe('Reload current page when url is omitted or "reload".').optional(),
     ignoreCache: z.boolean().describe('Hard reload bypassing browser HTTP cache.').optional(),

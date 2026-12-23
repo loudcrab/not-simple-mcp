@@ -38,6 +38,7 @@ function harness({ allowed = true, handler = async (): Promise<unknown> => ({ ok
         log.push(`confine ${tabId}`);
         return { tab: { id: tabId, url: 'https://a.example/' } as chrome.tabs.Tab, session: { sessionId: 's' } };
       },
+      ownTabId: async () => 42,
       markRunning: async () => log.push('running'),
       scheduleMarkCompleted: () => log.push('completed'),
     },
@@ -62,6 +63,13 @@ test('a tab call is confined, permitted, run, then audited', async () => {
   const { log, dispatcher } = harness();
   await dispatcher.execute('s', 'navigate', { tabId: 7, url: 'https://b.example/' });
   assert.deepEqual(log, ['confine 7', 'permission https://b.example/', 'running', 'audit ok', 'trace ok', 'completed']);
+});
+
+test('navigate without tabId acts on the tab the session owns, other tools still need one', async () => {
+  const { log, dispatcher } = harness();
+  await dispatcher.execute('s', 'navigate', { url: 'https://b.example/' });
+  assert.equal(log[0], 'confine 42');
+  await assert.rejects(dispatcher.execute('s', 'read_page', {}), /tabId is required/);
 });
 
 test('a refused call never reaches the handler', async () => {
@@ -97,10 +105,10 @@ test('an unknown or hub-only tool is refused before anything runs', async () => 
 
 test('a call with bad arguments is refused before anything runs and says what is wrong', async () => {
   const { log, dispatcher } = harness();
-  await assert.rejects(dispatcher.execute('s', 'navigate', { url: 'https://b.example/' }), {
+  await assert.rejects(dispatcher.execute('s', 'read_page', {}), {
     code: 'INVALID_ARGS',
     name: 'InvalidArgsError',
-    message: 'InvalidArgsError: navigate: tabId is required',
+    message: 'InvalidArgsError: read_page: tabId is required',
   });
   await assert.rejects(dispatcher.execute('s', 'read_page', { tabId: 'first' }), { code: 'INVALID_ARGS' });
   assert.deepEqual(log, []);

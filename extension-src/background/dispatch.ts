@@ -74,6 +74,7 @@ type TabHandler = (args: RawArgs, call: TabCall) => unknown;
 export interface DispatcherDeps {
   tabGroupManager: {
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
+    ownTabId(sessionId: string): Promise<number>;
     markRunning(sessionId: string): Promise<unknown>;
     scheduleMarkCompleted(sessionId: string): void;
   };
@@ -153,7 +154,8 @@ export class ToolDispatcher {
       return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs });
     }
 
-    const tabId = Number(args.tabId);
+    // Every other tab tool requires tabId.
+    const tabId = args.tabId == null ? await this.deps.tabGroupManager.ownTabId(sessionId) : Number(args.tabId);
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => this.runInTab(name as ToolName, handler, args, { sessionId, startTs, tabId }, skipLock);
     return skipLock ? run() : this.tabLock.run(tabId, run);
