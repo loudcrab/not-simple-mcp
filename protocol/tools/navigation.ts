@@ -15,7 +15,7 @@ export const navigate = defineTool({
     reload: z.boolean().describe('Reload current page when url is omitted or "reload".').optional(),
     ignoreCache: z.boolean().describe('Hard reload bypassing browser HTTP cache.').optional(),
     initScript: z.string().describe(
-      'JavaScript executed before any page script on new document loads (e.g. feature flags, localStorage, mock Date).'
+      'JavaScript executed before any page script on new document loads of the site you navigate to, and of no other (e.g. feature flags, localStorage, mock Date). Put globals on window: top-level const and let stay inside it.'
     ).optional(),
     clearInitScripts: z.boolean().describe('Remove previously registered initScripts on this tab.').optional(),
     force: z.boolean().optional(),

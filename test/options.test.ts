@@ -99,7 +99,12 @@ type Flows = { schedules: Schedule[]; workflows: { id: string; name: string }[] 
 const flows = async () => (await ask({ type: 'UI_GET_STATE' })) as unknown as Flows;
 async function schedule(name: string, when: object) {
   const { workflow } = await call('me', 'workflow_recorder', { action: 'save', name, steps: [{ type: 'navigate', url: 'https://shop.example/' }] });
-  return (await call('me', 'workflow_recorder', { action: 'schedule', workflowId: (workflow as { id: string }).id, ...when })) as unknown as Schedule;
+  return (await allowed({ action: 'schedule', workflowId: (workflow as { id: string }).id, ...when })) as unknown as Schedule;
+}
+/** An agent asks before it changes a saved flow or a schedule. */
+async function allowed(args: object) {
+  const [result] = await Promise.all([call('me', 'workflow_recorder', args), answer('allow_once')]);
+  return result;
 }
 
 test('a schedule is in the settings: when it runs, a switch and a button that deletes it', async () => {
@@ -159,7 +164,8 @@ test('a recorded flow is in the settings, and deleting it says that its schedule
 test('a schedule that could not be saved keeps its switch and says why', async () => {
   const sc = await schedule('Check the cart', { intervalMinutes: 45 });
   const { document, settle, toast } = await openSettings();
-  await call('me', 'workflow_recorder', { action: 'unschedule', scheduleId: sc.id });
+  await allowed({ action: 'unschedule', scheduleId: sc.id });
+
   document.querySelector<HTMLInputElement>('#opt-schedules input[type=checkbox]')!.click();
   await settle();
   assert.match(toast()!, /not found/);

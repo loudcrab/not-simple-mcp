@@ -1,5 +1,6 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import '../../shared/i18n.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { activeTab } from '../own-windows.ts';
 import { PendingAnswers } from '../pending-answers.ts';
@@ -8,19 +9,35 @@ import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
 
+const { t } = globalThis.NsmI18n;
+const adoptionAsked = ({ title, url = '' }: chrome.tabs.Tab) => t('ask_adopt', { title: title || url, site: hostOf(url) || url });
+
+interface ListedTab {
+  title: string;
+  url: string;
+}
+
 export class TabTools {
   readonly tabAsks = new PendingAnswers<'allow' | 'deny' | 'timeout'>();
 
   constructor(private readonly ctx: ToolContext) {}
 
+  /** A page of a closed site stays in the list, but neither its title nor its address is for the agent. */
+  private withoutClosed<T extends object>(answer: T & { tab?: ListedTab; tabs?: ListedTab[] }): T {
+    const shown = (tab: ListedTab) => (this.ctx.permissions.isUrlBlocked(tab.url) ? { ...tab, title: '', url: '', closedSite: true } : tab);
+    return { ...answer, ...(answer.tab ? { tab: shown(answer.tab) } : {}), ...(answer.tabs ? { tabs: answer.tabs.map(shown) } : {}) };
+  }
+
   async runTabsContext(args: ToolArgs<'tabs_context_mcp'>, { sessionId }: SessionCall) {
-    return this.ctx.tabGroups.getOrCreateSessionTabContext(sessionId, {
+    await this.ctx.permissions.loadSettings();
+    const context = await this.ctx.tabGroups.getOrCreateSessionTabContext(sessionId, {
       createIfEmpty: args.createIfEmpty !== false,
       displayName: args.displayName || 'Not Simple',
       color: args.color || null,
       lifecycle: args.lifecycle || null,
       isolatedWindow: args.isolatedWindow !== undefined ? Boolean(args.isolatedWindow) : null,
     });
+    return this.withoutClosed(context);
   }
 
   async runTabsCreate(args: ToolArgs<'tabs_create_mcp'>, { sessionId, startTs, call }: SessionCall) {
@@ -57,7 +74,12 @@ export class TabTools {
         durationMs: Date.now() - startTs,
         summary: `tabs_create_mcp(${targetUrl})`,
       });
-      return created;
+      if (targetUrl !== 'about:blank') {
+        const { url = '' } = await chrome.tabs.get(created.createdTabId);
+        const led = await this.ctx.permissions.checkUnexpectedDomainTransition(sessionId, created.createdTabId, targetUrl, url, undefined, call);
+        if (!led.ok) throw new NsmError(led.code, led.error);
+      }
+      return this.withoutClosed(created);
     } finally {
       this.ctx.tabGroups.scheduleIdle(sessionId);
     }
@@ -67,10 +89,11 @@ export class TabTools {
     if (args.action === 'adopt_tab') {
       const tab = await this.userTab(sessionId, args.tabId);
       if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
-      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call });
+      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, summary: adoptionAsked(tab) });
       assertAllowed(perm);
     }
-    return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
+    await this.ctx.permissions.loadSettings();
+    return this.withoutClosed(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
   }
 
   async runUpdatePlan(args: ToolArgs<'update_plan'>, { sessionId, startTs, call }: SessionCall) {
@@ -139,7 +162,10 @@ export class TabTools {
       if (shown) return;
       // Chrome allows no banner on this page: the popup, the side panel and a notification ask instead.
       const ask = { action: 'adopt_tab', tabId: targetTabId };
-      const perm = await this.ctx.permissions.checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call }).catch(() => null);
+      const perm = await this.ctx.permissions
+        .checkToolPermission(sessionId, targetTabId, 'tabs_manage_mcp', targetTab.url, ask, { call, summary: adoptionAsked(targetTab) })
+        .catch(() => null);
+
       this.tabAsks.answer(requestId, perm?.allowed ? 'allow' : 'deny');
     });
     const decision = await this.ctx.tabGroups.whileWaiting(sessionId, targetTabId, answer);

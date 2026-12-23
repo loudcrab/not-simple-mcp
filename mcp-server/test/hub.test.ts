@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { WebSocket } from 'ws';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 import { newPairingCode } from '../../protocol/handshake.ts';
 import {
-  FakeExtension, auth, browser, call, freePort, home, hub, open, pair, port, post, restartHub, sleep, soon, stateFile, until, useHub, type Json,
+  FakeExtension, auth, browser, call, freePort, home, hub, open, pair, port, post, restartHub, shorten, sleep, soon, stateFile, until, useHub, type Json,
 } from './hub-helpers.ts';
 
 useHub();
@@ -29,6 +30,25 @@ describe('access', () => {
     for (const at of ['/x', '/', '/extensionx', '/mcp-clientx', '/extension/x']) {
       await assert.rejects(FakeExtension.connect(port, { url: at }), /Unexpected server response: 40/, at);
     }
+  });
+
+  test('an upgrade to an address that is none gets 400, and the hub goes on', async () => {
+    const answers = ['//', '///', '//:', '//?v=2', 'http://[', 'ws://%', '/\\'].map(async (address) => {
+      const socket = net.connect(port, '127.0.0.1');
+      open.push({ close: () => socket.destroy() });
+      const answer = new Promise((resolve, reject) => socket.once('data', (data) => resolve(String(data).split('\r\n')[0])).once('error', reject));
+      socket.write(`GET ${address} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+      return [address, await soon(answer)];
+    });
+    for (const [address, answer] of await Promise.all(answers)) assert.equal(answer, 'HTTP/1.1 400 Bad Request', String(address));
+    await browser();
+    assert.equal((await call('tabs_context_mcp')).from, 'brw_a');
+  });
+
+  test('an error of the server that listens is written down, and the hub goes on', async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    (hub as unknown as { httpServer: http.Server }).httpServer.emit('error', new Error('accept EMFILE'));
+    assert.deepEqual(log.mock.calls.map((c) => c.arguments), [['[Not Simple MCP Hub] accept EMFILE']]);
   });
 
   test('a second hub process without the key is told what to do', async () => {
@@ -84,6 +104,54 @@ describe('access', () => {
     assert.equal(ext.seen.filter((m) => m.type === 'TOOL_CALL').at(-1)?.sessionId, sid);
     const made = await post('/mcp', { jsonrpc: '2.0', id: 3, method: 'ping' }, { ...auth(), 'Mcp-Session-Id': 'victim' });
     assert.equal(made.status, 404);
+  });
+});
+
+describe('an HTTP session', () => {
+  test('has the MCP version the client asks for when the hub knows it, otherwise the newest of the hub', async () => {
+    const answered = async (protocolVersion?: unknown) => {
+      const answer = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } });
+      return ((await answer.json()) as { result: Json }).result.protocolVersion;
+    };
+    for (const known of ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']) assert.equal(await answered(known), known);
+    for (const unknown of ['2099-01-01', 'banana', {}, undefined]) assert.equal(await answered(unknown), '2025-11-25', String(unknown));
+    const asks = (version: string) => post('/mcp', { jsonrpc: '2.0', id: 2, method: 'ping' }, { ...auth(), 'MCP-Protocol-Version': version });
+    assert.deepEqual([(await asks('2025-06-18')).status, (await asks('2099-01-01')).status], [200, 400]);
+  });
+  test('that was ended is not brought back by its open event stream', async () => {
+    const short = shorten('setInterval', 20_000, 50);
+    try {
+      const init = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' });
+      const headers = { ...auth(), 'Mcp-Session-Id': init.headers.get('mcp-session-id') ?? '' };
+      const events = await fetch(`http://127.0.0.1:${port}/mcp`, { headers: { ...headers, Accept: 'text/event-stream' } });
+      await sleep(200);
+      assert.equal((await post('/mcp', { jsonrpc: '2.0', id: 2, method: 'ping' }, headers)).status, 200);
+      await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'DELETE', headers });
+      await sleep(200);
+      assert.equal((await post('/mcp', { jsonrpc: '2.0', id: 3, method: 'ping' }, headers)).status, 404);
+      assert.match(await soon(events.text()), /ready[^]*keepalive/);
+    } finally {
+      short.mock.restore();
+    }
+  });
+});
+
+describe('the first call after the start of the hub', () => {
+  const late = async (act: () => Promise<Json>) => {
+    const { key } = await pair({ id: 'brw_a' });
+    await restartHub();
+    const answer = act();
+    await sleep(2500);
+    await browser({ id: 'brw_a', secret: key });
+    return soon(answer);
+  };
+
+  test('waits for a paired browser, which looks for the hub every five seconds', async () => {
+    assert.equal((await late(() => call('tabs_context_mcp'))).from, 'brw_a');
+  });
+
+  test('also when it asks which browsers there are', async () => {
+    assert.equal((await late(() => call('browser_targets', { action: 'list' }))).connectedCount, 1);
   });
 });
 
@@ -248,7 +316,7 @@ describe('routing', () => {
   test('a browser that was away learns which sessions ended, except those that are back', async () => {
     const ext = await pair();
     ext.close();
-    await until('the browser is gone', async () => ((await call('browser_targets')).connectedCount) === 0);
+    await until('the browser is gone', () => !hub.fullStatus().extensionConnected);
     for (const session of ['s_gone', 's_back']) {
       const second = new NotSimpleMcpCoordinator(port);
       second.setClientIdentity(session);

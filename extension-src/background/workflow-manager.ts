@@ -10,7 +10,7 @@ import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
-import { stoppedByUser, type RunningCall } from './running-call.ts';
+import { RunningCall, stoppedByUser } from './running-call.ts';
 import { localStore, once, sessionStore } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import { ensureAccessibilityScript } from './tools/page-scripts.ts';
@@ -256,7 +256,7 @@ export interface Recording {
 
 /** What a replay needs from the tools. */
 interface StepRunner {
-  executeTool(sessionId: string, name: string, args: Record<string, unknown>, options?: { call?: RunningCall }): Promise<unknown>;
+  executeTool(sessionId: string, name: string, args: Record<string, unknown>, options?: { call?: RunningCall; skipLock?: boolean }): Promise<unknown>;
   waitForTabLoad?(tabId: number, timeoutMs: number): Promise<unknown>;
 }
 
@@ -513,7 +513,7 @@ export class WorkflowManager {
 
   async saveCustomWorkflow(payload: RecorderArgs = {}) {
     await this.init();
-    const id = payload.id || `wf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const id = `wf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const steps = Array.isArray(payload.steps) ? (payload.steps as unknown as WorkflowStep[]) : [];
     steps.forEach((s, i) => {
       const problem = stepProblem(s);
@@ -524,7 +524,7 @@ export class WorkflowManager {
       id,
       name: String(payload.name || id).trim().slice(0, 80),
       startUrl: payload.startUrl || steps.find((s) => s.url)?.url || '',
-      createdAt: payload.createdAt || Date.now(),
+      createdAt: Date.now(),
       updatedAt: Date.now(),
       stepCount: steps.length,
       steps,
@@ -653,7 +653,8 @@ export class WorkflowManager {
       startUrl = '',
       variables = {},
       call,
-    }: { tabId?: number | null; startUrl?: string; variables?: Record<string, unknown>; call?: RunningCall } = {}
+      skipLock,
+    }: { tabId?: number | null; startUrl?: string; variables?: Record<string, unknown>; call?: RunningCall; skipLock?: boolean } = {}
   ) {
     await this.init();
     const wf = this.findWorkflow(idOrName);
@@ -679,7 +680,7 @@ export class WorkflowManager {
     }
 
     const run = (tool: string, args: Record<string, unknown>) =>
-      executor.executeTool(sessionId, tool, { tabId: targetTabId, ...args }, { call });
+      executor.executeTool(sessionId, tool, { tabId: targetTabId, ...args }, { call, skipLock });
     // Every step is a call of a normal tool, so the rules of that tool apply to it.
     const runStep = async (s: WorkflowStep) => {
       const problem = stepProblem(s);
@@ -746,16 +747,10 @@ export class WorkflowManager {
     return runInPage(tabId, refOfSelector, selector).catch(() => null);
   }
 
-  async scheduleWorkflow({
-    workflowId,
-    intervalMinutes = 60,
-    dailyAt = '',
-    startUrl = '',
-    lifecycle = 'ephemeral',
-  }: RecorderArgs = {}) {
-    await this.init();
-    const wf = this.findWorkflow(workflowId);
-    if (!wf) throw new Error(`Workflow '${workflowId}' not found`);
+  /** The schedule as it will be saved. */
+  planSchedule({ workflowId, name, intervalMinutes = 60, dailyAt = '', startUrl = '', lifecycle = 'ephemeral' }: RecorderArgs): Schedule {
+    const wf = this.findWorkflow(workflowId || name);
+    if (!wf) throw new Error(`Workflow '${workflowId || name}' not found`);
     const time = dailyAt.trim();
     if (time && !TIME_OF_DAY_RE.test(time)) {
       throw new NsmError('INVALID_ARGS', `dailyAt '${dailyAt}' is not a time of day: use HH:MM from 00:00 to 23:59`);
@@ -767,11 +762,9 @@ export class WorkflowManager {
     }
 
     const scheduleId = `sched_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-    const alarmName = `${WORKFLOW_ALARM_PREFIX}${scheduleId}`;
-
-    const sched: Schedule = {
+    return {
       id: scheduleId,
-      alarmName,
+      alarmName: `${WORKFLOW_ALARM_PREFIX}${scheduleId}`,
       workflowId: wf.id,
       workflowName: wf.name,
       intervalMinutes: time ? 24 * 60 : Math.max(1, Number(intervalMinutes || 60)),
@@ -782,10 +775,15 @@ export class WorkflowManager {
       lastRunAt: null,
       lastStatus: null,
     };
-    await this.change(() => this.schedules.set(scheduleId, sched));
+  }
+
+  async scheduleWorkflow(args: RecorderArgs = {}) {
+    await this.init();
+    const sched = this.planSchedule(args);
+    await this.change(() => this.schedules.set(sched.id, sched));
 
     if (typeof chrome !== 'undefined' && chrome.alarms?.create) {
-      await chrome.alarms.create(alarmName, alarmTimes(sched));
+      await chrome.alarms.create(sched.alarmName, alarmTimes(sched));
     }
     return sched;
   }
@@ -832,22 +830,25 @@ export class WorkflowManager {
     if (!sc || sc.paused) return false;
     let lastStatus = 'ok';
     const sessionId = `sched_${scheduleId}_${Date.now().toString(36)}`;
+    // One call for the whole run: a stop between two steps ends it too.
+    const call = new RunningCall(sessionId);
     try {
       const executor = this.getToolExecutor();
       if (executor && sc.lifecycle === 'ephemeral') {
         await executor.executeTool(sessionId, 'tabs_context_mcp', {
           displayName: `⏰ ${sc.workflowName.slice(0, 16)}`,
           lifecycle: 'ephemeral',
-        });
+        }, { call });
       }
       // Everything may have been stopped while the group was made.
       const now = this.schedules.get(scheduleId);
       if (!now || now.paused) throw stoppedByUser();
-      const { status, executedSteps, results, note } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl });
+      const { status, executedSteps, results, note } = await this.runWorkflow(sessionId, sc.workflowId, { startUrl: sc.startUrl, call });
       lastStatus = status === 'ok' ? ['ok', note].filter(Boolean).join('. ') : `error: step ${executedSteps}: ${results.at(-1)?.error || status}`;
     } catch (err) {
       lastStatus = `error: ${(err as Error)?.message || String(err)}`;
     } finally {
+      call.finish();
       if (sc.lifecycle === 'ephemeral' && this.tabGroupManager) {
         await this.tabGroupManager.closeSessionGroup(sessionId).catch(() => {});
       }

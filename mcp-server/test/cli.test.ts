@@ -65,26 +65,30 @@ test('doctor says that an extension connected the old way is not paired', async 
   assert.match(out, /ONLINE \(48 tools/);
 });
 
-/** Loaded before the program: the system accepts every change of rights and keeps none, as with FAT32. */
-const NO_RIGHTS = `
+/** Loaded before the program: the rights are `saved`, and the system answers every change with `status`. */
+const rightsAre = (saved: string, status: number) => `
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 const real = childProcess.spawnSync;
 childProcess.spawnSync = (file, args, options) => {
   if (!file.endsWith('icacls.exe')) return real(file, args, options);
-  if (args[1] === '/save') fs.writeFileSync(args[2], '\\r\\nD:NO_ACCESS_CONTROL\\r\\n', 'utf16le');
+  if (args[1] !== '/save') return { status: ${status} };
+  fs.writeFileSync(args[2], '\\r\\n${saved}\\r\\n', 'utf16le');
   return { status: 0 };
 };
-fs.chmodSync = () => {};
+fs.chmodSync = () => { if (${status}) throw new Error('EPERM, chmod'); };
+if (${status}) process.getuid = () => -1;
+else fs.linkSync = () => { throw Object.assign(new Error('EISDIR, link'), { code: 'EISDIR' }); };
 syncBuiltinESMExports();`;
+const loadedFirst = (code: string) => `${LOADER} --import=data:text/javascript,${encodeURIComponent(code)}`;
 
 test('a folder that cannot be closed: setup, doctor and an agent say the same, and what to do', async () => {
   const own = tempHome({ oldToken: false });
   fs.mkdirSync(path.join(own, '.not-simple-mcp'), { mode: 0o755 });
   const env = {
     HOME: own, USERPROFILE: own, NSM_PORT: String(await freePort()),
-    NODE_OPTIONS: `${LOADER} --import=data:text/javascript,${encodeURIComponent(NO_RIGHTS)}`,
+    NODE_OPTIONS: loadedFirst(rightsAre('D:PAI(A;OICI;FA;;;WD)', 5)),
   };
   const ask = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tabs_context_mcp', arguments: {} } };
   const [setup, doctor, only, agent] = await Promise.all([
@@ -93,7 +97,7 @@ test('a folder that cannot be closed: setup, doctor and an agent say the same, a
     run(ENTRY, ['--hub-only'], env),
     run(ENTRY, [], env, JSON.stringify(ask) + '\n'),
   ]);
-  const text = `Not Simple MCP does not start, because other accounts could read the keys of your browser in ${path.join(own, '.not-simple-mcp')}. Its disk keeps no access rights`;
+  const text = `Not Simple MCP does not start, because other accounts could read the keys of your browser in ${path.join(own, '.not-simple-mcp')}. ${process.platform === 'win32' ? 'icacls.exe ended with code 5' : 'EPERM, chmod'}. If the folder belongs to another account, delete it`;
   assert.ok(setup.out.includes(`✖ Hub: ${text}`), setup.out + setup.err);
   assert.ok(doctor.out.includes(`OFFLINE (${text}`), doctor.out + doctor.err);
   assert.ok(only.err.includes(text), only.err);
@@ -103,6 +107,23 @@ test('a folder that cannot be closed: setup, doctor and an agent say the same, a
   assert.ok(result.content[0].text.includes(text), result.content[0].text);
   assert.match(result.content[0].text, /restart the agent/);
   assert.deepEqual(fs.readdirSync(path.join(own, '.not-simple-mcp')), []);
+});
+
+test('a folder on a disk without rights: everything works, and setup and doctor warn once', async () => {
+  const NODE_OPTIONS = loadedFirst(rightsAre('D:NO_ACCESS_CONTROL', 0));
+  const runs = await Promise.all(
+    ['setup', 'doctor'].map(async (command) => {
+      const own = tempHome({ oldToken: false });
+      fs.mkdirSync(path.join(own, '.not-simple-mcp'), { mode: 0o755 });
+      return run(ENTRY, [command], { HOME: own, USERPROFILE: own, NODE_OPTIONS, NSM_PORT: String(await freePort()) });
+    })
+  );
+  for (const { out, err } of runs) {
+    assert.equal(out.split('Other accounts may be able to read the keys').length, 2, out + err);
+    assert.match(out, /Keys +: .*FAT32.*NTFS/);
+    assert.match(out, /Primary Hub +: OK/);
+  }
+  assert.deepEqual(runs.map(({ code }) => code), [0, 1]);
 });
 
 test('an unknown command or argument ends with the usage, and no server starts', async () => {

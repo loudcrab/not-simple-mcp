@@ -5,6 +5,7 @@ import type { RiskTierName, SecuritySettings } from '../../shared/messages.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
 import { blockedBy, siteRule } from './policy.ts';
+import { isDangerous } from './risky-words.ts';
 
 const { t } = globalThis.NsmI18n;
 
@@ -22,10 +23,14 @@ export interface ActionArgs {
   enabled?: boolean;
   engine?: string;
   expression?: string;
+  extraHeaders?: Record<string, unknown>;
   fields?: { selector?: string; value?: unknown }[];
   filename?: string;
+  headers?: Record<string, unknown>;
   imageId?: string;
+  includeSecrets?: boolean;
   initScript?: string;
+  injectTraceparent?: boolean;
   instruction?: string;
   js?: string;
   key?: string;
@@ -56,6 +61,8 @@ export interface ActionContext {
   isSensitiveField?: boolean;
   /** Says it better than the tool and the site would. */
   summary?: string;
+  /** What the summary leaves out. */
+  detail?: string;
   /** The userscript the call is about, as it will be saved. */
   script?: ScriptInQuestion;
 }
@@ -69,22 +76,16 @@ export interface Classification {
   reason: string;
   summary: string;
   detailPreview: string;
+  /** Set when an answer is always needed: what a longer one holds for. In full, where the question may cut it. */
+  covers?: string;
 }
-
-const DANGEROUS_WORDS = [
-  'pay|buy|check ?out|purchase|(?<!sort )order(?! by)|transfer|wire|send|delete|remove|destroy|drop(?! ?(?:down|zone))|purge|merge|deploy|publish|approve',
-  '(?:submit|confirm|make|complete|authorize) (?:\\p{L}+ )?payment',
-  'оплат(?:ить|ите|и|а|у)|куп(?:ить|ите|и)|перевести|переведите|удал(?:ить|ите|и|ять|яйте|ение)|опублик(?:овать|уйте|уй)',
-  'отправ(?:ить|ьте|ь|лять|ляйте|ка)|подтверд(?:ить|ите|и)',
-];
-const DANGEROUS_RE = new RegExp(`(?<!\\p{L})(?:${DANGEROUS_WORDS.join('|')})(?!\\p{L})`, 'iu');
-/** Whole words only: "sender" and "dropdown" are harmless. `deleteAll` and `delete-all` are "delete all". */
-export const isDangerous = (text: string) => DANGEROUS_RE.test(text.replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, '$1 $2').replace(/[\s_-]+/g, ' '));
 
 const INPUT_TOOLS = new Set(['computer', 'smart_act', 'form_input']);
 const PASSIVE_COMPUTER = new Set(['screenshot', 'zoom', 'wait', 'scroll_to']);
 const PRESSES = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'left_click_drag', 'type', 'key']);
 const INTERACTIVE = new Set(['navigate', 'form_input', 'smart_act', 'resize_window', 'gif_creator', 'handle_dialog', 'configure_webauthn']);
+
+const SETS_ON_NETWORK = new Set(['add', 'mock', 'block', 'set_extra_headers']);
 
 /** Tools whose addresses are pages they will open. Reading a new site needs an answer as much as visiting it does. */
 export const opensPages = (toolName: string, args: ActionArgs) =>
@@ -92,8 +93,9 @@ export const opensPages = (toolName: string, args: ActionArgs) =>
 
 /** Every address the call reaches: it has to be allowed on all of them. */
 export function addressesOf(toolName: string, args: ActionArgs, url: string): string[] {
-  if (toolName !== 'storage_manager') return [url];
   const site = (domain: string) => `https://${domain.replace(/^\./, '')}/`;
+  if (toolName === 'update_plan') return (args.domains ?? []).map(site);
+  if (toolName !== 'storage_manager') return [url];
   const cookies = Array.isArray(args.cookies) ? args.cookies : [];
   return [
     args.url || url,
@@ -107,17 +109,26 @@ const MAX_DETAIL = 600;
 const shorten = (text: string) =>
   text.length <= MAX_DETAIL ? text : `${text.slice(0, MAX_DETAIL)}\n… ${t('ask_more', { n: text.length - MAX_DETAIL })}`;
 
+/** Every argument on a line of its own, as the agent gave it: what has an effect must be in the question. */
+const listed = (args: ActionArgs) =>
+  Object.entries(args)
+    .filter(([name, value]) => name !== 'tabId' && name !== 'action' && value != null)
+    .map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join('\n');
+
 const blocked = (reason: string, detailPreview: string): Classification => ({ tier: 'blocked', reason, summary: reason, detailPreview });
 
 export function classify(settings: SecuritySettings, toolName: string, args: ActionArgs, context: ActionContext = {}): Classification {
   const { urls = [] } = context;
   const site = [...new Set(urls.map(hostOf).filter(Boolean))].join(', ');
   const place = site || t('ask_page');
-  const ask = (reason: string, summary: string, detail: unknown): Classification => ({
+  // An answer holds for exactly what was asked, unless the question itself speaks of more.
+  const ask = (reason: string, summary: string, detail: unknown, covers = `${summary}\n${detail}`): Classification => ({
     tier: 'sensitive',
     reason,
     summary,
     detailPreview: shorten(String(detail ?? '')),
+    covers,
   });
 
   if (toolName === 'tab_ui_overlay') {
@@ -143,6 +154,10 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   const act = args.action;
 
+  if (toolName === 'network_intercept' && SETS_ON_NETWORK.has(String(act)) && urls.every((url) => !url || url.startsWith('about:blank'))) {
+    return { ...blocked('Open the page first: a mock or a header holds for the site it is set on, and a blank page has none.', ''), code: 'INVALID_ARGS' };
+  }
+
   if (toolName === 'update_plan') {
     const domains = Array.isArray(args.domains) ? args.domains.map((d) => String(d).trim().toLowerCase()).filter(Boolean) : [];
     for (const d of domains) {
@@ -152,7 +167,9 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     return ask(
       'Agent plan approval for multi-domain navigation',
       t('ask_plan', { n: domains.length }),
-      `Domains: ${domains.join(', ') || '(current)'}\nApproach: ${args.approach || ''}`
+      `Domains: ${domains.join(', ') || '(current)'}\nApproach: ${args.approach || ''}`,
+      // The sites are kept one by one next to it.
+      toolName
     );
   }
 
@@ -161,72 +178,67 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     if (known) return known;
   }
 
+  if (toolName === 'workflow_recorder' && ['delete', 'schedule', 'unschedule'].includes(String(act))) {
+    return ask('Changing a saved workflow or a schedule', context.summary || `${toolName}.${act}`, context.detail);
+  }
+
   if (settings.confirmJsExecution) {
     if (toolName === 'execute_page_tool' && (act || 'call') === 'call') {
-      return ask(
-        'Invoking page-exposed WebMCP tool in MAIN world',
-        t('ask_page_tool', { tool: args.toolName, place }),
-        JSON.stringify({ toolName: args.toolName, arguments: args.arguments || {} })
-      );
+      return ask('Invoking page-exposed WebMCP tool in MAIN world', t('ask_page_tool', { tool: args.toolName, place }), listed(args));
     }
     if (toolName === 'set_logpoints' && (act || 'add') === 'add') {
       const at = `${args.urlPattern || ''}:${args.lineNumber || ''}`;
-      return ask('Setting live CDP logpoint expression', t('ask_logpoint', { at }), args.expression);
+      return ask('Setting live CDP logpoint expression', t('ask_logpoint', { at }), listed(args));
     }
     if (toolName === 'navigate' && args.initScript) {
       return ask('Injecting pre-document initScript on navigation', t('ask_init_script', { place }), args.initScript);
     }
     if (toolName === 'javascript_tool') {
-      return ask('Arbitrary JavaScript execution in page context', t('ask_js', { place }), args.text);
+      return ask('Arbitrary JavaScript execution in page context', t('ask_js', { place }), args.text, toolName);
     }
   }
 
   if ((toolName === 'file_upload' || toolName === 'upload_image') && settings.confirmFileUpload) {
     const { files: contents, paths } = args as { files?: { name?: string }[]; paths?: string[] };
     const files = contents?.map((f) => f.name).join(', ') || paths?.join(', ') || args.filename || args.imageId || 'image';
-    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place }), files);
+    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place, files }), files);
   }
 
   if (toolName === 'read_network_body' && settings.confirmNetworkBody) {
-    const id = args.requestId || '';
-    return ask('Reading raw HTTP response body via CDP', t('ask_response', { id }), `requestId: ${id || 'unknown'}`);
+    return ask('Reading raw HTTP response body via CDP', t('ask_response', { place }), `requestId: ${args.requestId || 'unknown'}`, toolName);
   }
 
-  if (toolName === 'network_intercept' && settings.confirmNetworkMock && ['add', 'mock', 'block', 'set_extra_headers'].includes(String(act))) {
-    const pattern = args.urlPattern || '*';
-    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), `${act}: ${pattern} → ${args.routeAction || 'fulfill'}`);
+  if (toolName === 'network_intercept' && settings.confirmNetworkMock && SETS_ON_NETWORK.has(String(act))) {
+    const names = [...Object.keys(args.headers || args.extraHeaders || {}), ...(args.injectTraceparent ? ['traceparent'] : [])];
+    const pattern =
+      act === 'set_extra_headers' ? `${act}: ${names.join(', ')}` : `${act === 'block' ? 'abort' : args.routeAction || 'fulfill'}: ${args.urlPattern || '*'}`;
+    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), listed(args));
   }
 
   if (toolName === 'storage_manager' && settings.confirmStorageAccess) {
-    return ask(
-      'Accessing or modifying browser cookies / web storage',
-      t('ask_storage', { act, place }),
-      `${act} ${args.url || ''} ${args.name || args.key || ''}`.trim()
-    );
+    const summary = t('ask_storage', { act: args.includeSecrets ? `${act}, ${t('ask_secrets')}` : act, place });
+    return ask('Accessing or modifying browser cookies / web storage', summary, listed(args), summary);
   }
 
   if (toolName === 'chrome_context' && settings.confirmWorkspaceRead) {
-    return ask(
-      'Reading browser-wide tabs, bookmarks, history or downloads',
-      context.summary || t('ask_context', { act }),
-      args.query ? `query: ${args.query}` : act
-    );
+    const summary = context.summary || t('ask_context', { act });
+    const isRead = /^(?:list|search)_/.test(act || 'list_all_tabs');
+    return ask('Reading or changing browser-wide tabs, bookmarks, history, downloads or extensions', summary, listed(args), isRead ? summary : undefined);
   }
 
   if (toolName === 'tabs_manage_mcp' && act === 'adopt_tab' && settings.confirmAdoptTab) {
-    return ask('Adopting an existing user tab into agent session group', t('ask_adopt', { id: args.tabId }), `tabId=${args.tabId}`);
+    return ask('Adopting an existing user tab into agent session group', context.summary || toolName, `tabId=${args.tabId}`);
   }
 
   if (settings.confirmDangerousClicks && (INPUT_TOOLS.has(toolName) || context.targetLabel) && (toolName !== 'computer' || PRESSES.has(String(act)))) {
     const fields = Array.isArray(args.fields) ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`) : [];
     const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
     if (context.isSensitiveField || isDangerous(words)) {
-      const what = words.trim().slice(0, 60);
-      return ask(
-        'Potentially irreversible or financial action detected',
-        t('ask_risky', { place, what }),
-        `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || args.instruction || args.ref || ''}"`
-      );
+      // The value of a secret field is for that field alone, neither for the screen nor for the log.
+      const shown = context.isSensitiveField ? context.targetLabel || args.selector || args.ref || '' : words;
+      const what = shown.trim().slice(0, 60);
+      const detail = `tool=${toolName} action=${act || 'input'} target="${context.targetLabel || (context.isSensitiveField ? shown : args.instruction || args.ref || '')}"`;
+      return ask('Potentially irreversible or financial action detected', t('ask_risky', { place, what }), detail, `${detail}\n${words}`);
     }
   }
 
@@ -241,7 +253,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
 
   const interactive =
     INTERACTIVE.has(toolName) ||
-    (toolName === 'workflow_recorder' && ['run', 'schedule'].includes(String(act))) ||
+    (toolName === 'workflow_recorder' && act === 'run') ||
     (toolName === 'execute_page_tool' && (act || 'call') === 'call');
   if (interactive || opensPages(toolName, args)) {
     return {

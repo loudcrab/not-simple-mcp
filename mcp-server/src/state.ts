@@ -38,18 +38,19 @@ function readText(name: string): string | null {
 const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 const ASK_COMPANY = 'If a rule of your company blocks this program, ask for it to be allowed.';
 
-/** '' when it worked, otherwise why not, for the person who has to put it right. */
-function icacls(...args: string[]): string {
-  const { error, status } = spawnSync(system32('icacls.exe'), args, { windowsHide: true });
-  if (error) return `Windows did not run icacls.exe (${(error as NodeJS.ErrnoException).code}). ${ASK_COMPANY}`;
-  return status === 0 ? '' : `icacls.exe ended with code ${status}. If the folder belongs to another account, delete it and pair the browser again. ${ASK_COMPANY}`;
-}
-
 const NO_RIGHTS =
-  'Its disk keeps no access rights, as FAT32, exFAT and some network folders do not. Not Simple MCP needs a user folder on a disk that keeps them, such as NTFS.';
+  'This is so on a disk that keeps none, such as FAT32, exFAT and some network folders. The keys are closed to other accounts only in a user folder on a disk that keeps rights, such as NTFS.';
+/** Nobody can say who has access. That is no reason to stop, only to say so. */
+class NotKnown extends Error {}
 /** The hub does not start then: a key that others can read is worse than none. */
-const notClosed = (dir: string, why: string) =>
-  new Error(`Not Simple MCP does not start, because other accounts could read the keys of your browser in ${dir}. ${why}`);
+const staysOpen = (dir: string, why: string) =>
+  new Error(`Not Simple MCP does not start, because other accounts could read the keys of your browser in ${dir}. ${why}. If the folder belongs to another account, delete it and pair the browser again.`);
+
+function icacls(...args: string[]): number | null {
+  const { error, status } = spawnSync(system32('icacls.exe'), args, { windowsHide: true });
+  if (error) throw new NotKnown(`Windows did not run icacls.exe (${(error as NodeJS.ErrnoException).code}). ${ASK_COMPANY}`);
+  return status;
+}
 
 /** Tries again while Windows refuses: an antivirus holds a file it has just seen written, another hub holds the lock. */
 function retried<T>(act: () => T, forMs = 1000): T {
@@ -68,13 +69,14 @@ const LOCK = fs.constants.O_CREAT | fs.constants.O_RDWR | 0x10000000 | 0x40;
 
 /**
  * Whether every entry of the folder and its files is for one of `accounts`, and none comes from the parent.
- * undefined when Windows could not say: another process removed a file while it went through them.
+ * undefined when Windows names no rights: the disk keeps none, or another process removed a file while it went through them.
  */
 function isPrivate(dir: string, accounts: string[]): boolean | undefined {
   const saved = path.join(os.tmpdir(), `nsm-acl-${randomBytes(8).toString('hex')}`);
   try {
-    if (icacls(dir, '/save', saved, '/T')) return undefined;
+    if (icacls(dir, '/save', saved, '/T') !== 0) return undefined;
     const lists = fs.readFileSync(saved, 'utf16le').split(/\r?\n/).filter((line) => line.startsWith('D:'));
+    if (lists[0] === 'D:NO_ACCESS_CONTROL') return undefined;
     const holders = lists.flatMap((list) => [...list.matchAll(/;([^;)]*)\)/g)].map((entry) => entry[1]));
     return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder));
   } finally {
@@ -84,26 +86,40 @@ function isPrivate(dir: string, accounts: string[]): boolean | undefined {
 
 /**
  * Leaves the folder to the current user, and on Windows to SYSTEM and Administrators, as in the rest of the
- * profile. New files inherit that. Returns false when others had access until now and this call has ended it.
+ * profile. New files inherit that. Returns what the person has to know, '' when the folder was closed already.
+ * Throws when others have access and that cannot be changed.
  */
-export function secureDir(): boolean {
+export function secureDir(): string {
   const dir = stateDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== 'win32') {
-    const closed = () => (fs.statSync(dir).mode & 0o077) === 0;
-    if (closed()) return true;
-    try {
-      fs.chmodSync(dir, 0o700);
-    } catch (err) {
-      throw notClosed(dir, `${(err as Error).message}. If the folder belongs to another account, delete it and pair the browser again.`);
-    }
-    // Some disks accept the change and keep nothing of it.
-    if (!closed()) throw notClosed(dir, NO_RIGHTS);
-    return false;
+  try {
+    if (process.platform === 'win32' ? closeOnWindows(dir) : closeOnPosix(dir)) return '';
+    return `Other accounts had access to ${dir} until now. If you do not trust them, close the agents, delete the folder and pair again.`;
+  } catch (err) {
+    if (!(err instanceof NotKnown)) throw err;
+    return `Other accounts may be able to read the keys of your browser in ${dir}, its access rights cannot be read or set. ${err.message}`;
   }
+}
+
+/** Like closeOnWindows, returns whether there was nothing to do. */
+function closeOnPosix(dir: string): boolean {
+  const closed = () => (fs.statSync(dir).mode & 0o077) === 0;
+  if (closed()) return true;
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch (err) {
+    // A disk without rights refuses it for an own folder too.
+    if (fs.statSync(dir).uid !== process.getuid?.()) throw staysOpen(dir, (err as Error).message);
+  }
+  // Or it accepts the change and keeps nothing of it.
+  if (!closed()) throw new NotKnown(NO_RIGHTS);
+  return false;
+}
+
+function closeOnWindows(dir: string): boolean {
   const sid = spawnSync(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
     .stdout?.match(/S-1-[\d-]+/)?.[0];
-  if (!sid) throw notClosed(dir, `whoami.exe did not name the current user. ${ASK_COMPANY}`);
+  if (!sid) throw new NotKnown(`whoami.exe did not name the current user. ${ASK_COMPANY}`);
   // Windows writes the built-in administrator as LA.
   const accounts = [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])];
   while (!isPrivate(dir, accounts)) {
@@ -133,18 +149,17 @@ export function secureDir(): boolean {
 function closeDir(dir: string, sid: string, accounts: string[]): boolean {
   const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
   let repairs = 0;
-  let refusal = '';
-  let answer: boolean | undefined;
-  for (let look = 0; look < 8; look++) {
-    answer = isPrivate(dir, accounts);
+  let status: number | null = null;
+  for (let look = 0; ; look++) {
+    const answer = isPrivate(dir, accounts);
     if (answer) return repairs === 0;
+    if (look === 8) throw answer === undefined ? new NotKnown(NO_RIGHTS) : staysOpen(dir, `icacls.exe ended with code ${status}`);
     if (answer === undefined && look < 4) continue;
     // Entries for others that were set on the folder itself survive the next line. Only when they are seen it is reset.
     if (repairs++ > 0 && answer === false) icacls(dir, '/reset');
-    refusal = icacls(dir, '/inheritance:r', '/grant:r', ...grants);
+    status = icacls(dir, '/inheritance:r', '/grant:r', ...grants);
     icacls(path.join(dir, '*'), '/reset', '/T');
   }
-  throw notClosed(dir, refusal || (answer === undefined ? 'icacls.exe could not read its access rights.' : NO_RIGHTS));
 }
 
 function writeTemp(name: string, text: string): string {
@@ -184,11 +199,18 @@ function createKey(isNew: boolean): string {
   secureDir();
   const pairedBefore = ['pairings.json', 'bridge-token.retired'].some((name) => fs.existsSync(file(name)));
   const old = isNew && !pairedBefore && fs.existsSync(file('bridge-token'));
-  const temp = writeTemp('hub-key', `${randomBytes(32).toString('hex')}\n${old ? OLD_EXTENSIONS : ''}\n`);
+  const text = `${randomBytes(32).toString('hex')}\n${old ? OLD_EXTENSIONS : ''}\n`;
+  const temp = writeTemp('hub-key', text);
   try {
     if (!isNew) fs.rmSync(file('hub-key'), { force: true });
-    // Unlike a rename, a link never replaces the key another process has just made.
-    retried(() => fs.linkSync(temp, file('hub-key')));
+    try {
+      // Unlike a rename, a link never replaces the key another process has just made.
+      retried(() => fs.linkSync(temp, file('hub-key')));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
+      // shortcut: a disk without links, FAT32 for example, shows the file for a moment without its text. A lock if two first starts at once ever fail there.
+      fs.writeFileSync(file('hub-key'), text, { mode: 0o600, flag: 'wx' });
+    }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   } finally {
@@ -242,9 +264,9 @@ export function legacyToken(): string | null {
   }
 }
 
-/** The port is the one the hub listens on and the one the asker dialled, so nobody can pass a proof on. */
-export const statusProof = (key: string, port: number, nonce: string) =>
-  createHmac('sha256', key).update(JSON.stringify(['nsm-status-proof', port, nonce])).digest('hex');
+/** The port is the one the hub listens on and the one the asker dialled. The listener: HelloChallenge in messages.ts. */
+export const statusProof = (key: string, port: number, listenId: string, nonce: string) =>
+  createHmac('sha256', key).update(JSON.stringify(['nsm-status-proof', port, listenId, nonce])).digest('hex');
 export const hubIdOf = (key: string) => createHmac('sha256', key).update('nsm-hub-id').digest('hex').slice(0, 16);
 
 export function isBearer(header: string | undefined, key: string): boolean {

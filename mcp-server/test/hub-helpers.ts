@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { type EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
-import { createServer } from 'node:net';
+import { connect, createServer, type Socket as TcpSocket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -107,7 +107,7 @@ export class FakeExtension {
     ext.send(hello);
     const first = await ext.next('HELLO_CHALLENGE', 'HELLO_REJECTED');
     if (first.type === 'HELLO_REJECTED') throw new Error(`rejected: ${String(first.reason)}`);
-    const transcript = { port, hello, challenge: { hubId: String(first.hubId), nonce: String(first.nonce) } };
+    const transcript = { port, hello, challenge: { hubId: String(first.hubId), listenId: String(first.listenId), nonce: String(first.nonce) } };
     if (first.proof !== (await hubProof(secret, transcript))) throw new Error('the hub did not prove the secret');
     ext.send({ type: 'HELLO_PROOF', proof: await extensionProof(secret, transcript), calls });
     const second = await ext.next('HELLO_OK', 'HELLO_REJECTED');
@@ -170,10 +170,10 @@ export const post = (at: string, body: unknown, headers: Record<string, string> 
 export const call = (tool: string, args: Json = {}, session = 's1') => hub.callExtensionTool(session, tool, args) as Promise<Json>;
 
 /** The host process as Chrome starts it, only without its launcher: JSON with its length in 4 bytes before it. */
-export function startNativeHost(onMessage: (message: NativeMessage, bytes: number) => void) {
+export function startNativeHost(onMessage: (message: NativeMessage, bytes: number) => void, hubAt = port) {
   const entry = path.resolve(import.meta.dirname, '../src/index.ts');
   const host = spawn(process.execPath, [entry, 'native-host', `${ORIGIN}/`, '--parent-window=0'], {
-    env: { ...process.env, NSM_PORT: String(port), NODE_OPTIONS: `--import=${import.meta.resolve('tsx')}` },
+    env: { ...process.env, NSM_PORT: String(hubAt), NODE_OPTIONS: `--import=${import.meta.resolve('tsx')}` },
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
   });
@@ -202,6 +202,31 @@ export async function browser(options: BrowserOptions = {}) {
   const ext = await FakeExtension.connect(port, options);
   open.push(ext);
   return ext;
+}
+/**
+ * A program that has the port before the hub. It takes connections and says nothing, until `passOn` joins each of them
+ * to the hub that has come. `toClients` and `toHub` are the bytes that went through it.
+ */
+export async function earlierProgram(host = '127.0.0.1') {
+  const held: TcpSocket[] = [];
+  const passed = { toClients: '', toHub: '' };
+  const server = createServer({ pauseOnConnect: true }, (socket) => void held.push(socket.on('error', () => {})));
+  await new Promise<void>((resolve) => server.listen(port, host, resolve));
+  open.push({ close: () => (held.forEach((socket) => socket.destroy()), server.close()) });
+  return {
+    held,
+    passed,
+    /** Only the listener ends. The connections stay. */
+    letGo: () => void server.close(),
+    passOn() {
+      for (const socket of held) {
+        const hubSide = connect(port, '127.0.0.1').on('error', () => {});
+        hubSide.on('data', (data) => (passed.toClients += String(data)));
+        socket.on('data', (data) => (passed.toHub += String(data)));
+        socket.pipe(hubSide).pipe(socket);
+      }
+    },
+  };
 }
 /** What `setup --pair` does: gives the hub the code and waits for the browser. */
 export const giveCode = async (code: string) => (await (await post('/api/pair', { code })).json()) as Json;

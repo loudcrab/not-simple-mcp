@@ -10,7 +10,7 @@ import { type Health, HubBridge } from '../extension-src/background/bridge.ts';
 import type { RunningCall } from '../extension-src/background/running-call.ts';
 import { NotSimpleMcpCoordinator } from '../mcp-server/src/hub.ts';
 import {
-  auth, call, home, hub, type Json, offerCode, open, port, restartHub, shorten, sleep, soon, stateFile, until, useHub, WebSocket, WebSocketServer,
+  auth, call, earlierProgram, home, hub, type Json, offerCode, open, port, restartHub, shorten, sleep, soon, startHub, stateFile, until, useHub, WebSocket, WebSocketServer,
 } from '../mcp-server/test/hub-helpers.ts';
 import { hubProof, newNonce, newPairingCode } from '../protocol/handshake.ts';
 import { HANDSHAKE_TIMEOUT_MS, type Hello, MAX_MESSAGE_BYTES } from '../protocol/messages.ts';
@@ -285,6 +285,36 @@ describe('another program on the port', () => {
     assert.deepEqual([me.ran, [...new Set(got.map((m) => m.type))]], [[], ['HELLO']]);
   });
 
+  for (const [what, host, letsGo] of [['and lets it go', '127.0.0.1', true], ['on all addresses and keeps it', '0.0.0.0', false]] as const) {
+    const skip = !letsGo && process.platform !== 'win32' && 'only Windows lets the hub have the port then';
+    test(`one that had the port before the hub, ${what}, does not get between them`, { skip }, async () => {
+      const me = await paired(() => 'a page');
+      await hub.close();
+      const between = await earlierProgram(host);
+      await until('the browser is there', () => (me.bridge.ensureConnected(), between.held.length > 0));
+      if (letsGo) between.letGo();
+      await startHub().then(() => between.passOn());
+      await until('an answer of the hub', () => between.passed.toClients.includes('HELLO_CHALLENGE'));
+      await me.reaches('connected');
+      assert.equal(await soon((await agent('s')).call() as Promise<unknown>), 'a page');
+      // What the hub sends is readable on the way. Nothing after the challenge has gone through the other program.
+      assert.doesNotMatch(between.passed.toClients, /HELLO_OK|TOOL_CALL/);
+    });
+  }
+
+  for (const name of ['localhost', '[::1]']) {
+    test(`the address ${name} means 127.0.0.1, where the hub listens, and not the one who has the port on ::1`, async (t) => {
+      const other = net.createServer((socket) => void socket.destroy());
+      const there = await new Promise((resolve) => other.once('error', () => resolve(false)).listen(port, '::1', () => resolve(true)));
+      if (!there) return t.skip('no IPv6 here');
+      open.push({ close: () => other.close() });
+      const asked = t.mock.fn();
+      other.on('connection', asked);
+      await (await unpaired(undefined, `ws://${name}:${port}/extension`)).pair();
+      assert.equal(asked.mock.callCount(), 0);
+    });
+  }
+
   test('nothing is done before HELLO_OK, not even for a hub that has the key', async () => {
     const me = await paired();
     const key = me.key as string;
@@ -295,7 +325,7 @@ describe('another program on the port', () => {
       if (message.type === early) [order, { type: 'SESSION_DISCONNECTED', sessionId: 's' }, { type: 'RENAME_BROWSER', requestId: 'n', label: 'Mine' }].forEach(send);
       if (message.type === 'HELLO') {
         hello = message as unknown as Hello;
-        const challenge = { hubId: 'x', nonce: newNonce() };
+        const challenge = { hubId: 'x', listenId: 'c'.repeat(64), nonce: newNonce() };
         send({ type: 'HELLO_CHALLENGE', protocolVersion: 2, hubVersion: '9', ...challenge, proof: await hubProof(key, { port, hello, challenge }) });
       } else send({ type: 'HELLO_OK' });
     });

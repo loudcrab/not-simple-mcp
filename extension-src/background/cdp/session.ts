@@ -13,6 +13,8 @@ type TabListener = (tabId: number) => void;
 /** Owns chrome.debugger: attaching, sending commands and handing events to the modules of cdp/. */
 export class CdpSession {
   readonly attachedTabs = new Set<number>();
+  /** Why a page may not be shown to an agent, or null. */
+  closedSite: (url?: string) => string | null = () => null;
   readonly held = new HeldState();
   private readonly usedAt = new Map<number, number>();
   private readonly attachPromises = new Map<number, Promise<void>>();

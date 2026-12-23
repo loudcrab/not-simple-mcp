@@ -12,7 +12,6 @@ import type {
   Sticker,
   StickerSessionResult,
 } from '../shared/messages.ts';
-import { ANSWERS } from '../shared/answers.ts';
 import { ClickGuard } from '../shared/click-guard.ts';
 import { redactText } from '../shared/sensitive.ts';
 
@@ -431,33 +430,14 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         max-width: calc(100vw - 32px);
         padding: 16px;
       }
-      #nsm-permission-banner.sensitive { border-color: #67070f; }
-      .nsm-perm-preview {
-        border: 1px solid #2f3336;
-        border-radius: 16px;
-        padding: 12px;
-        font-family: 'Cascadia Mono', ui-monospace, Consolas, monospace;
-        font-size: 13px;
-        line-height: 18px;
-        color: #e7e9ea;
-        max-height: 96px;
-        overflow: auto;
-        white-space: pre-wrap;
-        word-break: break-word;
-        margin-bottom: 12px;
-        display: none;
-      }
+
       .nsm-perm-actions {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 8px;
-        margin-bottom: 8px;
       }
       .nsm-perm-actions .nsm-btn-ui { padding: 4px 8px; }
 
-      .nsm-perm-actions > :last-child:nth-child(odd) {
-        grid-column: 1 / -1;
-      }
 
       #nsm-ui-ask {
         width: 440px;
@@ -743,44 +723,26 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     guard.changed();
     permissionBanner.replaceChildren();
 
-    const isSensitive = msg.riskTier === 'sensitive';
-    permissionBanner.classList.toggle('sensitive', isSensitive);
-
     const head = el('div', 'nsm-panel-head');
     const title = el('div', 'nsm-panel-title', `${msg.agentName || 'Agent'} · ${msg.toolName || 'tool'}`);
     permissionBanner.setAttribute('aria-label', title.textContent || '');
-    const badge = el(
-      'span',
-      `nsm-badge ${isSensitive ? 'danger' : 'warn'}`,
-      isSensitive ? tr('risk_high') : tr('risk_confirm')
-    );
-    head.append(title, badge);
-
-    const desc = el(
-      'div',
-      'nsm-desc',
-      msg.summary || tr('page_perm_default_desc', { tool: msg.toolName, domain: msg.domain || location.hostname })
-    );
-    permissionBanner.append(head, desc);
-
-    if (msg.detailPreview) {
-      const pre = el('pre', 'nsm-perm-preview', msg.detailPreview);
-      pre.style.display = 'block';
-      permissionBanner.append(pre);
-    }
+    head.append(title, el('span', 'nsm-badge warn', tr('risk_confirm')));
 
     const actions = el('div', 'nsm-perm-actions');
-    for (const [dec, cls, key] of ANSWERS) {
-      const b = el('button', `nsm-btn-ui ${cls}`, tr(key));
-      onAnswer(b, (e) => {
-        if (!e.isTrusted) return;
-        hidePanel(permissionBanner);
-        lastPermPayload = null;
-        send({ type: 'PERMISSION_PROMPT_RESPONSE', requestId: msg.requestId, decision: dec });
-      });
-      actions.append(b);
-    }
-    permissionBanner.append(actions, el('div', 'nsm-desc', tr('approval_timeout')));
+    const show = el('button', 'nsm-btn-ui accent', tr('page_perm_show'));
+    onAnswer(show, (e) => {
+      if (!e.isTrusted) return;
+      send({ type: 'PERMISSION_PROMPT_SHOW' });
+    });
+    const deny = el('button', 'nsm-btn-ui danger', tr('deny_btn'));
+    onAnswer(deny, (e) => {
+      if (!e.isTrusted) return;
+      hidePanel(permissionBanner);
+      lastPermPayload = null;
+      send({ type: 'PERMISSION_PROMPT_DENY', requestId: msg.requestId });
+    });
+    actions.append(show, deny);
+    permissionBanner.append(head, el('div', 'nsm-desc', `${tr('page_perm_desc')} ${tr('approval_timeout')}`), actions);
     permissionBanner.classList.add('visible');
   }
 

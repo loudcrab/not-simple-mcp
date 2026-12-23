@@ -36,8 +36,8 @@ async function challenged(hello: Json) {
   ws.send(hello);
   await until('an answer', () => ws.got.length > 0);
   assert.equal(ws.got[0].type, 'HELLO_CHALLENGE', JSON.stringify(ws.got[0]));
-  const { nonce, hubId, proof } = ws.got[0] as Record<string, string>;
-  return { ws, proof, transcript: { port, hello, challenge: { nonce, hubId } } as unknown as Transcript };
+  const { nonce, hubId, listenId, proof } = ws.got[0] as Record<string, string>;
+  return { ws, proof, transcript: { port, hello, challenge: { nonce, hubId, listenId } } as unknown as Transcript };
 }
 describe('a proof counts only for its own connection', () => {
   // Everything else is right in each case, so what is refused is that one thing.
@@ -51,6 +51,7 @@ describe('a proof counts only for its own connection', () => {
     ['another nonce of the extension', (key, t) => extensionProof(key, { ...t, hello: { ...t.hello, nonce: newNonce() } })],
     ['another nonce of the hub', (key, t) => extensionProof(key, { ...t, challenge: { ...t.challenge, nonce: newNonce() } })],
     ['another hub', (key, t) => extensionProof(key, { ...t, challenge: { ...t.challenge, hubId: 'x' } })],
+    ['another listener', (key, t) => extensionProof(key, { ...t, challenge: { ...t.challenge, listenId: newNonce() } })],
     ['one character', async (key, t) => (await extensionProof(key, t)).replace(/^./, (c) => (c === '0' ? '1' : '0'))],
     ['a cut proof', async (key, t) => (await extensionProof(key, t)).slice(0, 63)],
     ['capital letters', async (key, t) => (await extensionProof(key, t)).replace(/^./, 'A')],
@@ -72,6 +73,16 @@ describe('a proof counts only for its own connection', () => {
     assert.equal(proof, await hubProof(key, transcript));
     ws.send({ type: 'HELLO_PROOF', proof: await extensionProof(key, transcript), calls: [] });
     await until('HELLO_OK', () => ws.got.some((m) => m.type === 'HELLO_OK'));
+  });
+
+  test('a hub names its listener with the same words to everybody, and with new ones after a restart', async () => {
+    await pair();
+    const listener = async () => (await challenged(helloOf())).transcript.challenge.listenId;
+    const first = await listener();
+    assert.match(first, /^[0-9a-f]{64}$/);
+    assert.equal(await listener(), first);
+    await restartHub();
+    assert.notEqual(await listener(), first);
   });
 
   test('a recorded connection cannot be played again', async () => {

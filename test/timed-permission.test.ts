@@ -66,10 +66,12 @@ test('a blocked site stays blocked, and stopping all agents ends the permission'
 test('a permission for the session outlives a later one for an hour', async (t) => {
   setup(t);
   const grants = new Grants();
-  const one = { sessionId: 's', toolName: 'computer' };
-  await grants.add({ ...one, sensitive: false, expiresAt: null }, ['a.test']);
-  await grants.add({ ...one, sensitive: true, expiresAt: Date.now() + HOUR }, ['a.test']);
+  const tool = { sessionId: 's', subject: 'computer' };
+  const hour = Date.now() + HOUR;
+  await grants.add({ ...tool, expiresAt: null }, ['a.test']);
+  await grants.add({ ...tool, expiresAt: hour }, ['a.test']);
+  await grants.add({ sessionId: 's', subject: 'one question', expiresAt: hour }, ['a.test']);
   t.mock.timers.tick(HOUR + 1);
-  assert.equal(grants.hasTool('s', 'computer', 'a.test', false), true, 'the one for the session ended with the hour');
-  assert.equal(grants.hasTool('s', 'computer', 'a.test', true), false, 'the sensitive one has ended');
+  assert.equal(grants.has('s', 'computer', 'a.test'), true, 'the one for the session ended with the hour');
+  assert.equal(grants.has('s', 'one question', 'a.test'), false, 'the one for an hour has ended');
 });

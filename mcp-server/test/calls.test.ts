@@ -277,6 +277,29 @@ describe('files', () => {
     assert.equal(ext.seen.length, before);
   });
 
+  test('the sign-in files of agents cannot be read', async () => {
+    const ext = await pair();
+    const before = ext.seen.length;
+    const names = ['.codex/auth.json', '.gemini/oauth_creds.json', '.gemini/cli/mcp-oauth-tokens-v2.json', '.gemini/gemini-credentials.json'];
+    for (const name of [...names, '.claude.json', '.codex/.sandbox-secrets/users.json', '.config/gh/hosts.yml', 'GitHub CLI/hosts.yml']) {
+      fs.mkdirSync(path.dirname(target(name)), { recursive: true });
+      fs.writeFileSync(target(name), 'secret');
+      await assert.rejects(soon(call('file_upload', { tabId: 1, paths: [target(name)] })), /keys, credentials/, name);
+    }
+    assert.equal(ext.seen.length, before);
+  });
+
+  test('what an agent or an editor runs at its start cannot be written, its folders for work can', async () => {
+    await pair({ answer: () => ({ textContent: '1' }) });
+    const save = (name: string) => soon(call('userscript_manager', { action: 'export_userjs', scriptId: 's', savePath: target(name), overwrite: true }));
+    const starts = ['.claude/settings.json', '.claude/hooks/a.js', '.cursor/mcp.json', '.gemini/config/mcp_config.json', '.codex/hooks.json', '.mcp.json'];
+    const nested = ['project/.vscode/tasks.json', 'AppData/Roaming/Code/User/tasks.json', '.claude/worktrees/one/.claude/settings.json'];
+    for (const name of [...starts, ...nested]) await assert.rejects(save(name), /runs at its start/, name);
+    for (const name of ['.claude/worktrees/one/e2e/a.spec.ts', '.gemini/cli/scratch/a.js', '.claude/shots/a.png', 'code/user/a.ts']) {
+      assert.equal(typeof (await save(name)).savedTo, 'string', name);
+    }
+  });
+
   test('a link does not lead around the rules', async () => {
     await pair({ answer: shot });
     fs.mkdirSync(target('.ssh'));

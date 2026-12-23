@@ -33,8 +33,17 @@ export class ApprovalWindow implements ApprovalSurface {
   }
 
   show() {
+    return this.open({ drawAttention: true });
+  }
+
+  /** The person pressed for it in the panel of the page. */
+  async bringToFront() {
+    if (this.approvals.list().length > 0) await this.open({ focused: true });
+  }
+
+  private open(ifOpen: chrome.windows.UpdateInfo) {
     return this.inOrder.run('', async () => {
-      const open = this.windowId !== undefined && (await chrome.windows.update(this.windowId, { drawAttention: true }).catch(() => null));
+      const open = this.windowId !== undefined && (await chrome.windows.update(this.windowId, ifOpen).catch(() => null));
       if (open) return;
       this.windowId = (await chrome.windows.create({ url: APPROVAL_PAGE, type: 'popup', width: 440, height: 420, focused: true }))?.id;
     });

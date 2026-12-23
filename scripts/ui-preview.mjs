@@ -118,7 +118,7 @@ const show = (which) => {
   const send = window.__nsmPreviewSend;
   send({ type: 'SHOW_AGENT_INDICATORS', label: 'claude-review', accentColor: '#1d9bf0' });
   if (which === 'ask') send({ type: 'TAB_UI_SHOW_ASK', requestId: 'a1', agentName: 'claude-review', title: 'Which plan should I pick?', description: 'Both plans fit the cart.', position: 'center', fields: [{ id: 'plan', type: 'radio', label: 'Plan', options: [{ label: 'Basic', value: 'basic' }, { label: 'Pro', value: 'pro' }] }, { id: 'note', type: 'text', label: 'Note' }] });
-  if (which === 'perm') send({ type: 'SHOW_PERMISSION_PROMPT', requestId: 'p1', agentName: 'claude-review', toolName: 'form_input', domain: 'github.com', riskTier: 'sensitive', summary: 'Fill the comment box and submit it', detailPreview: 'fields: [{ ref: "ref_42", value: "LGTM" }]' });
+  if (which === 'perm') send({ type: 'SHOW_PERMISSION_PROMPT', requestId: 'p1', agentName: 'claude-review', toolName: 'form_input' });
   if (which === 'handoff') send({ type: 'TAB_UI_SHOW_HANDOFF', requestId: 'h1', agentName: 'claude-review', title: 'Sign in', instructions: 'Sign in with your account, then press Continue.' });
   if (which === 'dock') {
     send({ type: 'TAB_UI_SHOW_MOCK_SWITCHER', requestId: 'm1', agentName: 'cursor-qa', presets: [{ id: 'ok', label: 'Success' }, { id: 'empty', label: 'Empty cart' }, { id: 'err', label: 'Server error' }], activePresetId: 'empty', activeRoutesCount: 2 });

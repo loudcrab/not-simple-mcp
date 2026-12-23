@@ -21,7 +21,7 @@ test('tools/list changes only together with its golden file', () => {
 });
 
 test('every tool is handled by the extension or lives in the hub', () => {
-  const { session, tab } = new BrowserToolExecutor({} as never).buildHandlers();
+  const { session, tab } = new BrowserToolExecutor({ cdpManager: {} } as never).buildHandlers();
   // Two tab tools have a part without a tab.
   const { wipe_logs: _logs, pick_from_page: _pick, ...sessionOnly } = session;
   const named = (scope: string) => (Object.values(TOOLS) as ToolDef[]).filter((d) => d.scope === scope).map((d) => d.name);

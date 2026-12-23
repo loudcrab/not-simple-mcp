@@ -22,6 +22,7 @@ function setup() {
   };
   const ctx = {
     cdp: { captureScreenshot: async () => null },
+    permissions: { isUrlBlocked: () => false },
     tabGroups: tabGroupManager,
     execute: (session: string, tool: string, args: Record<string, unknown>, options?: object) =>
       dispatcher.execute(session, tool, args, options),

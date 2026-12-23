@@ -3,6 +3,7 @@ import test, { mock } from 'node:test';
 import { settle, startWorker } from './worker.ts';
 
 const LIMIT = 10 * 60_000;
+const SITE = 'https://a.example/';
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 0, 1) });
 
 /** A script of the page that never ends. */
@@ -49,7 +50,7 @@ async function pass(ms: number) {
 }
 
 test('what the agent has set on a tab stays while it thinks, an ordinary tab gives the debugger back', async () => {
-  const tabId = await newTab('thinks');
+  const tabId = await newTab('thinks', { url: SITE });
   await call('thinks', 'network_intercept', { tabId, action: 'mock', urlPattern: '*api*', body: {} });
   const plain = await newTab('thinks');
   await read('thinks', plain);
@@ -65,7 +66,7 @@ test('what the agent has set on a tab stays while it thinks, an ordinary tab giv
     ['handle_dialog', { action: 'set_policy', accept: true }],
     ['performance_audit', { action: 'start_trace' }],
   ] as [string, object][]) {
-    const tab = await newTab('thinks');
+    const tab = await newTab('thinks', { url: SITE });
     await call('thinks', tool, { tabId: tab, ...args });
     await pass(30_000);
     assert.ok(attached.has(tab), tool);
@@ -73,7 +74,7 @@ test('what the agent has set on a tab stays while it thinks, an ordinary tab giv
 });
 
 test('the debugger of a silent agent goes after the limit, its tabs stay, and it is told what is gone', async () => {
-  const tabId = await newTab('silent');
+  const tabId = await newTab('silent', { url: SITE });
   await call('silent', 'network_intercept', { tabId, action: 'mock', urlPattern: '*api*', body: {} });
   await mode('silent', tabId);
   await pass(LIMIT / 2);

@@ -87,6 +87,13 @@ export class Screenshots {
     this.session = session;
   }
 
+  /** The page may have gone to a closed site since the call was allowed. */
+  private async take<T extends object>(tabId: number, take: () => Promise<T>, ms?: number) {
+    const closed = this.session.closedSite((await chrome.tabs.get(tabId)).url);
+    if (closed) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: No picture was taken: ${closed}`);
+    return takePicture(tabId, take, ms);
+  }
+
   private async view(tabId: number): Promise<View> {
     await this.session.ensureAttached(tabId);
     const { cssVisualViewport: seen, visualViewport, cssContentSize } = await this.session.sendCommand<LayoutMetrics>(tabId, 'Page.getLayoutMetrics');
@@ -133,7 +140,7 @@ export class Screenshots {
       if (fullPage || (err instanceof NsmError && err.code === 'TIMEOUT')) throw err;
       return null;
     };
-    return takePicture(tabId, async () => {
+    return this.take(tabId, async () => {
       const view = await this.view(tabId).catch(giveUp);
       if (!view) return await this.captureWindow(tabId, options);
       const done = (base64: string, width = view.width, height = view.height): Screenshot => ({
@@ -219,7 +226,7 @@ export class Screenshots {
     if (!ref && !selector) {
       throw new Error('Provide ref or selector for element screenshot');
     }
-    return takePicture(tabId, async () => {
+    return this.take(tabId, async () => {
       await this.session.ensureAttached(tabId);
       const isolate = Boolean(omitBackground && isolateElement);
       try {
@@ -264,7 +271,7 @@ export class Screenshots {
   }
 
   async printToPdf(tabId: number, options: PdfOptions = {}) {
-    return takePicture(tabId, async () => {
+    return this.take(tabId, async () => {
       await this.session.ensureAttached(tabId);
       const pdf = await this.session.sendCommand<{ data: string }>(tabId, 'Page.printToPDF', {
         landscape: Boolean(options.landscape),

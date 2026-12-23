@@ -1,6 +1,7 @@
 // System notifications: an agent finished, waits for the person, or asks for permission.
 import '../shared/i18n.ts';
 import { KeyedLock } from './keyed-lock.ts';
+import type { Approval } from './security/approvals.ts';
 import { loadSoundSettings } from './sound.ts';
 import type { AgentSession, TabGroupManager } from './tab-group-manager.ts';
 
@@ -48,10 +49,10 @@ export function clearNotification(id: string) {
 }
 
 /** Shown whatever the settings say: without an answer the agent stands still. */
-export function notifyPermission(requestId: string, agentName: string, summary: string) {
+export function notifyPermission({ requestId, agentName, summary, detailPreview }: Approval) {
   show(requestId, {
     title: t('notify_permission', { agent: agentName }),
-    message: summary,
+    message: [summary, detailPreview].filter(Boolean).join('\n'),
     buttons: [{ title: t('allow_once') }, { title: t('deny_btn') }],
   });
 }

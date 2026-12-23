@@ -66,13 +66,14 @@ test('questions and the context menu speak the chosen language, also after it ch
     await asked;
     return summary;
   };
-  assert.equal(await question(), 'JavaScript ausführen auf dieser Seite');
+  assert.equal(await question(), 'JavaScript ausführen auf dieser Seite. Ein Skript kann dort alles, was Sie können, und eine längere Erlaubnis gilt für jedes Skript.');
   assert.ok(menus.includes('Diesen Tab mit dem Agenten teilen'));
 
   const nsmUiPack = languagePack('fr');
   Object.assign(areas.local, { nsmUiLang: 'fr', nsmUiPack });
   await fire('storage.onChanged', { nsmUiLang: { oldValue: 'de', newValue: 'fr' }, nsmUiPack: { newValue: nsmUiPack } }, 'local');
-  assert.equal(await question(), 'Exécuter du JavaScript sur cette page');
+  assert.equal(await question(), 'Exécuter du JavaScript sur cette page. Un script peut y faire tout ce que vous pouvez faire, et une autorisation plus longue vaut pour tous les scripts.');
+
   assert.ok(menus.includes('Partager cet onglet avec l’agent'));
   assert.equal(menus.length, 6);
 });
