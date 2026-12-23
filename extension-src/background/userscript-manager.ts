@@ -768,12 +768,13 @@ export class UserscriptManager {
     }
   }
 
-  async createOrUpdate(payload: Partial<ToolArgs<'userscript_manager'>> = {}) {
-    await this.init();
+  /** The script as `create` or `update` will leave it. Nothing is saved yet: this is what the person is asked about. */
+  draft(payload: Partial<ToolArgs<'userscript_manager'>>): Userscript {
     const rawCode = payload.code !== undefined ? String(payload.code) : payload.js !== undefined ? String(payload.js) : '';
     const parsed = parseUserscriptHeader(rawCode);
 
-    const existing = payload.scriptId ? this.findScript(payload.scriptId) : payload.id ? this.findScript(payload.id) : null;
+    const existing = this.findScript(payload.scriptId || payload.id);
+    if (payload.action === 'update' && !existing) throw new Error(`Userscript '${payload.scriptId || payload.id || ''}' not found. Pass the scriptId that action="list" shows.`);
     const id =
       existing?.id ||
       (payload.id && String(payload.id).startsWith('us_')
@@ -793,7 +794,6 @@ export class UserscriptManager {
             ? existing.matches
             : ['*://*/*'];
     const matches = rawMatches.map(normalizeMatchPattern).filter((p) => p !== null);
-    this.validateScriptTargets(matches);
 
     const rawExcludes =
       Array.isArray(payload.excludeMatches)
@@ -812,7 +812,7 @@ export class UserscriptManager {
     const css = payload.css !== undefined ? String(payload.css || '') : existing?.css || '';
     const rules: DomRule[] = Array.isArray(payload.rules) ? payload.rules : existing?.rules || [];
 
-    const script: Userscript = {
+    return {
       id,
       name,
       namespace: String(payload.namespace || parsed.meta.namespace || existing?.namespace || 'not-simple-mcp').slice(0, 80),
@@ -832,13 +832,22 @@ export class UserscriptManager {
       createdAt: existing?.createdAt || Date.now(),
       updatedAt: Date.now(),
     };
+  }
 
+  async createOrUpdate(payload: Partial<ToolArgs<'userscript_manager'>> = {}) {
+    await this.init();
+    return this.save(this.draft(payload), payload.applyToOpenTabs);
+  }
+
+  async save(script: Userscript, applyToOpenTabs = true) {
+    this.validateScriptTargets(script.matches);
+    const existing = this.scripts.get(script.id);
     if (existing) await this.noteWhereItRan(existing);
-    this.scripts.set(id, script);
+    this.scripts.set(script.id, script);
     await this.persist();
     const syncRes = await this.syncRegisteredUserScripts();
 
-    if (payload.applyToOpenTabs !== false && script.enabled && typeof chrome !== 'undefined' && chrome.tabs?.query) {
+    if (applyToOpenTabs && script.enabled && typeof chrome !== 'undefined' && chrome.tabs?.query) {
       const openTabs = await chrome.tabs.query({}).catch(() => []);
       for (const t of openTabs) {
         if (t.id && t.url && scriptMatchesUrl(script, t.url)) {

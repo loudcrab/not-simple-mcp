@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import os from 'node:os';
@@ -39,22 +40,24 @@ export async function until(what: string, ready: () => unknown, ms = 5000) {
 }
 
 type Answer = (call: Json, ext: FakeExtension) => unknown;
+/** What the extension uses of a WebSocket, so that native messaging can stand in for it. */
+export type Socket = Pick<EventEmitter, 'on' | 'once'> & { send(frame: string): void; close(): void };
 
 /** One connection of a browser. Without `secret` it speaks the protocol of 2.4. */
 export class FakeExtension {
   readonly seen: Json[] = [];
   key = '';
   closed: number | null = null;
-  private constructor(readonly ws: WebSocket) {}
+  private constructor(readonly ws: Socket) {}
 
   static async connect(
     port: number,
-    { id = 'brw_a', label = id, answer = () => ({ from: id }), secret, mode = 'paired', calls = [], url = '' }: {
-      id?: string; label?: string; answer?: Answer; secret?: string; mode?: 'paired' | 'pairing'; calls?: string[]; url?: string;
+    { id = 'brw_a', label = id, answer = () => ({ from: id }), secret, mode = 'paired', calls = [], url = '', socket }: {
+      id?: string; label?: string; answer?: Answer; secret?: string; mode?: 'paired' | 'pairing'; calls?: string[]; url?: string; socket?: Socket;
     } = {}
   ): Promise<FakeExtension> {
     const at = url || (secret ? `/extension?v=${PROTOCOL_VERSION}` : '/extension');
-    const ws = new WebSocket(`ws://127.0.0.1:${port}${at}`, { origin: ORIGIN, maxPayload: 0 });
+    const ws = socket ?? new WebSocket(`ws://127.0.0.1:${port}${at}`, { origin: ORIGIN, maxPayload: 0 });
     const ext = new FakeExtension(ws);
     ws.on('close', (code) => (ext.closed = code));
     ws.on('message', async (raw) => {
@@ -69,10 +72,13 @@ export class FakeExtension {
         ext.send({ type: 'TOOL_RESULT', requestId: msg.requestId, success: false, error: (err as Error).message, errorName: 'TestError' });
       }
     });
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve());
-      ws.once('error', reject);
-    });
+    // A socket that is handed in is open already.
+    if (!socket) {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve());
+        ws.once('error', reject);
+      });
+    }
     if (!secret) {
       ext.send({ type: 'HELLO_EXTENSION', name: 'not-simple-mcp', version: '2.4.0', browserId: id, browserLabel: label });
       await sleep(60);

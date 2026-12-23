@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Approval } from '../extension-src/background/security/approvals.ts';
+import { isDangerous } from '../extension-src/background/security/classify.ts';
+import { SecurityManager } from '../extension-src/background/security-manager.ts';
+import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
+import type { ToolName } from '../protocol/tools/index.ts';
+import { type BrowserOptions, openBrowser } from './browser.ts';
+
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+};
+
+/** One page of a site the person has allowed, under the real policy. */
+function openShop(html: string, options: BrowserOptions = {}) {
+  const policy = new SecurityManager();
+  const permissions: BrowserOptions['permissions'] = {
+    checkToolPermission: policy.checkToolPermission.bind(policy),
+    checkUnexpectedDomainTransition: policy.checkUnexpectedDomainTransition.bind(policy),
+  };
+  const browser = openBrowser(html, { permissions, ...options });
+  policy.loaded = true;
+  policy.settings.allowedDomains = ['a.example'];
+  const asked: Approval[] = [];
+  policy.approvals.addSurface({ show: (approval) => asked.push(approval), hide: () => {} });
+
+  /** Runs a call, answers what is asked and tells what was asked. */
+  const run = async (tool: ToolName, args: object, decision: ApprovalDecision = 'deny', meanwhile = () => {}) => {
+    asked.length = 0;
+    const done = browser.call(tool as never, args as never).then(() => 'done', (err: Error) => err.message);
+    await settle();
+    for (const { requestId } of [...asked]) {
+      meanwhile();
+      policy.approvals.answer(requestId, decision);
+    }
+    return { outcome: await done, questions: asked.map(({ summary }) => summary.replace('Sensitive action on a.example: ', '')) };
+  };
+  return { ...browser, run };
+}
+
+test('an instruction in harmless words asks when the button it finds is not harmless', async () => {
+  const { run, clicks } = openShop('<button id="confirm">Pay $99</button><button>Next</button>');
+  const { outcome, questions } = await run('smart_act', { instruction: 'click confirm' });
+  assert.equal(questions.length, 1);
+  assert.match(questions[0], /Pay \$99/);
+  assert.match(outcome, /User denied/);
+  assert.deepEqual(clicks(), []);
+
+  assert.deepEqual(await run('smart_act', { instruction: 'click confirm' }, 'allow_once'), { outcome: 'done', questions });
+  assert.equal(clicks().length, 1);
+  assert.deepEqual(await run('smart_act', { instruction: 'click next' }), { outcome: 'done', questions: [] });
+});
+
+test('a key that sends a form or presses a button asks like a click on that button', async () => {
+  const { run, document, page } = openShop(`<form><label>Project name <input id="name"></label><input id="again"><button type="button">Help</button><button>Delete project</button></form>
+    <button id="buy">Buy</button><input id="alone">`);
+  const enter = { action: 'key', text: 'Enter' };
+  const isAsked = async (tool: ToolName, args: object) => (await run(tool, args)).questions.length === 1;
+  assert.equal(await isAsked('form_input', { fields: [{ query: 'project name', value: 'x' }], submitKey: 'Enter' }), true);
+  assert.equal(await isAsked('form_input', { selector: '#again', value: 'x', submitKey: 'Enter' }), true);
+  assert.equal(await isAsked('form_input', { selector: '#again', value: 'x', submitKey: 'Tab' }), false);
+  assert.equal(await isAsked('form_input', { selector: '#again', value: 'x', submitRef: page.refOf('#buy') }), true);
+  for (const [id, args, expected] of [
+    ['buy', enter, true], ['buy', { action: 'key', text: 'Space' }, true], ['buy', { action: 'key', text: 'Tab' }, false],
+    ['again', enter, true], ['again', { action: 'key', text: 'Space' }, false], ['alone', enter, false],
+  ] as const) {
+    document.getElementById(id)?.focus();
+    assert.equal(await isAsked('computer', args), expected, `${args.text} in ${id}`);
+  }
+  document.getElementById('again')?.focus();
+  assert.equal(await isAsked('smart_act', { instruction: 'press Enter key' }), true);
+});
+
+test('the name of a button is found from its icon, its label and its web component', async () => {
+  const layout = { '#icon': [0, 0, 20, 20], '#close': [0, 40, 20, 20], '#img': [0, 80, 20, 20], '#plain': [0, 120, 20, 20], '#from': [100, 0, 20, 20], '#bin': [100, 40, 20, 20] } as const;
+  const { run, document } = openShop(
+    `<button aria-label="Delete account"><svg id="icon"></svg></button><button id="close" aria-label="Remove user">×</button>
+     <a href="#"><img id="img" alt="Buy now"></a><button id="plain">Open</button><div id="from">Card</div><div id="bin" title="Delete">bin</div><x-button id="host">Publish</x-button>`,
+    { layout: layout as never }
+  );
+  const click = async (x: number, y: number) => (await run('computer', { action: 'left_click', coordinate: [x, y] })).questions.length;
+  assert.deepEqual([await click(5, 5), await click(5, 45), await click(5, 85), await click(5, 125)], [1, 1, 1, 0]);
+  assert.equal((await run('computer', { action: 'left_click_drag', start_coordinate: [105, 5], coordinate: [105, 45] })).questions.length, 1);
+
+  const root = document.getElementById('host')?.attachShadow({ mode: 'open' });
+  if (root) root.innerHTML = '<button><slot></slot></button>';
+  root?.querySelector('button')?.focus();
+  assert.equal((await run('computer', { action: 'key', text: 'Enter' })).questions.length, 1);
+});
+
+test('a password is asked about however it is typed, an ordinary field is not', async () => {
+  const { run, document } = openShop('<label>Order number <input id="order"></label><label>Password <input id="pass" type="password"></label>');
+  const type = { action: 'type', text: 'abc' };
+  document.getElementById('order')?.focus();
+  assert.deepEqual((await run('computer', type)).questions, []);
+  document.getElementById('pass')?.focus();
+  assert.equal((await run('computer', type)).questions.length, 1);
+  assert.equal((await run('form_input', { fields: [{ query: 'password', value: 'abc' }] })).questions.length, 1);
+});
+
+test('what is not found is named only after the permission', async () => {
+  const { run } = openShop('<button>Secret name</button>', { url: 'https://new.example/' });
+  const refused = await run('smart_act', { instruction: 'click other name' });
+  assert.equal(refused.questions.length, 1);
+  assert.doesNotMatch(refused.outcome, /Secret/);
+  assert.match((await run('smart_act', { instruction: 'click other name' }, 'allow_once')).outcome, /could not find.*Secret name/);
+});
+
+test('an answer counts for the button and the site the person saw', async () => {
+  const { run, document, clicks, chrome: fake } = openShop('<button id="b">Delete draft</button>');
+  const button = document.getElementById('b') as HTMLElement;
+  const act = (meanwhile: () => void) => run('smart_act', { instruction: 'click b' }, 'allow_once', meanwhile);
+  assert.match((await act(() => (button.textContent = 'Delete everything'))).outcome, /asked about "Delete draft", and the page shows "Delete everything"/);
+  assert.match((await act(() => button.remove())).outcome, /could not find "b"/);
+  document.body.append(button);
+
+  const { get } = fake.tabs;
+  assert.match((await act(() => (fake.tabs.get = async () => ({ ...(await get()), url: 'https://other.example/' })))).outcome, /went from 'a\.example' to 'other\.example'/);
+  fake.tabs.get = get;
+  assert.deepEqual(clicks(), []);
+
+  // The page drew the same button anew.
+  const redraw = () => (document.body.innerHTML = '<button id="b">Delete everything</button>');
+  assert.equal((await act(redraw)).outcome, 'done');
+  assert.equal(clicks().length, 1);
+});
+
+test('dangerous words are whole words', () => {
+  for (const text of ['Pay', 'Delete all', 'deleteAll', 'btn-delete-row', 'Checkout', 'Check out', 'Place order', 'Send', 'Drop table', 'Confirm the payment', 'PAY NOW', 'pay99', 'Удалить', 'Оплатить заказ', 'Отправить', 'Подтвердите', 'купить']) {
+    assert.equal(isDangerous(text), true, text);
+  }
+  for (const text of ['dropdown', 'drop-down', 'dropDown', 'Drop zone', 'sender', 'reorder', 'Order by', 'Sort order', 'Payload', 'Deleted items', 'transferred', 'wireless', 'Emerge', 'Отправитель', 'Отправления', 'Удалённый доступ', 'Покупка', 'Неоплаченные']) {
+    assert.equal(isDangerous(text), false, text);
+  }
+});

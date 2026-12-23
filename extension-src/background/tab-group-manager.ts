@@ -10,6 +10,7 @@ import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AgentName, AgentState } from './notifications.ts';
 import { runIsolated } from './in-page.ts';
+import { askedInPage } from './page-questions.ts';
 
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
 export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
@@ -764,7 +765,7 @@ export class TabGroupManager {
   async whileWaiting<T>(sessionId: string, tabId: number, answer: Promise<T>): Promise<T> {
     await this.markWaitingForAck(sessionId, tabId);
     try {
-      return await answer;
+      return await askedInPage(tabId, answer);
     } finally {
       await this.markRunning(sessionId);
       this.scheduleIdle(sessionId);

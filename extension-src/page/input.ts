@@ -193,46 +193,63 @@ export async function fillControl(
 }
 
 /** What a click or a fill is about to touch, for the dangerous-action guard. */
-export function labelTargets(refList: string[], selList: string[], pt: number[] | null) {
-  const candidates: HTMLInputElement[] = [];
-  for (const r of refList || []) {
-    const el = window.__nsmElementMap?.[r]?.deref() as HTMLInputElement | undefined;
-    if (el) candidates.push(el);
-  }
-  for (const s of selList || []) {
+/** One of the ways a call points at an element. */
+export interface TargetPointer {
+  ref?: string;
+  selector?: string;
+  point?: number[];
+  focused?: true;
+}
+export type PressKey = 'Enter' | 'Space' | null;
+
+/**
+ * What the page calls the elements a call acts on, and whether one of them holds a secret. `key` is pressed on the last
+ * of them, or on the focused one: on a button it is a click, and Enter in a field sends its form.
+ */
+export function labelTargets(targets: TargetPointer[], key: PressKey) {
+  const BUTTONS = 'button, a[href], summary, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
+  const SUBMITS = 'button:not([type="button"], [type="reset"]), input[type="submit"], input[type="image"]';
+  const focused = () => {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  };
+  const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
+  const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
+    if (ref) return window.__nsmElementMap?.[ref]?.deref();
+    if (point) return elementAt(point[0], point[1]);
+    if (isFocused) return focused();
     try {
-      const el = document.querySelector<HTMLInputElement>(s);
-      if (el) candidates.push(el);
-    } catch {}
-  }
-  if (Array.isArray(pt) && pt.length >= 2) {
-    const el = (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(pt[0], pt[1]) as HTMLInputElement | null;
-    if (el) candidates.push(el);
-  }
-  if (candidates.length === 0) return { targetLabel: '' };
-  const labels: string[] = [];
-  let isSensitiveField = false;
-  for (const el of candidates) {
-    const secret = Boolean(window.__nsmIsSensitive?.(el));
-    const shown = el.innerText || '';
-    const text = (
-      (!secret && ((window.__nsmRedactText?.(el, shown) ?? shown) || el.value)) ||
-      el.getAttribute('aria-label') ||
-      el.getAttribute('name') ||
-      el.getAttribute('placeholder') ||
-      ''
-    )
-      .trim()
-      .slice(0, 100);
-    if (text) labels.push(text);
-    if (
-      secret ||
-      (el.tagName?.toLowerCase() === 'input' &&
-        (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))
-    ) {
-      isSensitiveField = true;
+      return document.querySelector(selector as string);
+    } catch {
+      return null;
     }
+  };
+
+  // An icon says nothing, the button around it does.
+  const found = targets.map(find).filter((el) => el != null).map((el) => el.closest(BUTTONS) ?? el);
+  const at = key && ((found.at(-1) ?? focused()) as HTMLInputElement | null);
+  if (at?.matches(BUTTONS)) found.push(at);
+  else if (at?.tagName === 'INPUT' && key === 'Enter' && at.form) {
+    const submit = [...at.form.elements, ...at.form.querySelectorAll('input[type="image"]')].find((el) => el.matches(SUBMITS));
+    if (submit) found.push(submit);
   }
+
+  let isSensitiveField = false;
+  const nameOf = (el: HTMLInputElement): string => {
+    const isSecret = Boolean(window.__nsmIsSensitive?.(el));
+    if (isSecret || (el.tagName === 'INPUT' && (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))) isSensitiveField = true;
+    const attr = (name: string, from: Element | null = el) => from?.getAttribute(name);
+    const icon = el.querySelector('[alt], [aria-label], svg title');
+    const shown = window.__nsmRedactText?.(el, el.innerText || '') ?? el.innerText;
+    const said = [!isSecret && (shown || (el.matches(BUTTONS) && el.value)), attr('aria-label'), attr('title'), attr('alt'), attr('alt', icon) || attr('aria-label', icon) || icon?.textContent];
+    const words = said.map((text) => String(text || '').trim().slice(0, 100)).filter(Boolean);
+    if (words.length) return [...new Set(words)].join(', ');
+    // The text of a web component is in its host.
+    const { host } = el.getRootNode() as ShadowRoot;
+    return attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
+  };
+  const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
   return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField };
 }
 
@@ -332,7 +349,8 @@ export function replayDrag(sRef: string | null, eRef: string | null, x0: number,
 
 export function scrollAtPoint(cx: number, cy: number, dx: number, dy: number) {
   let el: Element | null = window.__nsmElementAt?.(cx, cy) ?? null;
-  while (el && el !== document.body && el !== document.documentElement) {
+  // A page can turn the way up into a circle.
+  for (let depth = 0; el && depth < 512 && el !== document.body && el !== document.documentElement; depth++) {
     const st = window.getComputedStyle(el);
     const canY = (st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
     const canX = (st.overflowX === 'auto' || st.overflowX === 'scroll') && el.scrollWidth > el.clientWidth;

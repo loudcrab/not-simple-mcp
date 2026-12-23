@@ -43,6 +43,16 @@ function applyLayout(window: DOMWindow, layout: Layout) {
   };
 }
 
+/** In Chrome `form.id` is the field named "id", when there is one; jsdom does not know that. */
+function hideByFieldNames(document: Document) {
+  for (const form of document.querySelectorAll('form')) {
+    for (const field of [...form.elements]) {
+      const name = field.getAttribute('name');
+      if (name && name in form) Object.defineProperty(form, name, { configurable: true, get: () => field });
+    }
+  }
+}
+
 /** What jsdom leaves out and the page functions need. */
 function addMissingApis(window: DOMWindow) {
   class DataTransfer {
@@ -85,6 +95,7 @@ export function openPage(html: string, url = 'https://a.example/', layout?: Layo
   window.Element.prototype.scrollIntoView = () => {};
   addMissingApis(window);
   if (layout) applyLayout(window, layout);
+  hideByFieldNames(window.document);
   // tsx keeps function names through a helper that does not exist inside a page.
   window.eval('globalThis.__name = (f) => f');
   const loadTree = () => window.eval(treeSource);

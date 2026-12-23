@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import path from 'node:path';
+import { buildSync } from 'esbuild';
+import type { PageMessage } from '../extension-src/shared/messages.ts';
 import { openBrowser } from './browser.ts';
 import { imageOf, type ScreenOptions, type Shown } from './screen.ts';
 
@@ -87,6 +90,42 @@ test('a picture of one element shows that element at any zoom, scrolled or not',
     const shot = imageOf((await browser.call('capture_page', { mode: 'element', selector: '#far', padding: 10, scale: 2 })).base64);
     assertClose([shot.x, shot.y], [190, 1490], JSON.stringify(screen));
     assert.deepEqual([shot.width, shot.height], [120, 100]);
+  }
+});
+
+test('what the person marks on the page is what the agent gets, and where', async () => {
+  const script = path.join(import.meta.dirname, '../extension-src/content/agent-visual-indicator.ts');
+  const source = buildSync({ entryPoints: [script], bundle: true, write: false, format: 'iife' }).outputFiles[0].text;
+  // The content script takes long to start: a tenth of the screens, the last four with all the special ones.
+  for (const screen of SCREENS.filter((_, i) => i % 11 === 0 || i >= SCREENS.length - 4)) {
+    const [from, to] = visiblePoints(screen);
+    const browser = openBrowser('<b id="b">x</b>', { layout: { '#b': [from[0], from[1], 40, 30] }, screen });
+    const { window } = browser.page;
+    const listeners: ((message: PageMessage, sender: object, reply: () => void) => void)[] = [];
+    const answer = ({ type, requestId, ...picked }: { type: string; requestId: string }) => {
+      if (type === 'NSM_PICKER_RESULT') browser.executor.picker.pickers.answer(requestId, picked as never);
+    };
+    Object.assign(window, { chrome: { runtime: { id: 'self', onMessage: { addListener: (l: () => void) => listeners.push(l) }, sendMessage: async (m: never) => answer(m) } } });
+    window.eval(source);
+    const mouse = (type: string, [x, y]: Point) =>
+      window.document.getElementById('b')?.dispatchEvent(new window.MouseEvent(type, { bubbles: true, clientX: x - window.scrollX, clientY: y - window.scrollY }));
+    const pick = (mode: 'region' | 'element', person: () => void) => {
+      browser.chrome.tabs.sendMessage = async (...[, message]: unknown[]) => {
+        listeners.forEach((listen) => listen(message as PageMessage, {}, () => {}));
+        if ((message as PageMessage).type === 'NSM_START_PICKER') setTimeout(person);
+      };
+      return browser.call('pick_from_page', { mode });
+    };
+
+    const marked = imageOf((await pick('region', () => (mouse('mousedown', from), mouse('mouseup', to)))).base64);
+    assertClose([marked.x, marked.y], from, `corner ${JSON.stringify(screen)}`);
+    assertClose(pointIn(marked, [marked.width, marked.height]), to, `far corner ${JSON.stringify(screen)}`);
+
+    const picked = await pick('element', () => (mouse('mousemove', from), mouse('click', from)));
+    const crop = imageOf(picked.base64);
+    assertClose([crop.x, crop.y], from, `element ${JSON.stringify(screen)}`);
+    await browser.call('computer', { action: 'left_click', coordinate: picked.element.coordinate });
+    assertClose(browser.screen.pointAt(...(browser.clicks().at(-1) as Point)), [from[0] + 20, from[1] + 15], `click ${JSON.stringify(screen)}`);
   }
 });
 

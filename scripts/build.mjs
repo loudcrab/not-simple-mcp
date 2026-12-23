@@ -37,6 +37,8 @@ await esbuild.build({
   target: 'node18',
   external: ['ws'],
 });
+// `setup` installs the skill from here when the program came from npm.
+fs.cpSync(path.join(root, 'skill/not-simple-mcp'), path.join(hub, 'dist/skill'), { recursive: true });
 console.log('Built mcp-server/dist/');
 
 if (!fs.existsSync(path.join(src, 'manifest.json'))) {

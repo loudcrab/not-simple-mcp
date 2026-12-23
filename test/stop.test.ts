@@ -14,7 +14,7 @@ let script: (name: string) => unknown = () => undefined;
 let attached = 0;
 let attach = async () => {};
 
-const { ask, call, tabs, fire, toPages } = await startWorker(({ fake }) => {
+const { ask, call, tabs, fire, toPages, questions } = await startWorker(({ fake }) => {
   fake.debugger.attach = async () => (attached++, attach());
   fake.debugger.sendCommand = (async (_target: object, method: string, params: Params) => {
     sent.push({ method, params });
@@ -120,9 +120,9 @@ test('"stop all" ends every session, and nothing attaches the debugger again', a
 });
 
 test('a page that never answers ends the call in time and frees the tab', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const tabId = await newTab('stuck');
   await call('stuck', 'javascript_tool', { tabId, text: '0' });
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   page = stuckIn('endless');
   const running = assert.rejects(call('stuck', 'javascript_tool', { tabId, text: 'endless' }), /TimeoutError: Runtime\.evaluate got no answer from the page in 90s/);
   const queued = call('stuck', 'javascript_tool', { tabId, text: '2' });
@@ -133,8 +133,8 @@ test('a page that never answers ends the call in time and frees the tab', async 
 });
 
 test('a dialog from before the agent came is named as a possible reason', async (t) => {
-  const tabId = await newTab('before');
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabId = await newTab('before');
   page = never;
   const failed = assert.rejects(call('before', 'computer', { tabId, action: 'key', text: 'a' }), /dialog that was open before the agent came/);
   for (let i = 0; i < 12; i++) {
@@ -245,4 +245,51 @@ test('a stop ends parallel_extract while a page is read', async () => {
   await ended;
   assert.ok(Date.now() - started < 1000);
   assert.equal([...tabs.values()].some((tab) => tab.url?.startsWith('https://a.example/')), false, 'the second page was not opened');
+});
+
+test('a question that a stop ended is in the log as refused', async () => {
+  const tabId = await newTab('asked');
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'strict_ask' });
+  const running = assert.rejects(call('asked', 'javascript_tool', { tabId, text: '1' }), /CancelledError/);
+  await settle();
+  assert.equal(questions().length, 1);
+  await ask({ type: 'UI_EMERGENCY_STOP' });
+  await running;
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'autopilot' });
+  const { auditLog } = await ask({ type: 'UI_GET_AUDIT_LOG', sessionId: 'asked' });
+  const [last] = auditLog as { tool: string; status: string; decision: string }[];
+  assert.deepEqual([last?.tool, last?.status, last?.decision], ['javascript_tool', 'denied', 'cancelled']);
+});
+
+test('a stop just before a question to the person ends the call as cancelled and takes the question down', async (t) => {
+  for (const [tool, args, shown, hidden] of [
+    ['pick_from_page', { mode: 'element' }, 'NSM_START_PICKER', 'NSM_STOP_PICKER'],
+    ['tab_ui_overlay', { action: 'ask', title: 'Which one?' }, 'TAB_UI_SHOW_ASK', 'TAB_UI_DISMISS'],
+  ] as const) {
+    const tabId = await newTab(`early ${tool}`);
+    toPages.length = 0;
+    const { update } = chrome.tabs;
+    const focus = t.mock.method(chrome.tabs, 'update', async (...given: Parameters<typeof update>) => {
+      await stopFromPage(tabId);
+      return update(...given);
+    });
+    const ended = await call(`early ${tool}`, tool, { tabId, ...args }).then(({ status }) => String(status), String);
+    assert.match(ended, /cancelled/i, tool);
+    focus.mock.restore();
+    await settle();
+    const last = toPages.map(({ message }) => message.type).findLast((type) => type === shown || type === hidden);
+    assert.notEqual(last, shown, `${tool} is still on the page`);
+  }
+});
+
+test('a stop between key down and key up lets go of the key', async () => {
+  const tabId = await newTab('key');
+  const types = () => told('Input.dispatchKeyEvent').map(({ params }) => params.type);
+  page = (method, params) => {
+    if (method === 'Input.dispatchKeyEvent' && params.type === 'rawKeyDown') void stopFromPage(tabId);
+    return undefined;
+  };
+  await assert.rejects(call('key', 'computer', { tabId, action: 'key', text: 'ArrowDown', repeat: 3 }), /CancelledError/);
+  await settle();
+  assert.deepEqual(types(), ['rawKeyDown', 'keyUp']);
 });

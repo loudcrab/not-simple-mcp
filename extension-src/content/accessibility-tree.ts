@@ -32,10 +32,22 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
     }
   }
 
+  // A field named "id" or "children" takes the place of that property of its form.
+  const idOf = (el: Element) => (typeof el.id === 'string' ? el.id : el.getAttribute('id') || '');
+  const childrenOf = (el: Element): HTMLCollection => (el.tagName === 'FORM' ? Reflect.get(Element.prototype, 'children', el) : el.children);
+
+  /** The element and everything it is in. A page can turn the way up into a circle. */
+  function* upFrom<T extends Element>(el: T): Generator<T> {
+    let cur: Element | null = el;
+    for (let n = 0; cur?.nodeType === 1 && n < 512; n++) {
+      yield cur as T;
+      cur = cur.parentElement;
+    }
+  }
+
   function getShadowRootSafe(el: Element | null) {
     if (!el || typeof el !== 'object') return null;
-    const id = el.id ? String(el.id) : '';
-    if (id.startsWith('nsm-')) return null;
+    if (idOf(el).startsWith('nsm-')) return null;
     return el.shadowRoot || (window.__nsmClosedShadows && window.__nsmClosedShadows.get(el)) || null;
   }
 
@@ -57,7 +69,7 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
   /** The text of the label a person reads next to a control, without the text of the control itself. */
   function labelTextOf(el: Element): string {
     const labels = (el as HTMLInputElement).labels;
-    const byId = el.id ? queryLabelFor(el, el.id) : null;
+    const byId = queryLabelFor(el, idOf(el));
     const found = labels?.length ? [...labels] : byId ? [byId] : [];
     return found.map(ownText).filter(Boolean).join(' ');
   }
@@ -296,7 +308,6 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
   }
 
   function extractFindMetadata(el: Element) {
-    const id = el.id || '';
     const wrapper = el.closest('label');
     const labelText = labelTextOf(el) || (wrapper && wrapper !== el ? ownText(wrapper) : '');
     let containerText = '';
@@ -318,7 +329,7 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
       title: el.getAttribute('title') || '',
       alt: el.getAttribute('alt') || '',
       containerText,
-      idAttr: id || el.getAttribute('name') || '',
+      idAttr: idOf(el) || el.getAttribute('name') || '',
       testId,
       tag: el.tagName.toLowerCase(),
     };
@@ -329,15 +340,17 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
   const PROP_SECRET_RE = /(?:pass(?:word|wd)?|secret|token|api[_-]?key|jwt|bearer|authorization|cookie)/i;
   const JWT_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/;
 
+  /** A page can put anything where a framework keeps a name. */
+  const textOf = (value: unknown) => String(value || '').slice(0, 300);
   const nameOf = (value: unknown) => {
-    const { displayName, name } = (value || {}) as { displayName?: string; name?: string };
-    return displayName || name || '';
+    const { displayName, name } = (value || {}) as { displayName?: unknown; name?: unknown };
+    return textOf(displayName || name);
   };
-  const classOf = (value: object) => (value.constructor?.name !== 'Object' && value.constructor?.name) || '';
+  const classOf = (value: object) => (value.constructor?.name !== 'Object' && textOf(value.constructor?.name)) || '';
 
   function isMobxAdministration(obj: object) {
-    if ('$mobx' in obj && obj.$mobx) return true;
     try {
+      if ('$mobx' in obj && obj.$mobx) return true;
       const syms = Object.getOwnPropertySymbols(obj);
       return syms.some((s) => String(s.description || s.toString()).toLowerCase().includes('mobx'));
     } catch {
@@ -354,7 +367,16 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
   }
   const holdsSecret = (val: unknown) => secrets.some((s) => String(val) === s || (s.length > 3 && String(val).includes(s)));
 
-  function summarizePropValue(val: unknown, depth = 0): unknown {
+  /** Reading may throw: a revoked proxy, a getter, the window of another site. */
+  function summarizePropValue(read: () => unknown, depth = 0): unknown {
+    try {
+      return summarize(read(), depth);
+    } catch {
+      return '[unreadable]';
+    }
+  }
+
+  function summarize(val: unknown, depth: number): unknown {
     if (val === null || val === undefined) return val;
     if (typeof val !== 'object' && holdsSecret(val)) return REDACTED;
     if (typeof val === 'boolean' || typeof val === 'number') return val;
@@ -372,26 +394,26 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
       if (val instanceof Element) return `<${val.tagName.toLowerCase()}>`;
       if (Array.isArray(val)) {
         if (depth >= 2) return `[Array(${val.length})]`;
-        return val.slice(0, 6).map((v) => summarizePropValue(v, depth + 1));
+        return val.slice(0, 6).map((v) => summarizePropValue(() => v, depth + 1));
       }
       if (isMobxAdministration(val)) {
         const ctor = classOf(val) || 'MobXObservable';
         const keys = Object.keys(val).slice(0, 18);
         return `[MobX ${ctor} {${keys.join(', ')}}]`;
       }
-      if (depth >= 2) {
-        const ctor = val.constructor?.name || 'Object';
-        return `[${ctor}]`;
-      }
+      if (depth >= 2) return `[${classOf(val) || 'Object'}]`;
       const out: Record<string, unknown> = {};
-      const entries = Object.entries(val).slice(0, 15);
-      for (const [k, v] of entries) {
+      for (const k of Object.keys(val).slice(0, 15)) {
+        const read = () => (val as Record<string, unknown>)[k];
         if (k === 'children') {
-          out.children = typeof v !== 'string' ? '[ReactChildren]' : holdsSecret(v) ? REDACTED : v.slice(0, 80);
+          out.children = summarizePropValue(() => {
+            const children = read();
+            return typeof children === 'string' ? children : '[ReactChildren]';
+          });
         } else if (PROP_SECRET_RE.test(k)) {
           out[k] = '[REDACTED]';
         } else {
-          out[k] = summarizePropValue(v, depth + 1);
+          out[k] = summarizePropValue(read, depth + 1);
         }
       }
       return out;
@@ -401,7 +423,7 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
 
   /** `value` of a sensitive field is hidden even when it is not what the field shows. */
   function propsFor(el: Element, props: object): unknown {
-    const out = summarizePropValue(props) as Record<string, unknown>;
+    const out = summarizePropValue(() => props) as Record<string, unknown>;
     if (isSensitiveField(el)) {
       for (const key of Object.keys(out)) if (/value$/i.test(key)) out[key] = REDACTED;
     }
@@ -436,9 +458,9 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
     if (!t || typeof t === 'string') return '';
     if (typeof t === 'function') return nameOf(t);
     if (typeof t === 'object') {
-      if (t.displayName) return t.displayName;
-      if (t.render) return t.render.displayName || t.render.name || 'ForwardRef';
-      if (t.type) return t.type.displayName || t.type.name || 'Memo';
+      if (t.displayName) return textOf(t.displayName);
+      if (t.render) return nameOf(t.render) || 'ForwardRef';
+      if (t.type) return nameOf(t.type) || 'Memo';
     }
     return '';
   }
@@ -451,29 +473,37 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
       fiber._debugOwner?._debugSource ||
       null;
     if (!src || !src.fileName) return null;
-    const file = String(src.fileName).replace(/\\/g, '/');
-    const line = src.lineNumber || null;
-    const col = src.columnNumber || null;
+    const file = textOf(src.fileName).replace(/\\/g, '/');
+    const line = Number(src.lineNumber) || null;
+    const col = Number(src.columnNumber) || null;
     const formatted = line ? `${file}:${line}${col ? ':' + col : ''}` : file;
     return { fileName: file, lineNumber: line, columnNumber: col, formatted };
   }
 
-  window.__nsmInspectFramework = function (el) {
-    if (!el || typeof el !== 'object') return null;
+  window.__nsmInspectFramework = (el) => {
+    // The page may have put anything there; the element itself can be described without it.
+    try {
+      return el && typeof el === 'object' ? inspectFramework(el) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** The fiber React keeps on the element, or on the nearest one around it. */
+  function fiberOf(el: Element): Fiber | null {
+    for (const cur of upFrom(el)) {
+      const key = Object.keys(cur).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      const fiber = key && (cur as unknown as Record<string, unknown>)[key];
+      if (fiber && typeof fiber === 'object') return fiber;
+    }
+    return null;
+  }
+
+  function inspectFramework(el: Element): NsmFrameworkInfo | null {
     secrets = findSecrets(el);
 
     // 1. React 16-19 Fiber
-    let curEl: Element | null = el;
-    let fiber: Fiber | null = null;
-    while (curEl && curEl.nodeType === 1 && !fiber) {
-      const keys = Object.keys(curEl);
-      const fiberKey = keys.find(
-        (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
-      );
-      if (fiberKey) fiber = (curEl as unknown as Record<string, Fiber>)[fiberKey];
-      else curEl = curEl.parentElement;
-    }
-
+    const fiber = fiberOf(el);
     if (fiber) {
       const componentStack: string[] = [];
       const mobxStores: NonNullable<NsmFrameworkInfo['mobxStores']> = [];
@@ -510,18 +540,18 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
         // Detect MobX stores in props
         const rawProps = cur.memoizedProps || {};
         if (rawProps && typeof rawProps === 'object') {
-          for (const [pk, pv] of Object.entries(rawProps)) {
-            if (pv && typeof pv === 'object' && (isMobxAdministration(pv) || /store$/i.test(pk))) {
-              const storeLabel = classOf(pv) || pk;
-              if (!seenStores.has(storeLabel) && mobxStores.length < 8) {
-                seenStores.add(storeLabel);
-                mobxStores.push({
-                  propName: pk,
-                  className: storeLabel,
-                  keys: Object.keys(pv).slice(0, 25),
-                });
+          for (const pk of Object.keys(rawProps)) {
+            try {
+              const pv = rawProps[pk];
+              if (pv && typeof pv === 'object' && (isMobxAdministration(pv) || /store$/i.test(pk))) {
+                const storeLabel = classOf(pv) || pk;
+                if (!seenStores.has(storeLabel) && mobxStores.length < 8) {
+                  const keys = Object.keys(pv).slice(0, 25);
+                  seenStores.add(storeLabel);
+                  mobxStores.push({ propName: pk, className: storeLabel, keys });
+                }
               }
-            }
+            } catch {}
           }
         }
 
@@ -551,23 +581,22 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
       $props?: object;
     }
     type VueElement = Element & { __vueParentComponent?: VueComponent; __vue__?: Vue2Component };
-    let vueEl: VueElement | null = el;
-    while (vueEl && vueEl.nodeType === 1) {
+    for (const vueEl of upFrom<VueElement>(el)) {
       const v3 = vueEl.__vueParentComponent;
       if (v3) {
         const stack: string[] = [];
         let vc: VueComponent | undefined = v3;
         let vg = 0;
         while (vc && vg++ < 15) {
-          const vName = vc.type?.name || vc.type?.__name || '';
-          const vFile = vc.type?.__file ? String(vc.type.__file).replace(/\\/g, '/') : '';
+          const vName = textOf(vc.type?.name || vc.type?.__name);
+          const vFile = textOf(vc.type?.__file).replace(/\\/g, '/');
           if (vName || vFile) stack.push(vFile ? `${vName || 'Component'} (${vFile})` : vName);
           vc = vc.parent;
         }
         return {
           framework: 'vue',
-          componentName: v3.type?.name || v3.type?.__name || 'VueComponent',
-          source: v3.type?.__file ? String(v3.type.__file).replace(/\\/g, '/') : null,
+          componentName: textOf(v3.type?.name || v3.type?.__name) || 'VueComponent',
+          source: textOf(v3.type?.__file).replace(/\\/g, '/') || null,
           componentStack: stack,
           props: propsFor(el, v3.props || {}),
         };
@@ -576,34 +605,31 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
         const v2 = vueEl.__vue__;
         return {
           framework: 'vue2',
-          componentName: v2.$options?.name || v2.$options?._componentTag || 'Vue2Component',
-          source: v2.$options?.__file || null,
+          componentName: textOf(v2.$options?.name || v2.$options?._componentTag) || 'Vue2Component',
+          source: textOf(v2.$options?.__file) || null,
           props: propsFor(el, v2.$props || {}),
         };
       }
-      vueEl = vueEl.parentElement;
     }
 
     // 3. Svelte (__svelte_meta)
     type SvelteElement = Element & {
       __svelte_meta?: { loc?: { file?: string; line?: number; char?: number } };
     };
-    let svEl: SvelteElement | null = el;
-    while (svEl && svEl.nodeType === 1) {
+    for (const svEl of upFrom<SvelteElement>(el)) {
       if (svEl.__svelte_meta?.loc) {
         const loc = svEl.__svelte_meta.loc;
-        const file = String(loc.file || '').replace(/\\/g, '/');
+        const file = textOf(loc.file).replace(/\\/g, '/');
         return {
           framework: 'svelte',
           componentName: file.split('/').pop()?.replace(/\.svelte$/, '') || 'SvelteComponent',
           source: loc.line ? `${file}:${loc.line}:${loc.char || 0}` : file,
         };
       }
-      svEl = svEl.parentElement;
     }
 
     return null;
-  };
+  }
 
   // ==================== SHADOW-PIERCING HIT-TEST / OCCLUSION CHECKER ====================
 
@@ -629,7 +655,7 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
       if (['label', 'button', 'a', 'summary'].includes(tag)) return true;
     }
     // Associated <label for="...">
-    if (target.id && hit.tagName?.toLowerCase() === 'label' && hit.getAttribute('for') === target.id) {
+    if (idOf(target) && hit.tagName?.toLowerCase() === 'label' && hit.getAttribute('for') === idOf(target)) {
       return true;
     }
     // Composed Shadow DOM containment check
@@ -656,7 +682,7 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
 
     let hit = window.__nsmElementAt?.(x, y);
     // Ignore our own overlay host if momentarily visible
-    if (hit && hit.id && hit.id.startsWith('nsm-')) {
+    if (hit && idOf(hit).startsWith('nsm-')) {
       const overlayEl = hit as HTMLElement;
       const prevPe = overlayEl.style ? overlayEl.style.pointerEvents : '';
       try {
@@ -678,7 +704,7 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
       occludedBy: {
         ref: hitRef,
         tagName: hit.tagName ? hit.tagName.toLowerCase() : 'unknown',
-        id: hit.id || '',
+        id: idOf(hit),
         className: typeof hit.className === 'string' ? hit.className.trim().slice(0, 100) : '',
         role: getRole(hit),
         text: getLabel(hit).slice(0, 80),
@@ -723,12 +749,12 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
           if (sr && sr.children && sr.children.length > 0) {
             if (visitedNodes > MAX_TRAVERSE_NODES || Date.now() > shadowDeadline) {
               shadowTruncated = true;
-              return el.children || [];
+              return childrenOf(el);
             }
-            return [...Array.prototype.slice.call(sr.children), ...Array.prototype.slice.call(el.children || [])];
+            return [...Array.prototype.slice.call(sr.children), ...childrenOf(el)];
           }
         }
-        return el.children || [];
+        return childrenOf(el);
       }
 
       function includeElement(el: Element) {
@@ -736,7 +762,7 @@ import { hideProtected, isSensitiveField, REDACTED, redactText, secretTexts } fr
         if (['script', 'style', 'meta', 'link', 'title', 'noscript', 'svg', 'path'].includes(tag)) {
           return false;
         }
-        if (el.id && el.id.startsWith('nsm-')) {
+        if (idOf(el).startsWith('nsm-')) {
           return false;
         }
         if (el.getAttribute('aria-hidden') === 'true') return false;
