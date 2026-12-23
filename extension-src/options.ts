@@ -516,9 +516,7 @@ inputById('opt-native-host').addEventListener('change', async (e) => {
 
 (async () => {
   resetUserscriptEditor();
-  if (location.hash === '#userscripts') {
-    activateStudioTab('userscripts');
-  }
+  activateStudioTab(location.hash.slice(1));
   await i18n.init();
   await loadState();
   // The connection and the schedules change by themselves. The fields belong to the person who edits them.
