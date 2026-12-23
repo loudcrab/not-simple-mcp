@@ -64,7 +64,7 @@ export const form_input = defineTool({
 export const computer = defineTool({
   name: 'computer',
   description:
-    'Execute CDP mouse clicks (with Shadow-piercing occlusion/hit-test verification), element-to-element Drag & Drop (start_ref -> ref), wheel scrolls, keyboard shortcuts, text typing, viewport screenshots, or 2x region zoom.',
+    'Execute CDP mouse clicks and long presses (with Shadow-piercing occlusion/hit-test verification), element-to-element Drag & Drop (start_ref -> ref), wheel scrolls, keyboard shortcuts, text typing, viewport screenshots, or 2x region zoom.',
   scope: 'tab',
   risk: ({ action }) =>
     ['screenshot', 'zoom', 'wait', 'scroll_to'].includes(String(action)) ? 'safe_read' : 'interact',
@@ -76,6 +76,7 @@ export const computer = defineTool({
       'double_click',
       'triple_click',
       'middle_click',
+      'long_press',
       'hover',
       'left_click_drag',
       'scroll',
@@ -94,7 +95,7 @@ export const computer = defineTool({
     modifiers: z.string().optional(),
     scroll_direction: z.enum(['up', 'down', 'left', 'right']).optional(),
     scroll_amount: z.number().optional(),
-    duration: z.number().optional(),
+    duration: z.number().describe('Seconds for wait (default: 1) or for holding long_press (default: 1, max: 10).').optional(),
     repeat: z.number().optional(),
     region: z.array(z.number()).optional(),
     failOnOccluded: z.boolean().describe(

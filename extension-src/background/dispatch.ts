@@ -105,7 +105,7 @@ export interface DispatcherDeps {
   handlers: ToolHandlers;
 }
 
-const CLICKS = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click']);
+const CLICKS = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press']);
 const MAY_START_DOWNLOAD = new Set<ToolName>([
   'navigate',
   'computer',

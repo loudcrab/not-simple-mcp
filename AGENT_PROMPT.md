@@ -54,7 +54,7 @@ Whenever a task requires using a browser (web search, reading pages, UI QA, insp
 14. `find`: `{ tabId, query }`
 15. `smart_act`: `{ tabId, instruction, value?, includeSnapshot?: "none"|"diff"|"interactive"|"all" }`
 16. `form_input`: `{ tabId, ref?, selector?, value?, fields?: [{ ref?, selector?, value }], submitKey?, submitRef?, includeSnapshot? }`
-17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
+17. `computer`: `{ tabId, action: "left_click"|"right_click"|"double_click"|"triple_click"|"middle_click"|"long_press"|"hover"|"left_click_drag"|"scroll"|"scroll_to"|"type"|"key"|"wait"|"screenshot"|"zoom", ref?, start_ref?, coordinate?, start_coordinate?, text?, modifiers?, scroll_direction?, scroll_amount?, duration?, repeat?, region?, checkOcclusion?, includeSnapshot?, savePath? }`
 18. `javascript_tool`: `{ tabId, text }`
 19. `execute_page_tool`: `{ tabId, action?: "list"|"call", toolName?, arguments? }`
 20. `get_page_text`: `{ tabId, max_chars? }`

@@ -667,7 +667,7 @@ export class SecurityManager {
       const action = args.action;
       if (
         toolName !== 'computer' ||
-        ['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'type', 'key'].includes(action as string)
+        ['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press', 'type', 'key'].includes(action as string)
       ) {
         const fieldsText = Array.isArray(args.fields)
           ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`).join(' ')
