@@ -75,6 +75,9 @@ test('the source of a React component is the file its stack names, and the answe
   assert.match(vite.sourceNote, /line.*compiled/);
   const next = await seen({ _debugStack: stack('Save (webpack-internal:///(app-pages-browser)/./src/app/(shop)/page.tsx:12:7)') });
   assert.equal(next.source, 'webpack-internal:///(app-pages-browser)/./src/app/(shop)/page.tsx');
+  const chunks = 'http://localhost:3000/_next/static/chunks';
+  const turbopack = await seen({ _debugStack: stack(`exports.jsxDEV (${chunks}/node_modules_next_dist_compiled_8ca6b690._.js:1262:20)`, `Save (${chunks}/src_app_page_tsx_e8c1f8a1._.js:21:7)`) });
+  assert.equal(turbopack.source, '/_next/static/chunks/src_app_page_tsx_e8c1f8a1._.js');
 
   for (const nothing of [{}, { _debugStack: stack(jsx) }, { _debugStack: 'text' }, { _debugStack: { stack: 5 } }]) {
     const { source, sourceNote } = await seen(nothing);
