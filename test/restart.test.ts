@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { settle, startWorker } from './worker.ts';
 
-const { fake, ask, answer, call, fire, restart, tabs, toPages } = await startWorker();
+const { fake, attached, ask, answer, call, fire, restart, tabs, toPages } = await startWorker();
 const own = await fake.tabs.create({ url: 'https://board.example/' });
 const menu = async (menuItemId: string) => {
   void fire('contextMenus.onClicked', { menuItemId }, tabs.get(own.id as number));
@@ -31,6 +31,30 @@ test('a recording goes on, step by step, and is saved whole', async () => {
   const [{ id }] = state.workflows as { id: string }[];
   const { workflow } = await call('s', 'workflow_recorder', { action: 'get', workflowId: id });
   assert.deepEqual((workflow as { steps: { type: string }[] }).steps.map((s) => s.type), ['navigate', 'click', 'input', 'navigate']);
+});
+
+test('a debugger that was attached before the restart leaves the tab, one of somebody else does not matter', async () => {
+  const [mine, foreign, idle] = await Promise.all([1, 2, 3].map(() => fake.tabs.create({ url: 'https://board.example/' })));
+  await fake.debugger.attach({ tabId: mine.id as number });
+  await fake.debugger.attach({ tabId: foreign.id as number });
+  const { detach } = fake.debugger;
+  const asked: number[] = [];
+  fake.debugger.detach = async (target) => {
+    asked.push(target.tabId);
+    if (target.tabId === foreign.id) throw new Error('Debugger is not attached to the tab');
+    await detach(target);
+  };
+  // The last thing a start does.
+  let hasStarted = false;
+  fake.alarms.create = async () => void (hasStarted = true);
+  await restart();
+  await settle();
+  fake.debugger.detach = detach;
+  assert.deepEqual(asked.sort(), [mine.id, foreign.id]);
+  assert.ok(!attached.has(mine.id as number));
+  assert.ok(!asked.includes(idle.id as number));
+  assert.ok(hasStarted);
+  attached.delete(foreign.id as number);
 });
 
 test('a pause of a recording stays a pause', async () => {

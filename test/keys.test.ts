@@ -19,6 +19,8 @@ test('Enter carries the character that submits a form', async () => {
 
 test('names have aliases and symbols have their real key codes', async () => {
   assert.deepEqual(await one('Up'), ['ArrowUp', 'ArrowUp', 38, undefined, 0]);
+  // A checkbox reacts only to the key " ", whatever an agent calls it.
+  for (const alias of ['Space', 'space', 'SPACEBAR']) assert.deepEqual(await one(alias), [' ', 'Space', 32, ' ', 0]);
   assert.deepEqual(await one('.'), ['.', 'Period', 190, '.', 0]);
   assert.deepEqual(await one('('), ['(', 'Digit9', 57, '(', 8]);
   assert.deepEqual(await one('+'), ['+', 'Equal', 187, '+', 8]);
