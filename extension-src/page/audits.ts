@@ -53,7 +53,8 @@ export function auditA11ySeo(limit: number) {
 
   function getEffectiveBg(el: Element): Rgb {
     let cur: Element | null = el;
-    while (cur && cur.nodeType === 1) {
+    // A page can turn the way up into a circle.
+    for (let depth = 0; cur?.nodeType === 1 && depth < 512; depth++) {
       const c = parseRgb(window.getComputedStyle(cur).backgroundColor);
       if (c && c.a > 0.15) return c;
       cur = cur.parentElement;
@@ -99,10 +100,12 @@ export function auditA11ySeo(limit: number) {
   // 4. Duplicate IDs
   const seenIds = new Set();
   document.querySelectorAll('[id]').forEach((el) => {
-    if (el.id && seenIds.has(el.id)) {
-      addIssue('moderate', 'a11y', `Duplicate DOM id="${el.id}"`, el);
+    // Not el.id: in a form that may be a field named "id".
+    const id = el.getAttribute('id');
+    if (id && seenIds.has(id)) {
+      addIssue('moderate', 'a11y', `Duplicate DOM id="${id}"`, el);
     }
-    seenIds.add(el.id);
+    seenIds.add(id);
   });
 
   // 5. Form inputs missing accessible label
@@ -237,7 +240,8 @@ export function readPerformanceInsights() {
   const describeEl = (el?: Element | null) => {
     if (!el || !el.tagName) return null;
     let sel = el.tagName.toLowerCase();
-    if (el.id) sel += `#${el.id}`;
+    const id = el.getAttribute?.('id');
+    if (id) sel += `#${id}`;
     else if (typeof el.className === 'string' && el.className.trim()) {
       sel += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
     }
@@ -417,7 +421,9 @@ export function describeElement(targetRef: string | null, sel: string | null, wa
   let cur: Element | null = el;
   while (cur && cur.nodeType === 1 && pathParts.length < 6) {
     let part = cur.tagName.toLowerCase();
-    if (cur.id) part += `#${cur.id}`;
+    // Not cur.id: in a form that may be a field named "id".
+    const id = cur.getAttribute('id');
+    if (id) part += `#${id}`;
     else if (cur.className && typeof cur.className === 'string') {
       const cls = cur.className.trim().split(/\s+/).slice(0, 2).join('.');
       if (cls) part += `.${cls}`;

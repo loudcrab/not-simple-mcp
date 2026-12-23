@@ -644,7 +644,7 @@ export class InputTools {
   }
 
   async handleUploadImage(tabId: number, args: ToolArgs<'upload_image'>) {
-    const { imageId, base64Data, ref, coordinate, filename = 'image.png' } = args;
+    const { imageId, base64Data, ref, coordinate } = args;
     let base64 = base64Data;
     if (!base64 && imageId) {
       const saved = this.ctx.images.get(imageId);
@@ -653,7 +653,9 @@ export class InputTools {
     }
     if (!base64) throw new Error('Either imageId or base64Data is required for upload_image');
 
-    return this.injectFilesIntoPage(tabId, [{ name: filename, mimeType: 'image/png', base64 }], {
+    // A capture can be a JPEG: a field that takes only one kind looks at the type.
+    const type = base64.startsWith('/9j/') ? 'jpeg' : 'png';
+    return this.injectFilesIntoPage(tabId, [{ name: args.filename || `image.${type}`, mimeType: `image/${type}`, base64 }], {
       ref,
       coordinate,
     });

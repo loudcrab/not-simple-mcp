@@ -162,3 +162,12 @@ test('a drop zone gets the files only when it takes drops, and an image goes the
   await assert.rejects(put({ coordinate: [5000, 50] }), /outside the visible page/);
   assert.equal(events.includes('drop:p'), false);
 });
+
+test('a JPEG picture is uploaded as a JPEG', async () => {
+  const { call, document, page } = openBrowser('<input type="file" accept="image/jpeg">');
+  const ref = page.refOf('input');
+  const input = document.querySelector('input') as HTMLInputElement;
+  await call('upload_image', { ref, base64Data: '/9j/4AAQ' });
+  assert.deepEqual([...(input.files ?? [])].map((file) => [file.name, file.type]), [['image.jpeg', 'image/jpeg']]);
+  await assert.rejects(call('upload_image', { ref, base64Data: 'iVBORw0K' }), /takes image\/jpeg/);
+});
