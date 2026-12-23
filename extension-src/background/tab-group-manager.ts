@@ -771,9 +771,17 @@ export class TabGroupManager {
     try {
       return await askedInPage(tabId, answer);
     } finally {
-      await this.markRunning(sessionId);
-      this.scheduleIdle(sessionId);
+      await this.markAnswered(sessionId);
     }
+  }
+
+  /** The question has ended, whatever became of it. The call may end with it, so the way to idle is planned here. */
+  async markAnswered(sessionId: string) {
+    // "Stop all" ends the session before the question is put away.
+    if (this.sessions.get(sessionId)?.status === 'completed') return;
+    const shown = this.markRunning(sessionId);
+    this.scheduleIdle(sessionId);
+    await shown;
   }
 
   private reportFinished(sessionId: string) {
