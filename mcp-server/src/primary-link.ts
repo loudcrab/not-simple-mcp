@@ -23,10 +23,13 @@ export async function probeHub(port: number): Promise<{ running: boolean; genuin
   }
 }
 
-export function strangerMessage(port: number, status: Record<string, unknown>): string {
-  return status.name === 'not-simple-mcp' && status.version
-    ? `Port ${port} is held by Not Simple MCP ${String(status.version)}${status.hubPid ? ` (process ${String(status.hubPid)})` : ''}, which does not know this hub's key. Restart the agents that were open before the update; the newest hub then takes over.`
-    : `Port ${port} is held by a program that is not the Not Simple MCP hub of this user. Close it or set NSM_PORT.`;
+export function strangerMessage(port: number, { name, version, hubPid }: Record<string, unknown>): string {
+  if (name !== 'not-simple-mcp' || !version) return `Port ${port} is held by a program that is not the Not Simple MCP hub of this user. Close it or set NSM_PORT.`;
+  const end = `${process.platform === 'win32' ? 'taskkill /F /PID' : 'kill'} ${String(hubPid)}`;
+  return (
+    `Port ${port} is held by Not Simple MCP ${String(version)} (process ${String(hubPid)}), which does not know this hub's key. ` +
+    `Close the agents that were open before the update, and if that process still runs, end it: ${end}`
+  );
 }
 
 interface Forward {

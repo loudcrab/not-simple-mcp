@@ -19,7 +19,7 @@ import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, s
 globalThis.crypto ??= webcrypto as typeof globalThis.crypto;
 
 export const HUB_VERSION = VERSION;
-export const DEFAULT_HUB_PORT = Number(process.env.NSM_PORT || process.env.NOT_SIMPLE_MCP_PORT || 18991);
+export const hubPort = () => Number(process.env.NSM_PORT || process.env.NOT_SIMPLE_MCP_PORT || 18991);
 const HOST = '127.0.0.1';
 const HTTP_SESSION_IDLE_MS = 24 * 60 * 60_000;
 const IDLE_CHECK_MS = 60_000;
@@ -34,6 +34,8 @@ const NO_KEY =
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const statusOf = (err: unknown) => (err instanceof NsmError && err.code === 'TOO_LARGE' ? 413 : 400);
 const isExtensionOrigin = (origin = '') => /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+
+export type HubStatus = ReturnType<NotSimpleMcpCoordinator['fullStatus']>;
 
 export class NotSimpleMcpCoordinator {
   public isPrimaryHub = false;
@@ -51,8 +53,9 @@ export class NotSimpleMcpCoordinator {
   private retries = 0;
   private lastError: Error | null = null;
   private closed = false;
+  private running = 0;
 
-  constructor(private readonly port = DEFAULT_HUB_PORT) {
+  constructor(private readonly port = hubPort()) {
     this.link = new PrimaryLink(port, this.identity);
   }
 
@@ -203,7 +206,7 @@ export class NotSimpleMcpCoordinator {
 
     const authorized = isBearer(req.headers.authorization, loadHubKey());
     const route = `${req.method} ${pathname}`;
-    if (route === 'GET /api/status') return sendJson(res, 200, this.status(authorized, req.headers['x-nsm-nonce']));
+    if (route === 'GET /api/status') return sendJson(res, 200, authorized ? this.fullStatus() : this.status(req.headers['x-nsm-nonce']));
     if (!['/mcp', '/api/tool', '/api/pair'].includes(pathname)) return sendJson(res, 404, { error: 'Not found' });
     if (!authorized) {
       req.resume();
@@ -215,9 +218,8 @@ export class NotSimpleMcpCoordinator {
     sendJson(res, 405, { error: 'Method not allowed' });
   }
 
-  private status(authorized: boolean, nonce: unknown) {
+  private status(nonce?: unknown) {
     const browsers = this.browsers?.list() ?? [];
-    const pairings = authorized ? loadPairings() : null;
     return {
       ok: true,
       name: 'not-simple-mcp',
@@ -230,17 +232,21 @@ export class NotSimpleMcpCoordinator {
       extensionConnected: browsers.length > 0,
       connectedBrowsersCount: browsers.length,
       ...(typeof nonce === 'string' ? { proof: statusProof(loadHubKey(), this.port, nonce) } : {}),
-      ...(authorized
-        ? {
-            browsers,
-            activeClientsCount: this.clients.size,
-            httpMcpSessionsCount: this.httpSessions.size,
-            pairedBrowsers: Object.entries(pairings?.browsers ?? {}).map(([browserId, p]) => ({ browserId, label: p.label, pairedAt: p.pairedAt })),
-            pairingFileDamaged: pairings === null,
-            oldExtensionsAllowed: legacyToken() !== null,
-            oldExtensionRefused: this.browsers?.oldExtensionRefused ?? false,
-          }
-        : {}),
+    };
+  }
+
+  /** With what only a holder of the key may know. */
+  fullStatus() {
+    const pairings = loadPairings();
+    return {
+      ...this.status(),
+      browsers: this.browsers?.list() ?? [],
+      activeClientsCount: this.clients.size,
+      httpMcpSessionsCount: this.httpSessions.size,
+      pairedBrowsers: Object.entries(pairings?.browsers ?? {}).map(([browserId, { label, pairedAt }]) => ({ browserId, label, pairedAt })),
+      pairingFileDamaged: pairings === null,
+      oldExtensionsAllowed: legacyToken() !== null,
+      oldExtensionRefused: this.browsers?.oldExtensionRefused ?? false,
     };
   }
 
@@ -358,7 +364,21 @@ export class NotSimpleMcpCoordinator {
   callExtensionTool = (sessionId: string, tool: string, args: Args = {}, options: CallOptions = {}): Promise<unknown> =>
     this.dispatch(sessionId, tool, absolutePaths(tool, args, process.cwd()), options);
 
-  private async dispatch(sessionId: string, tool: string, { sessionId: _claimed, ...args }: Args, options: CallOptions): Promise<unknown> {
+  /** Whether a call of anybody is under way. */
+  get busy() {
+    return this.running > 0;
+  }
+
+  private async dispatch(sessionId: string, tool: string, args: Args, options: CallOptions): Promise<unknown> {
+    this.running++;
+    try {
+      return await this.route(sessionId, tool, args, options);
+    } finally {
+      this.running--;
+    }
+  }
+
+  private async route(sessionId: string, tool: string, { sessionId: _claimed, ...args }: Args, options: CallOptions): Promise<unknown> {
     const deadline = Date.now() + TAKEOVER_WAIT_MS;
     while (!this.isPrimaryHub && !this.link.connected && !this.closed && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));

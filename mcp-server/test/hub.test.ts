@@ -55,7 +55,7 @@ describe('access', () => {
     const second = new NotSimpleMcpCoordinator(other);
     open.push(second);
     await second.start();
-    await assert.rejects(soon(second.callExtensionTool('s', 'tabs_context_mcp') as Promise<unknown>, 8000), /2\.4\.0 \(process 42\).*Restart the agents/);
+    await assert.rejects(soon(second.callExtensionTool('s', 'tabs_context_mcp') as Promise<unknown>, 8000), /2\.4\.0 \(process 42\).*Close the agents/);
     assert.deepEqual(seen.filter(Boolean), []);
   });
 
