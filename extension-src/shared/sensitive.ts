@@ -191,7 +191,6 @@ const MEASURE_RE = oneOf(
   ' (?:токенов|дн(?:и|еи)|час[аов]*|минут[аы]?|секунд[аы]?|срок[а-я]*|длина|лимит|tagen?|stunden|minuten|sekunden|dias|horas|minutos|segundos|jetons|jours|heures|secondes|giorni|ore|minuti|secondi|hari|jam|menit|detik) ',
   '(?:lange|dauer) |दिन|घंटे|मिनट|सेकंड|日数|時間|分数|秒|文字数|일수|시간|(?:일|분|초) $'
 );
-const UNIT_RE = /^ (?:tokens|токенов|jetons) $/;
 /** A label about a size, so that the one word in brackets behind it is its unit: "Context size (tokens)". */
 const SIZE_RE = /size|length|limit|budget|context|contest|dimens|lungh|ukuran|panjang|batas|jumlah|サイズ|長|上限|コンテキスト|크기|길이|한도|컨텍스트|आकार|सीमा|लंबाई/;
 /** Two things in one label: "Login / Card number", "Card number, 16 digits". */
@@ -270,7 +269,7 @@ function isSecretLabel(label: string): boolean {
   const parts = label.split(PARTS_RE);
   const said = parts.map(saidIn);
   // "Chunk size (tokens)": a unit asks for nothing.
-  const at = said.findIndex((part, i) => namesSecret(part) && !(i && (UNIT_RE.test(part) || (/^ \S+ $/.test(part) && SIZE_RE.test(said[0])))));
+  const at = said.findIndex((part, i) => namesSecret(part) && !(i && /^ \S+ $/.test(part) && SIZE_RE.test(said[0])));
   const asked = said[at];
   if (!asked || asked.length > (TYPE_RE.test(asked) ? MAX_QUESTION : MAX_LABEL)) return false;
   if (OTHER_CARD_RE.test(asked) && !parts[at].split(PHRASES_RE).map(saidIn).some((phrase) => namesSecret(phrase) && !OTHER_CARD_RE.test(phrase))) return false;

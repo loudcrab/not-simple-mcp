@@ -52,7 +52,7 @@ export const LABELS: Record<string, Lists> = {
       ...l(`Client ID|JWKS URL|JWT algorithm|JWT issuer|Token audience|Token issuer|Token introspection endpoint|Token lifetime in seconds|Access token lifetime (seconds)|Access token lifetime`),
       ...l(`Refresh token lifetime|Refresh token expiration|Token type|Token scopes|Password field selector|Password column|Password attribute|OTP email subject|OTP message template|SMS code template`),
       ...l(`Verification code expiration (minutes)|Password reset email subject|Login page title|Login redirect URL|Pass mark|Passing grade|Max password age|Password history|Failed password attempts`),
-      ...l(`Number of backup codes|Number of recovery codes|Max new tokens|Token count|Max tokens to sample|Max completion tokens|Thinking budget (tokens)|Context window (tokens)|Chunk size (tokens)`),
+      ...l(`Number of backup codes|Number of recovery codes|Max new tokens|Token count|Max tokens to sample|Max completion tokens|Thinking budget (tokens)|Context window (tokens)|Chunk size (tokens)|Monthly usage (tokens)`),
       ...l(`Chunk size in tokens|Chunk overlap (tokens)|Tokens per day|Price per token|Price per million tokens|Input token price|Token amount|Token allocation|Token quantity|Contract address`),
       ...l(`Master password hint|Passkey name|Item name|Word separator|Number of words in passphrase|Words in passphrase|Digits in the PIN|Vault name|Session name|Session cookie name|Cookie name`),
       ...l(`Header name for the API key|API key header|API key prefix|Pin this note|Pinned message|Passengers|Boarding pass|Ski pass type|Zip code|Coupon code (optional)|Expiration (days)`),
