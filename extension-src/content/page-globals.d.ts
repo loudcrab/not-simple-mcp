@@ -97,7 +97,6 @@ declare global {
   interface Window {
     __nsmBgClickGuard?: boolean;
     __nsmWorkflowRecorderActive?: boolean;
-    __nsmWorkflowRecorderSkipSensitive?: boolean;
     __nsmTeardownWorkflowRecorder?: () => void;
     __nsmElementMap: Record<string, WeakRef<Element>>;
     __nsmElementReverseMap: WeakMap<Element, string>;

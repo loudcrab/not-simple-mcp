@@ -149,7 +149,7 @@ test('the value typed before Enter is recorded before Enter, and once', () => {
   // Events made by a test are never trusted, so the recorder runs without that one check.
   const source = String(startWorkflowRecorder);
   assert.equal(source.split('!e.isTrusted').length, 5);
-  page.run(source.replaceAll('!e.isTrusted', 'false') as never, true, 'Recording', '');
+  page.run(source.replaceAll('!e.isTrusted', 'false') as never, 'Recording', '');
   const input = page.document.querySelector('input') as HTMLInputElement;
   const { Event, KeyboardEvent, MouseEvent } = page.window;
   const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -206,4 +206,128 @@ test('a scheduled run that fails is written down as failed', async () => {
   await workflows.handleAlarm({ name: alarmName } as chrome.alarms.Alarm);
   assert.match(workflows.schedules.get(id)?.lastStatus || '', /^error: step 2/);
   assert.equal(tabs.size, 0);
+});
+
+const CITY = 'input[name="city"]';
+const inField = ({ pageOf }: ReturnType<typeof browser>, tabId: number) => (pageOf(tabId).document.querySelector(CITY) as HTMLInputElement).value;
+
+test('a replay without a value for a {{variable}} starts nothing and says what to pass', async () => {
+  const env = browser();
+  const { call, openTab, save, tabs, commands } = env;
+  const tabId = await openTab(SITE);
+  const workflowId = await save([{ type: 'key', key: 'Escape' }, { type: 'input', selector: CITY, value: '{{city}}, {{land}}' }]);
+  commands.length = 0;
+  for (const variables of [undefined, { city: 'Riga' }, { city: 'Riga', land: null }]) {
+    await assert.rejects(call('workflow_recorder', { action: 'run', workflowId, tabId, variables }), (err: Error) => /land/.test(err.message) && /variables/.test(err.message) && /\{"(city|land)": "\{\{\1\}\}"\}/.test(err.message));
+  }
+  assert.deepEqual([commands.length, inField(env, tabId), tabs.size], [0, '', 1]);
+  // A text that really has {{city}} in it.
+  const { status } = await call<Run>('workflow_recorder', { action: 'run', workflowId, tabId, variables: { city: '{{city}}', land: 'LV' } });
+  assert.deepEqual([status, inField(env, tabId)], ['ok', '{{city}}, LV']);
+});
+
+test('a {{variable}} in the address a replay opens is filled in', async () => {
+  const { call, save, tabs } = browser();
+  const run = async (args: object) => {
+    const { tabId, results } = await call<Run & { tabId: number; results: { url?: string }[] }>('workflow_recorder', { action: 'run', ...args });
+    return [tabs.get(tabId)?.url, results[0]?.url];
+  };
+  const workflowId = await save([{ type: 'navigate', url: `${SITE}{{id}}` }]);
+  assert.deepEqual(await run({ workflowId, variables: { id: 42 } }), [`${SITE}42`, `${SITE}42`]);
+  assert.deepEqual(await run({ workflowId, startUrl: `${SITE}other/{{n}}`, variables: { n: 7 } }), [`${SITE}other/7`, `${SITE}other/7`]);
+  const open = tabs.size;
+  await assert.rejects(call('workflow_recorder', { action: 'run', workflowId }), /id/);
+  assert.equal(tabs.size, open);
+});
+
+test('a workflow that needs a value is not scheduled, because a schedule has none to give', async () => {
+  const { call, save, workflows } = browser();
+  const workflowId = await save([{ type: 'navigate', url: `${SITE}{{id}}` }, { type: 'key', key: 'Enter' }]);
+  await assert.rejects(call('workflow_recorder', { action: 'schedule', workflowId }), /id/);
+  assert.equal(workflows.schedules.size, 0);
+  await call('workflow_recorder', { action: 'schedule', workflowId, startUrl: SITE });
+  assert.equal(workflows.schedules.size, 1);
+});
+
+test('a batch and an exported test say which values are still to be put in', async () => {
+  const { call, save } = browser();
+  const note = async (action: string, workflowId: string) => (await call<{ note?: string }>('workflow_recorder', { action, workflowId })).note;
+  const withVariable = await save([{ type: 'input', selector: CITY, value: '{{city}}' }]);
+  const without = await save([{ type: 'input', selector: CITY, value: 'Riga' }]);
+  for (const action of ['to_batch', 'export_playwright']) {
+    assert.match((await note(action, withVariable)) ?? '', /\{\{city\}\}/);
+    assert.equal(await note(action, without), undefined);
+  }
+});
+
+test('a recording that the page cannot take part in is an error and leaves nothing behind', async () => {
+  const { call, openTab, fake, workflows, areas } = browser();
+  const tabId = await openTab(SITE);
+  const { executeScript } = fake.scripting;
+  fake.scripting.executeScript = async () => { throw new Error('Cannot access contents of the page.'); };
+  await assert.rejects(call('workflow_recorder', { action: 'start', tabId }), /Cannot access contents/);
+  fake.scripting.executeScript = executeScript;
+  assert.equal(workflows.activeRecordings.size, 0);
+  assert.deepEqual(areas.session.nsmRecordings, []);
+  await call('workflow_recorder', { action: 'start', tabId });
+  assert.equal(workflows.activeRecordings.size, 1);
+});
+
+test('an agent neither replaces nor stops a recording that somebody else has started on its tab', async () => {
+  const { call, openTab, workflows, pageOf } = browser();
+  const tabId = await openTab(SITE);
+  await workflows.startRecording(tabId, { name: 'of the person' });
+  await workflows.recordIncomingStep(tabId, { type: 'click', selector: '#a', label: 'One' } as never);
+  await assert.rejects(call('workflow_recorder', { action: 'start', tabId }), (err: Error) => /already/.test(err.message) && !err.message.includes('of the person'));
+  for (const args of [{ action: 'stop', save: false }, { action: 'stop' }, { action: 'pause' }, { action: 'resume' }]) {
+    await assert.rejects(call('workflow_recorder', { ...args, tabId }), /somebody else/i, JSON.stringify(args));
+  }
+  assert.ok(pageOf(tabId).document.getElementById('nsm-recording'));
+  const { workflow } = await workflows.stopRecording(tabId);
+  assert.deepEqual([workflow.name, workflow.steps.map((s) => s.type)], ['of the person', ['navigate', 'click']]);
+});
+
+test('a second start keeps the steps of the first, and after a stop a new one begins', async () => {
+  const { call, openTab, workflows } = browser();
+  const tabId = await openTab(SITE);
+  await call('workflow_recorder', { action: 'start', tabId, name: 'one' });
+  await workflows.recordIncomingStep(tabId, { type: 'click', selector: '#a', label: 'One' } as never);
+  await assert.rejects(call('workflow_recorder', { action: 'start', tabId, name: 'two' }), /already.*stop/i);
+  const { workflow } = await call<{ workflow: { name: string; steps: object[] } }>('workflow_recorder', { action: 'stop', tabId });
+  assert.deepEqual([workflow.name, workflow.steps.length], ['one', 2]);
+  await call('workflow_recorder', { action: 'start', tabId, name: 'two' });
+  assert.equal(workflows.activeRecordings.get(tabId)?.name, 'two');
+});
+
+test('a workflow needs steps or an address to open', async () => {
+  const { call, workflows } = browser();
+  for (const steps of [undefined, []]) await assert.rejects(call('workflow_recorder', { action: 'save', name: 'Empty', steps }), /steps.*startUrl/);
+  assert.equal(workflows.workflows.size, 0);
+  await call('workflow_recorder', { action: 'save', name: 'Open', startUrl: SITE });
+  const { status } = await call<Run>('workflow_recorder', { action: 'run', name: 'Open' });
+  assert.equal(status, 'ok');
+});
+
+test('a secret is left out of every recording, and an older one that has the word [REDACTED] in its place types nothing', async () => {
+  const env = browser();
+  const { call, openTab, workflows, areas, pageOf } = env;
+  areas.local.nsmWorkflows = [{ id: 'old', name: 'Old', steps: [{ type: 'input', selector: CITY, label: 'city', value: '[REDACTED]' }, { type: 'input', selector: CITY, value: 'Riga' }, { type: 'input', selector: CITY, label: 'city', value: '[REDACTED]' }] }];
+  const tabId = await openTab(SITE);
+  const listeners = new Map<string, (event: object) => void>();
+  const { document, chrome } = pageOf(tabId);
+  document.addEventListener = (type: string, listener: never) => void listeners.set(type, listener);
+  chrome.runtime.sendMessage = async (m) => void (await workflows.recordIncomingStep(tabId, (m as { step: never }).step));
+  // The option of earlier versions changes nothing.
+  await call('workflow_recorder', { action: 'start', tabId, name: 'w', skipSensitiveInputs: false });
+  const field = document.querySelector(CITY) as HTMLInputElement;
+  Object.assign(field, { type: 'password', value: 'made-up-phrase' });
+  listeners.get('change')?.({ isTrusted: true, target: field });
+  const { workflow } = await call<{ workflow: { id: string; steps: { leftOut?: boolean; value?: string }[] } }>('workflow_recorder', { action: 'stop', tabId });
+  assert.deepEqual([workflow.steps.at(-1)?.leftOut, workflow.steps.at(-1)?.value], [true, undefined]);
+  for (const [workflowId, statuses, kept] of [[workflow.id, ['ok', 'skipped'], 'made-up-phrase'], ['old', ['skipped', 'ok', 'skipped'], 'Riga']] as const) {
+    const out = await call<Run & { note?: string }>('workflow_recorder', { action: 'run', workflowId, tabId });
+    assert.deepEqual([out.results.map((r) => r.status), inField(env, tabId)], [statuses, kept]);
+    assert.match(out.note ?? '', /secret/);
+    for (const action of ['to_batch', 'export_playwright', 'get']) assert.doesNotMatch(JSON.stringify(await call('workflow_recorder', { action, workflowId })), /REDACTED|made-up/, action);
+  }
 });
