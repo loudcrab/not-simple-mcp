@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, test, type TestContext } from 'node:test';
+import { describe, test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
 import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
@@ -11,13 +11,8 @@ import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFil
 const STATE = pathToFileURL(path.resolve(import.meta.dirname, '../src/state.ts')).href;
 /** What the module says in a process that has not seen this home yet. */
 const fresh = (n = Math.random()) => import(`${STATE}?${n}`) as Promise<typeof import('../src/state.ts')>;
-const homes: string[] = [];
-after(() => {
-  for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
-});
 function newHome(files: Record<string, string> = {}) {
   const home = tempHome({ oldToken: false });
-  homes.push(home);
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.join(home, '.not-simple-mcp'), { recursive: true });
     fs.writeFileSync(path.join(home, '.not-simple-mcp', name), text);
@@ -38,60 +33,41 @@ function holders(dir: string): string[][] {
   return lists.map((list) => [...list.matchAll(/;([^;)]*)\)/g)].map(([, who]) => (names.includes(who) ? 'user' : who)).sort());
 }
 
-test('the folder is made private while other processes write to it', { skip: process.platform !== 'win32' }, async () => {
-  const at = newHome({ 'hub-key': 'x' });
-  const busy = `const fs = require('node:fs');
-    for (let n = 0; ; n++) try { fs.writeFileSync(process.argv[1] + n, 'x'); fs.rmSync(process.argv[1] + n, { force: true }); } catch {}`;
-  const writers = ['a', 'b'].map((name) => spawn(process.execPath, ['-e', busy, at(name)], { stdio: 'ignore' }));
-  try {
-    const { secureDir, stateDir } = await fresh();
-    assert.equal(stateDir(), at('.'));
-    await new Promise((r) => setTimeout(r, 300));
-    for (let i = 0; i < 8; i++) {
-      spawnSync('icacls', [at('.'), '/inheritance:e']);
-      secureDir();
+const PROCESSES = 6;
+/** Runs `work` in several processes at the same moment, once in every home. Returns what each process got. */
+async function atOnce<T>(homesOfRounds: string[], work: string): Promise<T[][]> {
+  // Each round is a new home and a new copy of the module, and all processes wait for the same moment.
+  const code = `
+    const at = Number(process.argv[1]); const results = [];
+    for (const [r, home] of ${JSON.stringify(homesOfRounds)}.entries()) {
+      process.env.HOME = process.env.USERPROFILE = home;
+      const state = await import(${JSON.stringify(STATE)} + '?' + r);
+      while (Date.now() < at + r * 600) {}
+      results.push(${work});
     }
-  } finally {
-    for (const writer of writers) writer.kill();
-  }
-  assert.deepEqual(holders(at('hub-key')), [['BA', 'SY', 'user']]);
-});
+    console.log(JSON.stringify(results));`;
+  const at = Date.now() + 1500;
+  return Promise.all(
+    Array.from({ length: PROCESSES }, async () => {
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code, String(at)], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      await new Promise((resolve) => child.on('close', resolve));
+      return JSON.parse(out) as T[];
+    })
+  );
+}
 
 describe('the hub key', () => {
   test('is the same for all processes that start at the same moment', async () => {
-    const home = tempHome();
-    homes.push(home);
-    const rounds = 6;
-    // Each round is a new home and a new copy of the module, and all processes wait for the same moment.
-    const code = `
-      const at = Number(process.argv[1]); const keys = [];
-      for (let r = 0; r < ${rounds}; r++) {
-        process.env.HOME = process.env.USERPROFILE = ${JSON.stringify(home)} + '/' + r;
-        const { loadHubKey } = await import(${JSON.stringify(STATE)} + '?' + r);
-        while (Date.now() < at + r * 600) {}
-        keys.push(loadHubKey());
-      }
-      console.log(JSON.stringify(keys));`;
-    for (let r = 0; r < rounds; r++) {
-      fs.mkdirSync(path.join(home, String(r), '.not-simple-mcp'), { recursive: true });
-      fs.writeFileSync(path.join(home, String(r), '.not-simple-mcp', 'bridge-token'), TOKEN);
-    }
-    const at = Date.now() + 1500;
-    const results = await Promise.all(
-      Array.from({ length: 6 }, async () => {
-        const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code, String(at)], { stdio: ['ignore', 'pipe', 'inherit'] });
-        let out = '';
-        child.stdout.on('data', (d) => (out += d));
-        await new Promise((resolve) => child.on('close', resolve));
-        return out;
-      })
-    );
+    const folders = Array.from({ length: 6 }, () => newHome({ 'bridge-token': TOKEN }));
+    const results = await atOnce<string>(folders.map((at) => path.dirname(at('.'))), 'state.loadHubKey()');
     const [first] = results;
-    assert.equal((JSON.parse(first) as string[]).length, rounds);
+    assert.equal(first.length, folders.length);
     assert.deepEqual(results, results.map(() => first));
-    for (let r = 0; r < rounds; r++) {
-      assert.match(fs.readFileSync(path.join(home, String(r), '.not-simple-mcp', 'hub-key'), 'utf8'), /^[0-9a-f]{64}\nold extensions allowed\n$/);
-      assert.deepEqual(fs.readdirSync(path.join(home, String(r), '.not-simple-mcp')).sort(), ['bridge-token', 'hub-key']);
+    for (const at of folders) {
+      assert.match(fs.readFileSync(at('hub-key'), 'utf8'), /^[0-9a-f]{64}\nold extensions allowed\n$/);
+      assert.deepEqual(fs.readdirSync(at('.')).sort(), ['bridge-token', 'hub-key']);
     }
   });
 
@@ -219,6 +195,32 @@ describe('the state folder of a hub', () => {
     }
     await until('the other hub is gone', () => other.exitCode !== null || other.signalCode !== null);
     assert.equal(secureDir(), true);
+    for (const list of holders(stateFile('.'))) assert.deepEqual(list, ['BA', 'SY', 'user']);
+  });
+
+  test('is closed by one of the hubs that start together, and the others find it closed', { skip: process.platform !== 'win32' && 'POSIX sets the mode of the folder alone' }, async () => {
+    const folders = Array.from({ length: 4 }, () => newHome({ 'hub-key': `${'b'.repeat(64)}\n`, 'pairings.json': '{}' }));
+    // An entry on the folder itself goes only with a reset, which opens the folder for a moment.
+    for (const at of folders) spawnSync('icacls', [at('.'), '/grant', '*S-1-1-0:(OI)(CI)R'], { windowsHide: true });
+    const results = await atOnce<boolean>(folders.map((at) => path.dirname(at('.'))), 'state.secureDir()');
+    for (const [r, at] of folders.entries()) {
+      assert.equal(results.filter((closedByOthers) => !closedByOthers[r]).length, 1, JSON.stringify(results));
+      for (const list of holders(at('.'))) assert.deepEqual(list, ['BA', 'SY', 'user']);
+      assert.deepEqual(fs.readdirSync(path.dirname(at('.'))), ['.not-simple-mcp']);
+    }
+  });
+
+  test('that cannot be closed stops the start of a hub', async (t) => {
+    const { SystemRoot } = process.env;
+    t.after(() => void (SystemRoot && (process.env.SystemRoot = SystemRoot)));
+    await assert.rejects(
+      restartHub(() => {
+        fs.chmodSync(stateFile('.'), 0o755);
+        t.mock.method(fs, 'chmodSync', () => assert.fail('not permitted'));
+        if (SystemRoot) process.env.SystemRoot = stateFile('no Windows here');
+      }),
+      /not permitted|did not name the current user/
+    );
   });
 
   test('takes a new pairing even when Windows refuses to move a file for a moment', async (t) => {

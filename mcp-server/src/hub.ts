@@ -65,11 +65,7 @@ export class NotSimpleMcpCoordinator {
 
   async start(): Promise<{ mode: 'primary-hub' | 'secondary-client'; port: number }> {
     loadHubKey();
-    try {
-      if (!secureDir()) this.log(`Other accounts had access to ${stateDir()} until now. If you do not trust them, close the agents, delete the folder and pair again.`);
-    } catch (err) {
-      this.log(messageOf(err));
-    }
+    if (!secureDir()) this.log(`Other accounts had access to ${stateDir()} until now. If you do not trust them, close the agents, delete the folder and pair again.`);
     await this.elect(true);
     return { mode: this.isPrimaryHub ? 'primary-hub' : 'secondary-client', port: this.port };
   }
