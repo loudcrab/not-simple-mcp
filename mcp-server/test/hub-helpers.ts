@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import type { EventEmitter } from 'node:events';
+import { type EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import os from 'node:os';
@@ -37,17 +37,21 @@ export function tempHome({ oldToken = true } = {}): string {
   return home;
 }
 
-export async function freePort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+/** A port nobody listens on, below those the system hands out itself: it gives one of these to two processes within a millisecond. */
+export async function freePort(from = 20_000): Promise<number> {
+  for (;;) {
+    const port = from + Math.floor(Math.random() * 6_000);
+    const server = createServer().listen(port, '127.0.0.1');
+    if (!(await once(server, 'listening').then(() => true, () => false))) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function until(what: string, ready: () => unknown, ms = 5000) {
+/** The limit only ends a test that hangs. A process on a busy computer needs many seconds to start. */
+export async function until(what: string, ready: () => unknown, ms = 30_000) {
   for (const end = Date.now() + ms; !(await ready()); await sleep(20)) if (Date.now() > end) throw new Error(`Never happened: ${what}`);
 }
 
