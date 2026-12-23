@@ -24,7 +24,7 @@ import {
 } from '../../protocol/messages.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { HOW_TO_PAIR, finishCall, mapCalls, prepareCall, readUpload, toolDef, uploadPathsOf, type Args } from './files.ts';
-import { hubIdOf, legacyToken, loadHubKey, loadPairings, savePairing, type Pairings } from './state.ts';
+import { hubIdOf, legacyToken, loadHubKey, loadPairings, saveLabel, savePairing, type Pairings } from './state.ts';
 
 const PING_EVERY_MS = 15_000;
 /** A browser that lost its hub needs a moment to find the new one. */
@@ -89,7 +89,8 @@ const notSaved = (err: unknown) =>
 
 const isOpen = (ws: WebSocket) => ws.readyState === WebSocket.OPEN;
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const named = (p: { browserId: string; label: string }) => `${p.browserId} (${p.label})`;
+type Named = Pick<PairedBrowser, 'browserId' | 'label'>;
+const named = (p: Named) => `${p.browserId} (${p.label})`;
 
 /** Minutes for calls that wait for a person, those inside a batch included. */
 export function callTimeoutMs(tool: string, args: Args): number {
@@ -269,6 +270,16 @@ export class BrowserLinks {
     for (const requestId of held) this.send(ws, { type: 'CANCEL_CALL', requestId, reason: 'timeout' });
     for (const sessionId of this.away.get(browserId) ?? []) this.send(ws, { type: 'SESSION_DISCONNECTED', sessionId });
     this.away.delete(browserId);
+    this.keepLabel(peer);
+  }
+
+  /** Calls go by this name while the browser is away. */
+  private keepLabel({ browserId, label }: Named) {
+    try {
+      saveLabel(browserId, label);
+    } catch (err) {
+      this.log(`The name of ${browserId} was not saved: ${messageOf(err)}`);
+    }
   }
 
   private onMessage(peer: Peer, raw: RawData) {
@@ -382,46 +393,53 @@ export class BrowserLinks {
     }));
   }
 
-  private notFound(what: string) {
+  /** `away` are the paired browsers that were meant. */
+  private notFound(what: string, away: Named[] = [], next = 'Choose one with browser_targets action="select".') {
     const available = this.connected().map(named).join(', ') || 'none';
-    return new NsmError('BROWSER_NOT_FOUND', `${what} Connected: ${available}. Choose one with browser_targets action="select".`);
+    const instead = away.length ? `${away.map(named).join(' or ')} is paired but not connected now, and another one has other tabs and sign-ins. Ask the user to open it.` : next;
+    return new NsmError('BROWSER_NOT_FOUND', `${what} Connected: ${available}. ${instead}`);
   }
 
-  /** Paired browsers that are not connected, under the names they had when they were paired. null when the list cannot be read now. */
-  private absent(): { browserId: string; label: string }[] | null {
+  /** Paired browsers that are not connected, under the names they had last. null when the list cannot be read now or is damaged. */
+  private absent(): Named[] | null {
     const here = new Set(this.connected().map((p) => p.browserId));
     try {
-      return Object.entries(loadPairings()?.browsers ?? {})
-        .filter(([browserId]) => !here.has(browserId))
-        .map(([browserId, { label }]) => ({ browserId, label }));
+      const paired = loadPairings()?.browsers;
+      return paired
+        ? Object.entries(paired)
+            .filter(([browserId]) => !here.has(browserId))
+            .map(([browserId, { label }]) => ({ browserId, label }))
+        : null;
     } catch {
       return null;
     }
   }
 
   /**
-   * The connected browsers that fit best: by the exact id, then by the exact label, then by a part of either.
-   * None when an absent one fits better: a call for it must not go to another browser.
+   * The browsers that fit best: by the exact id, then by the exact label, then by a part of either.
+   * With only absent ones among them the call must not go to another browser.
    */
-  private fitting(query: string, absent = this.absent()): Peer[] {
+  private fitting(query: string, absent: Named[] | null): { here: Peer[]; away: Named[] } {
     const wanted = query.trim().toLowerCase();
-    const tests: ((p: { browserId: string; label: string }) => boolean)[] = [
+    const tests: ((p: Named) => boolean)[] = [
       (p) => p.browserId.toLowerCase() === wanted,
       (p) => p.label.toLowerCase() === wanted,
       (p) => wanted !== '' && (p.browserId.toLowerCase().includes(wanted) || p.label.toLowerCase().includes(wanted)),
     ];
-    for (const test of tests) {
-      const fits = this.connected().filter(test);
-      if (fits.length > 0 || absent?.some(test)) return fits;
+    // A part of a name may belong to a browser of the list that nobody can read.
+    for (const test of absent ? tests : tests.slice(0, 2)) {
+      const [here, away] = [this.connected().filter(test), absent?.filter(test) ?? []];
+      if (here.length > 0 || away.length > 0) return { here, away };
     }
-    return [];
+    return { here: [], away: [] };
   }
 
   private find(query: string): Peer {
-    const fits = this.fitting(query);
-    if (fits.length > 1) throw this.notFound(`'${query}' fits several browsers.`);
-    if (fits.length === 0) throw this.notFound(`No connected browser matches '${query}'.`);
-    return fits[0];
+    const absent = this.absent();
+    const { here, away } = this.fitting(query, absent);
+    if (here.length > 1) throw this.notFound(`'${query}' fits several browsers.`);
+    if (here.length === 1) return here[0];
+    throw this.notFound(`No connected browser matches '${query}'.`, away, absent ? undefined : 'The list of paired browsers cannot be read now, so only an id or a whole name counts.');
   }
 
   private target(sessionId: string, requested: unknown): Peer {
@@ -434,7 +452,9 @@ export class BrowserLinks {
       return peer;
     }
     const missing = own || this.chosenDefault;
-    if (missing && this.connected().length > 0) throw this.notFound(`The browser of this session, ${missing}, is not connected.`);
+    if (missing && this.connected().length > 0) {
+      throw this.notFound(`The browser of this session, ${missing}, is not connected.`, this.absent()?.filter((p) => p.browserId === missing));
+    }
     if (this.oldExtensionRefused) throw new NsmError('NOT_CONNECTED', OLD_REFUSED);
     throw new NsmError('NOT_CONNECTED', 'No browser is connected to the hub. Check that the Not Simple MCP extension is enabled in Chrome, or run: not-simple-mcp doctor');
   }
@@ -455,7 +475,7 @@ export class BrowserLinks {
     if (this.connected().length === 0) return true;
     if (!query) return false;
     const absent = this.absent();
-    return absent?.length !== 0 && this.fitting(query, absent).length === 0;
+    return absent?.length !== 0 && this.fitting(query, absent).here.length === 0;
   }
 
   /** Waits for the browser of a call, but not longer than somebody waits for the call. */
@@ -530,7 +550,7 @@ export class BrowserLinks {
   async targets(sessionId: string, args: Args, options?: CallOptions): Promise<unknown> {
     const action = args.action || 'list';
     const label = String(args.label || '').trim();
-    await this.browserFor(args.browserId || (action === 'select' && label), options);
+    await this.browserFor(action === 'select' ? args.browserId || label : action === 'rename' && args.browserId, options);
     if (action === 'list') {
       const browsers = this.list(sessionId);
       return { connectedCount: browsers.length, selectedBrowserId: browsers.find((b) => b.selected)?.browserId ?? null, browsers };
@@ -553,6 +573,7 @@ export class BrowserLinks {
       const renamed = answer?.label || label;
       // It may have connected again before it answered.
       (this.peers.get(peer.browserId) ?? peer).label = renamed;
+      this.keepLabel({ browserId: peer.browserId, label: renamed });
       return { status: 'renamed', browserId: peer.browserId, label: renamed };
     }
     throw new NsmError('INVALID_ARGS', `Unknown browser_targets action: ${String(action)}`);
