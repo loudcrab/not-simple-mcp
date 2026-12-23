@@ -306,14 +306,23 @@ describe('another program on the port', () => {
     assert.deepEqual([me.ran, me.left, me.local.nsmBrowserLabel], [[], [], undefined]);
   });
 
-  test('one that takes the connection and never says a word is no hub of this version', { todo: 'the bridge waits for the WebSocket itself without a limit' }, async () => {
+  test('one that takes the connection and never says a word is no hub of this version', async () => {
     shorten('setTimeout', HANDSHAKE_TIMEOUT_MS, 200);
     await hub.close();
-    const silent = net.createServer(() => {});
+    const taken: net.Socket[] = [];
+    const silent = net.createServer((socket) => void taken.push(socket.resume().on('error', () => {})));
     await new Promise<void>((resolve) => silent.listen(port, '127.0.0.1', resolve));
-    open.push({ close: () => silent.close() });
+    const leave = () => (taken.forEach((socket) => socket.destroy()), silent.close());
+    open.push({ close: leave });
     const me = await new Browser().start();
     await me.reaches('version-mismatch', 3000);
+    assert.match(me.bridge.view().detail, /does not answer as a hub/);
+    await until('the extension hangs up', () => taken[0].destroyed);
+    await until('the next try', () => taken.length > 1);
+    await until('it hangs up again', () => taken[1].destroyed);
+    leave();
+    await restartHub();
+    await me.reaches('unpaired');
   });
 });
 

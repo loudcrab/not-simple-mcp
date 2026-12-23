@@ -15,10 +15,5 @@ export class BrowserSocket extends WebSocket {
 }
 Object.assign(globalThis, { WebSocket: BrowserSocket });
 
-/** A service worker just ends. Here its search for the hub and its long timers would hold the test process. */
+/** A service worker just ends. Here its search for the hub would hold the test process. */
 after(() => void Object.assign(globalThis, { WebSocket: NoSocket }));
-const realSetTimeout = globalThis.setTimeout;
-globalThis.setTimeout = ((act: () => void, ms = 0, ...rest: []) => {
-  const timer = realSetTimeout(act, ms, ...rest);
-  return ms > 5000 ? timer.unref() : timer;
-}) as typeof setTimeout;

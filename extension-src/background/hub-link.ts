@@ -48,7 +48,22 @@ const answersHttp = (address: URL) =>
     () => false
   );
 
+/** A program that takes the port and stays silent is no hub of this version, whatever it is asked. */
+async function inTime<T>(answer: Promise<T>, port: number): Promise<T> {
+  const late = Promise.withResolvers<never>();
+  const timer = setTimeout(
+    () => late.reject(new LinkError('version-mismatch', `The program on port ${port} does not answer as a hub of protocol ${PROTOCOL_VERSION}.`)),
+    HANDSHAKE_TIMEOUT_MS
+  );
+  try {
+    return await Promise.race([answer, late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function openSocket(address: URL, signal: AbortSignal): Promise<HubPipe> {
+  const port = Number(address.port) || 80;
   const ws = new WebSocket(`${address.href}?v=${PROTOCOL_VERSION}`);
   const opened = Promise.withResolvers<boolean>();
   let end = () => {};
@@ -75,14 +90,18 @@ export async function openSocket(address: URL, signal: AbortSignal): Promise<Hub
   };
   signal.addEventListener('abort', close, { once: true });
 
-  if (!(await opened.promise)) {
+  const isOpen = await inTime(opened.promise, port).catch((err) => {
+    close();
+    throw err;
+  });
+  if (!isOpen) {
     signal.throwIfAborted();
     throw (await answersHttp(address))
       ? new LinkError('version-mismatch', `Another program or a hub of an older version answers at ${address.host}.`)
       : new LinkError('no-hub', `Nothing answers at ${address.host}.`);
   }
   return {
-    port: Number(address.port) || 80,
+    port,
     send: (frame) => ws.send(frame),
     async next() {
       const { done, value } = await frames.read();
@@ -95,21 +114,12 @@ export async function openSocket(address: URL, signal: AbortSignal): Promise<Hub
 }
 
 async function answer<T extends 'HELLO_CHALLENGE' | 'HELLO_OK'>(pipe: HubPipe, type: T): Promise<Extract<HubToExtension, { type: T }>> {
-  const late = Promise.withResolvers<never>();
-  const timer = setTimeout(
-    () => late.reject(new LinkError('version-mismatch', `The program on port ${pipe.port} does not answer as a hub of protocol ${PROTOCOL_VERSION}.`)),
-    HANDSHAKE_TIMEOUT_MS
-  );
-  try {
-    const raw = await Promise.race([pipe.next(), late.promise]);
-    if (raw === null) throw new LinkError('no-hub', 'The hub closed the connection.');
-    const message = parseMessage(HubToExtension, raw);
-    if (message?.type === 'HELLO_REJECTED') throw new LinkError(message.reason, message.message, message.hubVersion);
-    if (message?.type !== type) throw new LinkError('version-mismatch', `The program on port ${pipe.port} speaks another protocol than ${PROTOCOL_VERSION}.`);
-    return message as Extract<HubToExtension, { type: T }>;
-  } finally {
-    clearTimeout(timer);
-  }
+  const raw = await inTime(pipe.next(), pipe.port);
+  if (raw === null) throw new LinkError('no-hub', 'The hub closed the connection.');
+  const message = parseMessage(HubToExtension, raw);
+  if (message?.type === 'HELLO_REJECTED') throw new LinkError(message.reason, message.message, message.hubVersion);
+  if (message?.type !== type) throw new LinkError('version-mismatch', `The program on port ${pipe.port} speaks another protocol than ${PROTOCOL_VERSION}.`);
+  return message as Extract<HubToExtension, { type: T }>;
 }
 
 /**
