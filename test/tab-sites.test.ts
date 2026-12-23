@@ -10,13 +10,20 @@ const NEW = 'https://new.example/';
 /** The server sends the visitor on. */
 const TO_NEW = `${A}to-new`;
 const TEXT = 'text of the new site';
-const page = (url: string) => (url.startsWith(NEW) ? `<title>new</title><main><p>${TEXT}</p><button>Go on</button></main>` : '<title>a</title><main><p>text of a</p></main>');
+const page = (url: string) =>
+  url.startsWith(NEW) ? `<title>new</title><main><p>${TEXT}</p><button>Go on</button></main>`
+  : url.includes('bing.com') ? '<title>x</title><ol><li class="b_algo"><h2><a href="https://found.example/">A result</a></h2><p>about x</p></li></ol>'
+  : '<title>a</title><main><p>text of a</p></main>';
+/** Where the servers send the visitor. */
+const landing = (url: string) =>
+  url.startsWith(TO_NEW) || url.startsWith('https://www.google.com/') ? NEW : url.replace('https://www.bing.com/', 'https://cn.bing.com/');
 
 async function browser(decision: ApprovalDecision = 'deny', settings: object = {}) {
-  const person = { answers: decision };
+  /** `first` goes before the answer that is always the same. */
+  const person = { answers: decision, first: [] as ApprovalDecision[] };
   const env = openBrowser({
-    answer: () => person.answers,
-    sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(url === TO_NEW ? NEW : url), url: url === TO_NEW ? NEW : url } : undefined),
+    answer: () => person.first.shift() ?? person.answers,
+    sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
     debug: (method, params, tabId) => {
       if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
       return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
@@ -232,6 +239,53 @@ test('a plan allowed for an hour ends after an hour, also for a tab that stays t
   t.mock.timers.tick(61 * 60_000);
   assert.match(await outcome('get_page_text'), /DomainTransitionPausedError/);
   assert.equal(await comeBack(), false);
+});
+
+test('tabs_create_mcp: an answer for an hour is not an answer for where the address leads', async () => {
+  const { call, person, questions } = await browser('deny', { allowedDomains: [] });
+  person.first = ['allow_hour'];
+  await assert.rejects(call('tabs_create_mcp', { url: TO_NEW }), /DomainTransitionPausedError/);
+  assert.match(questions[1].summary, /a\.example → new\.example/);
+});
+
+test('parallel_extract gives nothing of a new site an address has led to, and all of the others', async () => {
+  const { call, questions, person, permissions } = await browser();
+  const read = async (args: object = {}) => (await call<{ pages: { status: string; error?: string; tabId?: number }[] }>('parallel_extract', { urls: [TO_NEW, A], ...args })).pages;
+  const pages = await read();
+  assert.deepEqual(pages.map((p) => p.status), ['blocked', 'ok']);
+  assert.match(pages[0].error ?? '', /led to 'new\.example'.*has not allowed.*navigate/);
+  assert.ok(!JSON.stringify(pages).includes(TEXT));
+  assert.deepEqual(questions, []);
+
+  // Whoever answered for the site once may also look at the tab that stays open.
+  person.answers = 'allow_once';
+  const [open] = await read({ urls: [NEW], closeAfter: false });
+  person.answers = 'deny';
+  assert.ok(JSON.stringify(await call('get_page_text', { tabId: open.tabId })).includes(TEXT));
+
+  await permissions.setPreset('autopilot');
+  assert.deepEqual((await read()).map((p) => p.status), ['ok', 'ok']);
+});
+
+test('web_search: nor of one that its address has led to, while the engines may move within their own name', async () => {
+  const { call, outcome, tabId, questions } = await browser();
+  const search = (args: object) => call<{ results: unknown[] }>('web_search', { query: 'x', ...args });
+  await assert.rejects(search({ engine: 'custom', customUrlTemplate: `${TO_NEW}?q={query}` }), /led to 'new\.example'/);
+  await assert.rejects(search({ engine: 'google' }), /led to 'new\.example'/);
+  assert.equal((await search({ engine: 'bing', tabId })).results.length, 1);
+  // The tab stays there, and the results are known already.
+  assert.match(await outcome('get_page_text'), /A result/);
+  assert.deepEqual(questions, []);
+});
+
+test('web_search in a tab waits for its turn there, and keeps to the tabs of the session', async () => {
+  const { call, tabId, tabs, fake } = await browser();
+  const waiting = call('computer', { tabId, action: 'wait', duration: 0.3 }).then(() => tabs.get(tabId)?.url);
+  const searching = call('web_search', { query: 'x', engine: 'bing', tabId });
+  assert.equal(await waiting, A);
+  await searching;
+  const mine = await fake.tabs.create({ url: A } as never);
+  await assert.rejects(call('web_search', { query: 'x', engine: 'bing', tabId: mine.id }), /TabConfinement/);
 });
 
 test('a plan that was allowed once opens each of its sites one time', async () => {

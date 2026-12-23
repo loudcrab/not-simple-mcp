@@ -178,11 +178,17 @@ export class SecurityManager {
   private answeredSites = (sessionId: string, tabId: number) => this.tabGroupManager?.sessions.get(sessionId)?.answeredSites?.[tabId];
 
   /** The page in the tab is on a site that the person has not answered for, neither in this tab nor for longer. A closed one is refused and needs no answer. */
-  isNewSite(sessionId: string, tabId: number, url = ''): boolean {
-    const answered = this.answeredSites(sessionId, tabId);
+  isNewSite(sessionId: string, tabId: number, url = '', answered = this.answeredSites(sessionId, tabId)): boolean {
     const { preset, confirmDomainTransition } = this.settings;
     if (!answered || preset === 'autopilot' || !confirmDomainTransition || this.blockedBy(url)) return false;
     return !answered.includes(siteOf(url)) && !this.isDomainAllowed(sessionId, siteOf(url));
+  }
+
+  /** For a tool that opens an address by itself and asks nobody on the way: it may have led to a site that is closed or new. */
+  assertLed(sessionId: string, asked: string, url: string) {
+    this.assertNotBlocked(url);
+    if (!this.isNewSite(sessionId, -1, url, [siteOf(asked)])) return;
+    throw new NsmError('DOMAIN_TRANSITION_PAUSED', `DomainTransitionPausedError: The address led to '${hostOf(url)}', which the user has not allowed. Nothing from there was read. Open it with navigate, which asks the user.`);
   }
 
   /** Why an agent may not see the page in this tab, outside of a call that asks about it. */
@@ -195,10 +201,11 @@ export class SecurityManager {
   /** The tab may stay on this site without another question. Not in Autopilot, where nobody was asked, and an answer for an hour ends. */
   settleSite(sessionId: string, tabId: number, url: string, { leaving = false } = {}) {
     const session = this.tabGroupManager?.sessions.get(sessionId);
-    if (!session || this.settings.preset === 'autopilot' || this.grants.endsFor(sessionId, siteOf(url))) return;
+    if (!session || this.settings.preset === 'autopilot') return;
     // Until the page has come, the tab stands where it was.
     const before = leaving ? (session.answeredSites?.[tabId] ?? []) : [];
-    session.answeredSites = { ...session.answeredSites, [tabId]: [...before, siteOf(url)] };
+    const stays = this.grants.endsFor(sessionId, siteOf(url)) ? [] : [siteOf(url)];
+    session.answeredSites = { ...session.answeredSites, [tabId]: [...before, ...stays] };
   }
 
   /**
@@ -215,9 +222,10 @@ export class SecurityManager {
     const isClosed = Boolean(this.blockedBy(url));
     const isNew = this.isNewSite(sessionId, tabId, url);
     const site = this.answeredSites(sessionId, tabId)?.at(-1);
+    const from = site ? `https://${site}/` : cameFrom === url ? '' : cameFrom;
     const led: TransitionResult =
       isNew || (isClosed && url !== cameFrom)
-        ? await this.checkUnexpectedDomainTransition(sessionId, tabId, site ? `https://${site}/` : '', url, agentName, call)
+        ? await this.checkUnexpectedDomainTransition(sessionId, tabId, from, url, agentName, call)
         : { ok: true };
     if (led.ok && !isClosed) this.settleSite(sessionId, tabId, url);
     return led;

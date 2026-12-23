@@ -322,8 +322,13 @@ export class ToolDispatcher {
     const { sessionId, call, skipLock } = info;
     const { session, tab } = this.deps.handlers;
     if (needsNoTab(name, args)) {
-      if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
-      return (session as unknown as Record<string, SessionHandler>)[name](args, info);
+      const run = async () => {
+        if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
+        return (session as unknown as Record<string, SessionHandler>)[name](args, info);
+      };
+      // The one tool of the session that opens a page in the tab it is given.
+      if (name !== 'web_search' || typeof args.tabId !== 'number' || skipLock) return run();
+      return this.tabLock.run(args.tabId, run, (turn) => call.race(turn));
     }
 
     const { tabGroupManager } = this.deps;
