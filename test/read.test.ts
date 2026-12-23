@@ -43,6 +43,22 @@ test('a list shows what is chosen now, and controls show their state', async () 
   ]);
 });
 
+test('an element that web components show through slots is there once, however deep they lie in each other', async () => {
+  const { page, call } = openBrowser('<x-0></x-0><x-named><button slot="end">Close</button></x-named><x-own></x-own>');
+  let host = page.document.querySelector('x-0') as Element;
+  for (let depth = 1; depth <= 4; depth++) {
+    host.attachShadow({ mode: depth % 2 ? 'open' : 'closed' }).innerHTML = '<section><slot></slot></section>';
+    host = host.appendChild(page.document.createElement(depth < 4 ? `x-${depth}` : 'p'));
+  }
+  host.innerHTML = '<button>Buy</button>';
+  page.document.querySelector('x-named')!.attachShadow({ mode: 'open' }).innerHTML = '<slot name="end"></slot>';
+  page.document.querySelector('x-own')!.attachShadow({ mode: 'open' }).innerHTML = '<slot><button>Help</button></slot>';
+
+  const buttons = lines(await call('read_page', {})).filter((line) => line.startsWith('button'));
+  assert.deepEqual(buttons, ['button "Buy"', 'button "Close"', 'button "Help"']);
+  assert.equal((await call('find', { query: 'Buy' })).matches.length, 1);
+});
+
 test('a diff shows changes of the page only, whatever was read in between', async () => {
   const { call, document } = openBrowser(`<button id="a">One</button><p>Text</p>${'<button>More</button>'.repeat(50)}`);
   const diff = async (args = {}) => {

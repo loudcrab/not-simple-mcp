@@ -448,7 +448,8 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
               shadowTruncated = true;
               return childrenOf(el);
             }
-            return [...Array.prototype.slice.call(sr.children), ...childrenOf(el)];
+            // Its own children come through the slots, and those without a slot are not drawn.
+            return sr.children;
           }
         }
         return childrenOf(el);
