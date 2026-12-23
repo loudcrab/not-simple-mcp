@@ -303,6 +303,10 @@ function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
   });
 }
 
+/** What a recording does not have. */
+const notRecordedNote = ({ notRecorded }: Recording): { note?: string } =>
+  notRecorded ? { note: `Not in this workflow, because the page did not let the recorder in: what is done on ${notRecorded.join(', ')}` } : {};
+
 /** What a replay cannot do, because the recording has left a secret out. */
 export function leftOutNote({ steps }: Workflow): { note?: string } {
   const fields = steps.flatMap((s, i) => (s.leftOut ? [`step ${i + 1} (${s.label || s.selector})`] : []));
@@ -479,7 +483,9 @@ export class WorkflowManager {
     if (!rec) throw new Error(`No active workflow recording on tab ${tabId}`);
     rec.paused = Boolean(paused);
     await this.keepRecordings();
-    return { status: rec.paused ? 'paused' : 'recording', tabId, stepCount: rec.steps.length };
+    // During the pause the tab may have gone to a page without the recorder.
+    if (!rec.paused) await this.onTabNavigated(tabId, (await chrome.tabs.get(tabId)).url || '');
+    return { status: rec.paused ? 'paused' : 'recording', tabId, stepCount: rec.steps.length, ...notRecordedNote(rec) };
   }
 
   async stopRecording(tabId: number, { save = true, name }: { save?: boolean; name?: string } = {}) {
@@ -502,8 +508,7 @@ export class WorkflowManager {
     if (save !== false) await this.change(() => this.workflows.set(wf.id, wf));
     this.activeRecordings.delete(tabId);
     await this.keepRecordings();
-    const note = rec.notRecorded && `Not in this workflow, because the page did not let the recorder in: what was done on ${rec.notRecorded.join(', ')}`;
-    return { status: 'stopped', saved: save !== false, ...(note ? { note } : {}), workflow: wf };
+    return { status: 'stopped', saved: save !== false, ...notRecordedNote(rec), workflow: wf };
   }
 
   getActiveRecordings() {

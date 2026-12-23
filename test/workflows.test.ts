@@ -399,3 +399,43 @@ test('a recording that could not go on after a change of the page says where, wh
   assert.equal((await record([`${SITE}next`])).note, undefined);
   assert.equal((await record([closed, { isClosed: true, leavesAtOnce: true }])).note, undefined, 'a page on the way to another one');
 });
+
+test('a recording goes on after a pause also on a page that was opened meanwhile', async () => {
+  const { call, openTab, fake, workflows, pageOf } = browser();
+  const tabId = await openTab(SITE);
+  const listeners: ((event: object) => void)[] = [];
+  const goTo = async (url: string) => {
+    await fake.tabs.update(tabId, { url });
+    const { document, chrome } = pageOf(tabId);
+    listeners.length = 0;
+    document.addEventListener = (type: string, listener: never) => void (type === 'click' && listeners.push(listener));
+    chrome.runtime.sendMessage = async (m) => void (await workflows.recordIncomingStep(tabId, (m as { step: never }).step));
+    await workflows.onTabNavigated(tabId, url);
+  };
+  const press = () => listeners.forEach((click) => click({ isTrusted: true, target: pageOf(tabId).document.querySelector('[data-testid="save"]') }));
+  const resume = () => call<{ status: string; stepCount: number; note?: string }>('workflow_recorder', { action: 'resume', tabId });
+  const record = async (...pages: string[]) => {
+    await goTo(SITE);
+    await call('workflow_recorder', { action: 'start', tabId });
+    await call('workflow_recorder', { action: 'pause', tabId });
+    for (const url of pages) await goTo(url);
+    press();
+    const resumed = await resume();
+    await resume();
+    press();
+    const { workflow } = await call<{ workflow: { steps: { type: string; url: string }[] } }>('workflow_recorder', { action: 'stop', tabId });
+    return { resumed, steps: workflow.steps.map((s) => `${s.type} ${s.url}`) };
+  };
+  const next = `${SITE}next`;
+  assert.deepEqual(await record(next), { resumed: { status: 'recording', tabId, stepCount: 2 }, steps: [`navigate ${SITE}`, `navigate ${next}`, `click ${next}`] });
+  assert.deepEqual((await record(next, SITE)).steps, [`navigate ${SITE}`, `click ${SITE}`], 'back on the first page');
+  assert.deepEqual((await record()).steps, [`navigate ${SITE}`, `click ${SITE}`], 'the same page');
+
+  await call('workflow_recorder', { action: 'start', tabId });
+  await call('workflow_recorder', { action: 'pause', tabId });
+  await goTo(next);
+  fake.scripting.executeScript = async () => { throw new Error('Cannot access contents of the page.'); };
+  const { status, note } = await resume();
+  assert.equal(status, 'recording');
+  assert.match(note ?? '', /https:\/\/a\.example\/next.*Cannot access contents/);
+});
