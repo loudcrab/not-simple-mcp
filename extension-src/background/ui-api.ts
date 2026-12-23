@@ -65,6 +65,8 @@ export function createUiApi(deps: UiApiDeps) {
       browserLabel: wsBridge.browserLabel,
       hasToken: Boolean(wsBridge.bridgeToken),
       securitySettings: securityManager.getSettings(),
+      ownBlockedDomains: securityManager.own.blockedDomains,
+      lockedSettings: securityManager.locked,
       soundSettings,
       permissionMode: securityManager.getSettings().preset,
       lifecycleSettings: tabGroupManager.lifecycleSettings,

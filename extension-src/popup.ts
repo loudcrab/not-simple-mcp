@@ -1,4 +1,4 @@
-import type { PageMessage } from './shared/messages.ts';
+import type { PageMessage, SecurityPreset } from './shared/messages.ts';
 import { ask, byId, getState, inputById, t, type UiState, wireLanguageSwitch } from './shared/ui-client.ts';
 
 const ui = globalThis.NsmUiParts;
@@ -59,11 +59,19 @@ async function refreshState() {
     if (prompt.value !== next) prompt.value = next;
   }
 
-  for (const seg of document.querySelectorAll('#perm-segmented [data-preset]')) {
-    seg.classList.toggle('active', seg.getAttribute('data-preset') === state.permissionMode);
+  const { presets, switches } = state.lockedSettings;
+  const lock = (control: HTMLInputElement | HTMLButtonElement, isLocked: boolean) => {
+    control.disabled = isLocked;
+    control.title = isLocked ? t('managed_note') : '';
+  };
+  for (const seg of document.querySelectorAll<HTMLButtonElement>('#perm-segmented [data-preset]')) {
+    const preset = seg.dataset.preset as SecurityPreset;
+    seg.classList.toggle('active', preset === state.permissionMode);
+    lock(seg, presets.includes(preset));
   }
 
   inputById('chk-popup-tab-ui').checked = state.securitySettings.enableInteractiveTabUi;
+  lock(inputById('chk-popup-tab-ui'), switches.includes('enableInteractiveTabUi'));
 
   inputById('chk-popup-sound').checked = state.soundSettings.enabled;
   updateSoundIcons(state.soundSettings.enabled);

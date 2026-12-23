@@ -32,6 +32,8 @@ export async function openExtensionPage(name: string, { reply, lang = 'en', sear
         },
         onMessage: { addListener: (listen: (typeof listeners)[number]) => listeners.push(listen) },
       },
+      windows: { getCurrent: (done: (window: object) => void) => done({ id: 1 }) },
+      tabs: { query: async () => [] },
       scripting: { executeScript },
       storage: { local: { get: async () => ({ nsmUiLang: lang }), set: async () => {} }, onChanged: event },
     },

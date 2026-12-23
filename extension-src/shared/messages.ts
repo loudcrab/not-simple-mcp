@@ -282,6 +282,14 @@ export interface LifecycleSettings {
 
 export type SecurityPreset = 'smart_guard' | 'strict_ask' | 'autopilot';
 
+/** What the rules of an administrator take out of the person's hands. */
+export interface LockedSettings {
+  switches: (keyof SecuritySettings)[];
+  /** Modes that are too loose. */
+  presets: SecurityPreset[];
+  blockedDomains: string[];
+}
+
 export interface SecuritySettings {
   preset: SecurityPreset;
   protectSensitiveSites: boolean;

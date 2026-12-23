@@ -2,6 +2,7 @@ import type { LifecycleSettings, SecuritySettings, SoundSettings } from '../shar
 import type { AuditItem } from './security-manager.ts';
 import type { PageMarks } from './page-marks.ts';
 import type { Grant } from './security/grants.ts';
+import type { ManagedRules } from './security/managed.ts';
 import type { StoredSession } from './tab-group-manager.ts';
 import type { GmValues, Userscript } from './userscript-manager.ts';
 import type { Schedule, Workflow } from './workflow-manager.ts';
@@ -32,11 +33,11 @@ interface SessionKeys {
   [openedByAgent: `sessionOpenedTab.${number}`]: true;
 }
 
-function store<Keys extends object>(area: 'local' | 'session') {
+function store<Keys extends object>(area: 'local' | 'session' | 'managed') {
   const target = () => (typeof chrome === 'undefined' ? undefined : chrome.storage?.[area]);
   return {
     async get<K extends keyof Keys & string>(...keys: K[]): Promise<Partial<Pick<Keys, K>>> {
-      return ((await target()?.get(keys)) ?? {}) as Partial<Pick<Keys, K>>;
+      return ((await target()?.get(keys.length > 0 ? keys : null)) ?? {}) as Partial<Pick<Keys, K>>;
     },
     async set(values: Partial<Keys>): Promise<void> {
       await target()?.set(values);
@@ -49,3 +50,5 @@ function store<Keys extends object>(area: 'local' | 'session') {
 
 export const localStore = store<LocalKeys>('local');
 export const sessionStore = store<SessionKeys>('session');
+/** Set by an administrator, read-only. */
+export const managedRules = (): Promise<ManagedRules> => store<ManagedRules>('managed').get();

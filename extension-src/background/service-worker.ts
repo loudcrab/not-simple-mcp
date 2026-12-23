@@ -159,6 +159,13 @@ approvalWindow.registerListeners();
 registerPageMarkListeners();
 toolExecutor.protectedInput.registerListeners();
 
+chrome.storage.onChanged.addListener(async (_changes, area) => {
+  if (area !== 'managed') return;
+  await securityManager.loadManagedRules();
+  if (!securityManager.getSettings().enableInteractiveTabUi) await tabUiManager.cancelAll('disabled_by_user');
+  await userscriptManager.syncRegisteredUserScripts();
+});
+
 async function bootstrap() {
   await globalThis.NsmI18n.init();
   await loadSoundSettings();

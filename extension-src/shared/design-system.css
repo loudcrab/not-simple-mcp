@@ -149,6 +149,10 @@ textarea {
 .nsm-tab:hover {
   background: var(--tint);
 }
+.nsm-tab:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .nsm-tab.active {
   color: var(--ink);
   font-weight: 700;
@@ -443,6 +447,10 @@ textarea {
 }
 .nsm-switch input:checked + .nsm-switch-track::after {
   transform: translateX(16px);
+}
+.nsm-switch input:disabled + .nsm-switch-track {
+  opacity: 0.5;
+  cursor: default;
 }
 .nsm-switch input:focus-visible + .nsm-switch-track {
   outline: 2px solid var(--accent);

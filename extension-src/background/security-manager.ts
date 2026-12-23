@@ -10,8 +10,9 @@ import { closedScheme, hostOf } from './security/address.ts';
 import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants } from './security/grants.ts';
+import { lockedBy, tighten } from './security/managed.ts';
 import { blockedBy, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
-import { localStore } from './storage.ts';
+import { localStore, managedRules } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 
@@ -36,7 +37,11 @@ const cleanRules = (rules: string[]) =>
 export class SecurityManager {
   private readonly tabGroupManager: TabGroupManager | null;
   private readonly playOffscreenSound: (kind: SoundKind) => unknown;
-  settings: SecuritySettings = structuredClone(DEFAULT_SECURITY_SETTINGS);
+  /** What the person chose. */
+  own: SecuritySettings = structuredClone(DEFAULT_SECURITY_SETTINGS);
+  locked = lockedBy({});
+  /** What counts: the person's choice made stricter by the rules of an administrator. */
+  settings = this.own;
   private readonly grants = new Grants();
   readonly approvals = new Approvals();
   auditLog: AuditItem[] = [];
@@ -80,7 +85,7 @@ export class SecurityManager {
       if (nsmUiLang === 'ru' || nsmUiLang === 'en') this.uiLang = nsmUiLang;
       if (saved && typeof saved === 'object') {
         const { allowedDomains, blockedDomains } = DEFAULT_SECURITY_SETTINGS;
-        this.settings = {
+        this.own = {
           ...DEFAULT_SECURITY_SETTINGS,
           ...saved,
           allowedDomains: Array.isArray(saved.allowedDomains) ? saved.allowedDomains : [...allowedDomains],
@@ -90,19 +95,27 @@ export class SecurityManager {
       if (Array.isArray(nsmAuditLog)) this.auditLog = nsmAuditLog.slice(-MAX_AUDIT_ENTRIES);
       await this.grants.load();
     } catch {}
+    await this.loadManagedRules();
     this.loaded = true;
+  }
+
+  async loadManagedRules() {
+    this.locked = lockedBy(await managedRules().catch(() => ({})));
+    this.settings = tighten(this.own, this.locked);
   }
 
   async saveSettings(partial: Partial<SecuritySettings> = {}) {
     await this.loadSettings();
-    this.settings = {
-      ...this.settings,
+    if (partial.preset && this.locked.presets.includes(partial.preset)) throw new Error('Your administrator does not allow this mode.');
+    this.own = {
+      ...this.own,
       ...partial,
-      allowedDomains: Array.isArray(partial.allowedDomains) ? cleanRules(partial.allowedDomains) : this.settings.allowedDomains,
-      blockedDomains: Array.isArray(partial.blockedDomains) ? cleanRules(partial.blockedDomains) : this.settings.blockedDomains,
+      allowedDomains: Array.isArray(partial.allowedDomains) ? cleanRules(partial.allowedDomains) : this.own.allowedDomains,
+      blockedDomains: Array.isArray(partial.blockedDomains) ? cleanRules(partial.blockedDomains) : this.own.blockedDomains,
     };
+    this.settings = tighten(this.own, this.locked);
     try {
-      await localStore.set({ nsmSecuritySettings: this.settings });
+      await localStore.set({ nsmSecuritySettings: this.own });
     } catch {}
     return this.settings;
   }
