@@ -71,6 +71,21 @@ test('a replay does not touch a tab the session does not own', async () => {
   assert.deepEqual(commands.filter((c) => c.tabId === foreign), []);
 });
 
+test('a replay opens no address that is closed to agents', async () => {
+  const { call, openTab, save, permissions, tabs } = browser();
+  const tabId = await openTab(SITE);
+  await permissions.saveSettings({ blockedDomains: ['closed.example'] });
+  for (const url of ['https://closed.example/', 'chrome://settings/', 'file:///C:/secrets.txt']) {
+    const workflowId = await save([{ type: 'navigate', url }, { type: 'click', selector: '[data-testid="save"]' }]);
+    const before = [...tabs.values()].map((t) => t.url);
+    const out = await call<Run>('workflow_recorder', { action: 'run', workflowId, tabId }).catch((err: Error) => ({ status: 'error', results: [{ type: 'navigate', status: 'error', error: err.message }] }));
+    assert.equal(out.status, 'error', url);
+    assert.deepEqual(out.results.map((r) => r.status), ['error']);
+    assert.match(out.results[0].error ?? '', /SecurityBlocked/);
+    assert.deepEqual([...tabs.values()].map((t) => t.url), before);
+  }
+});
+
 test('a replayed click on a dangerous button asks, and a refusal stops the replay', async () => {
   const { call, openTab, save, questions, pressed } = browser((q) => (/Delete account/.test(q.summary) ? 'deny' : 'allow_once'));
   const tabId = await openTab(SITE);

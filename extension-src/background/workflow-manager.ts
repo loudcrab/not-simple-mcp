@@ -5,6 +5,7 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import '../shared/i18n.ts';
 import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../page/workflow-recorder.ts';
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
+import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage, runIsolated } from './in-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -154,7 +155,7 @@ export class SessionTraceManager {
       tool: span.tool || '',
       action: span.action || undefined,
       tabId: span.tabId ?? null,
-      url: span.url || '',
+      url: redactSecrets(span.url || ''),
       startTs: span.startTs,
       endTs: span.endTs,
       durationMs: Math.max(0, (span.endTs || Date.now()) - (span.startTs || Date.now())),
