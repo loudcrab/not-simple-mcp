@@ -582,7 +582,7 @@ declare global {
       sp_userscripts_title: 'Скрипты',
       sp_new_userscript_btn: 'Новый скрипт',
       sp_no_userscripts: 'Скриптов пока нет. Вы или агент можете сохранить скрипт для сайта.',
-      sp_us_on_tab: 'Работает на этой вкладке',
+      sp_us_on_tab: 'На этой вкладке',
       opt_nav_userscripts: 'Скрипты',
       opt_us_title: 'Скрипты для сайтов (.user.js)',
       opt_us_api_ok: 'Пользовательские скрипты включены. JavaScript выполняется на подходящих страницах.',

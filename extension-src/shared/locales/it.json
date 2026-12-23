@@ -225,7 +225,7 @@
   "sp_userscripts_title": "Script",
   "sp_new_userscript_btn": "Nuovo script",
   "sp_no_userscripts": "Ancora nessuno script. Tu o un agente potete salvarne uno per un sito.",
-  "sp_us_on_tab": "Attivo in questa scheda",
+  "sp_us_on_tab": "In questa scheda",
   "opt_nav_userscripts": "Script",
   "opt_us_title": "Script per siti (.user.js)",
   "opt_us_api_ok": "Gli script utente sono attivi. JavaScript viene eseguito sulle pagine corrispondenti.",

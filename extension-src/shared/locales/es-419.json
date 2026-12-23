@@ -225,7 +225,7 @@
   "sp_userscripts_title": "Scripts",
   "sp_new_userscript_btn": "Nuevo script",
   "sp_no_userscripts": "Todavía no hay scripts. Tú o un agente pueden guardar uno para un sitio.",
-  "sp_us_on_tab": "Activo en esta pestaña",
+  "sp_us_on_tab": "En esta pestaña",
   "opt_nav_userscripts": "Scripts",
   "opt_us_title": "Scripts de sitios (.user.js)",
   "opt_us_api_ok": "Los scripts de usuario están activados. JavaScript se ejecuta en las páginas que coinciden.",

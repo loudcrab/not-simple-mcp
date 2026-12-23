@@ -26,7 +26,7 @@
   "bridge_unauthorized": "ペア未設定",
   "bridge_version-mismatch": "バージョンが違います",
   "approval_title": "{agent} が {tool} を使おうとしています",
-  "session_waiting": "あなたの対応待ち",
+  "session_waiting": "対応待ち",
   "tabs_one": "{n} 個のタブ",
   "tabs_few": "{n} 個のタブ",
   "tabs_many": "{n} 個のタブ",

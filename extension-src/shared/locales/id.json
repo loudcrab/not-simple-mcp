@@ -26,7 +26,7 @@
   "bridge_unauthorized": "Belum dipasangkan",
   "bridge_version-mismatch": "Versi berbeda",
   "approval_title": "{agent} ingin memakai {tool}",
-  "session_waiting": "Menunggu Anda",
+  "session_waiting": "Perlu Anda",
   "tabs_one": "{n} tab",
   "tabs_few": "{n} tab",
   "tabs_many": "{n} tab",

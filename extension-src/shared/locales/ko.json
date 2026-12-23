@@ -26,7 +26,7 @@
   "bridge_unauthorized": "페어링 안 됨",
   "bridge_version-mismatch": "버전이 다름",
   "approval_title": "{agent}에서 {tool} 사용을 요청합니다",
-  "session_waiting": "사용자를 기다리는 중",
+  "session_waiting": "응답 대기 중",
   "tabs_one": "탭 {n}개",
   "tabs_few": "탭 {n}개",
   "tabs_many": "탭 {n}개",
