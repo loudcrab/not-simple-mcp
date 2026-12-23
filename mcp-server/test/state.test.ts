@@ -38,6 +38,25 @@ function holders(dir: string): string[][] {
   return lists.map((list) => [...list.matchAll(/;([^;)]*)\)/g)].map(([, who]) => (names.includes(who) ? 'user' : who)).sort());
 }
 
+test('the folder is made private while other processes write to it', { skip: process.platform !== 'win32' }, async () => {
+  const at = newHome({ 'hub-key': 'x' });
+  const busy = `const fs = require('node:fs');
+    for (let n = 0; ; n++) try { fs.writeFileSync(process.argv[1] + n, 'x'); fs.rmSync(process.argv[1] + n, { force: true }); } catch {}`;
+  const writers = ['a', 'b'].map((name) => spawn(process.execPath, ['-e', busy, at(name)], { stdio: 'ignore' }));
+  try {
+    const { secureDir, stateDir } = await fresh();
+    assert.equal(stateDir(), at('.'));
+    await new Promise((r) => setTimeout(r, 300));
+    for (let i = 0; i < 8; i++) {
+      spawnSync('icacls', [at('.'), '/inheritance:e']);
+      secureDir();
+    }
+  } finally {
+    for (const writer of writers) writer.kill();
+  }
+  assert.deepEqual(holders(at('hub-key')), [['BA', 'SY', 'user']]);
+});
+
 describe('the hub key', () => {
   test('is the same for all processes that start at the same moment', async () => {
     const home = tempHome();

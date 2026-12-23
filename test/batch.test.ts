@@ -34,7 +34,7 @@ function setup() {
     },
     traceManager: { recordSpan: () => {} },
     downloadTracker: { noteTabAction: () => {}, getRecentForTab: () => [] },
-    resolveTargetLabel: async () => ({}),
+    aim: async (_name: string, _tabId: number, args: object) => ({ args }),
     openDialog: () => null,
     attachDebugger: async () => {},
     handlers: {

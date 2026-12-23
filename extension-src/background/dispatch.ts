@@ -6,6 +6,7 @@ import { KeyedLock } from './keyed-lock.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, isHistoryStep, navigationTarget } from './security/address.ts';
 import { tabsOfBatch } from './tools/batch.ts';
+import type { Aim } from './tools/input.ts';
 
 interface Refusal {
   code: ErrorCode;
@@ -63,6 +64,8 @@ export interface SessionCall {
 
 export interface TabCall extends SessionCall {
   tabId: number;
+  /** The elements the permission check has seen. */
+  aim: Aim;
   tab: chrome.tabs.Tab;
   session: SessionInfo;
 }
@@ -76,8 +79,14 @@ export type SessionHandlers = {
 export type TabHandlers = {
   [N in TabToolName]: (args: ToolArgs<N>, call: TabCall) => unknown;
 };
-/** `wipe_logs` without a tab clears the session's traces. */
-export type ToolHandlers = { session: SessionHandlers & { wipe_logs: SessionHandler }; tab: TabHandlers };
+/** Two tab tools have a part without a tab, see `needsNoTab`. */
+export type ToolHandlers = {
+  session: SessionHandlers & {
+    wipe_logs: (args: ToolArgs<'wipe_logs'>, call: SessionCall) => unknown;
+    pick_from_page: (args: ToolArgs<'pick_from_page'>, call: SessionCall) => unknown;
+  };
+  tab: TabHandlers;
+};
 
 type RawArgs = Record<string, unknown>;
 type SessionHandler = (args: RawArgs, call: SessionCall) => unknown;
@@ -95,6 +104,7 @@ export interface DispatcherDeps {
   tabGroupManager: {
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
     ownTabId(sessionId: string): Promise<number>;
+    onlyTabId(sessionId: string): Promise<number>;
     markRunning(sessionId: string): Promise<unknown>;
     scheduleIdle(sessionId: string): void;
   };
@@ -123,13 +133,12 @@ export interface DispatcherDeps {
     noteTabAction(tabId: number): void;
     getRecentForTab(tabId: number, sinceTs: number): object[];
   };
-  resolveTargetLabel(tabId: number, args: RawArgs): Promise<Pick<PermissionContext, 'targetLabel' | 'isSensitiveField'>>;
+  aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
   attachDebugger(tabId: number): Promise<unknown>;
   handlers: ToolHandlers;
 }
 
-const CLICKS = new Set(['left_click', 'double_click', 'triple_click', 'middle_click', 'right_click', 'long_press']);
 const MAY_START_DOWNLOAD = new Set<ToolName>([
   'navigate',
   'computer',
@@ -158,6 +167,14 @@ const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.m
 /** Ends what a call in the queue waits for, so it cannot wait behind it. */
 const skipsQueue = (name: string, args: RawArgs) =>
   name === 'handle_dialog' || (name === 'tab_ui_overlay' && (args.action === 'dismiss' || args.action === 'get_state'));
+
+/** The traces of the session, and what the person has picked. */
+const needsNoTab = (name: string, args: RawArgs) =>
+  (name === 'wipe_logs' && args.tabId === undefined) || (name === 'pick_from_page' && args.mode === 'get_last');
+
+/** The two ways to ask the person for a tab. Every other call may only name a tab the session already has. */
+const asksForTab = (name: string, args: RawArgs) =>
+  name === 'request_user_tab' || (name === 'tabs_manage_mcp' && args.action === 'adopt_tab');
 
 /** The permission check and the tool see the same, full address. */
 function withFullAddress(name: ToolName, args: RawArgs): RawArgs {
@@ -203,23 +220,27 @@ export class ToolDispatcher {
     }
   }
 
-  private async dispatch(call: RunningCall, name: string, args: RawArgs, skipLock: boolean): Promise<unknown> {
+  private async dispatch(call: RunningCall, name: string, rawArgs: RawArgs, skipLock: boolean): Promise<unknown> {
     const { sessionId } = call;
     call.throwIfStopped();
     const startTs = Date.now();
     const def: ToolDef | undefined = isToolName(name) ? TOOLS[name] : undefined;
     if (!def || def.scope === 'hub') throw new NsmError('UNKNOWN_TOOL', `Unknown tool: ${name}`);
 
-    const problems = findArgProblems(def, args);
+    const problems = findArgProblems(def, rawArgs);
     if (problems.length > 0) throw new NsmError('INVALID_ARGS', `InvalidArgsError: ${name}: ${problems.join('; ')}`);
 
+    // An agent may send "12"; the tools compare numbers.
+    const args = rawArgs.tabId == null ? rawArgs : { ...rawArgs, tabId: Number(rawArgs.tabId) };
     const { session, tab } = this.deps.handlers;
-    if (def.scope === 'session' || (name === 'wipe_logs' && args.tabId === undefined)) {
+    if (def.scope === 'session' || needsNoTab(name, args)) {
+      if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
       return (session as unknown as Record<string, SessionHandler>)[name](args, { sessionId, startTs, call });
     }
 
-    // Every other tab tool requires tabId.
-    const tabId = args.tabId == null ? await this.deps.tabGroupManager.ownTabId(sessionId) : Number(args.tabId);
+    const { tabGroupManager } = this.deps;
+    // `navigate` and `pick_from_page` may come without tabId, the others require it.
+    const tabId = typeof args.tabId === 'number' ? args.tabId : await (name === 'navigate' ? tabGroupManager.ownTabId(sessionId) : tabGroupManager.onlyTabId(sessionId));
     const handler = (tab as unknown as Record<string, TabHandler>)[name];
     const run = () => {
       call.throwIfStopped();
@@ -241,25 +262,31 @@ export class ToolDispatcher {
     keepRunning: boolean
   ): Promise<unknown> {
     const { tabGroupManager, permissions, traceManager, downloadTracker } = this.deps;
-    const { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
-    const args = withFullAddress(name, rawArgs);
+    let { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
     const openDialog = this.deps.openDialog(tabId);
     if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
 
-    // The label of the clicked or filled element feeds the dangerous-action guard.
-    const actsOnTarget = name === 'form_input' || (name === 'computer' && CLICKS.has(String(args.action)));
-    const context = { agentName, call, ...(actsOnTarget ? await this.deps.resolveTargetLabel(tabId, args) : {}) };
-
+    let aim = await this.deps.aim(name, tabId, withFullAddress(name, rawArgs));
+    const { args } = aim;
     const perm = await permissions.checkToolPermission(
       sessionId,
       tabId,
       name,
       name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : tab.url || '',
       args,
-      context
+      { agentName, call, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField }
     );
     assertAllowed(perm);
+    if (perm.decision && perm.decision !== 'auto') {
+      // The person took their time: they may have taken the tab back, and the page may show something else by now.
+      ({ tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId));
+      const asked = aim.targetLabel;
+      aim = await this.deps.aim(name, tabId, withFullAddress(name, rawArgs));
+      if (!aim.error && aim.targetLabel !== asked) {
+        throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The user was asked about "${asked}", and the page shows "${aim.targetLabel ?? ''}" there now. Nothing was done. Look at the page and repeat the call.`);
+      }
+    }
     call.throwIfStopped();
 
     await tabGroupManager.markRunning(sessionId);
@@ -296,8 +323,9 @@ export class ToolDispatcher {
 
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
+      if (aim.error) throw aim.error;
       if (ACTS_ON_PAGE.has(name)) await call.race(this.deps.attachDebugger(tabId).catch(() => {}));
-      const out = await handler(args, { sessionId, startTs, tabId, tab, session, call });
+      const out = await handler(aim.args, { sessionId, startTs, tabId, tab, session, call, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;

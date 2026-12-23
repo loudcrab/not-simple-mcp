@@ -17,7 +17,8 @@ export class ImageCache {
   private counter = 0;
 
   add(shot: Pick<Screenshot, 'base64'>): string {
-    const imageId = `img_${++this.counter}`;
+    // Not to be guessed: the pictures of all sessions are kept together.
+    const imageId = `img_${++this.counter}_${crypto.randomUUID().slice(0, 8)}`;
     this.images.set(imageId, shot);
     if (this.images.size > MAX_CACHED_IMAGES) {
       const oldestKey = this.images.keys().next().value;

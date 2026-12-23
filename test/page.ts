@@ -56,7 +56,7 @@ function addMissingApis(window: DOMWindow) {
       this.dataTransfer = init.dataTransfer ?? null;
     }
   }
-  Object.assign(window, { DataTransfer, DragEvent });
+  Object.assign(window, { DataTransfer, DragEvent, MessageChannel });
   const files = new WeakMap<object, unknown>();
   Object.defineProperty(window.HTMLInputElement.prototype, 'files', {
     get(this: HTMLInputElement) { return this.type === 'file' ? (files.get(this) ?? []) : null; },
@@ -78,8 +78,9 @@ function addMissingApis(window: DOMWindow) {
 export function openPage(html: string, url = 'https://a.example/', layout?: Layout) {
   const { window } = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const proto = window.HTMLElement.prototype;
-  Object.defineProperty(proto, 'offsetWidth', { get: () => 100 });
-  Object.defineProperty(proto, 'offsetHeight', { get: () => 20 });
+  // The options of a closed list have no box in Chrome.
+  Object.defineProperty(proto, 'offsetWidth', { get(this: HTMLElement) { return this.tagName === 'OPTION' ? 0 : 100; } });
+  Object.defineProperty(proto, 'offsetHeight', { get(this: HTMLElement) { return this.tagName === 'OPTION' ? 0 : 20; } });
   Object.defineProperty(proto, 'innerText', { get(this: HTMLElement) { return this.textContent; } });
   window.Element.prototype.scrollIntoView = () => {};
   addMissingApis(window);

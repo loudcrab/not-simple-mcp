@@ -106,7 +106,7 @@ export class BrowserToolExecutor {
       permissions: permissionManager,
       traceManager: ctx.traces,
       downloadTracker: ctx.downloads,
-      resolveTargetLabel: (tabId, args) => this.input.resolveTargetLabelForSecurity(tabId, args),
+      aim: (name, tabId, args) => this.input.aim(name, tabId, args),
       openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
       attachDebugger: (tabId) => cdpManager.ensureAttached(tabId),
       handlers: this.buildHandlers(),
@@ -160,14 +160,14 @@ export class BrowserToolExecutor {
         userscript_manager: (args, call) => this.userscripts.runUserscriptManager(args, call),
         session_trace: (args, { sessionId }) => this.diagnostics.handleSessionTrace(sessionId, args),
         request_user_tab: (args, call) => this.tabs.handleRequestUserTab(args, call),
-        pick_from_page: (args, { sessionId, call }) => this.picker.handlePickFromPage(sessionId, args, call),
+        pick_from_page: (_args, { sessionId }) => this.picker.lastPick(sessionId),
         wipe_logs: (args, { sessionId }) => this.diagnostics.wipeSessionTraces(sessionId, args),
       },
       tab: {
         navigate: (args, { tabId, session }) => this.navigation.handleNavigate(session, tabId, args),
         read_page: (args, { tabId }) => this.read.handleReadPage(tabId, args),
         find: (args, { tabId }) => this.read.handleFind(tabId, args),
-        smart_act: (args, { tabId, session }) => this.input.handleSmartAct(session, tabId, args),
+        smart_act: (args, { tabId, session, aim }) => this.input.handleSmartAct(session, tabId, args, aim),
         form_input: (args, { tabId, session }) => this.input.handleFormInput(session, tabId, args),
         computer: (args, { tabId, session }) => this.input.handleComputer(session, tabId, args),
         javascript_tool: (args, { tabId }) => this.script.handleJavaScriptTool(tabId, args),
@@ -208,6 +208,7 @@ export class BrowserToolExecutor {
           if (!this.ctx.tabUi) throw new Error('TabUiOverlayManager is not initialized');
           return this.ctx.tabUi.execute(session, tabId, args);
         },
+        pick_from_page: (args, { tabId, sessionId, call }) => this.picker.pick(tabId, args, sessionId, call),
         execute_page_tool: (args, { tabId }) => this.script.handleExecutePageTool(tabId, args),
       },
     };
