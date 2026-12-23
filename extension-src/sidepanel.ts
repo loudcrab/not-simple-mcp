@@ -78,7 +78,7 @@ async function refresh() {
       wf.id,
       listRow({
         title: wf.name,
-        sub: t('sp_wf_steps', { n: wf.stepCount }),
+        sub: [t('sp_wf_steps', { n: wf.stepCount }), wf.leftOut && t('sp_wf_left_out', { n: wf.leftOut })].filter(Boolean).join(' · '),
         actions: [
           ui.iconButton('play', t('sp_run_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'run', workflowId: wf.id } })),
           ui.iconButton('trash', t('sp_del_wf_btn'), () => send({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'delete', workflowId: wf.id } }), 'danger'),

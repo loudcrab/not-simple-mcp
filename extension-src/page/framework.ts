@@ -1,6 +1,7 @@
 /**
  * The React, Vue or Svelte component around an element. They keep it on the element itself, where only the page's own world
  * sees it, so this is what the page says about itself. `target` is the element, or the mark that `withMark` put on it.
+ * What props with secret names hold is still in the answer: whoever calls this takes it out with `hideMembers`.
  */
 export function inspectFramework(target: Element | string, secret: PageSecret): NsmFrameworkInfo | null {
   /** The element and everything it is in. A page can turn the way up into a circle. */
@@ -12,7 +13,6 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
     }
   }
 
-  const PROP_SECRET_RE = /(?:pass(?:word|wd)?|secret|token|api[_-]?key|jwt|bearer|authorization|cookie)/i;
   const JWT_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/;
 
   /** A page can put anything where a framework keeps a name. */
@@ -78,8 +78,6 @@ export function inspectFramework(target: Element | string, secret: PageSecret): 
             const children = read();
             return typeof children === 'string' ? children : '[ReactChildren]';
           });
-        } else if (PROP_SECRET_RE.test(k)) {
-          out[k] = '[REDACTED]';
         } else {
           out[k] = summarizePropValue(read, depth + 1);
         }

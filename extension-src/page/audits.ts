@@ -572,11 +572,9 @@ export function accessStorage(
   act: string,
   sType: 'localStorage' | 'sessionStorage',
   k: string | null,
-  val: string | number | boolean | null,
-  reveal: boolean
+  val: string | number | boolean | null
 ) {
   const store = window[sType];
-  const secRe = /(?:token|session|auth|jwt|password|passwd|secret|key|sid|csrf)/i;
   if (act === 'set_storage') {
     store.setItem(k as string, String(val ?? ''));
     return { set: true, key: k };
@@ -594,8 +592,8 @@ export function accessStorage(
   for (let i = 0; i < store.length; i++) {
     const itemKey = store.key(i) ?? '';
     if (k && itemKey !== k) continue;
-    const raw = store.getItem(itemKey) || '';
-    items[itemKey] = !reveal && secRe.test(itemKey) ? '[REDACTED]' : raw.slice(0, 4000);
+    // The caller hides secrets in it and then shows half of this: a secret that is cut in two is known by its beginning.
+    items[itemKey] = (store.getItem(itemKey) || '').slice(0, 8000);
   }
   return { storageType: sType, count: Object.keys(items).length, items };
 }

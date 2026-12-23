@@ -75,6 +75,7 @@ export function createUiApi(deps: UiApiDeps) {
         id: w.id,
         name: w.name,
         stepCount: w.stepCount,
+        leftOut: w.steps.filter((s) => s.leftOut).length,
         startUrl: w.startUrl,
       })),
       activeRecordings: workflowManager.getActiveRecordings(),

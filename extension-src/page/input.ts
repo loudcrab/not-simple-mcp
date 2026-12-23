@@ -238,7 +238,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
   let isSensitiveField = false;
   const nameOf = (el: HTMLInputElement): string => {
     const isSecret = Boolean(window.__nsmIsSensitive?.(el));
-    if (isSecret || (el.tagName === 'INPUT' && (el.type === 'password' || /cc-|card|cvv/i.test(el.autocomplete || el.name || '')))) isSensitiveField = true;
+    isSensitiveField ||= isSecret;
     const attr = (name: string, from: Element | null = el) => from?.getAttribute(name);
     const icon = el.querySelector('[alt], [aria-label], svg title');
     const shown = window.__nsmRedactText?.(el, el.innerText || '') ?? el.innerText;

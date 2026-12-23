@@ -1,5 +1,5 @@
-/** Runs in the isolated world: page scripts cannot see or feed it. */
-export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
+/** Runs in the isolated world: page scripts cannot see or feed it. `leftOutText` tells the person about a secret, with {name} in it. */
+export function startWorkflowRecorder(skipSens: boolean, badgeText: string, leftOutText: string) {
   if (window.__nsmWorkflowRecorderActive) {
     window.__nsmWorkflowRecorderSkipSensitive = skipSens;
     return;
@@ -21,29 +21,12 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
   let sentByEnter: EventTarget | null = null;
   let enterDown = false;
 
-  const SENS_RE =
-    /(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|cvv|cvc|cc[_-]?num|card[_-]?num|otp|one[_-]?time|pin)/i;
-
-  /** Drawn as dots by a style or a font, see shared/sensitive.ts. */
-  function isMasked(el: Element) {
-    const style = window.getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string };
-    if (style.webkitTextSecurity && style.webkitTextSecurity !== 'none') return true;
-    return /text-security|password|dotsfont/i.test(style.fontFamily || '');
-  }
-
-  function isSensitive(el: Element) {
-    if (!el || !el.tagName) return false;
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'password' || isMasked(el)) return true;
-    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-    if (ac.includes('password') || ac.startsWith('cc-') || ac === 'one-time-code') return true;
-    const attrs = `${el.getAttribute('name') || ''} ${el.getAttribute('id') || ''} ${el.getAttribute('aria-label') || ''}`;
-    return SENS_RE.test(attrs);
-  }
+  /** Without the script that knows what is secret nothing typed is kept. */
+  const isSensitive = (el: Element) => window.__nsmIsSensitive?.(el) ?? true;
 
   /** A label or another field that shows the text of a password field again. */
   function repeatsSecret(text: string) {
-    const fields = [...document.querySelectorAll<HTMLInputElement>('input, textarea')];
+    const fields = [...document.querySelectorAll<HTMLInputElement>('input:not([type="hidden"]), textarea')];
     return fields.some((field) => field.value.length > 3 && isSensitive(field) && text.includes(field.value));
   }
 
@@ -86,10 +69,11 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
   }
 
   function getElementLabel(el: HTMLElement) {
+    const own = el.innerText || (el as HTMLInputElement).value;
     const text = (
       el.getAttribute?.('aria-label') ||
       el.getAttribute?.('placeholder') ||
-      (!isSensitive(el) && ![...el.querySelectorAll('*')].some(isMasked) && (el.innerText || (el as HTMLInputElement).value)) ||
+      (window.__nsmRedactText?.(el, own) === own && own) ||
       el.getAttribute?.('name') ||
       el.getAttribute?.('id') ||
       el.tagName?.toLowerCase() ||
@@ -143,7 +127,9 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
   function sendValue(target: HTMLInputElement | null) {
     if (!target || !target.tagName) return;
     const sens = isSensitive(target) || repeatsSecret(String(target.value ?? ''));
-    if (sens && window.__nsmWorkflowRecorderSkipSensitive) return;
+    const leftOut = sens && window.__nsmWorkflowRecorderSkipSensitive;
+    const label = getElementLabel(target);
+    if (leftOut) badge.textContent = `● ${badgeText}. ${leftOutText.split('{name}').join(label)}`;
     const val =
       target.type === 'checkbox' || target.type === 'radio'
         ? Boolean(target.checked)
@@ -156,8 +142,8 @@ export function startWorkflowRecorder(skipSens: boolean, badgeText: string) {
         step: {
           type: 'input',
           selector: buildSelector(target),
-          label: getElementLabel(target),
-          value: val,
+          label,
+          ...(leftOut ? { leftOut } : { value: val }),
           url: location.href,
           ts: Date.now(),
         },
