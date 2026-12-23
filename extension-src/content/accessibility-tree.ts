@@ -20,6 +20,8 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   // A field named "id" or "children" takes the place of that property of its form.
   const idOf = (el: Element) => (typeof el.id === 'string' ? el.id : el.getAttribute('id') || '');
   const childrenOf = (el: Element): HTMLCollection => (el.tagName === 'FORM' ? Reflect.get(Element.prototype, 'children', el) : el.children);
+  const childNodesOf = (el: Element): NodeListOf<ChildNode> => (el.tagName === 'FORM' ? Reflect.get(Node.prototype, 'childNodes', el) : el.childNodes);
+  const matches = (el: Element, selector: string) => Element.prototype.matches.call(el, selector);
 
   /** The element and everything it is in. A page can turn the way up into a circle. */
   function* upFrom<T extends Element>(el: T): Generator<T> {
@@ -68,18 +70,26 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       .filter((frame) => isVisible(frame) && frame.offsetWidth > 1 && frame.offsetHeight > 1)
       .map((frame) => (/^https?:/.test(frame.src) ? frame.src.replace(/[?#].*$/, '').slice(0, 100) : 'a frame without an address'));
 
-  /** Something of it is on the page. innerText of what is not drawn is all of its text. */
-  function isDrawn(el: Element): boolean {
+  /** The box an element is drawn in, or null. innerText of what is not drawn is all of its text. */
+  function boxOf(el: Element): Element | null {
     for (const up of upFrom(el)) {
-      const { display, opacity } = window.getComputedStyle(up);
-      if (display === 'none' || opacity === '0') return false;
+      const { display } = window.getComputedStyle(up);
+      if (display === 'none') return null;
       // It has no box itself, so the one around it tells.
       if (display === 'contents') continue;
       const { offsetWidth, offsetHeight } = up as HTMLElement;
-      return offsetWidth > 0 || offsetHeight > 0 || up.getClientRects().length > 0;
+      const hasBox = offsetWidth > 0 || offsetHeight > 0 || up.getClientRects().length > 0;
+      // What is in a closed <details> keeps its box.
+      return hasBox && up.checkVisibility?.() !== false ? up : null;
     }
     const { host } = el.getRootNode() as Partial<ShadowRoot>;
-    return Boolean(host && isDrawn(host));
+    return host ? boxOf(host) : null;
+  }
+
+  /** Something of it is on the page. */
+  function isDrawn(el: Element): boolean {
+    const box = boxOf(el);
+    return Boolean(box) && window.getComputedStyle(box as Element).opacity !== '0';
   }
 
   /** The shadow roots in `root` and of itself, each before those inside it. */
@@ -94,14 +104,18 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   }
   window.__nsmShadowRoots = () => [...shadowRootsIn(document)];
 
-  const drawnIn = (root: ShadowRoot) =>
-    [...root.childNodes].filter((node) => (node.nodeType === Node.ELEMENT_NODE ? isDrawn(node as Element) : node.nodeType === Node.TEXT_NODE && isDrawn(root.host)));
+  const drawnIn = (root: ShadowRoot) => {
+    const isTextSeen = isDrawn(root.host) && window.getComputedStyle(root.host).visibility === 'visible';
+    return [...root.childNodes].filter((node) => (node.nodeType === Node.ELEMENT_NODE ? isDrawn(node as Element) : node.nodeType === Node.TEXT_NODE && isTextSeen));
+  };
 
   window.__nsmTexts = (el) => {
+    const isHiddenPage = el === document.body && !boxOf(el);
     const inShadow = [...shadowRootsIn(el)].flatMap((root) =>
       drawnIn(root).map((node): [Element, string] => (node.nodeType === Node.TEXT_NODE ? [root.host, (node as Text).data] : [node as Element, (node as HTMLElement).innerText || '']))
     );
-    return [[el, el.innerText || ''] as [Element, string], ...inShadow].filter(([, text]) => text.trim());
+    // A document that is not HTML has no innerText.
+    return [[el, isHiddenPage ? '' : (el.innerText ?? el.textContent ?? '')] as [Element, string], ...inShadow].filter(([, text]) => text.trim());
   };
   window.__nsmTextOf = (el, texts = window.__nsmTexts(el)) => texts.map(([from, text]) => redactText(from, text)).join('\n');
 
@@ -109,16 +123,17 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     const inSlot = el.tagName === 'SLOT' ? (el as HTMLSlotElement).assignedNodes() : [];
     if (inSlot.length) return inSlot;
     const shadow = pageShadowRootOf(el);
-    return shadow ? drawnIn(shadow) : [...el.childNodes];
+    return shadow ? drawnIn(shadow) : [...childNodesOf(el)];
   };
 
   window.__nsmMainPart = () => {
     // Articles inside an article are its comments. Several others are a list of them: the first one is not the page.
-    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article'));
+    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article') && boxOf(el));
+    const shown = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].find(boxOf);
     return (
       (articles.length === 1 && articles[0]) ||
-      document.querySelector<HTMLElement>('main') ||
-      document.querySelector<HTMLElement>('[role="main"]') ||
+      shown('main') ||
+      shown('[role="main"]') ||
       document.body ||
       document.documentElement
     );
@@ -229,7 +244,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       if (txt) return txt.slice(0, 140);
     }
     let directText = '';
-    for (const node of el.childNodes) {
+    for (const node of childNodesOf(el)) {
       if (node.nodeType === Node.TEXT_NODE) {
         directText += node.textContent;
       }
@@ -241,7 +256,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   /** What a person sees about the state of a control: a switched-off one looks different from one that can be used. */
   function statesOf(el: Element): string[] {
     const states: string[] = [];
-    if (el.matches?.(':disabled') || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
+    if (matches(el, ':disabled') || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
     if ((el as HTMLInputElement).readOnly === true || el.getAttribute('aria-readonly') === 'true') states.push('readonly');
     if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
       states.push(`checked=${el.indeterminate ? 'mixed' : el.checked}`);
@@ -524,6 +539,11 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         return childrenOf(el);
       }
 
+      /** What is drawn, through slots and shadow roots as well. */
+      function holdsControl(el: Element): boolean {
+        return Array.from(getChildElements(el)).some((child) => matches(child, 'a, button, input, select, textarea, [role], [tabindex]') || holdsControl(child));
+      }
+
       function includeElement(el: Element) {
         const tag = el.tagName ? el.tagName.toLowerCase() : '';
         if (['script', 'style', 'meta', 'link', 'title', 'noscript', 'path'].includes(tag)) {
@@ -633,7 +653,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         }
 
         visitedNodes++;
-        if (depth === maxDepth && el.querySelector('a, button, input, select, textarea, [role], [tabindex]')) skipped.deeper++;
+        if (depth === maxDepth && holdsControl(el)) skipped.deeper++;
         const childEls = depth < maxDepth ? getChildElements(el) : [];
         if (childEls && childEls.length > 0 && depth < maxDepth) {
           for (let i = 0; i < childEls.length; i++) {

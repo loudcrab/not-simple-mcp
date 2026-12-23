@@ -3,7 +3,7 @@ import { generateTree, readVisibleText } from '../../page/read.ts';
 import { timesTooLarge } from '../cdp/image.ts';
 import { runInPage } from '../in-page.ts';
 import { MAX_MATCHES, scoreFindItems } from './find.ts';
-import { ensureAccessibilityScript, messageOf } from './page-scripts.ts';
+import { ensureAccessibilityScript, messageOf, NO_TEXT } from './page-scripts.ts';
 
 export function computeSnapshotDiff(
   prevSignatures: Record<string, string> = {},
@@ -168,7 +168,7 @@ export class ReadTools {
     const { from, outsideChars, frames, ...text } = read;
     return {
       ...text,
-      ...notShown(outsideChars > 0 && `Only <${from}> was read: about ${outsideChars} characters of the page are outside it, see read_page.`, framesNotRead(frames)),
+      ...notShown(!text.text && !outsideChars && NO_TEXT, outsideChars > 0 && `Only <${from}> was read: about ${outsideChars} characters of the page are outside it, see read_page.`, framesNotRead(frames)),
     };
   }
 }
