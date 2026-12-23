@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,12 +14,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-install-')));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
+/** Setup looks for a hub, and must not find the one of this computer. */
+async function freePort() {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  server.close();
+  return port;
+}
+
 const GEMINI = '.gemini/config/mcp_config.json';
 const CURSOR = '.cursor/mcp.json';
 const DONE = 'ЗАВЕРШЕНА';
-const hasShell = (shell) => spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).status === 0;
+const shellPath = (shell) => spawnSync('where.exe', [shell], { encoding: 'utf8' }).stdout?.split(/\r?\n/)[0];
 
-function setup(name, files = {}, { sources = true } = {}) {
+async function setup(name, files = {}, { sources = true } = {}) {
   const dir = path.join(tmp, name);
   const home = path.join(dir, 'home');
   const repo = path.join(dir, 'repo');
@@ -27,7 +37,12 @@ function setup(name, files = {}, { sources = true } = {}) {
   for (const f of ['install.cmd', 'install.ps1', 'skill', 'scripts']) {
     fs.cpSync(path.join(root, f), path.join(repo, f), { recursive: true });
   }
+  // What `npm install` and the build leave there.
+  for (const f of ['mcp-server/dist', 'mcp-server/package.json', 'mcp-server/node_modules/ws']) {
+    fs.cpSync(path.join(root, f), path.join(repo, f), { recursive: true });
+  }
   if (sources) fs.mkdirSync(path.join(repo, 'extension-src'));
+  fs.writeFileSync(path.join(stub, 'node.cmd'), `@"${process.execPath}" %*\r\n`);
   fs.writeFileSync(
     path.join(stub, 'npm.cmd'),
     '@echo off\r\necho %*>>"%~dp0npm.log"\r\nif "%*"=="%NPM_STUB_FAIL%" exit /b 1\r\nexit /b 0\r\n'
@@ -38,25 +53,30 @@ function setup(name, files = {}, { sources = true } = {}) {
     fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
     fs.writeFileSync(path.join(home, rel), text);
   }
-  return { home, repo, stub };
+  return { home, repo, stub, port: await freePort() };
 }
 
 const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH');
-const testEnv = ({ home, stub }, failingNpm) => ({
-  ...process.env, USERPROFILE: home, HOME: home, NPM_STUB_FAIL: failingNpm, [pathKey]: `${stub};${process.env[pathKey]}`,
+const system = process.env.SystemRoot ?? '';
+// Not the PATH of this computer: setup would find the real `claude` and `codex` there and change their real configs.
+const testEnv = ({ home, stub, port }, failingNpm) => ({
+  ...process.env, USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), NSM_PORT: String(port), NPM_STUB_FAIL: failingNpm,
+  [pathKey]: `${stub};${system}\\System32;${system}\\System32\\WindowsPowerShell\\v1.0`,
 });
 
 function install(shell, s, failingNpm = '') {
   const { repo, stub } = s;
   const script = path.join(repo, 'install.ps1');
   const res = spawnSync(
-    shell,
+    shellPath(shell),
     // The Set-Clipboard stand-in keeps the clipboard of whoever runs the tests.
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
       `[Console]::OutputEncoding = [Text.Encoding]::UTF8; function Set-Clipboard {}; & '${script}'; exit $LASTEXITCODE`],
     {
       encoding: 'utf8',
       env: testEnv(s, failingNpm),
+      // It ends when everything that holds its output has ended, so a process left behind would hang here.
+      timeout: 60_000,
     }
   );
   const log = path.join(stub, 'npm.log');
@@ -80,9 +100,9 @@ const backups = (home, rel) =>
   fs.readdirSync(path.dirname(path.join(home, rel))).filter((f) => f.startsWith(path.basename(rel)) && f.endsWith('.bak'));
 
 for (const shell of ['powershell', 'pwsh']) {
-  const skip = process.platform !== 'win32' ? 'Windows only' : !hasShell(shell) && `${shell} is not installed`;
+  const skip = process.platform !== 'win32' ? 'Windows only' : !shellPath(shell) && `${shell} is not installed`;
   describe(`install.ps1 in ${shell}`, { skip }, () => {
-    test('keeps other servers and top-level keys, backs up, and a second run changes nothing', () => {
+    test('keeps other servers and top-level keys, backs up, and a second run changes nothing', async () => {
       const config = {
         theme: 'тёмная',
         since: '2026-01-02T03:04:05Z',
@@ -94,7 +114,7 @@ for (const shell of ['powershell', 'pwsh']) {
         last: [{ x: null }],
       };
       const original = JSON.stringify(config);
-      const s = setup(`${shell}-keep`, { [GEMINI]: original, [CURSOR]: '\uFEFF' + original });
+      const s = await setup(`${shell}-keep`, { [GEMINI]: original, [CURSOR]: '\uFEFF' + original });
       const first = install(shell, s);
       assert.equal(first.code, 0, first.out);
       assert.ok(first.out.includes(DONE), first.out);
@@ -107,7 +127,7 @@ for (const shell of ['powershell', 'pwsh']) {
         assert.deepEqual(ours, {
           command: 'node',
           args: [path.join(s.repo, 'mcp-server/dist/index.js').replaceAll('\\', '/')],
-          env: { NSM_PORT: '18991', NSM_REQUIRE_TOKEN: '1' },
+          env: { NSM_PORT: String(s.port), NSM_REQUIRE_TOKEN: '1' },
           disabled: false,
         });
         const [backup, ...more] = backups(s.home, rel);
@@ -126,9 +146,9 @@ for (const shell of ['powershell', 'pwsh']) {
       assert.deepEqual(snapshot(s.home), before);
     });
 
-    test('leaves a config it cannot parse untouched, says so and still updates the other one', () => {
+    test('leaves a config it cannot parse untouched, says so and still updates the other one', async () => {
       const broken = '{ "mcpServers": { "one": {} }, // comment\n';
-      const s = setup(`${shell}-broken`, { [GEMINI]: broken, [CURSOR]: '{"mcpServers":{"one":{}}}' });
+      const s = await setup(`${shell}-broken`, { [GEMINI]: broken, [CURSOR]: '{"mcpServers":{"one":{}}}' });
       const res = install(shell, s);
       assert.equal(read(s.home, GEMINI), broken);
       assert.deepEqual(backups(s.home, GEMINI), []);
@@ -138,8 +158,8 @@ for (const shell of ['powershell', 'pwsh']) {
       assert.ok(!res.out.includes(DONE), res.out);
     });
 
-    test('fills an empty config and creates a missing one', () => {
-      const s = setup(`${shell}-empty`, { [CURSOR]: '' });
+    test('fills an empty config and creates a missing one', async () => {
+      const s = await setup(`${shell}-empty`, { [CURSOR]: '' });
       const res = install(shell, s);
       assert.equal(res.code, 0, res.out);
       for (const rel of [GEMINI, CURSOR]) {
@@ -147,9 +167,9 @@ for (const shell of ['powershell', 'pwsh']) {
       }
     });
 
-    test('stops before touching the profile when an npm step fails', () => {
+    test('stops before touching the profile when an npm step fails', async () => {
       for (const [i, step] of ['--prefix mcp-server install', 'install', 'run build', 'test'].entries()) {
-        const s = setup(`${shell}-npm${i}`, { [GEMINI]: '{}' });
+        const s = await setup(`${shell}-npm${i}`, { [GEMINI]: '{}' });
         const before = snapshot(s.home);
         const res = install(shell, s, step);
         assert.notEqual(res.code, 0, step);
@@ -159,8 +179,8 @@ for (const shell of ['powershell', 'pwsh']) {
       }
     });
 
-    test('builds nothing when the bundle has no extension sources', () => {
-      const s = setup(`${shell}-bundle`, {}, { sources: false });
+    test('builds nothing when the bundle has no extension sources', async () => {
+      const s = await setup(`${shell}-bundle`, {}, { sources: false });
       const res = install(shell, s);
       assert.equal(res.code, 0, res.out);
       assert.deepEqual(res.npm, ['--prefix mcp-server install']);
@@ -191,7 +211,7 @@ describe('install.cmd', { skip: process.platform !== 'win32' && 'Windows only' }
   for (const hidden of [false, true]) {
     test(`returns the installer's exit code and does not wait for a key ${hidden ? 'without a visible console' : 'from a script'}`, async () => {
       for (const code of [0, 3]) {
-        const s = setup(`cmd-${hidden}-${code}`);
+        const s = await setup(`cmd-${hidden}-${code}`);
         fs.writeFileSync(path.join(s.repo, 'install.ps1'), `Write-Host "ran"; exit ${code}\n`);
         const res = await runCmd(s, { hidden });
         assert.match(res.out, /ran/);
@@ -201,7 +221,7 @@ describe('install.cmd', { skip: process.platform !== 'win32' && 'Windows only' }
   }
 
   test('returns an error when an npm step fails', async () => {
-    const s = setup('cmd-npm');
+    const s = await setup('cmd-npm');
     const res = await runCmd(s, { hidden: true, failingNpm: 'run build' });
     assert.equal(res.code, 1, res.out);
     assert.match(res.out, /npm run build/);

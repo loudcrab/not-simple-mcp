@@ -3,10 +3,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, test } from 'node:test';
+import { after, describe, test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { NotSimpleMcpCoordinator } from '../src/hub.ts';
-import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFile, tempHome, useHub, type Json } from './hub-helpers.ts';
+import { auth, browser, call, open, pair, port, post, restartHub, soon, stateFile, tempHome, until, useHub, type Json } from './hub-helpers.ts';
 
 const STATE = pathToFileURL(path.resolve(import.meta.dirname, '../src/state.ts')).href;
 /** What the module says in a process that has not seen this home yet. */
@@ -76,6 +76,13 @@ describe('the hub key', () => {
     }
   });
 
+  test('is made even when Windows refuses the new file for a moment', async (t) => {
+    const at = newHome();
+    refuseThreeTimes(t, 'linkSync');
+    const key = (await fresh()).loadHubKey();
+    assert.equal(fs.readFileSync(at('hub-key'), 'utf8').split('\n')[0], key);
+  });
+
   test('a damaged one is replaced, a lost one is made again, and a running hub follows', async () => {
     const at = newHome({ 'hub-key': 'damaged' });
     const state = await fresh();
@@ -87,6 +94,19 @@ describe('the hub key', () => {
     assert.equal((await fresh()).loadHubKey(), second);
   });
 });
+
+/** As an antivirus does that looks into a file just written. */
+function refuseThreeTimes(t: TestContext, name: 'renameSync' | 'linkSync') {
+  const refused = new Map<unknown, number>();
+  const real = fs[name];
+  t.mock.method(fs, name, (from: string, to: string) => {
+    const times = refused.get(to) ?? 0;
+    refused.set(to, times + 1);
+    if (times < 3) throw Object.assign(new Error(`EPERM: operation not permitted, ${from}`), { code: 'EPERM' });
+    real(from, to);
+  });
+  return refused;
+}
 
 describe('extensions of 2.4', () => {
   test('get in only where an old hub was before the first key, and no pairing', async () => {
@@ -163,6 +183,29 @@ describe('the state folder of a hub', () => {
       if (process.platform !== 'win32') assert.equal(mode('.'), 0);
       else for (const list of holders(stateFile('.'))) assert.deepEqual(list, ['BA', 'SY', 'user']);
     }
+  });
+
+  test('is closed while another hub writes there', { skip: process.platform !== 'win32' && 'POSIX sets the mode of the folder alone' }, async () => {
+    const { secureDir } = await fresh();
+    const busy = `const fs = require('fs'); const names = [...Array(30).keys()].map((n) => process.argv[1] + '/' + n);
+      for (;;) { for (const name of names) fs.writeFileSync(name, ''); for (const name of names) fs.rmSync(name, { force: true, maxRetries: 9 }); }`;
+    const other = spawn(process.execPath, ['-e', busy, stateFile('.')], { stdio: 'ignore', windowsHide: true });
+    try {
+      for (let n = 0; n < 8; n++) {
+        spawnSync('icacls', [stateFile('.'), '/inheritance:e'], { windowsHide: true });
+        assert.equal(secureDir(), false);
+      }
+    } finally {
+      other.kill();
+    }
+    await until('the other hub is gone', () => other.exitCode !== null || other.signalCode !== null);
+    assert.equal(secureDir(), true);
+  });
+
+  test('takes a new pairing even when Windows refuses to move a file for a moment', async (t) => {
+    const refused = refuseThreeTimes(t, 'renameSync');
+    await pair();
+    assert.deepEqual([...refused.keys()].map((to) => path.basename(String(to))).sort(), ['bridge-token.retired', 'hub-key', 'pairings.json']);
   });
 
   test('may break under a running hub: it keeps its key and its browsers', async () => {

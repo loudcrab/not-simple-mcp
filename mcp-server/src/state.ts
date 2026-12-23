@@ -38,11 +38,14 @@ function readText(name: string): string | null {
 const system32 = (name: string) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 const icacls = (...args: string[]) => spawnSync(system32('icacls.exe'), args, { windowsHide: true }).status === 0;
 
-/** Whether every entry of the folder and its files is for one of `accounts`, and none comes from the parent. */
-function isPrivate(dir: string, accounts: string[]): boolean {
+/**
+ * Whether every entry of the folder and its files is for one of `accounts`, and none comes from the parent.
+ * undefined when Windows could not say: another process removed a file while it went through them.
+ */
+function isPrivate(dir: string, accounts: string[]): boolean | undefined {
   const saved = path.join(os.tmpdir(), `nsm-acl-${randomBytes(8).toString('hex')}`);
   try {
-    if (!icacls(dir, '/save', saved, '/T')) return false;
+    if (!icacls(dir, '/save', saved, '/T')) return undefined;
     const lists = fs.readFileSync(saved, 'utf16le').split(/\r?\n/).filter((line) => line.startsWith('D:'));
     const holders = lists.flatMap((list) => [...list.matchAll(/;([^;)]*)\)/g)].map((entry) => entry[1]));
     return /^D:P/.test(lists[0]) && holders.length > 0 && holders.every((holder) => accounts.includes(holder));
@@ -65,14 +68,21 @@ export function secureDir(): boolean {
   }
   const sid = spawnSync(system32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true })
     .stdout?.match(/S-1-[\d-]+/)?.[0];
+  if (!sid) throw new Error('Windows did not name the current user');
   // Windows writes the built-in administrator as LA.
-  if (sid && isPrivate(dir, [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])])) return true;
+  const accounts = [sid, 'SY', 'BA', ...(sid.endsWith('-500') ? ['LA'] : [])];
   const grants = [sid, 'S-1-5-18', 'S-1-5-32-544'].map((who) => `*${who}:(OI)(CI)F`);
-  // /inheritance:r leaves the entries set on the folder itself, so those are reset first.
-  if (!sid || !icacls(dir, '/reset', '/T') || !icacls(dir, '/inheritance:r', '/grant:r', ...grants)) {
-    throw new Error(`Could not limit access to ${dir} to the current user`);
+  let repairs = 0;
+  for (let look = 0; look < 8; look++) {
+    const answer = isPrivate(dir, accounts);
+    if (answer) return repairs === 0;
+    if (answer === undefined && look < 4) continue;
+    // This alone is enough for a new folder, and does not disturb other hubs that start now. Entries set on
+    // the folder itself or on its files survive it, so those are reset the next time.
+    if (repairs++ > 0) icacls(dir, '/reset', '/T');
+    icacls(dir, '/inheritance:r', '/grant:r', ...grants);
   }
-  return false;
+  throw new Error(`Could not limit access to ${dir} to the current user`);
 }
 
 function writeTemp(name: string, text: string): string {
@@ -80,7 +90,19 @@ function writeTemp(name: string, text: string): string {
   fs.writeFileSync(temp, text, { mode: 0o600, flush: true });
   return temp;
 }
-const writeAtomic = (name: string, text: string) => fs.renameSync(writeTemp(name, text), file(name));
+/** An antivirus holds a file it has just seen written, and Windows refuses to move it for that moment. */
+function retried(act: () => void) {
+  for (let left = 40; ; left--) {
+    try {
+      return act();
+    } catch (err) {
+      if (!left || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+}
+const move = (from: string, to: string) => retried(() => fs.renameSync(from, to));
+const writeAtomic = (name: string, text: string) => move(writeTemp(name, text), file(name));
 
 const keyIn = (text: string | null) => {
   const key = text?.split('\n')[0].trim() ?? '';
@@ -116,7 +138,7 @@ function createKey(isNew: boolean): string {
   try {
     if (!isNew) fs.rmSync(file('hub-key'), { force: true });
     // Unlike a rename, a link never replaces the key another process has just made.
-    fs.linkSync(temp, file('hub-key'));
+    retried(() => fs.linkSync(temp, file('hub-key')));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   } finally {
@@ -143,13 +165,13 @@ export function loadPairings(): Pairings | null {
 export function savePairing(browserId: string, pairing: Pairing, codeId: string) {
   writeAtomic('hub-key', `${loadHubKey()}\n`);
   const known = loadPairings();
-  if (known === null) fs.renameSync(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
+  if (known === null) move(file('pairings.json'), file(`pairings.damaged-${Date.now()}.json`));
   const next: Pairings = {
     browsers: { ...known?.browsers, [browserId]: pairing },
     usedCodes: { ...known?.usedCodes, [codeId]: browserId },
   };
   writeAtomic('pairings.json', JSON.stringify(next, null, 2) + '\n');
-  if (fs.existsSync(file('bridge-token'))) fs.renameSync(file('bridge-token'), file('bridge-token.retired'));
+  if (fs.existsSync(file('bridge-token'))) move(file('bridge-token'), file('bridge-token.retired'));
 }
 
 /** The token of hubs up to 2.4, or null when extensions of 2.4 may not connect. */

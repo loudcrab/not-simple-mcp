@@ -23,7 +23,7 @@ Write-Host "Профиль юзера : $HomeDir"
 Write-Host ""
 
 # 1. Установка зависимостей, сборка и тесты MCP-сервера
-Write-Host "[1/4] Установка зависимостей, сборка и проверка mcp-server..." -ForegroundColor Yellow
+Write-Host "[1/3] Установка зависимостей, сборка и проверка mcp-server..." -ForegroundColor Yellow
 Push-Location $RootDir
 try {
     Invoke-Npm --prefix mcp-server install
@@ -37,24 +37,8 @@ try {
     Pop-Location
 }
 
-# 2. Установка глобального скилла not-simple-mcp
-Write-Host "`n[2/4] Установка глобального скилла ~/.gemini/config/skills/not-simple-mcp..." -ForegroundColor Yellow
-$TargetSkillDir = Join-Path $HomeDir ".gemini\config\skills\not-simple-mcp"
-$TargetScriptsDir = Join-Path $TargetSkillDir "scripts"
-New-Item -ItemType Directory -Force -Path $TargetScriptsDir | Out-Null
-
-Copy-Item (Join-Path $RootDir "skill\not-simple-mcp\SKILL.md") (Join-Path $TargetSkillDir "SKILL.md") -Force
-Copy-Item (Join-Path $RootDir "skill\not-simple-mcp\scripts\nsm-cli.mjs") (Join-Path $TargetScriptsDir "nsm-cli.mjs") -Force
-
-# [ordered]: иначе в PowerShell 7 порядок ключей меняется от запуска к запуску
-$NsmConfig = [ordered]@{
-    mcpServerEntry = $McpEntry
-    extensionDir   = ($ExtensionDir -replace "\\", "/")
-} | ConvertTo-Json -Depth 4
-Write-Utf8 (Join-Path $TargetScriptsDir "nsm-config.json") $NsmConfig
-
-# 3. Установка глобального правила использования реального Chrome
-Write-Host "[3/4] Установка глобального правила real-chrome-browser.md..." -ForegroundColor Yellow
+# 2. Установка глобального правила использования реального Chrome
+Write-Host "`n[2/3] Установка глобального правила real-chrome-browser.md..." -ForegroundColor Yellow
 $RulesDir = Join-Path $HomeDir ".gemini\config\rules"
 New-Item -ItemType Directory -Force -Path $RulesDir | Out-Null
 $RuleContent = @"
@@ -65,18 +49,12 @@ $RuleContent = @"
 "@
 Write-Utf8 (Join-Path $RulesDir "real-chrome-browser.md") $RuleContent
 
-# 4. Регистрация MCP-сервера в mcp_config.json (без затирания существующих серверов)
-Write-Host "[4/4] Регистрация MCP-сервера not-simple-mcp в конфигурациях..." -ForegroundColor Yellow
-$McpTargets = @(
-    (Join-Path $HomeDir ".gemini\config\mcp_config.json")
-)
-if (Test-Path (Join-Path $HomeDir ".cursor")) {
-    $McpTargets += (Join-Path $HomeDir ".cursor\mcp.json")
-}
-
-node (Join-Path $RootDir "scripts\register-mcp.mjs") $McpEntry @McpTargets
+# 3. MCP-сервер и скилл для всех найденных агентов
+Write-Host "[3/3] Настройка агентов..." -ForegroundColor Yellow
+node $McpEntry setup
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "`nУстановка не закончена: исправьте указанный выше файл и запустите установщик ещё раз." -ForegroundColor Red
+    Write-Host "`nУстановка не закончена: что исправить, написано выше в строках с ✖. Файл, который не удалось разобрать, не изменён." -ForegroundColor Red
+    Write-Host "Потом выполните: node `"$McpEntry`" setup" -ForegroundColor Red
     exit 1
 }
 
@@ -97,5 +75,5 @@ Write-Host "3. Нажмите 'Загрузить распакованное р�
 Write-Host "   $ExtensionDir" -ForegroundColor Cyan
 if ($clipMsg) { Write-Host "   $clipMsg" -ForegroundColor DarkGray }
 Write-Host "4. В карточке расширения (Подробнее / Details) включите 'Allow User Scripts' для работы пользовательских скриптов."
-Write-Host "5. Откройте попап Not Simple MCP и нажмите кнопку авто-привязки токена."
+Write-Host "5. Откройте попап Not Simple MCP, скопируйте запрос и отправьте его своему агенту: он свяжет расширение с хабом."
 Write-Host ""
