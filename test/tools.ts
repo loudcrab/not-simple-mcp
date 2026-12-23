@@ -20,7 +20,6 @@ export function fakeCdp(reply: (method: string, params: Record<string, unknown>)
     keyEvents: () => of('Input.dispatchKeyEvent', /down$/i).map((c) => c.params),
     ensureAttached: async () => {},
     onTabClosed: () => {},
-    scaleCoordinateToViewport: (_tab: number, [x, y]: number[]) => [x, y],
     sendCommand: async (_tab: number, method: string, params: Record<string, unknown> = {}) => {
       sent.push({ method, params });
       return reply(method, params);

@@ -9,7 +9,6 @@ function setup(failOn = '') {
   Object.assign(globalThis, { chrome: { tabs: { sendMessage: async () => {} } } });
   const ctx = {
     cdp: {
-      scaleCoordinateToViewport: (_tabId: number, point: number[]) => point,
       sendCommand: async (_tabId: number, _method: string, { type }: { type: string }) => {
         if (type === failOn) throw new Error('detached');
         sent.push({ type, at: Date.now() });
