@@ -35,7 +35,7 @@ function withDots(page: Page) {
 function fieldsOf({ document, chrome }: Page): Field[] {
   const inside = (root: ParentNode): Field[] =>
     [...root.querySelectorAll('*')].flatMap((el) => {
-      const inner = chrome.dom.openOrClosedShadowRoot(el);
+      const inner = 'offsetWidth' in el ? chrome.dom.openOrClosedShadowRoot(el) : null;
       return [...(el.matches('input, textarea') ? [el as Field] : []), ...(inner ? inside(inner) : [])];
     });
   return inside(document);
@@ -477,6 +477,69 @@ test('on a page without open fields nothing is touched, nothing waits, and the a
   }
   await settle();
   assert.deepEqual([touched, frames], [[], []]);
+});
+
+test('a frame that has no script yet does not make the others forget how their fields were', async () => {
+  const site = openSite(FORM);
+  await site.screenshot();
+  site.pages.push(withDots(openPage(FORM, 'https://pay.example/', undefined, { bare: true })));
+  const before = site.html();
+  await site.screenshot();
+  assert.deepEqual(site.pictures, [['Oslo'], ['Oslo', 'Oslo']]);
+  assert.equal(site.html(), before);
+});
+
+test('a cover over a cover counts the same fields, and one end puts them back', async () => {
+  const site = openSite(FORM);
+  const before = site.html();
+  site.page.inject('content/cover-secrets.js');
+  for (const cover of ['first', 'second']) assert.equal(await site.page.run(coverSecrets, 5000), 1, cover);
+  assert.equal(await site.page.run(uncoverSecrets), 0);
+  assert.equal(site.html(), before);
+});
+
+test('the time limit of one picture does not end the next one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const site = openSite(FORM);
+  site.page.inject('content/cover-secrets.js');
+  const cover = async () => {
+    const covering = site.page.run(coverSecrets, 10_000);
+    await pass(1, t);
+    assert.equal(await covering, 1);
+  };
+  await cover();
+  await site.page.run(uncoverSecrets);
+  await pass(6, t);
+  await cover();
+  await pass(5, t);
+  assert.equal(await site.page.run(uncoverSecrets), 0, 'the fields were covered until now');
+});
+
+test('the dots win over a rule of the page', async () => {
+  const seen: string[] = [];
+  const site: Site = openSite(FORM, { meanwhile: () => seen.push(site.field('pw').style.getPropertyPriority(DOTS)) });
+  await site.screenshot();
+  assert.deepEqual(seen, ['important']);
+});
+
+test('a picture does not wait for a page that is still loading', async () => {
+  const site = openSite(FORM);
+  await site.screenshot();
+  const ofPicture = site.scripts.filter(({ func, files }) => /coverSecrets/i.test(func?.name ?? '') || files?.[0] === 'content/cover-secrets.js');
+  assert.ok(ofPicture.length >= 3);
+  for (const script of ofPicture) assert.equal((script as { injectImmediately?: boolean }).injectImmediately, true);
+});
+
+test('a drawing on the page does not stop the search for fields', async () => {
+  const site = openSite(`<svg><path d="M0 0"/></svg>${FORM}`);
+  // As in Chrome: only HTML elements are taken.
+  const { dom } = site.page.chrome;
+  const real = dom.openOrClosedShadowRoot;
+  dom.openOrClosedShadowRoot = (el: Element) => {
+    if (!(el instanceof site.page.window.HTMLElement)) throw new TypeError('not an HTMLElement');
+    return real(el);
+  };
+  assert.match((await site.screenshot()).note, NOTE);
 });
 
 test('a page with many open fields is laid out a few times, not once for every field', async () => {
