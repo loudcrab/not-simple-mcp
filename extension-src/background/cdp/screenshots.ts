@@ -87,9 +87,9 @@ export class Screenshots {
     this.session = session;
   }
 
-  /** The page may have gone to a closed site since the call was allowed. */
+  /** The page may have gone to a closed or a new site since the call was allowed. */
   private async take<T extends object>(tabId: number, take: () => Promise<T>, ms?: number) {
-    const closed = this.session.closedSite((await chrome.tabs.get(tabId)).url);
+    const closed = this.session.closedSite(await chrome.tabs.get(tabId));
     if (closed) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: No picture was taken: ${closed}`);
     return takePicture(tabId, take, ms);
   }

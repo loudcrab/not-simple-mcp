@@ -14,7 +14,7 @@ type TabListener = (tabId: number) => void;
 export class CdpSession {
   readonly attachedTabs = new Set<number>();
   /** Why a page may not be shown to an agent, or null. */
-  closedSite: (url?: string) => string | null = () => null;
+  closedSite: (tab: chrome.tabs.Tab) => string | null = () => null;
   readonly held = new HeldState();
   private readonly usedAt = new Map<number, number>();
   private readonly attachPromises = new Map<number, Promise<void>>();

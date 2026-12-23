@@ -75,7 +75,7 @@ export class BrowserToolExecutor {
   constructor(deps: ExecutorDeps) {
     const { tabGroupManager, cdpManager, permissionManager } = deps;
     const ensureOffscreen = deps.ensureOffscreenDocument || (async () => {});
-    cdpManager.closedSite = (url) => (permissionManager.isUrlBlocked(url) ? permissionManager.blockedBy(url || '') : null);
+    cdpManager.closedSite = (tab) => permissionManager.closedInTab(tab);
     const ctx: ToolContext = {
       tabGroups: tabGroupManager,
       cdp: cdpManager,

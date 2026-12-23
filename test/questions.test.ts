@@ -17,7 +17,7 @@ function openShop(html: string, options: BrowserOptions = {}) {
   const permissions: BrowserOptions['permissions'] = {
     loadSettings: policy.loadSettings.bind(policy),
     checkToolPermission: policy.checkToolPermission.bind(policy),
-    checkUnexpectedDomainTransition: policy.checkUnexpectedDomainTransition.bind(policy),
+    checkSiteInTab: policy.checkSiteInTab.bind(policy),
   };
   const browser = openBrowser(html, { permissions, ...options });
   policy.own.allowedDomains = ['a.example'];

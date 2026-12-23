@@ -540,19 +540,27 @@ export async function handleSemanticTabSearch(
 
   const matches = [];
   const unread: number[] = [];
+  const notAllowed: number[] = [];
   let scannedTabs = 0;
   for (const t of tabsToScan) {
     call.throwIfStopped();
     const tabId = t.id || t.tabId;
     const url = t.url || '';
     if (!tabId || securityManager.blockedBy(url)) continue;
+    // Whoever allowed a search over all tabs has answered for them.
+    const isNew = (address: string) => args.scope !== 'all_tabs' && securityManager.isNewSite(sessionId, tabId, address);
+    if (args.scope !== 'all_tabs') await tabGroupManager.assertTabConfinement(sessionId, tabId);
+    if (isNew(url)) {
+      notAllowed.push(tabId);
+      continue;
+    }
 
     // One tab that does not answer must not cost the search the others.
     const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
     const page = await withTimeout('Reading the tab', 3000, read).catch(() => undefined);
     const snippetData = page || { title: t.title || '', headings: '', excerpt: '' };
     // The tab may have moved on since the list was made.
-    if (securityManager.blockedBy(page?.url || url)) continue;
+    if (securityManager.blockedBy(page?.url || url) || isNew(page?.url || url)) continue;
     if (page) scannedTabs++;
     else unread.push(tabId);
 
@@ -582,6 +590,7 @@ export async function handleSemanticTabSearch(
     query: args.query,
     scannedTabs,
     ...(unread.length ? { notRead: { tabIds: unread, note: 'These tabs did not answer or cannot be read: only their title and address were searched.' } } : {}),
+    ...(notAllowed.length ? { notAllowed: { tabIds: notAllowed, note: 'These tabs went to a site the user has not allowed yet and were not searched. Any other call on such a tab asks the user.' } } : {}),
     matchCount: matches.length,
     matches: matches.slice(0, Number(args.limit || 15)),
   };

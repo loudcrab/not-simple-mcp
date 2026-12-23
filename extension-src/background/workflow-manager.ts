@@ -306,7 +306,7 @@ function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
 
 /** What a recording does not have. */
 const notRecordedNote = ({ notRecorded }: Recording): { note?: string } =>
-  notRecorded ? { note: `Not in this workflow, because the page did not let the recorder in: what is done on ${notRecorded.join(', ')}` } : {};
+  notRecorded ? { note: `Not in this workflow, because the page did not let the recorder in or is closed to the agent: what is done on ${notRecorded.join(', ')}` } : {};
 
 /** What a replay cannot do, because the recording has left a secret out. */
 export function leftOutNote({ steps }: Workflow): { note?: string } {
@@ -457,8 +457,15 @@ export class WorkflowManager {
     await runInPage(tabId, startWorkflowRecorder, t('recording_badge'), t('recording_left_out'));
   }
 
-  async recordIncomingStep(tabId: number, step: WorkflowStep): Promise<boolean> {
+  /** `closed`: why the agent that gets the workflow may not see this page. */
+  async recordIncomingStep(tabId: number, step: WorkflowStep, closed: string | null = null): Promise<boolean> {
     await this.init();
+    const rec = this.activeRecordings.get(tabId);
+    if (closed && rec) {
+      rec.notRecorded = [...new Set([...(rec.notRecorded ?? []), closed])];
+      await this.keepRecordings();
+    }
+    if (closed) return false;
     const added = this.addStep(tabId, step);
     if (added) await this.keepRecordings();
     return added;

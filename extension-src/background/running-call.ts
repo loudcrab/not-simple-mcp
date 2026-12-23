@@ -20,6 +20,8 @@ export class RunningCall {
   readonly readFiles?: (paths: string[]) => Promise<PageFile[]>;
   /** The page opened this dialog during the call, and nothing else can run on the tab until it is answered. */
   dialog: PageDialog | null = null;
+  /** It reads or waits: what the page does now is not its work. */
+  onlyLooks = false;
   /** The time ran out, and nothing else had stopped the call before. */
   expired = false;
   private reason: Error | null = null;

@@ -62,8 +62,9 @@ export class TabTools {
       });
       note.tabId = created.createdTabId;
       if (targetUrl !== 'about:blank') {
+        this.ctx.permissions.settleSite(sessionId, created.createdTabId, targetUrl);
         const { url = '' } = await chrome.tabs.get(created.createdTabId);
-        const led = await this.ctx.permissions.checkUnexpectedDomainTransition(sessionId, created.createdTabId, targetUrl, url, undefined, call);
+        const led = await this.ctx.permissions.checkSiteInTab(sessionId, created.createdTabId, url, { call, cameFrom: targetUrl });
         if (!led.ok) throw new NsmError(led.code, led.error);
       }
       return this.withoutClosed(created);

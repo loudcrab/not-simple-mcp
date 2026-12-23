@@ -7,7 +7,7 @@ import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult 
 import { clearNotification, notifyPermission } from './notifications.ts';
 import { askedInPage } from './page-questions.ts';
 import type { RunningCall } from './running-call.ts';
-import { closedScheme, hostOf, siteOf } from './security/address.ts';
+import { closedScheme, hostOf, siteOf, withoutWww } from './security/address.ts';
 import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants, printOf } from './security/grants.ts';
@@ -170,8 +170,53 @@ export class SecurityManager {
     return !domain || isAllowedSite(this.settings, domain) || this.grants.hasSite(sessionId, domain);
   }
 
-  private async rememberSite(sessionId: string, domain: string) {
-    if (!this.isDomainAllowed(sessionId, domain)) await this.approvePlanDomains(sessionId, [domain]);
+  /** Without a session there is no tab of an agent. */
+  private answeredSites = (sessionId: string, tabId: number) => this.tabGroupManager?.sessions.get(sessionId)?.answeredSites?.[tabId];
+
+  /** The page in the tab is on a site that the person has not answered for, neither in this tab nor for longer. A closed one is refused and needs no answer. */
+  isNewSite(sessionId: string, tabId: number, url = ''): boolean {
+    const answered = this.answeredSites(sessionId, tabId);
+    const { preset, confirmDomainTransition } = this.settings;
+    if (!answered || preset === 'autopilot' || !confirmDomainTransition || this.blockedBy(url)) return false;
+    return !answered.includes(siteOf(url)) && !this.isDomainAllowed(sessionId, siteOf(url));
+  }
+
+  /** Why an agent may not see the page in this tab, outside of a call that asks about it. */
+  closedInTab(tab: chrome.tabs.Tab): string | null {
+    if (this.isUrlBlocked(tab.url)) return this.blockedBy(tab.url || '');
+    const session = this.tabGroupManager?.findSessionByTab(tab);
+    return session && this.isNewSite(session.sessionId, tab.id as number, tab.url) ? `The user has not allowed '${hostOf(tab.url)}' yet.` : null;
+  }
+
+  /** The tab may stay on this site without another question. Not in Autopilot, where nobody was asked, and an answer for an hour ends. */
+  settleSite(sessionId: string, tabId: number, url: string, { leaving = false } = {}) {
+    const session = this.tabGroupManager?.sessions.get(sessionId);
+    if (!session || this.settings.preset === 'autopilot' || this.grants.endsFor(sessionId, siteOf(url))) return;
+    // Until the page has come, the tab stands where it was.
+    const before = leaving ? (session.answeredSites?.[tabId] ?? []) : [];
+    session.answeredSites = { ...session.answeredSites, [tabId]: [...before, siteOf(url)] };
+  }
+
+  /**
+   * Before anything is done or read in a tab, and again before the result is given out: a link, a script or another tab may
+   * have led it to a new site. `cameFrom` is the address before the call. A refusal changes nothing: the next call asks again.
+   */
+  async checkSiteInTab(
+    sessionId: string,
+    tabId: number,
+    url: string,
+    { agentName, call, cameFrom = url }: { agentName?: string; call?: RunningCall; cameFrom?: string } = {}
+  ): Promise<TransitionResult> {
+    await this.loadSettings();
+    const isClosed = Boolean(this.blockedBy(url));
+    const isNew = this.isNewSite(sessionId, tabId, url);
+    const site = this.answeredSites(sessionId, tabId)?.at(-1);
+    const led: TransitionResult =
+      isNew || (isClosed && url !== cameFrom)
+        ? await this.checkUnexpectedDomainTransition(sessionId, tabId, site ? `https://${site}/` : '', url, agentName, call)
+        : { ok: true };
+    if (led.ok && !isClosed) this.settleSite(sessionId, tabId, url);
+    return led;
   }
 
   async endGrants() {
@@ -183,7 +228,7 @@ export class SecurityManager {
     return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url) });
   }
 
-  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subject: string): 'allow' | 'ask' | 'block' {
+  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subject: string, known: boolean): 'allow' | 'ask' | 'block' {
     const { preset, confirmNewDomains } = this.settings;
     if (tier === 'blocked') return 'block';
     const sensitive = tier === 'sensitive';
@@ -191,7 +236,6 @@ export class SecurityManager {
     const takesTab = toolName === 'tabs_manage_mcp' && sensitive;
     if (preset === 'autopilot' && !takesTab) return 'allow';
     if (domains.every((domain) => this.grants.has(sessionId, subject, domain))) return 'allow';
-    const known = domains.every((domain) => this.isDomainAllowed(sessionId, domain));
     if (preset === 'strict_ask') return tier === 'safe_read' && known ? 'allow' : 'ask';
     if (sensitive) return 'ask';
     const needsKnownSite = confirmNewDomains && (tier === 'interact' || opensPages(toolName, args));
@@ -229,17 +273,18 @@ export class SecurityManager {
       return { allowed: false, tier, code: errorCode, error };
     };
 
-    const verdict = this.decide(sessionId, toolName, args, tier, domains, subject);
+    const unknown = domains.filter((domain) => withoutWww(domain) !== context.answeredSite && !this.isDomainAllowed(sessionId, domain));
+    const verdict = this.decide(sessionId, toolName, args, tier, domains, subject, unknown.length === 0);
     if (verdict === 'block') return refuse(domains, 'blocked_policy', reason, code || 'SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
     if (verdict === 'allow') {
-      if (toolName === 'navigate') for (const domain of domains) await this.rememberSite(sessionId, domain);
+      // Whoever switched off the question about new sites has answered it. Autopilot is no answer.
+      if (toolName === 'navigate' && unknown.length > 0 && this.settings.preset !== 'autopilot') await this.approvePlanDomains(sessionId, unknown);
       return allow('auto');
     }
 
     // Asked on every surface at once: the page, the popup, the side panel, a notification.
     await this.tabGroupManager?.markWaitingForAck(sessionId).catch(() => {});
     this.playOffscreenSound('action_required');
-    const unknown = domains.filter((domain) => !this.isDomainAllowed(sessionId, domain));
     const asked = tier === 'sensitive' || unknown.length === 0 ? domains : unknown;
     const site = asked.filter(Boolean).join(', ');
     const question = { sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary, detailPreview };
@@ -417,7 +462,6 @@ export class SecurityManager {
       !this.settings.confirmDomainTransition ||
       this.isDomainAllowed(sessionId, toDomain)
     ) {
-      await this.rememberSite(sessionId, toDomain);
       return { ok: true, fromDomain, toDomain };
     }
 
@@ -437,10 +481,9 @@ export class SecurityManager {
       return {
         ok: false,
         code: 'DOMAIN_TRANSITION_PAUSED',
-        error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain}' to unapproved domain '${toDomain}'.`,
+        error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain || 'a blank page'}' to unapproved domain '${toDomain}'. Every call on this tab asks the user again until navigate leaves that site.`,
       };
     }
-    await this.rememberSite(sessionId, toDomain);
     return { ok: true, fromDomain, toDomain };
   }
 }

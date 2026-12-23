@@ -4,6 +4,7 @@ import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { nativeAllowed } from './hub-link.ts';
 import { showSession } from './notifications.ts';
 import type { ApprovalWindow } from './own-windows.ts';
+import { hostOf } from './security/address.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { holderOf, RunningCall, stopCalls, stoppedByUser } from './running-call.ts';
 import { loadSoundSettings, playSound, saveSoundSettings } from './sound.ts';
@@ -123,7 +124,8 @@ export function createUiApi(deps: UiApiDeps) {
       const srcTab = sender.tab;
       const targetUrl = String(msg.url || '');
       // Only what a call clicked: scripts of the page click links as well.
-      if (!srcTab?.id || !holderOf(srcTab.id)) return { ok: false };
+      const holder = holderOf(srcTab?.id ?? -1);
+      if (!srcTab?.id || !holder || holder.onlyLooks) return { ok: false };
       if (!srcTab.groupId || srcTab.groupId === -1 || !/^https?:/i.test(targetUrl)) return { ok: false };
       await securityManager.loadSettings();
       if (securityManager.blockedBy(targetUrl)) {
@@ -132,6 +134,8 @@ export function createUiApi(deps: UiApiDeps) {
       const newTab = await chrome.tabs.create({ windowId: srcTab.windowId, url: targetUrl, active: false });
       const newTabId = newTab.id as number;
       await tabGroupManager.markAgentOpenedTab(newTabId);
+      const session = tabGroupManager.findSessionByTab(srcTab);
+      if (session) tabGroupManager.answerAsIn(session, newTabId, srcTab.id);
       await chrome.tabs.group({ tabIds: [newTabId], groupId: srcTab.groupId });
       return { ok: true, tabId: newTabId };
     },
@@ -159,8 +163,11 @@ export function createUiApi(deps: UiApiDeps) {
     },
     NSM_STICKER_SESSION_DONE: (msg) => ({ ok: toolExecutor.stickers.sessions.answer(msg.requestId, msg) }),
     async WORKFLOW_RECORDER_STEP(msg, sender) {
-      const tabId = sender.tab?.id;
-      return { ok: tabId ? await workflowManager.recordIncomingStep(tabId, msg.step) : false };
+      const { tab } = sender;
+      if (!tab?.id) return { ok: false };
+      await Promise.all([securityManager.loadSettings(), tabGroupManager.init()]);
+      const closed = securityManager.closedInTab(tab);
+      return { ok: await workflowManager.recordIncomingStep(tab.id, msg.step, closed && `${hostOf(tab.url)} (${closed})`) };
     },
     EXFILTRATION_BLOCKED_AUDIT(msg, sender) {
       if (sender.tab?.id) toolExecutor.noteStoppedAddress(sender.tab.id, msg.destination);

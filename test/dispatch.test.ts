@@ -77,7 +77,8 @@ function harness({ allowed = true, handler = async (_args?: { tabId: number }): 
         log.push(`permission ${url}`);
         return allowed ? { allowed } : { allowed, code: 'PERMISSION_DENIED', error: 'PermissionDeniedError: no' };
       },
-      checkUnexpectedDomainTransition: async () => ({ ok: true }),
+      checkSiteInTab: async () => ({ ok: true }),
+      settleSite: () => {},
       extractDomain: () => 'a.example',
       recordAudit: ({ status }) => log.push(`audit ${status}`),
     },

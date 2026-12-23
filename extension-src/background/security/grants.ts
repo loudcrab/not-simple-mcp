@@ -36,6 +36,12 @@ export class Grants {
     return this.live().some((g) => g.sessionId === sessionId && g.domain === withoutWww(domain));
   }
 
+  /** What is allowed on this site ends some time. */
+  endsFor(sessionId: string, domain: string) {
+    const here = this.live().filter((g) => g.sessionId === sessionId && g.domain === withoutWww(domain));
+    return here.length > 0 && here.every((g) => g.expiresAt !== null);
+  }
+
   async add(grant: Omit<Grant, 'domain'>, domains: string[]) {
     const added = domains.map((domain) => ({ ...grant, domain: withoutWww(domain) }));
     const isReplaced = (old: Grant) => added.some((g) => g.domain === old.domain && g.sessionId === old.sessionId && g.subject === old.subject);
