@@ -21,6 +21,7 @@ export class RunningCall {
   /** The page opened this dialog during the call, and nothing else can run on the tab until it is answered. */
   dialog: PageDialog | null = null;
   private reason: Error | null = null;
+  private readonly timer?: ReturnType<typeof setTimeout>;
   private readonly waiting = new Set<(reason: Error) => void>();
 
   constructor(
@@ -31,6 +32,9 @@ export class RunningCall {
     this.expiresAt = expiresAt;
     this.readFiles = readFiles;
     running.add(this);
+    const left = expiresAt - Date.now();
+    // A longer timer would fire at once.
+    if (left < 2 ** 31) this.timer = setTimeout(() => this.stop(outOfTime()), Math.max(0, left));
   }
 
   stop(reason: Error) {
@@ -53,7 +57,7 @@ export class RunningCall {
 
   /** Call before every step: nothing may start after a cancel or past the deadline. */
   throwIfStopped() {
-    if (Date.now() >= this.expiresAt) this.stop(new NsmError('TIMEOUT', 'TimeoutError: The call ran out of time.'));
+    if (Date.now() >= this.expiresAt) this.stop(outOfTime());
     if (this.reason) throw this.reason;
   }
 
@@ -63,23 +67,15 @@ export class RunningCall {
     this.throwIfStopped();
     const { promise: stopped, reject } = Promise.withResolvers<never>();
     this.waiting.add(reject);
-    const left = this.expiresAt - Date.now();
-    const timer = left < 2 ** 31 ? setTimeout(() => this.waiting.has(reject) && this.expire(), left) : undefined;
     try {
       return await Promise.race([work, stopped]);
     } finally {
-      clearTimeout(timer);
       this.waiting.delete(reject);
     }
   }
 
-  private expire() {
-    try {
-      this.throwIfStopped();
-    } catch {}
-  }
-
   finish() {
+    clearTimeout(this.timer);
     running.delete(this);
   }
 }
@@ -89,6 +85,8 @@ export const dialogError = (dialog: PageDialog) =>
     'DIALOG_OPEN',
     `DialogOpenError: The page is showing a dialog (${dialog.type}): ${JSON.stringify(dialog.message)}. Answer it with handle_dialog, action "respond", then go on.`
   );
+
+const outOfTime = () => new NsmError('TIMEOUT', 'TimeoutError: The call ran out of time.');
 
 export const stoppedByUser = () => new NsmError('CANCELLED', 'CancelledError: The user stopped the agent.');
 
@@ -111,10 +109,12 @@ export async function holdTab<T>(tabId: number, call: RunningCall, work: () => P
   }
 }
 
+const NO_ANSWER = 'The page is busy, or shows a dialog that was open before the agent came to this tab: only the person can close that one.';
+
 export async function withTimeout<T>(what: string, timeoutMs: number, work: Promise<T>): Promise<T> {
   const { promise: late, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(
-    () => reject(new NsmError('TIMEOUT', `TimeoutError: ${what} got no answer from the page in ${timeoutMs / 1000}s.`)),
+    () => reject(new NsmError('TIMEOUT', `TimeoutError: ${what} got no answer from the page in ${timeoutMs / 1000}s. ${NO_ANSWER}`)),
     timeoutMs
   );
   try {
@@ -124,11 +124,23 @@ export async function withTimeout<T>(what: string, timeoutMs: number, work: Prom
   }
 }
 
+/**
+ * A page that is alive answers in milliseconds, a heavy one freezes for seconds. The hub waits 95 s for a call: this leaves
+ * room for the steps around the slow one, and the agent is told what was slow.
+ */
 const PAGE_TIMEOUT_MS = 30_000;
+/** For work that may honestly take long: a script of the agent, a heap snapshot, a PDF. Just under the 95 s of the hub. */
+export const LONG_TIMEOUT_MS = 90_000;
 
 /** Anything a stuck page could hold forever goes through here, so the call and the tab's queue always end. */
 export async function inTab<T>(tabId: number, what: string, start: () => Promise<T>, timeoutMs = PAGE_TIMEOUT_MS): Promise<T> {
   const call = holders.get(tabId);
   call?.throwIfStopped();
   return withTimeout(what, timeoutMs, call ? call.race(start()) : start());
+}
+
+/** Puts the page back as it was: started whatever state the call is in, waited for only while the call goes on. */
+export async function putBack(tabId: number, ...undo: Promise<unknown>[]): Promise<void> {
+  const done = withTimeout('Putting the page back', 2000, Promise.allSettled(undo));
+  await (holders.get(tabId)?.race(done) ?? done).catch(() => {});
 }

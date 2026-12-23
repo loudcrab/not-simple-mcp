@@ -22,6 +22,7 @@ export class NavigationTools {
       await this.ctx.cdp.ensureAttached(tabId);
       cdpAttached = true;
     } catch {}
+    holderOf(tabId)?.throwIfStopped();
 
     let initScriptMeta: Awaited<ReturnType<CDPDebuggerManager['addInitScript']>> | null = null;
     if (cdpAttached && args.clearInitScripts) {

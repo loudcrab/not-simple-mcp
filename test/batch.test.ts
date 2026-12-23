@@ -38,6 +38,7 @@ function setup() {
     downloadTracker: { noteTabAction: () => {}, getRecentForTab: () => [] },
     resolveTargetLabel: async () => ({}),
     openDialog: () => null,
+    attachDebugger: async () => {},
     handlers: {
       session: {},
       tab: {

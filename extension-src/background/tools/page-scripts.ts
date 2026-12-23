@@ -1,5 +1,5 @@
 import { hasAccessibilityTree } from '../../page/read.ts';
-import { runInPage } from '../in-page.ts';
+import { injectFiles, runInPage } from '../in-page.ts';
 import { holderOf } from '../running-call.ts';
 
 export const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
@@ -17,21 +17,10 @@ export async function waitForTabLoad(tabId: number, timeoutMs = 10000) {
 
 export async function ensureAccessibilityScript(tabId: number) {
   if (await runInPage(tabId, hasAccessibilityTree).catch(() => false)) return;
-  await chrome.scripting
-    .executeScript({
-      target: { tabId },
-      world: 'MAIN',
-      files: ['content/accessibility-tree.js'],
-    })
-    .catch(() => {});
+  await injectFiles(tabId, ['content/accessibility-tree.js'], 'MAIN');
 }
 
 export async function ensureVisualIndicator(tabId: number) {
   if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) return;
-  await chrome.scripting
-    .executeScript({
-      target: { tabId },
-      files: ['shared/i18n.js', 'content/cursor-motion.js', 'content/agent-visual-indicator.js'],
-    })
-    .catch(() => {});
+  await injectFiles(tabId, ['shared/i18n.js', 'content/cursor-motion.js', 'content/agent-visual-indicator.js']);
 }
