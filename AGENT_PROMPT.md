@@ -37,7 +37,7 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 
 ## 3. Complete 48-Tool Reference (v3.0)
 
-The usual fields of each tool. `tools/list` has all of them with their meaning. A file at `savePath` that exists is replaced only with `overwrite: true`.
+The usual fields of each tool. `tools/list` has all of them with their meaning. A file at `savePath` that exists is replaced only with `overwrite: true`. In pictures, a password, a card number or a code that is open in a field is drawn as dots, and `note` says so: the dots are not the value.
 
 ### Tab Groups, Multi-Browser & Parallel Research
 1. `tabs_context_mcp`: `{ createIfEmpty?, displayName?, color?, lifecycle?, isolatedWindow? }`
