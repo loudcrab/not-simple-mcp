@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { defineTool, freeObject } from '../define.ts';
+import { defineTool, freeObject, overwrite } from '../define.ts';
 
 /** Published as required; the handler has a default. */
 const recorderAction = z.enum([
@@ -33,6 +33,7 @@ export const workflow_recorder = defineTool({
     testName: z.string().describe('Test title when action="export_playwright".').optional(),
     framework: z.enum(['playwright', 'vitest']).optional(),
     savePath: z.string().describe('Optional local disk path to save generated .spec.ts file.').optional(),
+    overwrite,
     skipSensitiveInputs: z.boolean().describe('Skip recording password/card/token inputs (default: true).').optional(),
     save: z.boolean().describe('Persist workflow when stopping recording (default: true).').optional(),
     startUrl: z.string().optional(),
@@ -65,5 +66,6 @@ export const session_trace = defineTool({
     enabled: z.boolean().describe('Show or hide the live Trace Pill when action="toggle_pill".').optional(),
     tabId: z.number().optional(),
     savePath: z.string().describe('Optional local disk path to write the .jsonl waterfall trace.').optional(),
+    overwrite,
   },
 });

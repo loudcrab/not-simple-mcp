@@ -7,6 +7,7 @@ export const emulate_environment = defineTool({
     'Per-tab CDP device/network/CPU/geo/theme emulation (mobile/tablet/desktop/reset presets, Slow 3G/Offline, dark mode, geolocation, timezone, locale, userAgent).',
   scope: 'tab',
   risk: 'safe_read',
+  pageContent: false,
   params: {
     tabId: z.number(),
     preset: z.enum(['mobile', 'tablet', 'desktop', 'desktop_hd', 'reset']).optional(),
@@ -79,6 +80,7 @@ export const wipe_logs = defineTool({
     'Reset console messages, network waterfall requests, dialog history, and optional session trace spans in one call before reproducing a bug, and toggle preserveLog across cross-domain redirects.',
   scope: 'tab',
   risk: 'safe_read',
+  pageContent: false,
   params: {
     tabId: z.number().optional(),
     clearConsole: z.boolean().describe('Clear console buffer (default: true).').optional(),
@@ -96,6 +98,7 @@ export const configure_webauthn = defineTool({
     'Configure a virtual WebAuthn / Passkey authenticator via CDP (TouchID, Windows Hello, USB/NFC/BLE FIDO2 security keys) to automate navigator.credentials.create() and get() flows without OS prompts.',
   scope: 'tab',
   risk: 'interact',
+  pageContent: false,
   params: {
     tabId: z.number(),
     action: z.enum([
