@@ -222,6 +222,13 @@ test('semantic_tab_search names the tabs it could not read', async () => {
   assert.deepEqual(out.matches.map((m: Any) => m.tabId).sort(), [tabId, second].sort(), 'its title and address are searched all the same');
 });
 
+test('the text of a component is found by semantic_tab_search, and counted when it is outside the article', async () => {
+  const { b, call, document } = await tab('<title>Shop</title><article>Main words</article><x-a></x-a>');
+  document.querySelector('x-a').attachShadow({ mode: 'open' }).innerHTML = '<p>zebra crossing</p>';
+  assert.equal((await b.call<Any>('semantic_tab_search', { query: 'zebra' })).matchCount, 1);
+  assert.match((await call('get_page_text')).notShown, /about 14 characters/);
+});
+
 test('the styles of an element say how many rules and properties were left out', async () => {
   const properties = Array.from({ length: 50 }, (_, i) => ({ name: `--p${i}`, value: '1', text: `--p${i}: 1` }));
   const rules = Array.from({ length: 40 }, (_, i) => ({ rule: { origin: 'regular', selectorList: { text: `.r${i}` }, style: { cssProperties: i ? [{ name: 'color', value: 'red', text: 'color: red' }] : properties } } }));
