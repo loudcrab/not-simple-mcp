@@ -42,8 +42,12 @@ const post = (at: string, body: unknown, headers: Record<string, string> = auth(
   fetch(`http://127.0.0.1:${port}${at}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) });
 const call = (tool: string, args: Json = {}, session = 's1') => hub.callExtensionTool(session, tool, args) as Promise<Json>;
 /** The outcome within `ms`, so that a call that hangs fails here and not after minutes. */
-const soon = <T>(promise: Promise<T>, ms = 3000) =>
-  Promise.race([promise, sleep(ms).then(() => assert.fail(`no answer in ${ms} ms`))]) as Promise<T>;
+const soon = <T>(promise: Promise<T>, ms = 3000): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms)));
+  // A timer left behind would keep the test process alive for its whole time.
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
 
 beforeEach(async () => {
   home = tempHome();
