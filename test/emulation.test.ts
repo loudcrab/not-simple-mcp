@@ -218,3 +218,55 @@ test('an error of a call that has set something says what', async () => {
   const nothing: Error = await blind.emulate({ timezone: 'Berlin' }).then(() => assert.fail(), (e) => e);
   assert.doesNotMatch(nothing.message, /Already set/);
 });
+
+test('what Chrome has dropped in the middle of a call does not come back, and the answer names only what is set', async () => {
+  let isLost = false;
+  const answers = clock();
+  const { emulate, sent } = await browser((method, params, tabId) => {
+    if (method === 'Emulation.setLocaleOverride' && isLost) {
+      isLost = false;
+      throw new Error('Debugger is not attached to the tab with id: 1.');
+    }
+    return answers(method, params, tabId);
+  });
+  await emulate({ userAgent: 'Bot/1', colorScheme: 'dark' });
+  isLost = true;
+  const out = await emulate({ network: 'slow_3g', locale: 'de-DE' });
+  assert.match(JSON.stringify(out), /No longer set.*emulation/);
+  assert.deepEqual(out.applied.map((a) => a.split('=')[0]), ['locale', 'navigator.language and Accept-Language']);
+  assert.deepEqual(sent('Emulation.setUserAgentOverride').at(-1), { userAgent: '', acceptLanguage: 'de-DE' });
+  await emulate({ reducedMotion: true });
+  assert.deepEqual(sent('Emulation.setEmulatedMedia').at(-1), { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+});
+
+test('an error names only what is really set', async () => {
+  const answers = clock();
+  const refusing = await browser((method, params, tabId) => {
+    if (method === 'Emulation.setUserAgentOverride') throw new Error('refused by Chrome');
+    return answers(method, params, tabId);
+  });
+  for (const args of [{ locale: 'de-DE' }, { locale: 'de-DE', userAgent: 'Bot/1' }]) await assert.rejects(refusing.emulate(args), /refused by Chrome\. Already set: locale=de-DE\.$/);
+
+  // The debugger leaves and cannot come back: with it everything of this call is gone.
+  const gone = await browser((method) => {
+    if (method === 'Emulation.setCPUThrottlingRate') throw new Error('Debugger is not attached to the tab with id: 1.');
+    return {};
+  });
+  const error: Error = await gone.emulate({ network: 'slow_3g', cpuThrottlingRate: 4 }).then(() => assert.fail(), (e) => e);
+  assert.doesNotMatch(error.message, /Already set/);
+});
+
+test('a reset together with other settings sets them afterwards', async () => {
+  const { emulate, commands } = await browser(clock());
+  await emulate({ colorScheme: 'dark', network: 'slow_3g' });
+  commands.length = 0;
+  const { applied, ...out } = await emulate({ preset: 'reset', timezone: 'Asia/Tokyo', colorScheme: 'light' });
+  assert.equal((out as { reset?: boolean }).reset, true);
+  assert.deepEqual(applied.map((a) => a.split('=')[0]), ['media', 'tz']);
+  const last = (method: string) => commands.findLast((c) => c.method === method)?.params;
+  assert.deepEqual(last('Emulation.setTimezoneOverride'), { timezoneId: 'Asia/Tokyo' });
+  assert.deepEqual(last('Emulation.setEmulatedMedia'), { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  assert.equal((last('Network.emulateNetworkConditions') as { latency: number }).latency, 0);
+  assert.equal((await emulate({ preset: 'reset' })).applied, undefined);
+  await assert.rejects(emulate({ preset: 'reset', timezone: 'Mars/Base' }), /Mars\/Base.*was reset/);
+});
