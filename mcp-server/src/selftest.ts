@@ -335,7 +335,7 @@ async function testTabGroupManagerLifecycles() {
 
   try {
     const modUrl = pathToFileURL(
-      path.join(EXT_SRC, 'background', 'tab-group-manager.js')
+      path.join(EXT_SRC, 'background', 'tab-group-manager.ts')
     ).href;
     const { TabGroupManager } = await import(modUrl);
     const mgr = new TabGroupManager();

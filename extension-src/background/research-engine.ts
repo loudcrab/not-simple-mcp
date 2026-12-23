@@ -1,7 +1,7 @@
 // Not Simple MCP — Turbo Web Search, Parallel Extraction, DOM-to-Markdown & Semantic Tab Search Engine
 
 import type { ToolArgs } from '../../protocol/tools/index.ts';
-import type { TabGroupManager } from './tab-group-manager.js';
+import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.js';
 import { runInPage } from './in-page.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';

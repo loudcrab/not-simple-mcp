@@ -71,6 +71,7 @@ declare global {
   }
 
   interface Window {
+  __nsmBgClickGuard?: boolean;
     __nsmElementMap: Record<string, WeakRef<Element>>;
     __nsmElementReverseMap: WeakMap<Element, string>;
     __nsmRefCounter: number;

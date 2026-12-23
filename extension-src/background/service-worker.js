@@ -1,5 +1,5 @@
 // Not Simple MCP v2.3 — MV3 Service Worker Entry Point
-import { TabGroupManager } from './tab-group-manager.js';
+import { TabGroupManager } from './tab-group-manager.ts';
 import { CDPDebuggerManager } from './cdp-manager.js';
 import { SecurityManager } from './security-manager.js';
 import { TabUiOverlayManager } from './tab-ui-manager.js';

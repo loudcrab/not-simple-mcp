@@ -2,8 +2,67 @@
 // Handles multi-agent session confinement, color-coded Tab Groups, live status badges (⌛/🔔/✅/📌),
 // lifecycle policies (auto | ephemeral | keep), isolated windows, child-tab auto-adoption & idle sweep.
 
+import type { ToolArgs } from '../../protocol/tools/index.ts';
+import { installClickGuard } from '../page/click-guard.ts';
+import type { Lifecycle, LifecycleSettings } from '../shared/messages.ts';
+
+export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
+export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
+
+export interface AgentSession {
+  sessionId: string;
+  agentName: string;
+  groupId: number;
+  windowId: number;
+  isolatedWindow: boolean;
+  baseTitle: string;
+  color: GroupColor;
+  accentColor: string;
+  status: SessionStatus;
+  lifecycle: Lifecycle;
+  sharedTabIds: number[];
+  createdAt: number;
+  lastActivityAt: number;
+}
+
+/** Sessions written by an older version lack the later fields. */
+type LaterField = 'lifecycle' | 'isolatedWindow' | 'agentName' | 'sharedTabIds';
+type StoredSession = Omit<AgentSession, LaterField> & Partial<Pick<AgentSession, LaterField>>;
+
+interface GroupOptions {
+  createIfEmpty?: boolean;
+  displayName?: string;
+  color?: GroupColor | null;
+  url?: string;
+  lifecycle?: Lifecycle | null;
+  isolatedWindow?: boolean | null;
+}
+
+type SerializedTab = ReturnType<TabGroupManager['serializeTab']>;
+export type TabContext = ReturnType<TabGroupManager['formatTabContext']>;
+/** What a session without a tab group looks like. */
+interface EmptyTabContext {
+  sessionId: string;
+  groupId: null;
+  windowId: null;
+  status: 'uninitialized';
+  lifecycle: Lifecycle;
+  tabs: SerializedTab[];
+  message: string;
+}
+interface ClosedSession {
+  sessionId: string;
+  status?: 'closed';
+  closedTabs: number;
+  ungroupedTabs: number;
+}
+
 export class TabConfinementError extends Error {
-  constructor(tabId, sessionId, groupId) {
+  readonly tabId: number;
+  readonly sessionId: string;
+  readonly groupId: number | null;
+
+  constructor(tabId: number, sessionId: string, groupId: number | null) {
     super(
       `TabConfinementError: Tab ${tabId} does not belong to session '${sessionId}' (expected groupId=${groupId}). Call tabs_context_mcp or tabs_create_mcp first.`
     );
@@ -14,9 +73,9 @@ export class TabConfinementError extends Error {
   }
 }
 
-export const GROUP_COLORS = ['blue', 'cyan', 'purple', 'green', 'orange', 'red', 'pink', 'grey'];
+export const GROUP_COLORS: GroupColor[] = ['blue', 'cyan', 'purple', 'green', 'orange', 'red', 'pink', 'grey'];
 
-export const GROUP_COLOR_HEX = {
+export const GROUP_COLOR_HEX: Record<GroupColor, string> = {
   blue: '#38bdf8',
   cyan: '#22d3ee',
   purple: '#c084fc',
@@ -27,8 +86,8 @@ export const GROUP_COLOR_HEX = {
   grey: '#94a3b8',
 };
 
-export const DEFAULT_LIFECYCLE_SETTINGS = {
-  defaultLifecycle: 'auto', // 'auto' | 'ephemeral' | 'keep'
+export const DEFAULT_LIFECYCLE_SETTINGS: LifecycleSettings = {
+  defaultLifecycle: 'auto',
   autoIdleTimeoutMinutes: 10,
   closeAutoGroupsOnDisconnect: false,
   defaultIsolatedWindow: false,
@@ -39,19 +98,21 @@ const STATUS_PREFIX_RE = /^(?:⌛|🔔|✅|📌)\s*/gu;
 const IDLE_SWEEP_ALARM = 'tab-group-idle-sweep';
 const COMPLETION_DELAY_MS = 18000;
 
+const isLifecycle = (value: unknown): value is Lifecycle =>
+  value === 'auto' || value === 'ephemeral' || value === 'keep';
+
 export class TabGroupManager {
-  constructor({ onSessionCompleted } = {}) {
-    /** @type {Map<string, { sessionId: string, agentName: string, groupId: number, windowId: number, isolatedWindow: boolean, baseTitle: string, color: string, status: 'idle'|'running'|'waiting'|'completed', lifecycle: 'auto'|'ephemeral'|'keep', createdAt: number, lastActivityAt: number }>} */
-    this.sessions = new Map();
-    /** @type {Map<string, ReturnType<typeof setTimeout>>} */
-    this.completionTimers = new Map();
-    /** @type {Map<string, ReturnType<typeof setTimeout>>} */
-    this.disconnectTimers = new Map();
-    this.colorCursor = 0;
+  readonly sessions = new Map<string, AgentSession>();
+  private readonly completionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private colorCursor = 0;
+  private readonly onSessionCompleted: (sessionId: string, tabIds: number[]) => void;
+  lifecycleSettings: LifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
+  private initialized = false;
+  private initPromise: Promise<void> | null = null;
+
+  constructor({ onSessionCompleted }: { onSessionCompleted?: (sessionId: string, tabIds: number[]) => void } = {}) {
     this.onSessionCompleted = onSessionCompleted || (() => {});
-    this.lifecycleSettings = { ...DEFAULT_LIFECYCLE_SETTINGS };
-    this.initialized = false;
-    this.initPromise = null;
   }
 
   async init() {
@@ -80,7 +141,7 @@ export class TabGroupManager {
 
   async loadLifecycleSettings() {
     try {
-      const data = await chrome.storage?.local?.get('nsmLifecycleSettings');
+      const data = await chrome.storage?.local?.get<{ nsmLifecycleSettings?: Partial<LifecycleSettings> }>('nsmLifecycleSettings');
       if (data?.nsmLifecycleSettings && typeof data.nsmLifecycleSettings === 'object') {
         this.lifecycleSettings = {
           ...DEFAULT_LIFECYCLE_SETTINGS,
@@ -90,7 +151,7 @@ export class TabGroupManager {
     } catch {}
   }
 
-  async saveLifecycleSettings(partial = {}) {
+  async saveLifecycleSettings(partial: Partial<LifecycleSettings> = {}) {
     await this.loadLifecycleSettings();
     this.lifecycleSettings = {
       ...this.lifecycleSettings,
@@ -104,7 +165,7 @@ export class TabGroupManager {
 
   async restoreFromStorage() {
     try {
-      const data = await chrome.storage?.session?.get(['nsmSessions']);
+      const data = await chrome.storage?.session?.get<{ nsmSessions?: Record<string, StoredSession> }>(['nsmSessions']);
       const stored = data?.nsmSessions;
       if (stored && typeof stored === 'object') {
         for (const [sessionId, info] of Object.entries(stored)) {
@@ -132,21 +193,17 @@ export class TabGroupManager {
 
   async persistToStorage() {
     try {
-      const obj = {};
-      for (const [k, v] of this.sessions.entries()) {
-        obj[k] = v;
-      }
-      await chrome.storage?.session?.set({ nsmSessions: obj });
+      await chrome.storage?.session?.set({ nsmSessions: Object.fromEntries(this.sessions) });
     } catch {}
   }
 
-  async markAgentOpenedTab(tabId) {
+  async markAgentOpenedTab(tabId: number) {
     try {
       await chrome.storage?.session?.set({ [`sessionOpenedTab.${tabId}`]: true });
     } catch {}
   }
 
-  async isAgentOpenedTab(tabId) {
+  async isAgentOpenedTab(tabId: number) {
     try {
       const key = `sessionOpenedTab.${tabId}`;
       const res = await chrome.storage?.session?.get(key);
@@ -227,14 +284,14 @@ export class TabGroupManager {
     });
   }
 
-  findSessionByGroupId(groupId) {
+  findSessionByGroupId(groupId: number) {
     for (const session of this.sessions.values()) {
       if (session.groupId === groupId) return session;
     }
     return null;
   }
 
-  findSessionByTab(tab) {
+  findSessionByTab(tab: chrome.tabs.Tab | null | undefined) {
     if (!tab) return null;
     if (tab.id) {
       for (const session of this.sessions.values()) {
@@ -247,12 +304,12 @@ export class TabGroupManager {
     return this.findSessionByGroupId(tab.groupId);
   }
 
-  isSharedTab(sessionId, tabId) {
+  isSharedTab(sessionId: string, tabId: number) {
     const session = this.sessions.get(sessionId);
     return Boolean(session && Array.isArray(session.sharedTabIds) && session.sharedTabIds.includes(tabId));
   }
 
-  async grantSharedTab(sessionId = 'default', tabId, { displayName = 'Not Simple', adoptIntoGroup = false } = {}) {
+  async grantSharedTab(sessionId = 'default', tabId: number, { displayName = 'Not Simple', adoptIntoGroup = false } = {}) {
     await this.init();
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error(`Tab ${tabId} does not exist.`);
@@ -263,7 +320,7 @@ export class TabGroupManager {
         createIfEmpty: true,
         displayName,
       });
-      session = this.sessions.get(sessionId);
+      session = this.sessions.get(sessionId) as AgentSession;
     }
     if (!Array.isArray(session.sharedTabIds)) session.sharedTabIds = [];
     if (!session.sharedTabIds.includes(tabId)) {
@@ -280,16 +337,16 @@ export class TabGroupManager {
     return { tab, session };
   }
 
-  async getSessionTabsWithShared(session) {
+  async getSessionTabsWithShared(session: AgentSession): Promise<chrome.tabs.Tab[]> {
     if (!session) return [];
     const groupTabs =
       session.groupId && session.groupId !== -1
         ? await chrome.tabs.query({ groupId: session.groupId }).catch(() => [])
         : [];
     const seen = new Set(groupTabs.map((t) => t.id));
-    const extras = [];
+    const extras: chrome.tabs.Tab[] = [];
     if (Array.isArray(session.sharedTabIds)) {
-      const aliveShared = [];
+      const aliveShared: number[] = [];
       for (const sid of session.sharedTabIds) {
         const st = await chrome.tabs.get(sid).catch(() => null);
         if (st) {
@@ -302,7 +359,7 @@ export class TabGroupManager {
     return [...groupTabs, ...extras];
   }
 
-  async pickUnusedColor(windowId, preferredColor) {
+  async pickUnusedColor(windowId: number, preferredColor?: GroupColor | null): Promise<GroupColor> {
     if (preferredColor && GROUP_COLORS.includes(preferredColor)) {
       return preferredColor;
     }
@@ -322,7 +379,7 @@ export class TabGroupManager {
     return color;
   }
 
-  async findTargetWindowId() {
+  async findTargetWindowId(): Promise<number> {
     try {
       const lastFocused = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
       if (lastFocused && lastFocused.id) return lastFocused.id;
@@ -330,12 +387,21 @@ export class TabGroupManager {
     const wins = await chrome.windows.getAll({ windowTypes: ['normal'] });
     if (wins.length > 0 && wins[0].id) return wins[0].id;
     const created = await chrome.windows.create({ focused: false });
-    return created.id;
+    return created?.id as number;
   }
 
   /**
    * Returns all tabs in a session's tab group, or creates a new session tab group if needed.
    */
+  /** Only `createIfEmpty: false` can end without a group. */
+  async getOrCreateSessionTabContext(
+    sessionId?: string,
+    options?: Omit<GroupOptions, 'createIfEmpty'> & { createIfEmpty?: true }
+  ): Promise<TabContext>;
+  async getOrCreateSessionTabContext(
+    sessionId: string | undefined,
+    options: GroupOptions & { createIfEmpty: boolean }
+  ): Promise<TabContext | EmptyTabContext>;
   async getOrCreateSessionTabContext(
     sessionId = 'default',
     {
@@ -343,10 +409,10 @@ export class TabGroupManager {
       displayName = 'Not Simple',
       color = null,
       url = 'about:blank',
-      lifecycle = /** @type {string | null} */ (null),
+      lifecycle = null,
       isolatedWindow = null,
-    } = {}
-  ) {
+    }: GroupOptions = {}
+  ): Promise<TabContext | EmptyTabContext> {
     await this.init();
     this.clearDisconnectTimer(sessionId);
 
@@ -355,7 +421,7 @@ export class TabGroupManager {
       const allTabs = await this.getSessionTabsWithShared(session);
       if (allTabs.length > 0) {
         session.lastActivityAt = Date.now();
-        if (lifecycle && ['auto', 'ephemeral', 'keep'].includes(lifecycle)) {
+        if (isLifecycle(lifecycle)) {
           session.lifecycle = lifecycle;
         }
         if (
@@ -389,12 +455,12 @@ export class TabGroupManager {
     const useIsolatedWindow =
       isolatedWindow !== null ? Boolean(isolatedWindow) : Boolean(this.lifecycleSettings.defaultIsolatedWindow);
     const resolvedLifecycle =
-      lifecycle && ['auto', 'ephemeral', 'keep'].includes(lifecycle)
+      isLifecycle(lifecycle)
         ? lifecycle
         : this.lifecycleSettings.defaultLifecycle || 'auto';
 
-    let windowId;
-    let newTab;
+    let windowId: number;
+    let newTab: chrome.tabs.Tab;
 
     if (useIsolatedWindow) {
       const createdWin = await chrome.windows.create({
@@ -403,8 +469,8 @@ export class TabGroupManager {
         width: 1360,
         height: 860,
       });
-      windowId = createdWin.id;
-      newTab = createdWin.tabs?.[0] || (await chrome.tabs.query({ windowId }))[0];
+      windowId = createdWin?.id as number;
+      newTab = createdWin?.tabs?.[0] || (await chrome.tabs.query({ windowId }))[0];
     } else {
       windowId = await this.findTargetWindowId();
       newTab = await chrome.tabs.create({
@@ -414,13 +480,14 @@ export class TabGroupManager {
       });
     }
 
-    await this.markAgentOpenedTab(newTab.id);
+    const newTabId = newTab.id as number;
+    await this.markAgentOpenedTab(newTabId);
 
     const chosenColor = await this.pickUnusedColor(windowId, color);
     const cleanTitle = this.stripPrefix(displayName || 'Not Simple');
 
     const groupId = await chrome.tabs.group({
-      tabIds: [newTab.id],
+      tabIds: [newTabId],
       createProperties: { windowId },
     });
 
@@ -448,8 +515,8 @@ export class TabGroupManager {
     this.sessions.set(sessionId, session);
     await this.persistToStorage();
 
-    await this.injectMinimizedClickGuardIfNeeded(newTab.id, windowId);
-    const updatedTab = await chrome.tabs.get(newTab.id).catch(() => newTab);
+    await this.injectMinimizedClickGuardIfNeeded(newTabId, windowId);
+    const updatedTab = await chrome.tabs.get(newTabId).catch(() => newTab);
     return this.formatTabContext(session, [updatedTab]);
   }
 
@@ -458,7 +525,14 @@ export class TabGroupManager {
    */
   async createTabInSession(
     sessionId = 'default',
-    { url = 'about:blank', active = false, displayName, color, lifecycle, isolatedWindow } = {}
+    {
+      url = 'about:blank',
+      active = false,
+      displayName,
+      color,
+      lifecycle,
+      isolatedWindow,
+    }: Omit<GroupOptions, 'createIfEmpty'> & { active?: boolean } = {}
   ) {
     await this.init();
     const ctx = await this.getOrCreateSessionTabContext(sessionId, {
@@ -472,7 +546,7 @@ export class TabGroupManager {
     // If the group was just created with a blank tab and url was provided, navigate the existing blank tab
     if (
       ctx.tabs.length === 1 &&
-      (ctx.tabs[0].url === 'about:blank' || ctx.tabs[0].pendingUrl === 'about:blank') &&
+      ctx.tabs[0].url === 'about:blank' &&
       url &&
       url !== 'about:blank'
     ) {
@@ -483,8 +557,8 @@ export class TabGroupManager {
       const groupTabs = await chrome.tabs.query({ groupId: ctx.groupId });
       return {
         createdTabId: tabId,
-        tab: this.serializeTab(updated || ctx.tabs[0]),
-        ...this.formatTabContext(this.sessions.get(sessionId), groupTabs),
+        tab: updated ? this.serializeTab(updated) : ctx.tabs[0],
+        ...this.formatTabContext(this.sessions.get(sessionId) as AgentSession, groupTabs),
       };
     }
 
@@ -493,15 +567,16 @@ export class TabGroupManager {
       url: url || 'about:blank',
       active: Boolean(active),
     });
-    await this.markAgentOpenedTab(newTab.id);
+    const newTabId = newTab.id as number;
+    await this.markAgentOpenedTab(newTabId);
 
     await chrome.tabs.group({
-      tabIds: [newTab.id],
+      tabIds: [newTabId],
       groupId: ctx.groupId,
     });
 
     if (url && url !== 'about:blank') {
-      await this.waitForTabComplete(newTab.id, 6000);
+      await this.waitForTabComplete(newTabId, 6000);
     }
 
     const session = this.sessions.get(sessionId);
@@ -510,16 +585,16 @@ export class TabGroupManager {
       await this.persistToStorage();
     }
 
-    await this.injectMinimizedClickGuardIfNeeded(newTab.id, ctx.windowId);
+    await this.injectMinimizedClickGuardIfNeeded(newTabId, ctx.windowId);
     const groupTabs = await chrome.tabs.query({ groupId: ctx.groupId });
     return {
-      createdTabId: newTab.id,
+      createdTabId: newTabId,
       tab: this.serializeTab(newTab),
-      ...this.formatTabContext(session, groupTabs),
+      ...this.formatTabContext(session as AgentSession, groupTabs),
     };
   }
 
-  async waitForTabComplete(tabId, timeoutMs = 6000) {
+  async waitForTabComplete(tabId: number, timeoutMs = 6000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
       const t = await chrome.tabs.get(tabId).catch(() => null);
@@ -533,7 +608,7 @@ export class TabGroupManager {
    * Verifies that `tabId` belongs to `sessionId`'s group.
    * Throws `TabConfinementError` if not.
    */
-  async assertTabConfinement(sessionId = 'default', tabId) {
+  async assertTabConfinement(sessionId = 'default', tabId: number) {
     await this.init();
     if (typeof tabId !== 'number') {
       throw new Error('tabId (number) is required.');
@@ -571,7 +646,11 @@ export class TabGroupManager {
     return String(title).replace(STATUS_PREFIX_RE, '').trim() || 'Not Simple';
   }
 
-  async updateGroupBadge(sessionId, status, extraOptions = {}) {
+  async updateGroupBadge(
+    sessionId: string,
+    status: SessionStatus,
+    extraOptions: { color?: GroupColor; collapsed?: boolean } = {}
+  ) {
     const session = this.sessions.get(sessionId);
     if (!session) return;
 
@@ -585,7 +664,7 @@ export class TabGroupManager {
     else if (session.lifecycle === 'keep') prefix = '📌 ';
 
     const fullTitle = `${prefix}${session.baseTitle}`;
-    const updateProps = { title: fullTitle };
+    const updateProps: chrome.tabGroups.UpdateProperties = { title: fullTitle };
     if (extraOptions.color && GROUP_COLORS.includes(extraOptions.color)) {
       session.color = extraOptions.color;
       session.accentColor = GROUP_COLOR_HEX[extraOptions.color] || '#38bdf8';
@@ -603,7 +682,7 @@ export class TabGroupManager {
     await this.persistToStorage();
   }
 
-  clearCompletionTimer(sessionId) {
+  clearCompletionTimer(sessionId: string) {
     const timer = this.completionTimers.get(sessionId);
     if (timer) {
       clearTimeout(timer);
@@ -611,7 +690,7 @@ export class TabGroupManager {
     }
   }
 
-  clearDisconnectTimer(sessionId) {
+  clearDisconnectTimer(sessionId: string) {
     const timer = this.disconnectTimers.get(sessionId);
     if (timer) {
       clearTimeout(timer);
@@ -619,18 +698,18 @@ export class TabGroupManager {
     }
   }
 
-  async markRunning(sessionId) {
+  async markRunning(sessionId: string) {
     this.clearCompletionTimer(sessionId);
     this.clearDisconnectTimer(sessionId);
     await this.updateGroupBadge(sessionId, 'running', { collapsed: false });
   }
 
-  async markWaitingForAck(sessionId) {
+  async markWaitingForAck(sessionId: string) {
     this.clearCompletionTimer(sessionId);
     await this.updateGroupBadge(sessionId, 'waiting', { collapsed: false });
   }
 
-  scheduleMarkCompleted(sessionId, delayMs = COMPLETION_DELAY_MS) {
+  scheduleMarkCompleted(sessionId: string, delayMs = COMPLETION_DELAY_MS) {
     this.clearCompletionTimer(sessionId);
     const session = this.sessions.get(sessionId);
     // Ephemeral sessions wait until explicit complete/close_group or disconnect unless timer fires
@@ -642,7 +721,7 @@ export class TabGroupManager {
     this.completionTimers.set(sessionId, timer);
   }
 
-  async closeSessionGroup(sessionId) {
+  async closeSessionGroup(sessionId: string): Promise<ClosedSession> {
     this.clearCompletionTimer(sessionId);
     this.clearDisconnectTimer(sessionId);
     const session = this.sessions.get(sessionId);
@@ -650,7 +729,7 @@ export class TabGroupManager {
 
     const groupTabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
     const sharedSet = new Set(Array.isArray(session.sharedTabIds) ? session.sharedTabIds : []);
-    const tabIds = Array.from(new Set([...groupTabs.map((t) => t.id).filter(Boolean), ...sharedSet]));
+    const tabIds = Array.from(new Set([...groupTabs.map((t) => t.id as number).filter(Boolean), ...sharedSet]));
     this.onSessionCompleted(sessionId, tabIds);
 
     let closedTabs = 0;
@@ -684,7 +763,10 @@ export class TabGroupManager {
     return { sessionId, status: 'closed', closedTabs, ungroupedTabs };
   }
 
-  async markCompletedNow(sessionId, { collapseIfInactive = true, forceLifecycle = null } = {}) {
+  async markCompletedNow(
+    sessionId: string,
+    { collapseIfInactive = true, forceLifecycle = null }: { collapseIfInactive?: boolean; forceLifecycle?: Lifecycle | null } = {}
+  ): Promise<ClosedSession | undefined> {
     this.clearCompletionTimer(sessionId);
     const session = this.sessions.get(sessionId);
     if (!session) return;
@@ -703,11 +785,11 @@ export class TabGroupManager {
       collapsed: shouldCollapse ? true : undefined,
     });
 
-    const tabIds = groupTabs.map((t) => t.id).filter(Boolean);
+    const tabIds = groupTabs.map((t) => t.id as number).filter(Boolean);
     this.onSessionCompleted(sessionId, tabIds);
   }
 
-  async handleSessionDisconnected(sessionId) {
+  async handleSessionDisconnected(sessionId: string) {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     await this.loadLifecycleSettings();
@@ -749,7 +831,7 @@ export class TabGroupManager {
   /**
    * Advanced group management tool handler (rename, recolor, collapse/expand, adopt/close tabs, lifecycle, present_result).
    */
-  async manageSessionGroup(sessionId = 'default', actionParams = {}) {
+  async manageSessionGroup(sessionId = 'default', actionParams: ToolArgs<'tabs_manage_mcp'>) {
     await this.init();
     const {
       action,
@@ -767,17 +849,20 @@ export class TabGroupManager {
       return this.cleanupCompletedGroups();
     }
 
-    const session = this.sessions.get(sessionId);
-    if (!session && action !== 'adopt_tab') {
+    const existing = this.sessions.get(sessionId);
+    if (!existing && action !== 'adopt_tab') {
       throw new Error(`Session '${sessionId}' has no active tab group. Call tabs_context_mcp first.`);
     }
+
+    // adopt_tab is the only branch that can run without a session, and it does not read this.
+    const session = existing as AgentSession;
 
     if (action === 'close_group') {
       return this.closeSessionGroup(sessionId);
     }
 
     if (action === 'set_lifecycle') {
-      if (!['auto', 'ephemeral', 'keep'].includes(lifecycle)) {
+      if (!isLifecycle(lifecycle)) {
         throw new Error(`Invalid lifecycle '${lifecycle}'. Expected 'auto' | 'ephemeral' | 'keep'.`);
       }
       session.lifecycle = lifecycle;
@@ -799,7 +884,7 @@ export class TabGroupManager {
         session.baseTitle = this.stripPrefix(title);
         session.agentName = session.baseTitle;
       }
-      if (lifecycle && ['auto', 'ephemeral', 'keep'].includes(lifecycle)) {
+      if (isLifecycle(lifecycle)) {
         session.lifecycle = lifecycle;
       }
       await this.updateGroupBadge(sessionId, status || session.status, { color, collapsed });
@@ -818,7 +903,7 @@ export class TabGroupManager {
     } else if (action === 'close_tabs') {
       const rawToClose = Array.isArray(tabIds) ? tabIds : typeof tabId === 'number' ? [tabId] : [];
       const forceCloseShared = Boolean(actionParams.forceCloseShared);
-      const toClose = [];
+      const toClose: number[] = [];
       for (const id of rawToClose) {
         const { isShared } = await this.assertTabConfinement(sessionId, id);
         if (isShared && !forceCloseShared) {
@@ -855,7 +940,7 @@ export class TabGroupManager {
    * triggered by background agents opens inside the group without stealing window focus.
    * Human clicks inside a focused window (`e.isTrusted && document.hasFocus()`) are never intercepted.
    */
-  async injectMinimizedClickGuardIfNeeded(tabId, windowId) {
+  async injectMinimizedClickGuardIfNeeded(tabId: number, windowId: number) {
     try {
       const win = await chrome.windows.get(windowId).catch(() => null);
       if (!win) return;
@@ -866,33 +951,12 @@ export class TabGroupManager {
 
       await chrome.scripting.executeScript({
         target: { tabId },
-        func: () => {
-          if (window.__nsmBgClickGuard) return;
-          window.__nsmBgClickGuard = true;
-          document.addEventListener(
-            'click',
-            (e) => {
-              if (e.isTrusted && document.hasFocus()) return;
-              const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-              if (!a) return;
-              const target = (a.getAttribute('target') || '').toLowerCase();
-              if (target === '_blank' || e.ctrlKey || e.metaKey || e.button === 1) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                chrome.runtime.sendMessage({
-                  type: 'OPEN_BG_TAB_FROM_GUARD',
-                  url: a.href,
-                });
-              }
-            },
-            true
-          );
-        },
+        func: installClickGuard,
       });
     } catch {}
   }
 
-  async sweepIdleGroups(maxIdleMs = null) {
+  async sweepIdleGroups(maxIdleMs: number | null = null) {
     await this.loadLifecycleSettings();
     const effectiveMaxIdleMs =
       typeof maxIdleMs === 'number'
@@ -911,7 +975,7 @@ export class TabGroupManager {
 
   async listAllSessions() {
     await this.init();
-    const list = [];
+    const list: TabContext[] = [];
     for (const session of this.sessions.values()) {
       const tabs = await this.getSessionTabsWithShared(session);
       list.push(this.formatTabContext(session, tabs));
@@ -919,11 +983,11 @@ export class TabGroupManager {
     return list;
   }
 
-  serializeTab(tab, sharedSet = null) {
-    const isShared = Boolean(sharedSet && sharedSet.has(tab.id));
+  serializeTab(tab: chrome.tabs.Tab, sharedSet: Set<number> | null = null) {
+    const isShared = Boolean(sharedSet && sharedSet.has(tab.id as number));
     return {
-      tabId: tab.id,
-      id: tab.id,
+      tabId: tab.id as number,
+      id: tab.id as number,
       title: tab.title || '',
       url: tab.url || tab.pendingUrl || '',
       active: Boolean(tab.active),
@@ -934,7 +998,7 @@ export class TabGroupManager {
     };
   }
 
-  formatTabContext(session, tabs) {
+  formatTabContext(session: AgentSession, tabs: chrome.tabs.Tab[]) {
     const sharedSet = new Set(Array.isArray(session.sharedTabIds) ? session.sharedTabIds : []);
     return {
       sessionId: session.sessionId,
