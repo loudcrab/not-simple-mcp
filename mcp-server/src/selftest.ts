@@ -930,7 +930,7 @@ async function testV22GuardFallbackAndTracing() {
   // Trigger closed attachShadow AFTER hook installed at document_start
   (customWidget as any).attachShadow({ mode: 'closed' });
   const treeOut = a11yCtx.window.__generateAccessibilityTree('interactive', 10, 50000, null, {});
-  assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_1\]/, 'Must discover button inside closed Shadow DOM');
+  assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_\d+\]/, 'Must discover button inside closed Shadow DOM');
 
   // 5. Verify browser_batch auto-attaches diagnostic failure screenshot
   const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;

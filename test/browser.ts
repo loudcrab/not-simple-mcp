@@ -87,6 +87,7 @@ export function openBrowser(html: string, { url, layout, screen: options, tab, r
   const mouse = (type: string) => sent.filter((c) => c.method === 'Input.dispatchMouseEvent' && c.params.type === type).map((c) => c.params);
   return {
     page,
+    document: page.document,
     screen,
     chrome: fake,
     sent,

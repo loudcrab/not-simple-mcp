@@ -1,6 +1,6 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
-import { meetsCondition } from '../../page/read.ts';
+import { listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
@@ -9,6 +9,7 @@ import { navigationTarget } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { ToolContext } from './context.ts';
 import { waitForTabLoad } from './page-scripts.ts';
+import { framesNotRead } from './read.ts';
 
 export class NavigationTools {
   constructor(private readonly ctx: ToolContext) {}
@@ -163,6 +164,7 @@ export class NavigationTools {
 
       if (ok && (selector || text)) {
         const checkRes = await runInPage(tabId, meetsCondition, selector, state, text).catch(() => false);
+        if (typeof checkRes === 'object') throw new Error(checkRes.error);
         if (!checkRes) ok = false;
       }
 
@@ -184,7 +186,8 @@ export class NavigationTools {
       await new Promise((r) => setTimeout(r, 150));
     }
 
-    throw new NsmError('TIMEOUT', `wait_for timed out after ${timeoutMs}ms`);
+    const frames = selector || text ? framesNotRead(await runInPage(tabId, listFrames).catch(() => [])) : '';
+    throw new NsmError('TIMEOUT', `wait_for timed out after ${timeoutMs}ms. ${frames}`.trim());
   }
 
   async handleDialog(tabId: number, args: ToolArgs<'handle_dialog'>) {

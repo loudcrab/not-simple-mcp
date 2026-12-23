@@ -9,7 +9,8 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     window.__nsmElementReverseMap = new WeakMap();
   }
   if (typeof window.__nsmRefCounter !== 'number') {
-    window.__nsmRefCounter = 0;
+    // Every document counts from its own place, so a ref of the previous page does not point at something on this one.
+    window.__nsmRefCounter = 100_000 + Math.floor(Math.random() * 900_000);
   }
 
   // Track closed Shadow DOM roots created by page Web Components (excluding extension hosts)
@@ -53,6 +54,46 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     }
   }
 
+  /** The text of the label a person reads next to a control, without the text of the control itself. */
+  function labelTextOf(el: Element): string {
+    const labels = (el as HTMLInputElement).labels;
+    const byId = el.id ? queryLabelFor(el, el.id) : null;
+    const found = labels?.length ? [...labels] : byId ? [byId] : [];
+    return found.map(ownText).filter(Boolean).join(' ');
+  }
+
+  function ownText(label: Element): string {
+    const clone = label.cloneNode?.(true) as Element | undefined;
+    clone?.querySelectorAll('input, select, textarea, button').forEach((control) => control.remove());
+    return redactText(label, (clone ?? label).textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  /** The text of the elements aria-labelledby names. */
+  function labelledByText(el: Element): string {
+    const ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    if (ids.length === 0) return '';
+    const root = el.getRootNode() as Document | ShadowRoot;
+    return ids
+      .map((id) => root.getElementById?.(id))
+      .map((source) => (source ? redactText(source, source.textContent || '').replace(/\s+/g, ' ').trim() : ''))
+      .filter(Boolean)
+      .join(' ');
+  }
+
+  /** What is visible of the layout: a pinch-zoomed page shows a part of it, and agents count from the corner of that part. */
+  function visibleArea() {
+    const seen = window.visualViewport;
+    return seen
+      ? { x: seen.offsetLeft, y: seen.offsetTop, width: seen.width, height: seen.height }
+      : { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+  }
+
+  /** Frames a person can see. Nothing here reads into them. */
+  window.__nsmFrames = () =>
+    [...document.querySelectorAll<HTMLIFrameElement>('iframe, frame')]
+      .filter((frame) => isVisible(frame) && frame.offsetWidth > 1 && frame.offsetHeight > 1)
+      .map((frame) => (/^https?:/.test(frame.src) ? frame.src.replace(/[?#].*$/, '').slice(0, 100) : 'a frame without an address'));
+
   window.__nsmIsSensitive = isSensitiveField;
   window.__nsmRedactText = redactText;
 
@@ -67,11 +108,14 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     window.__nsmElementReverseMap.set(el, ref);
     return ref;
   }
+  const notHere = (ref: string) =>
+    `${ref} is not on this page: a ref belongs to the page it was read from. Call read_page or find again and use the new ref.`;
   window.__nsmGetOrAssignRef = (el) => (el && typeof el === 'object' ? getOrAssignRef(el) : null);
 
   function getRole(el: Element): string {
     const explicit = el.getAttribute('role');
     if (explicit) return explicit;
+    if (/^(?:true|plaintext-only|)$/.test(el.getAttribute('contenteditable') ?? 'no')) return 'textbox';
     const tag = el.tagName.toLowerCase();
     const roleMap: Record<string, string> = {
       a: 'link',
@@ -115,33 +159,29 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     return roleMap[tag] || 'generic';
   }
 
+  const NAMED_BY_CONTENT = ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'option'];
+  const ROLES_NAMED_BY_CONTENT = [
+    'button', 'link', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'checkbox', 'radio', 'switch', 'heading',
+  ];
+
   function getLabel(el: Element): string {
     const tag = el.tagName.toLowerCase();
-    if (tag === 'select') {
-      const { options, selectedIndex } = el as HTMLSelectElement;
-      const selected = el.querySelector('option[selected]') || options?.[selectedIndex];
-      if (selected && selected.textContent) return isMaskedByStyle(el) ? REDACTED : selected.textContent.trim();
+    const type = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';
+    const isButton = tag === 'button' || type === 'button' || type === 'submit' || type === 'reset';
+    const named = labelledByText(el) || el.getAttribute('aria-label')?.trim() || (!isButton && labelTextOf(el));
+    if (named) return named;
+    for (const attr of ['placeholder', 'title', 'alt']) {
+      const text = el.getAttribute(attr)?.trim();
+      if (text) return text;
     }
-    const ariaLabel = el.getAttribute('aria-label');
-    if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
-    const placeholder = el.getAttribute('placeholder');
-    if (placeholder && placeholder.trim()) return placeholder.trim();
-    const title = el.getAttribute('title');
-    if (title && title.trim()) return title.trim();
-    const alt = el.getAttribute('alt');
-    if (alt && alt.trim()) return alt.trim();
-    if (el.id) {
-      const lbl = queryLabelFor(el, el.id);
-      if (lbl && lbl.textContent && lbl.textContent.trim()) {
-        return redactText(lbl, lbl.textContent).trim();
-      }
-    }
-    if (tag === 'input') {
-      const t = (el.getAttribute('type') || '').toLowerCase();
-      if (t === 'button' || t === 'submit' || t === 'reset') {
-        const val = el.getAttribute('value');
-        if (val && val.trim()) return val.trim();
-      }
+    const caption = type && isButton && el.getAttribute('value')?.trim();
+    if (caption) return caption;
+    // What is chosen in a list is its value, not its name.
+    if (tag === 'select') return '';
+    if (tag === 'label') return ownText(el).slice(0, 140);
+    if (NAMED_BY_CONTENT.includes(tag) || ROLES_NAMED_BY_CONTENT.includes(el.getAttribute('role') || '')) {
+      const txt = redactText(el, (el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+      if (txt) return txt.slice(0, 140);
     }
     let directText = '';
     for (const node of el.childNodes) {
@@ -150,15 +190,23 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
       }
     }
     if (directText.trim()) return isMaskedByStyle(el) ? REDACTED : directText.trim().slice(0, 120);
-    if (
-      ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'label', 'option'].includes(
-        tag
-      )
-    ) {
-      const txt = redactText(el, (el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
-      if (txt) return txt.slice(0, 140);
-    }
     return '';
+  }
+
+  /** What a person sees about the state of a control: a switched-off one looks different from one that can be used. */
+  function statesOf(el: Element): string[] {
+    const states: string[] = [];
+    if (el.matches?.(':disabled') || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
+    if ((el as HTMLInputElement).readOnly === true || el.getAttribute('aria-readonly') === 'true') states.push('readonly');
+    if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+      states.push(`checked=${el.indeterminate ? 'mixed' : el.checked}`);
+    }
+    if (el.tagName.toLowerCase() === 'details') states.push(`expanded=${(el as HTMLDetailsElement).open}`);
+    for (const name of ['checked', 'expanded', 'pressed', 'selected']) {
+      const value = el.getAttribute(`aria-${name}`);
+      if (value) states.push(`${name}=${value}`);
+    }
+    return states;
   }
 
   function isVisible(el: Element) {
@@ -246,21 +294,8 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
 
   function extractFindMetadata(el: Element) {
     const id = el.id || '';
-    let labelText = '';
-    if (id) {
-      const lbl = queryLabelFor(el, id);
-      if (lbl) labelText = redactText(lbl, lbl.textContent || '').trim();
-    }
-    if (!labelText) {
-      const parentLabel = el.closest('label');
-      if (parentLabel) {
-        const clone = parentLabel.cloneNode(true) as Element;
-        clone
-          .querySelectorAll('input, select, textarea, button')
-          .forEach((n) => n.remove());
-        labelText = redactText(parentLabel, clone.textContent || '').trim();
-      }
-    }
+    const wrapper = el.closest('label');
+    const labelText = labelTextOf(el) || (wrapper && wrapper !== el ? ownText(wrapper) : '');
     let containerText = '';
     const container = el.closest('li, tr, [role="listitem"], [role="row"], fieldset, article, section');
     if (container && container !== el) {
@@ -282,6 +317,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
       containerText,
       idAttr: id || el.getAttribute('name') || '',
       testId,
+      tag: el.tagName.toLowerCase(),
     };
   }
 
@@ -593,19 +629,25 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     return false;
   }
 
+  /** The element at a point of the visible page, given in the coordinates of a screenshot. */
+  window.__nsmElementAt = (x, y) => {
+    const seen = visibleArea();
+    return deepElementFromPoint(x + seen.x, y + seen.y);
+  };
+
   window.__nsmCheckHitTest = function (ref, x, y) {
     const weak = ref && window.__nsmElementMap ? window.__nsmElementMap[ref] : null;
     const target = weak ? weak.deref() : null;
     if (!target || !target.isConnected) return { occluded: false };
 
-    let hit = deepElementFromPoint(x, y);
+    let hit = window.__nsmElementAt?.(x, y);
     // Ignore our own overlay host if momentarily visible
     if (hit && hit.id && hit.id.startsWith('nsm-')) {
       const overlayEl = hit as HTMLElement;
       const prevPe = overlayEl.style ? overlayEl.style.pointerEvents : '';
       try {
         if (overlayEl.style) overlayEl.style.pointerEvents = 'none';
-        hit = deepElementFromPoint(x, y);
+        hit = window.__nsmElementAt?.(x, y);
       } finally {
         if (overlayEl.style) overlayEl.style.pointerEvents = prevPe;
       }
@@ -645,6 +687,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
       const findDataMode = Boolean(options && options.findData);
       const snapshotMapMode = Boolean(options && options.snapshotMap);
       const readShadowRoots = options && options.shadowRoots !== false;
+      const skipped = { outside: 0, deeper: 0, frames: window.__nsmFrames?.() ?? [] };
       const lines: string[] = [];
       const items: NsmFindItem[] = [];
       const refSignatures: Record<string, string> = {};
@@ -684,27 +727,25 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
         }
         if (el.getAttribute('aria-hidden') === 'true') return false;
         if (!isVisible(el)) return false;
-
-        if (!rootRefId) {
-          const rect = el.getBoundingClientRect();
-          if (
-            !(
-              rect.bottom >= -200 &&
-              rect.top <= window.innerHeight + 200 &&
-              rect.right >= -200 &&
-              rect.left <= window.innerWidth + 200
-            )
-          ) {
-            return false;
-          }
+        if (!isInteractive(el) && (filter === 'interactive' || !isLandmarkOrSemantic(el))) return false;
+        if (rootRefId) return true;
+        const near = isNear(el);
+        if (near || !findDataMode) {
+          if (!near) skipped.outside++;
+          return near;
         }
-        if (filter === 'interactive') return isInteractive(el);
-        if (isInteractive(el) || isLandmarkOrSemantic(el)) return true;
-        return false;
+        // Scrolling can bring it into view, unlike a skip link parked at -9999px.
+        const rect = el.getBoundingClientRect();
+        return rect.right + window.scrollX > 0 && rect.bottom + window.scrollY > 0;
+      }
+
+      function isNear(el: Element) {
+        const rect = el.getBoundingClientRect();
+        return rect.bottom >= -200 && rect.top <= window.innerHeight + 200 && rect.right >= -200 && rect.left <= window.innerWidth + 200;
       }
 
       function traverse(el: Element, depth: number) {
-        if (depth > maxDepth || truncated) return;
+        if (depth > maxDepth || (truncated && !snapshotMapMode)) return;
         if (!el || !el.tagName) return;
 
         const shouldInclude = includeElement(el) || (depth === 0 && rootRefId !== null);
@@ -722,10 +763,13 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
             line += ` "${cleanLabel}"`;
           }
           line += ` [${ref}]`;
+          let box = '';
           if (options && options.boxes) {
             const rect = el.getBoundingClientRect();
-            line += ` @(${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)},${Math.round(rect.height)})`;
+            const { x, y } = visibleArea();
+            box = ` @(${Math.round(rect.left - x)},${Math.round(rect.top - y)},${Math.round(rect.width)},${Math.round(rect.height)})`;
           }
+          const head = line.length;
 
           const href = el.getAttribute('href');
           if (href && el.tagName.toLowerCase() === 'a') {
@@ -745,19 +789,20 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
               line += ` value="[REDACTED]"`;
               itemValue = '[REDACTED]';
             } else {
-              const v = String(el.value).slice(0, 80).replace(/"/g, '\\"');
-              line += ` value="${v}"`;
-              itemValue = String(el.value).slice(0, 100);
+              const shown =
+                el instanceof HTMLSelectElement
+                  ? [...el.selectedOptions].map((option) => (option.textContent || '').replace(/\s+/g, ' ').trim()).join(', ')
+                  : String(el.value);
+              line += ` value="${shown.slice(0, 80).replace(/"/g, '\\"')}"`;
+              itemValue = shown.slice(0, 100);
             }
           }
-          if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
-            line += ` checked=${Boolean(el.checked)}`;
-          }
+          for (const state of statesOf(el)) line += ` ${state}`;
 
-          lines.push(line);
-          if (snapshotMapMode) {
-            refSignatures[ref] = line.trim();
-          }
+          // The next diff compares whole lists: neither boxes nor a shorter output are a change of the page.
+          if (snapshotMapMode) refSignatures[ref] = line.trim();
+          line = line.slice(0, head) + box + line.slice(head);
+          if (!truncated) lines.push(line);
           if (findDataMode) {
             const meta = extractFindMetadata(el);
             items.push({
@@ -765,6 +810,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
               role,
               name: sensitive ? '' : label.replace(/\s+/g, ' ').slice(0, 100),
               value: itemValue,
+              ...(isNear(el) ? {} : { offscreen: true }),
               ...meta,
             });
           }
@@ -772,15 +818,16 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
           totalChars += line.length + 1;
           if (totalChars > maxChars) {
             truncated = true;
-            return;
+            if (!snapshotMapMode) return;
           }
         }
 
         visitedNodes++;
+        if (depth === maxDepth && el.querySelector('a, button, input, select, textarea, [role], [tabindex]')) skipped.deeper++;
         const childEls = depth < maxDepth ? getChildElements(el) : [];
         if (childEls && childEls.length > 0 && depth < maxDepth) {
           for (let i = 0; i < childEls.length; i++) {
-            if (truncated) break;
+            if (truncated && !snapshotMapMode) break;
             traverse(childEls[i], shouldInclude ? depth + 1 : depth);
           }
         }
@@ -796,7 +843,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
         const weak = window.__nsmElementMap[rootRefId];
         if (!weak) {
           return {
-            error: `Element with ref_id '${rootRefId}' not found. Run read_page first.`,
+            error: notHere(rootRefId),
             pageContent: '',
             viewport: { width: window.innerWidth, height: window.innerHeight },
           };
@@ -825,10 +872,13 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
       }
 
       const result: NsmTreeResult = {
-        pageContent,
+        pageContent: findDataMode ? '' : pageContent,
         viewport: { width: window.innerWidth, height: window.innerHeight },
         url: location.href,
         title: document.title,
+        skipped,
+        ...(truncated ? { truncated } : {}),
+        scroll: [Math.round(window.scrollX), Math.round(window.scrollY)],
       };
       if (findDataMode) result.items = items;
       if (snapshotMapMode) result.refSignatures = refSignatures;
@@ -846,7 +896,7 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
   window.__nsmResolveRef = function (ref, scrollIntoViewIfNeeded = true) {
     const weak = window.__nsmElementMap && window.__nsmElementMap[ref];
     if (!weak) {
-      return { error: `Element ${ref} not found in element map. Call read_page or find first.` };
+      return { error: notHere(ref) };
     }
     const el = weak.deref();
     if (!el || !el.isConnected) {
@@ -854,19 +904,16 @@ import { isMaskedByStyle, isSensitiveField, REDACTED, redactText } from '../shar
     }
     if (scrollIntoViewIfNeeded) {
       const r0 = el.getBoundingClientRect();
-      if (
-        r0.top < 0 ||
-        r0.bottom > window.innerHeight ||
-        r0.left < 0 ||
-        r0.right > window.innerWidth
-      ) {
+      const { x, y, width, height } = visibleArea();
+      if (r0.top < y || r0.bottom > y + height || r0.left < x || r0.right > x + width) {
         el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       }
     }
     const rect = el.getBoundingClientRect();
+    const seen = visibleArea();
     return {
-      x: Math.round(rect.left + rect.width / 2),
-      y: Math.round(rect.top + rect.height / 2),
+      x: Math.round(rect.left + rect.width / 2 - seen.x),
+      y: Math.round(rect.top + rect.height / 2 - seen.y),
       rect: {
         x: Math.round(rect.left),
         y: Math.round(rect.top),
