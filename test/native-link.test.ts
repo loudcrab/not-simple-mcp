@@ -4,7 +4,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { HubBridge } from '../extension-src/background/bridge.ts';
 import { openNative } from '../extension-src/background/hub-link.ts';
 import type { RunningCall } from '../extension-src/background/running-call.ts';
-import { auth, giveCode, hub, type Json, port, post, shorten, sleep, startNativeHost, until, useHub } from '../mcp-server/test/hub-helpers.ts';
+import { auth, freePort, giveCode, hub, type Json, port, post, shorten, sleep, startNativeHost, until, useHub } from '../mcp-server/test/hub-helpers.ts';
 import { HANDSHAKE_TIMEOUT_MS } from '../protocol/messages.ts';
 import type { NativeMessage } from '../protocol/native.ts';
 import { sockets } from './browser-socket.ts';
@@ -20,11 +20,12 @@ let allowed = false;
 let bridge: HubBridge;
 let chromeState: ReturnType<typeof installFakeChrome>;
 
-const realHost: Program = (say, exit) => {
-  const { host, write } = startNativeHost((message: NativeMessage) => say(message));
+const hostOn = (hubAt?: number): Program => (say, exit) => {
+  const { host, write } = startNativeHost((message: NativeMessage) => say(message), hubAt);
   host.on('close', () => exit('Native host has exited.'));
   return { hear: write, end: () => host.stdin.end() };
 };
+const realHost = hostOn();
 const unregistered: Program = (_say, exit) => (setTimeout(exit, 0, 'Specified native messaging host not found.'), { hear() {}, end() {} });
 
 /** The port as Chrome makes it: a closed one throws when it is written to, and does not tell the side that closed it. */
@@ -157,6 +158,17 @@ test('a host that is not registered: the WebSocket works, the reason is shown, a
   await hub.close();
   await until('some tries without a hub', () => sockets.length > 3);
   assert.equal(starts.length, 2);
+});
+
+test('a host of a hub on another port than the one in the settings is not used', async () => {
+  await pairedBefore();
+  const other = await freePort();
+  await start(hostOn(other));
+  await reaches('connected');
+  assert.deepEqual((await tool()).result?.from, 'extension');
+  assert.equal(starts[0].closed, true);
+  const problem = `The native host uses port ${other}, and the settings say ${port}. Run setup --native-host again with NSM_PORT=${port}.`;
+  assert.deepEqual(bridge.view().nativeHost, { used: false, problem });
 });
 
 for (const [what, program, reason] of [

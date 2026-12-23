@@ -119,14 +119,15 @@ describe('the native host', () => {
     assert.notEqual(garbage.code, 0);
   });
 
-  test('its launcher keeps spaces, quotes, percent signs and letters of any alphabet', () => {
+  test('its launcher keeps the port, spaces, quotes, percent signs and letters of any alphabet', () => {
+    process.env.NSM_PORT = '18555';
     assert.equal(
       launcherText('C:\\Program Files\\nodejs\\node.exe', 'C:\\Users\\Жанна О’Нил\\100% mine\\dist\\index.js', true),
-      '@chcp 65001 >nul\r\n@"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Жанна О’Нил\\100%% mine\\dist\\index.js" native-host %*\r\n'
+      '@chcp 65001 >nul\r\n@set "NSM_PORT=18555"\r\n@"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Жанна О’Нил\\100%% mine\\dist\\index.js" native-host %*\r\n'
     );
     assert.equal(
       launcherText('/opt/node js/bin/node', "/home/о'нил/$HOME/index.js", false),
-      `#!/bin/sh\nexec '/opt/node js/bin/node' '/home/о'\\''нил/$HOME/index.js' native-host "$@"\n`
+      `#!/bin/sh\nexport NSM_PORT=18555\nexec '/opt/node js/bin/node' '/home/о'\\''нил/$HOME/index.js' native-host "$@"\n`
     );
   });
 });

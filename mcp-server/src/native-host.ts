@@ -6,7 +6,7 @@ import path from 'node:path';
 import { WebSocket } from 'ws';
 import { EXTENSION_PATH, MAX_MESSAGE_BYTES, PROTOCOL_VERSION } from '../../protocol/messages.ts';
 import { ChunkJoiner, NATIVE_HOST_NAME, NativeMessage, chunksOf } from '../../protocol/native.ts';
-import { NotSimpleMcpCoordinator } from './hub.ts';
+import { hubPort, NotSimpleMcpCoordinator } from './hub.ts';
 import { noHub, openHub } from './primary-link.ts';
 import { stateDir } from './state.ts';
 
@@ -86,15 +86,15 @@ function manifests(): string[] {
     .map((dir) => path.join(dir, 'NativeMessagingHosts', name));
 }
 
-/** Chrome starts one file, without arguments of ours, so this one names Node and the program. */
+/** Chrome starts one file, without arguments and variables of ours, so this one names the port, Node and the program. */
 export function launcherText(node: string, entry: string, forWindows = windows): string {
   if (!forWindows) {
     const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-    return `#!/bin/sh\nexec ${quote(node)} ${quote(entry)} native-host "$@"\n`;
+    return `#!/bin/sh\nexport NSM_PORT=${hubPort()}\nexec ${quote(node)} ${quote(entry)} native-host "$@"\n`;
   }
   const quote = (text: string) => `"${text.replaceAll('%', '%%')}"`;
   // cmd.exe reads this file line by line, in UTF-8 after the first one.
-  return `@chcp 65001 >nul\r\n@${quote(node)} ${quote(entry)} native-host %*\r\n`;
+  return `@chcp 65001 >nul\r\n@set "NSM_PORT=${hubPort()}"\r\n@${quote(node)} ${quote(entry)} native-host %*\r\n`;
 }
 
 /** Lets these extensions start the host. Only when asked for: the WebSocket is the usual way, and an antivirus may question this one. */

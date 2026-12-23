@@ -166,10 +166,10 @@ export const post = (at: string, body: unknown, headers: Record<string, string> 
 export const call = (tool: string, args: Json = {}, session = 's1') => hub.callExtensionTool(session, tool, args) as Promise<Json>;
 
 /** The host process as Chrome starts it, only without its launcher: JSON with its length in 4 bytes before it. */
-export function startNativeHost(onMessage: (message: NativeMessage, bytes: number) => void) {
+export function startNativeHost(onMessage: (message: NativeMessage, bytes: number) => void, hubAt = port) {
   const entry = path.resolve(import.meta.dirname, '../src/index.ts');
   const host = spawn(process.execPath, [entry, 'native-host', `${ORIGIN}/`, '--parent-window=0'], {
-    env: { ...process.env, NSM_PORT: String(port), NODE_OPTIONS: `--import=${import.meta.resolve('tsx')}` },
+    env: { ...process.env, NSM_PORT: String(hubAt), NODE_OPTIONS: `--import=${import.meta.resolve('tsx')}` },
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
   });

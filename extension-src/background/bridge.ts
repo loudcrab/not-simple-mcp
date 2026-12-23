@@ -184,7 +184,12 @@ export class HubBridge {
     if (native) {
       this.hostTried = true;
       try {
-        return await openNative(signal);
+        const pipe = await openNative(signal);
+        const port = Number(address.port) || 80;
+        if (pipe.port === port) return pipe;
+        // The agents use the hub of the settings: this host would take the browser away from them.
+        pipe.close();
+        this.hostProblem = `The native host uses port ${pipe.port}, and the settings say ${port}. Run setup --native-host again with NSM_PORT=${port}.`;
       } catch (err) {
         signal.throwIfAborted();
         this.hostProblem = messageOf(err);
