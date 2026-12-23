@@ -1,4 +1,4 @@
-# Browser Automation Instructions — Not Simple MCP v2.4 (Real User Chrome · 48 Tools)
+# Browser Automation Instructions — Not Simple MCP v3.0 (Real User Chrome · 48 Tools)
 
 Whenever a task requires using a browser (web search, reading pages, UI QA, inspecting React/Vue/CSS/DOM/console/network, persistent site userscripts, mocking APIs, performance/memory/a11y audits, screenshots, WebM video, or GIFs), **ALWAYS drive the user's real running Google Chrome** via **Not Simple MCP** (`not-simple-mcp`).
 
@@ -35,7 +35,7 @@ If a call says that the extension is not paired or not connected, run `doctor` a
 
 ---
 
-## 3. Complete 48-Tool Reference (v2.4)
+## 3. Complete 48-Tool Reference (v3.0)
 
 The usual fields of each tool. `tools/list` has all of them with their meaning. A file at `savePath` that exists is replaced only with `overwrite: true`.
 
