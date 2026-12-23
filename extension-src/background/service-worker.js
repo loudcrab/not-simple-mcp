@@ -6,7 +6,7 @@ import { TabUiOverlayManager } from './tab-ui-manager.ts';
 import { DownloadTracker, SessionTraceManager, WorkflowManager } from './workflow-manager.ts';
 import { UserscriptManager } from './userscript-manager.ts';
 import { BrowserToolExecutor } from './tools.ts';
-import { WebSocketBridge } from './ws-bridge.js';
+import { WebSocketBridge } from './ws-bridge.ts';
 
 const WS_WATCHDOG_ALARM = 'nsm-ws-watchdog';
 let offscreenCreating = null;
@@ -170,7 +170,6 @@ async function emergencyStopAll() {
 wsBridge = new WebSocketBridge({
   toolExecutor,
   tabGroupManager,
-  securityManager,
   onEmergencyStop: emergencyStopAll,
   onStatusChange: (connected) => {
     chrome.action.setBadgeText({ text: connected ? 'ON' : '' }).catch(() => {});
@@ -771,22 +770,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'POPUP_RECONNECT_BRIDGE' || msg.type === 'UI_SAVE_BRIDGE') {
     (async () => {
-      if (wsBridge) {
-        if (msg.bridgeUrl) {
-          wsBridge.bridgeUrl = msg.bridgeUrl;
-          await chrome.storage.local.set({ nsmBridgeUrl: msg.bridgeUrl }).catch(() => {});
-        }
-        if (typeof msg.bridgeToken === 'string') {
-          wsBridge.bridgeToken = msg.bridgeToken;
-          await chrome.storage.local.set({ nsmBridgeToken: msg.bridgeToken }).catch(() => {});
-        }
-        if (wsBridge.ws) {
-          try {
-            wsBridge.ws.close();
-          } catch {}
-        }
-        wsBridge.connect();
-      }
+      await wsBridge?.saveEndpoint(msg);
       sendResponse({ ok: true });
     })();
     return true;

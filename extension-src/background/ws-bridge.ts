@@ -1,29 +1,45 @@
 // Not Simple MCP — Persistent WebSocket Client Bridge to Local Hub (127.0.0.1:18991)
 
+import type { TabGroupManager } from './tab-group-manager.ts';
+import type { BrowserToolExecutor } from './tools.ts';
+
 const DEFAULT_BRIDGE_URL = 'ws://127.0.0.1:18991/extension';
 
+type HubMessage =
+  | { type: 'PING' }
+  | { type: 'RENAME_BROWSER'; label?: string; requestId?: string }
+  | { type: 'EMERGENCY_STOP' }
+  | { type: 'SESSION_DISCONNECTED'; sessionId?: string }
+  | { type: 'TOOL_CALL'; requestId: string; sessionId?: string; tool: string; arguments?: Record<string, unknown> }
+  | { type: 'LIST_SESSIONS'; requestId: string };
+
+interface BridgeDeps {
+  toolExecutor: Pick<BrowserToolExecutor, 'executeTool'>;
+  tabGroupManager: Pick<TabGroupManager, 'handleSessionDisconnected' | 'listAllSessions'>;
+  onEmergencyStop(): unknown;
+  onStatusChange(connected: boolean): void;
+}
+
 export class WebSocketBridge {
-  constructor({ toolExecutor, tabGroupManager, securityManager, onEmergencyStop, onStatusChange }) {
-    this.toolExecutor = toolExecutor;
-    this.tabGroupManager = tabGroupManager;
-    this.securityManager = securityManager;
-    this.onEmergencyStop = onEmergencyStop || (() => {});
-    this.onStatusChange = onStatusChange || (() => {});
-    this.bridgeUrl = DEFAULT_BRIDGE_URL;
-    this.bridgeToken = '';
-    this.browserId = '';
-    this.browserLabel = '';
-    /** @type {WebSocket | null} */
-    this.ws = null;
-    this.connected = false;
-    this.reconnectTimer = null;
-    this.reconnectAttempt = 0;
-    /** @type {Map<string, { resolve: Function, reject: Function }>} */
-  }
+  bridgeUrl = DEFAULT_BRIDGE_URL;
+  bridgeToken = '';
+  browserId = '';
+  browserLabel = '';
+  connected = false;
+  private ws: WebSocket | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
+
+  constructor(private readonly deps: BridgeDeps) {}
 
   async start() {
     try {
-      const stored = await chrome.storage.local.get([
+      const stored = await chrome.storage.local.get<{
+        nsmBridgeUrl?: string;
+        nsmBridgeToken?: string;
+        nsmBrowserId?: string;
+        nsmBrowserLabel?: string;
+      }>([
         'nsmBridgeUrl',
         'nsmBridgeToken',
         'nsmBrowserId',
@@ -48,21 +64,25 @@ export class WebSocketBridge {
     this.connect();
   }
 
-  async setBrowserLabel(label) {
+  async setBrowserLabel(label: string) {
     const clean = String(label || '').trim().slice(0, 60);
     if (!clean) return this.browserLabel;
     this.browserLabel = clean;
     await chrome.storage?.local?.set({ nsmBrowserLabel: clean }).catch(() => {});
+    this.sendHello();
+    return this.browserLabel;
+  }
+
+  private sendHello() {
     this.send({
       type: 'HELLO_EXTENSION',
       name: 'not-simple-mcp',
-      browserId: this.browserId,
-      browserLabel: this.browserLabel,
+      browserId: this.browserId || 'brw_default',
+      browserLabel: this.browserLabel || 'Chrome',
       version: chrome.runtime.getManifest().version,
       userAgent: navigator.userAgent,
       token: this.bridgeToken || undefined,
     });
-    return this.browserLabel;
   }
 
   async pairWithLocalHub() {
@@ -81,13 +101,28 @@ export class WebSocketBridge {
     }
     this.bridgeToken = data.token;
     await chrome.storage.local.set({ nsmBridgeToken: data.token }).catch(() => {});
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {}
-    }
-    this.connect();
+    this.reconnect();
     return { paired: true, tokenPreview: data.token.slice(0, 6) + '...' };
+  }
+
+  /** Drops the current socket so the new address or token is used. */
+  reconnect() {
+    try {
+      this.ws?.close();
+    } catch {}
+    this.connect();
+  }
+
+  async saveEndpoint({ bridgeUrl, bridgeToken }: { bridgeUrl?: string; bridgeToken?: string }) {
+    if (bridgeUrl) {
+      this.bridgeUrl = bridgeUrl;
+      await chrome.storage.local.set({ nsmBridgeUrl: bridgeUrl }).catch(() => {});
+    }
+    if (typeof bridgeToken === 'string') {
+      this.bridgeToken = bridgeToken;
+      await chrome.storage.local.set({ nsmBridgeToken: bridgeToken }).catch(() => {});
+    }
+    this.reconnect();
   }
 
   ensureConnected() {
@@ -96,7 +131,7 @@ export class WebSocketBridge {
     }
   }
 
-  buildWsUrl() {
+  private buildWsUrl() {
     if (!this.bridgeToken) return this.bridgeUrl;
     const sep = this.bridgeUrl.includes('?') ? '&' : '?';
     return `${this.bridgeUrl}${sep}token=${encodeURIComponent(this.bridgeToken)}`;
@@ -114,20 +149,12 @@ export class WebSocketBridge {
       ws.onopen = () => {
         this.connected = true;
         this.reconnectAttempt = 0;
-        this.onStatusChange(true, this.bridgeUrl);
-        this.send({
-          type: 'HELLO_EXTENSION',
-          name: 'not-simple-mcp',
-          browserId: this.browserId || 'brw_default',
-          browserLabel: this.browserLabel || 'Chrome',
-          version: chrome.runtime.getManifest().version,
-          userAgent: navigator.userAgent,
-          token: this.bridgeToken || undefined,
-        });
+        this.deps.onStatusChange(true);
+        this.sendHello();
       };
 
       ws.onmessage = async (event) => {
-        let msg;
+        let msg: HubMessage;
         try {
           msg = JSON.parse(String(event.data));
         } catch {
@@ -139,7 +166,7 @@ export class WebSocketBridge {
       ws.onclose = () => {
         this.connected = false;
         this.ws = null;
-        this.onStatusChange(false, this.bridgeUrl);
+        this.deps.onStatusChange(false);
         this.scheduleReconnect();
       };
 
@@ -151,7 +178,7 @@ export class WebSocketBridge {
     }
   }
 
-  scheduleReconnect() {
+  private scheduleReconnect() {
     if (this.reconnectTimer) return;
     const baseDelay = Math.min(6000, 750 * Math.pow(1.4, this.reconnectAttempt++));
     const jitter = Math.round(Math.random() * 350);
@@ -161,7 +188,7 @@ export class WebSocketBridge {
     }, baseDelay + jitter);
   }
 
-  send(payload) {
+  private send(payload: { type: string; [field: string]: unknown }) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
       return true;
@@ -169,7 +196,7 @@ export class WebSocketBridge {
     return false;
   }
 
-  async handleMessage(msg) {
+  private async handleMessage(msg: HubMessage) {
     if (!msg || typeof msg.type !== 'string') return;
 
     if (msg.type === 'PING') {
@@ -191,20 +218,19 @@ export class WebSocketBridge {
     }
 
     if (msg.type === 'EMERGENCY_STOP') {
-      await this.onEmergencyStop();
+      await this.deps.onEmergencyStop();
       return;
     }
 
     if (msg.type === 'SESSION_DISCONNECTED' && msg.sessionId) {
-      await this.tabGroupManager.handleSessionDisconnected(msg.sessionId).catch(() => {});
+      await this.deps.tabGroupManager.handleSessionDisconnected(msg.sessionId).catch(() => {});
       return;
     }
-
 
     if (msg.type === 'TOOL_CALL') {
       const { requestId, sessionId = 'default', tool, arguments: toolArgs = {} } = msg;
       try {
-        const result = await this.toolExecutor.executeTool(sessionId, tool, toolArgs);
+        const result = await this.deps.toolExecutor.executeTool(sessionId, tool, toolArgs);
         this.send({
           type: 'TOOL_RESULT',
           requestId,
@@ -218,15 +244,15 @@ export class WebSocketBridge {
           requestId,
           sessionId,
           success: false,
-          error: err && err.message ? err.message : String(err),
-          errorName: err && err.name ? err.name : 'Error',
+          error: err instanceof Error && err.message ? err.message : String(err),
+          errorName: err instanceof Error && err.name ? err.name : 'Error',
         });
       }
       return;
     }
 
     if (msg.type === 'LIST_SESSIONS') {
-      const sessions = await this.tabGroupManager.listAllSessions();
+      const sessions = await this.deps.tabGroupManager.listAllSessions();
       this.send({
         type: 'SESSIONS_LIST',
         requestId: msg.requestId,
