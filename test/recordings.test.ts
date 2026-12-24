@@ -201,9 +201,11 @@ test('a GIF shows what was typed into a plain field, never what went into a pass
 
 test('a video that did not fit is kept through a pause and a refused recording, and not for the next agent', async () => {
   let isRefusing = false;
+  let isFilmed = false;
   const env = openBrowser({
     sites: () => '<p>x</p>',
     debug: (method) => {
+      if (method.endsWith('Screencast')) isFilmed = method === 'Page.startScreencast';
       if (isRefusing && method === 'Page.startScreencast') throw new Error('Not allowed');
       return {};
     },
@@ -242,12 +244,17 @@ test('a video that did not fit is kept through a pause and a refused recording, 
   await env.cdp.detachMany([tabId], { ended: true });
   await assert.rejects(stop(), /No active screencast/);
 
-  // The person puts the tab into the group of another agent.
-  await refuse();
-  const { groupId } = await env.tabGroups.getOrCreateSessionTabContext('other', { displayName: 'Other' });
-  await env.fake.tabs.group({ tabIds: [tabId], groupId });
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 'other'), /No active screencast/);
+  // The person puts the tab into the group of another agent, with a video that is made or one that is still recorded.
+  for (const begin of [refuse, () => capture('screencast_start')]) {
+    await begin();
+    for (const next of ['other', 's']) {
+      const { groupId } = await env.tabGroups.getOrCreateSessionTabContext(next, { displayName: next });
+      await env.fake.tabs.group({ tabIds: [tabId], groupId });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, next), /No active screencast/, next);
+    }
+    assert.equal(isFilmed, false);
+  }
 });
 
 test('a video whose tab is closed, or whose agent is done, is not kept, also while it is being made', async () => {

@@ -27,7 +27,11 @@ export class Screencast {
     session.onTabClosed((tabId) => this.forget(tabId));
     // In another group it can be the tab of another agent. Out of all groups: see TabGroupManager.
     globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, { groupId = -1 }) => {
-      if (groupId !== -1) this.forget(tabId);
+      if (groupId === -1) return;
+      this.forget(tabId);
+      if (!this.screencasts.has(tabId)) return;
+      this.abort(tabId);
+      session.sendCommand(tabId, 'Page.stopScreencast', {}).catch(() => {});
     });
   }
 
