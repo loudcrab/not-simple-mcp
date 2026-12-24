@@ -340,7 +340,7 @@ test('a control that is drawn by the page itself, or only when the pointer comes
   assert.equal(await meant('<button style="opacity:0;pointer-events:none">Delete</button><button id="live">Delete</button>', 'click Delete'), 'live');
   assert.equal(await meant('<button id="dot" style="opacity:0">Delete</button><button id="live">Delete</button>', 'click Delete', { prepare: sizes('#dot', { offsetWidth: 1, offsetHeight: 1 }) }), 'live');
 
-  // A field over its drawing is one thing with it, and the drawing stands for both.
+  // A field over its drawing is one thing with it on press, while select, check and fill find the field itself.
   const at: Layout = { '#drawn': [0, 0, 100, 20], '#field': [0, 0, 100, 20], '#next': [0, 100, 100, 20] };
   for (const html of [
     '<div><button id="drawn">City</button><select id="field" aria-label="City" style="opacity:0"></select></div>',
@@ -350,6 +350,80 @@ test('a control that is drawn by the page itself, or only when the pointer comes
     // What the form sends for a box that is not ticked.
     '<div><input type="hidden" name="c" value="0"><button id="drawn">City</button><input id="field" type="checkbox" aria-label="City" style="opacity:0"></div>',
   ]) assert.equal(await meant(html, 'click City', { layout: at }), 'drawn', html);
+
+  // Select and check find the transparent field itself, and refuse when there is a second field of the same name.
+  assert.equal(
+    await meant('<div><button id="drawn">Size</button><select id="field" aria-label="Size" style="opacity:0"><option>S</option><option>M</option></select></div>', 'select Size as M', { layout: at }),
+    'field'
+  );
+  assert.equal(
+    await meant('<label><input id="field" type="checkbox" style="opacity:0"><span id="drawn" role="checkbox" aria-label="City" aria-checked="false"></span>City</label>', 'check City', { layout: at }),
+    'field'
+  );
+  await assert.rejects(
+    meant(
+      '<div><button id="drawn">City</button><select id="field" aria-label="City" style="opacity:0"><option>Berlin</option><option>Paris</option></select></div><select id="next" aria-label="City"><option>Berlin</option><option>Paris</option></select>',
+      'select City as Paris',
+      { layout: at }
+    ),
+    /fits 2 elements/
+  );
+  await assert.rejects(
+    meant(
+      '<div><button id="drawn">Enabled</button><input id="field" type="checkbox" aria-label="Enabled" style="opacity:0"></div><input id="next" type="checkbox" aria-label="Enabled">',
+      'check Enabled',
+      { layout: at }
+    ),
+    /fits 2 elements/
+  );
+  // A link is never the drawing of a field.
+  for (const html of [
+    '<label>Newsletter <input id="field" type="checkbox" style="opacity:0"> <a id="drawn" href="/news">Newsletter</a></label>',
+    '<label><input id="field" type="checkbox" style="opacity:0"><a id="drawn" href="/news">Newsletter</a></label>',
+  ]) await assert.rejects(meant(html, 'click Newsletter'), /fits 2 elements/, html);
+
+  // Offscreen checkbox inside a visible label, 1x1 checkbox with aria-labelledby, 0x0 overflow:hidden input, and offscreen pointer-events:none checkbox all stay rivals.
+  await assert.rejects(
+    meant('<label>Dark mode <input id="s1" type="checkbox" style="position:absolute;opacity:0"></label><label>Dark mode <input id="s2" type="checkbox"></label>', 'check Dark mode', {
+      layout: { '#s1': [-9999, 0, 10, 10], '#s2': [10, 40, 16, 16] },
+    }),
+    /fits 2 elements/
+  );
+  await assert.rejects(
+    meant('<div><span id="t1">Auto-save</span><input id="c1" type="checkbox" aria-labelledby="t1" style="opacity:0"></div><label><input id="c2" type="checkbox"> Auto-save</label>', 'check Auto-save', {
+      prepare: sizes('#c1', { offsetWidth: 1, offsetHeight: 1 }),
+    }),
+    /fits 2 elements/
+  );
+  await assert.rejects(
+    meant('<label>Enabled <input id="a" type="checkbox" style="opacity:0;overflow:hidden"></label><input id="b" type="checkbox" aria-label="Enabled">', 'check Enabled', {
+      layout: { '#a': [10, 5000, 0, 0], '#b': [10, 20, 20, 20] },
+      prepare: sizes('#a', { offsetWidth: 0, offsetHeight: 0 }),
+    }),
+    /fits 2 elements/
+  );
+  await assert.rejects(
+    meant('<div id="faded"><button id="a">Menu</button></div><button id="b">Menu</button>', 'click Menu', {
+      layout: { '#a': [0, 0, 80, 20], '#b': [0, 60, 80, 20] },
+      prepare: ({ window }) => {
+        window.Element.prototype.checkVisibility = function (opts?: CheckVisibilityOptions) {
+          return !(opts?.opacityProperty && this.closest('#faded'));
+        };
+      },
+    }),
+    /fits 2 elements/
+  );
+  await assert.rejects(
+    meant('<label>Notify <input id="a" type="checkbox" style="opacity:0;pointer-events:none"></label><input id="b" type="checkbox" aria-label="Notify">', 'check Notify', {
+      layout: { '#a': [0, 5000, 10, 10], '#b': [0, 20, 16, 16] },
+      prepare: ({ window }) => {
+        window.Element.prototype.checkVisibility = function (opts?: CheckVisibilityOptions) {
+          return !(opts?.opacityProperty && this.id === 'a');
+        };
+      },
+    }),
+    /fits 2 elements/
+  );
 });
 
 test('nothing is pressed when the click would get to something else, and the error says what lies on top', async () => {

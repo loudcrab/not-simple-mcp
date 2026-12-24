@@ -194,10 +194,16 @@ export function scoreFindItems(items: NsmFindItem[], query: string): FindMatch[]
 const listed = ({ match, item: { containerText: around, place } }: Ranked) =>
   `${match.role} "${match.name.slice(0, 60)}" [${match.ref}]${place ? ` (${place})` : ''}${around && around !== match.name ? ` in "${around.slice(0, 100)}"` : ''}${match.missing ? `, not on it: ${match.missing.join(', ')}` : ''}`;
 
-/** One element, or one inside the other under the same name: a click on either is the same click. */
-function distinct(all: Ranked[]): Ranked[] {
+/** One element, or one inside the other under the same name, or a transparent field with its drawing. */
+function distinct(all: Ranked[], preferField = false): Ranked[] {
+  const refs = new Set(all.map(({ item }) => item.ref));
+  const skip = new Set<string>();
+  for (const { item } of all) {
+    if (item.drawnBy && refs.has(item.drawnBy)) skip.add(preferField ? item.drawnBy : item.ref);
+  }
   const seen = new Set<string>();
   return all.filter(({ item: { ref, within = [] } }) => {
+    if (skip.has(ref)) return false;
     const isSeen = [ref, `around ${ref}`, ...within].some((key) => seen.has(key));
     for (const key of [ref, ...within.map((outer) => `around ${outer}`)]) seen.add(key);
     return !isSeen;
@@ -227,9 +233,9 @@ export function pickElement(items: NsmFindItem[], target: string, roles?: string
   const best = whole[0];
   if (best) {
     const rivals = whole.filter((one) => isControl(one.item) === isControl(best.item) && (one.fit === best.fit || (!best.exact && one.match.name !== best.match.name)));
-    const [meant, ...others] = distinct(narrowed(rivals, verb));
+    const [meant, ...others] = distinct(narrowed(rivals, verb), Boolean(roles));
     if (!others.length) return { item: meant.item, match: meant.match };
-    const equal = distinct(rivals);
+    const equal = distinct(rivals, Boolean(roles));
     const more = equal.length > 5 ? `; and ${equal.length - 5} more` : '';
     throw new Error(`"${target}" fits ${equal.length} elements, name the one you mean: ${equal.slice(0, 5).map(listed).join('; ')}${more}. Use a longer phrase if their names differ, or a ref with computer or form_input.`);
   }

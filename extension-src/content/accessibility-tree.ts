@@ -55,7 +55,8 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   }
 
   function ownText(label: Element): string {
-    return redactText(label, textWithout(label, 'input, select, textarea, button')).replace(/\s+/g, ' ').trim();
+    const text = textWithout(label, 'input, select, textarea, button, a').trim() || textWithout(label, 'input, select, textarea, button');
+    return redactText(label, text).replace(/\s+/g, ' ').trim();
   }
 
   /** The text of the elements aria-labelledby names. */
@@ -358,13 +359,22 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return offsetWidth > 0 || offsetHeight > 0 || el.getClientRects().length > 0;
   }
 
+  function visibleLabelOf(el: Element): Element | undefined {
+    if (!matches(el, 'input[type="checkbox"], input[type="radio"]')) return undefined;
+    const labels = labelsIn(el.getRootNode());
+    const id = idOf(el);
+    const found = labels.get(el) ?? (id ? labels.get(id) ?? labelsIn(document).get(id) : undefined);
+    return found?.find(isVisible);
+  }
+
   /** The page draws something of its own under a control nobody sees, or shows it when the pointer comes. It takes the click either way. */
   function isTransparentControl(el: Element): boolean {
     const { opacity, display, visibility, pointerEvents } = window.getComputedStyle(el);
     if (opacity !== '0' || display === 'none' || visibility !== 'visible' || !isInteractive(el)) return false;
     const isBox = matches(el, 'input[type="checkbox"], input[type="radio"]');
-    if (isBox && labelsIn(el.getRootNode()).get(el)?.some(isVisible)) return true;
+    if (isBox && visibleLabelOf(el)) return true;
     const { offsetWidth, offsetHeight } = el as HTMLElement;
+    if (isBox && offsetWidth >= 1 && offsetHeight >= 1 && pointerEvents !== 'none' && getLabel(el)) return true;
     return offsetWidth > 1 && offsetHeight > 1 && pointerEvents !== 'none';
   }
 
@@ -372,7 +382,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
   /** A transparent field over what the page draws for it. A click on the drawing is a click on the field. */
   function isDrawingOf(field: Element, drawn: Element): boolean {
-    if (!matches(field, FIELDS) || window.getComputedStyle(field).opacity !== '0') return false;
+    if (!matches(field, FIELDS) || window.getComputedStyle(field).opacity !== '0' || getRole(drawn) === 'link') return false;
     const label = field.closest('label');
     const [over, under] = [field.getBoundingClientRect(), middleOf(drawn)];
     const isOver = under.x >= over.left && under.x <= over.right && under.y >= over.top && under.y <= over.bottom;
@@ -708,28 +718,25 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       }
 
       function isBeforeStart(el: Element) {
-        const { right, bottom } = rectOf(el);
-        return (right + scrollX <= page.left && !scrollsInItself(el, 'X')) || (bottom + scrollY <= 0 && !scrollsInItself(el, 'Y'));
+        const label = visibleLabelOf(el);
+        const target = label ?? el;
+        const { width, height, right, bottom } = rectOf(target);
+        if (label && width === 0 && height === 0) return false;
+        return (right + scrollX <= page.left && !scrollsInItself(target, 'X')) || (bottom + scrollY <= 0 && !scrollsInItself(target, 'Y'));
       }
 
       /** Why nobody can press it as the page stands. Only what is certain: anything else stays a rival of the others. */
       function isOutOfReach(el: Element, isHit: boolean, isOnScreen: boolean): boolean {
         if (isShut || isHit) return isShut;
-        const { width, height, left } = rectOf(el);
+        const { width, height } = rectOf(el);
         if (squeezer || ((width === 0 || height === 0) && isSqueezed(el))) return true;
+        const box = visibleLabelOf(el) ?? el;
+        const boxRect = rectOf(box);
         // Over an edge of the page: a menu that is pushed aside until it is opened.
-        if (width > 0 && (isBeforeStart(el) || (left + scrollX >= page.right && !scrollsInItself(el, 'X')))) return true;
+        if (boxRect.width > 0 && (isBeforeStart(el) || (boxRect.left + scrollX >= page.right && !scrollsInItself(box, 'X')))) return true;
         if (el.checkVisibility?.({ opacityProperty: true }) !== false) return false;
         // Faded out, or in a part that is not drawn.
         return isOnScreen || !el.checkVisibility() || (!transparent.has(el) && window.getComputedStyle(el).pointerEvents === 'none');
-      }
-
-      /** The page's own drawing of a field stands for both. */
-      function isRepeated(item: NsmFindItem, i: number): boolean {
-        if (!item.name || !transparent.has(elementOf(item))) return false;
-        // shortcut: a drawing is one of the four before or after its field, look further when a page has it elsewhere
-        const near = items.slice(Math.max(0, i - 4), i + 5);
-        return near.some((other) => other !== item && other.name === item.name && isInteractive(elementOf(other)) && isDrawingOf(elementOf(item), elementOf(other)));
       }
 
       const elementOf = ({ ref }: NsmFindItem) => window.__nsmElementMap[ref].deref() as Element;
@@ -906,7 +913,22 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         ...(truncated ? { truncated } : {}),
         scroll: [Math.round(window.scrollX), Math.round(window.scrollY)],
       };
-      if (findDataMode) result.items = transparent.size ? items.filter((item, i) => !isRepeated(item, i)) : items;
+      if (findDataMode) {
+        if (transparent.size) {
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            const field = elementOf(item);
+            if (!item.name || !transparent.has(field)) continue;
+            // shortcut: a drawing is one of the four before or after its field, look further when a page has it elsewhere
+            const near = items.slice(Math.max(0, i - 4), i + 5);
+            const drawn = near.find(
+              (other) => other !== item && other.name === item.name && !transparent.has(elementOf(other)) && isInteractive(elementOf(other)) && isDrawingOf(field, elementOf(other))
+            );
+            if (drawn) item.drawnBy = drawn.ref;
+          }
+        }
+        result.items = items;
+      }
       if (snapshotMapMode) result.refSignatures = refSignatures;
       return result;
     } catch (err) {

@@ -44,6 +44,8 @@ declare global {
     offscreen?: true;
     /** Refs of the outer elements around it under the same name. */
     within?: string[];
+    /** Ref of the visible drawing that stands over or under this transparent field. */
+    drawnBy?: string;
     /** Nobody can press it as the page stands now, for certain. */
     outOfReach?: true;
     /** The parts of the page around it: "footer > form". */
