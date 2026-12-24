@@ -20,6 +20,9 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
   /** Without the script that knows what is secret nothing typed is kept. */
   const isSensitive = (el: Element) => window.__nsmIsSensitive?.(el) ?? true;
 
+  /** The page may repeat in its address what a person typed for an agent. */
+  const address = () => window.__nsmHideProtected?.(location.href) ?? '';
+
   /** A label or another field that shows the text of a password field again. */
   function repeatsSecret(text: string) {
     if ((window.__nsmHideProtected?.(text) ?? '') !== text) return true;
@@ -101,7 +104,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
           label: getElementLabel(target),
           tag: target.tagName?.toLowerCase() || '',
           coordinate: [Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2)],
-          url: location.href,
+          url: address(),
           ts: Date.now(),
         },
       })
@@ -135,7 +138,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
           selector: buildSelector(target),
           label,
           ...(leftOut ? { leftOut } : { value }),
-          url: location.href,
+          url: address(),
           ts: Date.now(),
         },
       })
@@ -161,7 +164,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
           step: {
             type: 'key',
             key: e.key,
-            url: location.href,
+            url: address(),
             ts: Date.now(),
           },
         })

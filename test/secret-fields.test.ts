@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { Approval } from '../extension-src/background/security/approvals.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import { type BrowserOptions, openBrowser } from './browser.ts';
-import { openPage } from './page.ts';
+import { type Injection, openPage } from './page.ts';
 import * as tables from './secret-tables.ts';
 import { openBrowser as openSites } from './sites.ts';
 
@@ -153,10 +153,17 @@ const FIELDS = {
     ...['<input type="number" aria-label="PIN (min. 4 digits)">', '<input type="number" aria-label="Enter the 6-digit code, expires in 10 minutes">', '<input type="number" aria-label="Token">', '<input type="number" aria-label="ПИН-код (4 цифры)">'],
     // A label that says nothing, or a placeholder that asks.
     ...['<input placeholder="My API key">', '<label>* <input placeholder="My API key"></label>', '<label>Code <input placeholder="6-digit code"></label>', '<label>Sign in <input placeholder="Enter your password"></label>', '<label>Payment <input placeholder="Credit card number"></label>'],
+    // "Code" alone does not say which one, and a placeholder that holds the words of the label says the same and more.
+    ...['Code from SMS', 'Personal access token', 'Your one-time passcode here'].map((hint) => `<label>Code <input placeholder="${hint}"></label>`),
+    ...['<label>Код <input placeholder="Код из СМС"></label>', '<label>Código <input placeholder="Código enviado por SMS"></label>', '<label>Codice <input placeholder="Codice ricevuto via SMS"></label>', '<label>Kode <input placeholder="6 digit kode OTP"></label>'],
+    ...['<label>कोड <input placeholder="6 अंकों का सत्यापन कोड"></label>', '<label>コード <input placeholder="SMSで届いた認証コード"></label>', '<label>코드 <input placeholder="문자로 받은 인증번호 6자리"></label>', '<label>Key <input placeholder="Production API key"></label>'],
+    ...['<label>확인 <input placeholder="인증번호 6자리를 꼭 입력하세요"></label>', '<label>पुष्टि <input placeholder="6 अंकों का सत्यापन कोड दर्ज करें"></label>', '<label>PIN <input name="pinCode"></label>', '<label>City <input name="pinCode"></label>', '<label>Pincode <input name="atm_pin"></label>'],
     ...['<label>Login / Card number <input></label>', '<label>Token (never share it) <input></label>', '<input name="session_token">', '<input name="PHPSESSID">'],
   ],
   ordinary: [
     ...['<input type="number" aria-label="Token rotation (days)">', '<input type="number" aria-label="Менять пароль, дней">', '<input type="date" aria-label="Token valid until">', '<input type="time" aria-label="Send the password at">', '<input type="month" aria-label="Card number expiry">'],
+    ...['<label>Key name <input placeholder="Production API key"></label>', '<label>Token name <input placeholder="My deploy token"></label>', '<label>Coupon <input placeholder="Code from the newsletter"></label>', '<label>Название <input placeholder="Пароль от роутера"></label>'],
+    ...['<label>Pincode <input name="pinCode" placeholder="6-digit pincode"></label>', '<label>Code <input placeholder="Code of the country"></label>', '<label>Code <input placeholder="Postal code"></label>'],
     ...['<label>Key name <input placeholder="My API key"></label>', '<label>Subject <input placeholder="Cannot reset password"></label>', '<label>Pincode <input placeholder="6 digits [0-9] PIN code"></label>'],
     ...['<input name="ssid">', '<input name="session">', '<input name="sid">', '<input name="sig">', '<input name="cookies">', '<label>Never enter your password here <input></label>'],
   ],
@@ -165,10 +172,71 @@ test('the kind of a field, its placeholder and its name count together with the 
   assert.deepEqual({ secretShown: FIELDS.secret.filter((html) => !isHidden(html)[0]), ordinaryHidden: FIELDS.ordinary.filter((html) => isHidden(html)[0]) }, { secretShown: [], ordinaryHidden: [] });
 });
 
+const l = (text: string) => text.split('|');
+const CARDS = {
+  secret: [
+    ...l('Virtual card number|Physical card number|Current card number|Santander card number|Fuel card number|Card number of the recipient|Virtuelle Kartennummer|Sparkassen-Kartennummer|EC-Karten-Nummer|Firmenkarten-Nr.|Numéro de carte virtuelle|Numéro de carte entreprise|N° de carte prépayée'),
+    ...l('Número de tarjeta física|Número de tarjeta del cliente|Número de tarjeta Carnet|Numero carta Postepay|Numero carta aziendale|Número do cartão virtual|Número do cartão Elo|Nomor kartu virtual|Nomor kartu BCA|Номер карты Сбера|Номер виртуальной карты|Номер карты для перевода|Номер зарплатной карты'),
+    ...l('वर्चुअल कार्ड नंबर|एसबीआई कार्ड नंबर|仮想カード番号|ご利用カード番号|三井住友カード番号|가상 카드 번호|신한카드 번호|법인카드번호'),
+  ],
+  ordinary: [
+    ...l('Loyalty card number|Store card number|Discount card number|Bus card number|Points card no.|Kundenkarten-Nr.|Rabattkartennummer|SIM-Kartennummer|Numéro de carte étudiant|Numéro de carte client|Numéro de carte SIM|Número de tarjeta de descuento|Número de tarjeta de transporte|Número de tarjeta de la tienda'),
+    ...l("Numero carta socio|Numero carta d'identità|Número do cartão de desconto|Número do cartão do SUS|Nomor kartu diskon|Nomor kartu perpustakaan|Номер карты магазина|Номер карты студента|Номер транспортной карты|Номер SIM-карты|Номер миграционной карты"),
+    ...l('मेंबरशिप कार्ड नंबर|सिम कार्ड नंबर|図書館カード番号|SIMカード番号|学生カード番号|할인카드 번호|유심카드 번호|学生カード番号'),
+  ],
+};
+test('the number of a card is a secret with any word beside it, unless the word says that nobody pays with this card', async () => {
+  const hidden = await hiddenLabels([...CARDS.secret, ...CARDS.ordinary]);
+  assert.deepEqual({ secretShown: CARDS.secret.filter((label) => !hidden.includes(label)), ordinaryHidden: CARDS.ordinary.filter((label) => hidden.includes(label)) }, { secretShown: [], ordinaryHidden: [] });
+});
+
+const PARTS = {
+  secret: [
+    ...l('Code (sent to your phone)|Code – from the SMS|Код (из СМС)|Код – из СМС|Code (aus der SMS)|Código (enviado por SMS)|Code (reçu par SMS)|Codice (ricevuto via SMS)|Kode (dari SMS)|Card (number)'),
+    ...l('Verification code. Expires in 10 minutes|Код из СМС. Истекает через 2 минуты|Код из СМС, действует 5 минут|Bestätigungscode, läuft in 5 Minuten ab|Bestätigungscode, gültig für 5 Minuten|Código de verificación, expira en 10 minutos|Código SMS, caduca en 5 minutos|Código de verificação. Vence em 5 minutos|Codice di verifica, scade tra 5 minuti|Code de vérification, valide 10 minutes'),
+    ...l('PINを入力|新しいPIN|OTPコード|CVCを入力|PIN을 입력하세요|OTP번호|CVC번호|PINकोड|OTPकोड'),
+    ...l('Stream key|Ключ трансляции|Streamschlüssel|Clave de transmisión|Chave de transmissão|Clé de stream|Chiave dello stream|Kunci streaming|स्ट्रीम कुंजी|ストリームキー|스트림 키|ネットワークキー|패스코드|비공개 키|접근 키|वेरिफ़िकेशन कोड|सिक्योरिटी कोड'),
+  ],
+  ordinary: l('Context size (tokens)|Phone (we send you a code)|Name (as on the card)|Country (code)|Token lifetime, valid from|Name this passkey|Nome no cartão de crédito|JANコード|IFSCकोड|QR코드|Stream name|Название трансляции'),
+};
+test('a label is read in parts and as a whole: brackets, a dash, how long a code is good for, a Latin word joined to other letters', async () => {
+  const hidden = await hiddenLabels([...PARTS.secret, ...PARTS.ordinary]);
+  assert.deepEqual({ secretShown: PARTS.secret.filter((label) => !hidden.includes(label)), ordinaryHidden: PARTS.ordinary.filter((label) => hidden.includes(label)) }, { secretShown: [], ordinaryHidden: [] });
+});
+
 test('six boxes for one code are secret when the first one is', () => {
   const boxes = (first: string) => isHidden(`<form><input name="city" maxlength="20">${first}${'<input maxlength="1" type="tel">'.repeat(5)}</form><input maxlength="1">`);
   assert.deepEqual(boxes('<input maxlength="1" aria-label="Verification code, digit 1">'), [false, ...Array(6).fill(true), false]);
   assert.deepEqual(boxes('<input maxlength="1" aria-label="Middle initial">'), Array(8).fill(false));
+  assert.deepEqual(isHidden(`<form>${'<input maxlength="1" aria-label="Verification code">'.repeat(6)}</form><form><label>Middle initial <input maxlength="1"></label></form>`), [...Array(6).fill(true), false]);
+});
+
+/** Whether an agent sees this text in the page. */
+const seesIn = async (site: ReturnType<typeof openBrowser>, text: string) => JSON.stringify(await site.call('read_page', { filter: 'all' })).includes(text);
+
+test('a password field is remembered by its name and id: under another id it is another field', async () => {
+  const site = openBrowser('<input id="pw" type="password">');
+  await seesIn(site, '');
+  const field = site.document.querySelector('input') as HTMLInputElement;
+  Object.assign(field, { type: 'text', value: 'Riga' });
+  assert.equal(await seesIn(site, 'Riga'), false);
+  field.id = 'city';
+  assert.equal(await seesIn(site, 'Riga'), true);
+});
+
+test('on a page without our script the tool that brings it remembers the password fields too', async () => {
+  const site = openBrowser('<button id="go">Go</button><input id="a1" type="password">');
+  const { scripting } = site.chrome as unknown as { scripting: { executeScript: (injection: Partial<Injection>) => Promise<unknown> } };
+  const { executeScript } = scripting;
+  let isThere = false;
+  scripting.executeScript = async (injection) => {
+    isThere ||= Boolean(injection.files?.includes('content/accessibility-tree.js'));
+    return !isThere && injection.func?.name === 'hasAccessibilityTree' ? [{ result: false }] : executeScript(injection);
+  };
+  await site.call('wait_for', { selector: '#go', timeoutMs: 500 });
+  assert.ok(isThere);
+  Object.assign(site.document.querySelector('input') as HTMLInputElement, { type: 'text', value: 'made-up-1' });
+  assert.equal(await seesIn(site, 'made-up-1'), false);
 });
 
 test('a field for a mail, a name or an address holds no secret, whatever its label says', async () => {

@@ -14,14 +14,16 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
   let shown = 0;
   const watcher = new MutationObserver((changes) => {
     shown += changes.filter(({ oldValue }) => oldValue?.toLowerCase() === 'password').length;
-    for (const node of changes.flatMap(({ addedNodes }) => [...addedNodes])) if (node instanceof Element) shown += openFields(node).length;
+    for (const node of changes.flatMap(({ addedNodes }) => [...addedNodes])) if (node instanceof Element) shown += inSight(openFields(node));
   });
 
   /** A half-typed number or date has no value, and the person sees it all the same. */
   const showsText = (el: Element): el is TextField =>
     (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !WITHOUT_TEXT.includes(el.type))) &&
-    (el.value !== '' || el.validity.badInput) &&
-    el.offsetWidth > 0;
+    (el.value !== '' || el.validity.badInput);
+
+  /** A folded field has dots too, because the print style of the page may unfold it in a PDF. Nobody sees it now, so it is not counted. */
+  const inSight = (fields: TextField[]) => fields.filter((el) => el.offsetWidth > 0).length;
 
   /** A font of dots is not enough: when its file has not come, Chrome draws the letters. */
   const hasDots = (el: Element) => (getComputedStyle(el) as CSSStyleDeclaration & { webkitTextSecurity?: string }).webkitTextSecurity !== 'none';
@@ -82,14 +84,14 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
     shown = 0;
     const open = openFields();
     timer = setTimeout(putBack, ms);
-    if (open.length === 0) return 0;
+    const seen = inSight(open);
     open.map(drawDots).forEach((draw) => draw());
-    await painted();
-    return open.length;
+    if (seen) await painted();
+    return seen;
   };
 
   window.__nsmUncoverSecrets = () => {
-    const open = openFields().length + shown;
+    const open = inSight(openFields()) + shown;
     putBack();
     return open;
   };

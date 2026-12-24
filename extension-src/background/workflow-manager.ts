@@ -5,11 +5,12 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import '../shared/i18n.ts';
 import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../page/workflow-recorder.ts';
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
-import { isSecretFieldName, REDACTED } from '../shared/sensitive.ts';
+import { isSecretFieldName, isSecretLabel, REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
-import { runInPage } from './in-page.ts';
+import { runInPage, tabWithoutSecret } from './in-page.ts';
 import { KeyedLock } from './keyed-lock.ts';
+import { hostOf } from './security/address.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
 import { RunningCall, stoppedByUser } from './running-call.ts';
 import { localStore, once, sessionStore } from './storage.ts';
@@ -303,7 +304,7 @@ function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
   const redacted = new Set(steps.filter((s) => s?.value === REDACTED).map((s) => s.selector));
   return steps.map((s) => {
     const isField = s?.type === 'input' || (s?.type === 'click' && isFieldTag(s));
-    const isNamed = Boolean(s?.ts) && isSecretFieldName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, ''));
+    const isNamed = Boolean(s?.ts) && (isSecretFieldName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, '')) || isSecretLabel(String(s.label || '')));
     if (!isField || s.leftOut || typeof s.value === 'boolean' || !(isNamed || redacted.has(s.selector))) return s;
     const isValue = s.value === REDACTED || (isNamed && s.type === 'input' && !/^\{\{\w+\}\}$/.test(String(s.value)));
     const step = { ...s, label: undefined, ...(isValue ? { value: undefined, leftOut: true } : {}) };
@@ -311,15 +312,25 @@ function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
   });
 }
 
+/** An address with a value the person typed is recorded without it, so a replay cannot open it. */
+const addressStep = (verb: string, address: string, url: string): WorkflowStep => ({ type: 'navigate', url, ts: Date.now(), description: `${verb} ${url}`, ...(url === address ? {} : { leftOut: true }) });
+
 /** What a recording does not have. */
 const notRecordedNote = ({ notRecorded }: Recording): { note?: string } =>
   notRecorded ? { note: `Not in this workflow, because the page did not let the recorder in or is closed to the agent: what is done on ${notRecorded.join(', ')}` } : {};
 
 /** What a replay cannot do, because the recording has left a secret out. */
 export function leftOutNote({ steps }: Workflow): { note?: string } {
-  const fields = steps.flatMap((s, i) => (s.leftOut ? [`step ${i + 1} (${s.label || s.selector})`] : []));
+  const fields = steps.flatMap((s, i) => (s.leftOut ? [`step ${i + 1} (${s.label || s.selector || s.url})`] : []));
   if (!fields.length) return {};
   return { note: `Not in this workflow, because the value is a secret: ${fields.join(', ')}. Fill it with protected_input, or ask the person to do it.` };
+}
+
+/** The page that a run opens by itself. */
+function firstPageOf(wf: Workflow, startUrl = ''): string {
+  const opens = startUrl || wf.startUrl || '';
+  if (opens.includes(REDACTED)) throw new NsmError('INVALID_ARGS', 'The address of the first page had a value that the person typed, so the workflow does not have it. Pass startUrl.');
+  return opens;
 }
 
 const VARIABLE_RE = /\{\{(\w+)\}\}/g;
@@ -434,16 +445,17 @@ export class WorkflowManager {
     }
 
     const id = `wf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const wfName = String(name || tab.title || 'Recorded Workflow').trim().slice(0, 80);
+    const { title, url } = await tabWithoutSecret(tabId, { title: tab.title || '', url: tab.url });
+    const wfName = String(name || title || 'Recorded Workflow').trim().slice(0, 80);
     const rec: Recording = {
       id,
       sessionId,
       name: wfName,
       tabId,
-      startUrl: tab.url,
+      startUrl: url,
       paused: false,
       startedAt: Date.now(),
-      steps: [{ type: 'navigate', url: tab.url, ts: Date.now(), description: `Open ${tab.url}` }],
+      steps: [addressStep('Open', tab.url, url)],
     };
     this.activeRecordings.set(tabId, rec);
     await this.keepRecordings();
@@ -454,7 +466,7 @@ export class WorkflowManager {
       await this.keepRecordings();
       throw err;
     }
-    return { status: 'recording', workflowId: id, name: wfName, tabId, startUrl: tab.url };
+    return { status: 'recording', workflowId: id, name: wfName, tabId, startUrl: url };
   }
 
   private async injectRecorderListeners(tabId: number) {
@@ -492,15 +504,16 @@ export class WorkflowManager {
     await this.init();
     const rec = this.activeRecordings.get(tabId);
     if (!rec || rec.paused || !url) return;
+    const { url: shown } = await tabWithoutSecret(tabId, { title: '', url });
     const injected = this.injectRecorderListeners(tabId).catch(async (err: Error) => {
       // A page on the way to another one is no loss.
       if ((await chrome.tabs.get(tabId).catch(() => null))?.url !== url) return;
-      rec.notRecorded = [...new Set([...(rec.notRecorded ?? []), `${url} (${err.message})`])];
+      rec.notRecorded = [...new Set([...(rec.notRecorded ?? []), `${shown || hostOf(url)} (${err.message})`])];
       await this.keepRecordings();
     });
     const last = rec.steps[rec.steps.length - 1];
-    if (!last || last.url !== url) {
-      rec.steps.push({ type: 'navigate', url, ts: Date.now(), description: `Navigate to ${url}` });
+    if (shown && last?.url !== shown) {
+      rec.steps.push(addressStep('Navigate to', url, shown));
       await this.keepRecordings();
     }
     await injected;
@@ -634,7 +647,9 @@ export class WorkflowManager {
     }
 
     for (const s of steps) {
-      if (s.type === 'navigate' && s.url) {
+      if (s.leftOut) {
+        lines.push(`  // ${String(s.description).replace(/\s+/g, ' ')}`);
+      } else if (s.type === 'navigate' && s.url) {
         lines.push(`  await page.goto(${JSON.stringify(s.url)});`);
       } else if (s.type === 'click') {
         const loc = buildLocatorCode(s);
@@ -643,8 +658,6 @@ export class WorkflowManager {
         } else if (Array.isArray(s.coordinate)) {
           lines.push(`  await page.mouse.click(${Number(s.coordinate[0])}, ${Number(s.coordinate[1])});`);
         }
-      } else if (s.leftOut) {
-        lines.push(`  // ${String(s.description).replace(/\s+/g, ' ')}`);
       } else if (s.type === 'input') {
         const loc = buildLocatorCode(s);
         if (loc) {
@@ -660,7 +673,7 @@ export class WorkflowManager {
     }
 
     const lastNav = [...(wf.steps || [])].reverse().find((s) => s.url);
-    if (lastNav?.url) {
+    if (lastNav?.url && !lastNav.url.includes(REDACTED)) {
       try {
         const parsed = new URL(lastNav.url);
         lines.push(`  await expect(page).toHaveURL(new RegExp(${JSON.stringify(parsed.pathname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))}));`);
@@ -714,7 +727,7 @@ export class WorkflowManager {
     if (!executor) throw new Error('Tool executor unavailable');
 
     let targetTabId = typeof tabId === 'number' ? tabId : 0;
-    const opens = targetTabId ? '' : startUrl || wf.startUrl || '';
+    const opens = targetTabId ? '' : firstPageOf(wf, startUrl);
     const missing = variablesOf(wf, opens).filter((name) => variables[name] == null);
     if (missing.length) {
       const [name] = missing;
@@ -806,7 +819,7 @@ export class WorkflowManager {
     if (time && !TIME_OF_DAY_RE.test(time)) {
       throw new NsmError('INVALID_ARGS', `dailyAt '${dailyAt}' is not a time of day: use HH:MM from 00:00 to 23:59`);
     }
-    const opens = startUrl || wf.startUrl || '';
+    const opens = firstPageOf(wf, startUrl);
     const missing = variablesOf(wf, opens);
     if (missing.length) {
       throw new NsmError('INVALID_ARGS', `Not scheduled: the workflow needs ${missing.join(', ')}, and a schedule has no variables to give. Save a workflow with the real values in its steps and schedule that.`);

@@ -16,7 +16,7 @@ import {
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { isSecretName, REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
-import { frameworkOf, runInPage, tabWithoutSecret, withMark } from './in-page.ts';
+import { frameworkOf, runInPage, tabWithoutSecret, withMark, withoutAnySecret } from './in-page.ts';
 import { isOwnWindow } from './own-windows.ts';
 import { assertNoSecret } from './page-marks.ts';
 import { isLocalPage } from './security/address.ts';
@@ -275,6 +275,16 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
   throw new Error(`Unknown storage_manager action: ${action}`);
 }
 
+/** What the query has found only by a hidden value is left out: the answer would tell the value. */
+async function foundWithoutSecrets<Item extends object>(items: Item[], query: string): Promise<Item[]> {
+  const words = query.toLowerCase().split(/\s+/);
+  const shown = await withoutAnySecret(items);
+  return shown.filter((item, i) => {
+    const text = JSON.stringify(item);
+    return text === JSON.stringify(items[i]) || words.every((word) => text.toLowerCase().includes(word));
+  });
+}
+
 export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
   const action = args.action || 'list_all_tabs';
   const query = String(args.query || '').trim();
@@ -304,30 +314,28 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
       maxResults: limit,
       startTime: typeof args.startTime === 'number' ? args.startTime : Date.now() - 7 * 24 * 3600 * 1000,
     });
-    return {
-      count: items.length,
-      items: items.map((h) => ({
-        title: h.title || '',
-        url: h.url || '',
-        visitCount: h.visitCount || 0,
-        lastVisitTime: h.lastVisitTime ? new Date(h.lastVisitTime).toISOString() : '',
-      })),
-    };
+    const visits = items.map((h) => ({
+      title: h.title || '',
+      url: h.url || '',
+      visitCount: h.visitCount || 0,
+      lastVisitTime: h.lastVisitTime ? new Date(h.lastVisitTime).toISOString() : '',
+    }));
+    const found = await foundWithoutSecrets(visits, query);
+    return { count: found.length, items: found };
   }
 
   if (action === 'search_bookmarks') {
     const items = query
       ? await chrome.bookmarks.search(query)
       : await chrome.bookmarks.getRecent(limit);
-    return {
-      count: Math.min(limit, items.length),
-      bookmarks: items.slice(0, limit).map((b) => ({
-        id: b.id,
-        parentId: b.parentId,
-        title: b.title || '',
-        url: b.url || '',
-      })),
-    };
+    const marks = items.slice(0, limit).map((b) => ({
+      id: b.id,
+      parentId: b.parentId,
+      title: b.title || '',
+      url: b.url || '',
+    }));
+    const found = await foundWithoutSecrets(marks, query);
+    return { count: found.length, bookmarks: found };
   }
 
   if (action === 'add_bookmark') {
@@ -352,17 +360,16 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
       limit,
       orderBy: ['-startTime'],
     });
-    return {
-      count: items.length,
-      downloads: items.map((d) => ({
-        id: d.id,
-        filename: d.filename,
-        url: d.url,
-        state: d.state,
-        fileSize: d.fileSize,
-        startTime: d.startTime,
-      })),
-    };
+    const files = items.map((d) => ({
+      id: d.id,
+      filename: d.filename,
+      url: d.url,
+      state: d.state,
+      fileSize: d.fileSize,
+      startTime: d.startTime,
+    }));
+    const found = await foundWithoutSecrets(files, query);
+    return { count: found.length, downloads: found };
   }
 
   if (action === 'list_extensions') {

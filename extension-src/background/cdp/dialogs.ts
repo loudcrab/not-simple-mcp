@@ -1,5 +1,5 @@
 import { REDACTED } from '../../shared/sensitive.ts';
-import { holdsSecret } from '../page-marks.ts';
+import { addressForLog, holdsSecret } from '../page-marks.ts';
 import { holderOf, type PageDialog, withTimeout } from '../running-call.ts';
 import { isDangerous } from '../security/risky-words.ts';
 import type { CdpSession } from './session.ts';
@@ -24,6 +24,8 @@ export class Dialogs {
   readonly beforeUnloadState = new Map<number, { force: boolean; triggered: boolean; message: string }>();
   private readonly dialogPolicies = new Map<number, DialogAnswer>();
   private readonly lastDialogs = new Map<number, DialogRecord>();
+  /** Exact URL of the last dialog (not returned), so path-level block rules still match when `url` is redacted. */
+  private readonly lastDialogUrls = new Map<number, string>();
 
   constructor(session: CdpSession) {
     this.session = session;
@@ -36,6 +38,7 @@ export class Dialogs {
     session.onTabClosed((tabId) => {
       this.beforeUnloadState.delete(tabId);
       this.lastDialogs.delete(tabId);
+      this.lastDialogUrls.delete(tabId);
     });
   }
 
@@ -46,12 +49,13 @@ export class Dialogs {
       type: dialogType,
       message: shown(event.message),
       defaultPrompt: shown(event.defaultPrompt),
-      url: event.url || '',
+      url: addressForLog(tabId, event.url),
       isRisky: dialogType !== 'alert' && isDangerous(event.message || ''),
       timestamp: Date.now(),
       handled: false,
     };
     this.lastDialogs.set(tabId, dialogRecord);
+    this.lastDialogUrls.set(tabId, event.url || '');
 
     if (dialogType === 'beforeunload') {
       const state = this.beforeUnloadState.get(tabId);
@@ -114,11 +118,13 @@ export class Dialogs {
     const last = this.lastDialogs.get(tabId);
     if (!last) return null;
     const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (!tab || this.session.closedSite({ ...tab, url: last.url || tab.url })) return null;
+    const actualUrl = this.lastDialogUrls.get(tabId) || last.url || tab?.url;
+    if (!tab || this.session.closedSite({ ...tab, url: actualUrl })) return null;
     return last;
   }
 
   forgetLast(tabId: number) {
     this.lastDialogs.delete(tabId);
+    this.lastDialogUrls.delete(tabId);
   }
 }

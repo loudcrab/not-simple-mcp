@@ -10,7 +10,11 @@ import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
 
 const { t } = globalThis.NsmI18n;
-const aboutTab = (question: 'ask_adopt' | 'ask_close_tab', { title, url = '' }: chrome.tabs.Tab) => t(question, { title: cut(title || url), site: hostOf(url) || cut(url) });
+const shownTab = ({ id, title = '', url = '' }: chrome.tabs.Tab) => tabWithoutSecret(id as number, { title, url });
+async function aboutTab(question: 'ask_adopt' | 'ask_close_tab', tab: chrome.tabs.Tab) {
+  const { title, url } = await shownTab(tab);
+  return t(question, { title: cut(title || url), site: hostOf(tab.url) || cut(url) });
+}
 
 interface ListedTab {
   tabId: number;
@@ -81,13 +85,13 @@ export class TabTools {
     if (args.action === 'adopt_tab') {
       const tab = await this.userTab(sessionId, args.tabId);
       if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.forAgent(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
-      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, note, summary: aboutTab('ask_adopt', tab) });
+      const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, note, summary: await aboutTab('ask_adopt', tab) });
       assertAllowed(perm);
     }
     if (args.action === 'close_tabs' && args.forceCloseShared) {
       for (const tabId of args.tabIds ?? (args.tabId === undefined ? [] : [args.tabId])) {
         if (!(await this.ctx.tabGroups.isTabOfPerson(sessionId, tabId))) continue;
-        const summary = aboutTab('ask_close_tab', await chrome.tabs.get(tabId));
+        const summary = await aboutTab('ask_close_tab', await chrome.tabs.get(tabId));
         assertAllowed(await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'tabs_manage_mcp', null, { ...args, tabId }, { call, note, summary }));
       }
     }
@@ -128,7 +132,10 @@ export class TabTools {
     const { tabGroups, permissions } = this.ctx;
     const isUsers = (tab: chrome.tabs.Tab) => Boolean(tab.id) && !tabGroups.findSessionByTab(tab) && !permissions.blockedBy(tab.url || '');
     const query = hint.toLowerCase();
-    const named = query && (await chrome.tabs.query({})).find((tab) => isUsers(tab) && `${tab.title}\n${tab.url}`.toLowerCase().includes(query));
+    const candidates = query ? (await chrome.tabs.query({})).filter(isUsers) : [];
+    // Before the search, as in chrome_context: what it finds would tell what is hidden.
+    const shown = await Promise.all(candidates.map(shownTab));
+    const named = candidates.find((_, i) => `${shown[i].title}\n${shown[i].url}`.toLowerCase().includes(query));
     const inFront = named || (await activeTab());
     if (!inFront || !isUsers(inFront)) {
       throw new NsmError('INVALID_ARGS', 'InvalidArgsError: No tab of the user matches the hint, and the one in front cannot be shared. Ask the user which tab to open, or pass its tabId.');
@@ -145,7 +152,7 @@ export class TabTools {
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'tabs_manage_mcp', asked.url, { action: 'adopt_tab', tabId }, {
       call,
       note,
-      summary: aboutTab('ask_adopt', asked),
+      summary: await aboutTab('ask_adopt', asked),
       detail: args.hint && `hint: ${args.hint}`,
     });
     if (!perm.allowed) throw new NsmError('TAB_SHARE_DECLINED', `TabShareDeclinedError: Tab ${tabId} was not shared. ${perm.error}`);
@@ -156,7 +163,7 @@ export class TabTools {
     return {
       status: 'shared',
       sharedTabId: tab.id,
-      ...(await tabWithoutSecret(tabId, { title: tab.title || '', url: tab.url || '' })),
+      ...(await shownTab(tab)),
       shared: true,
       note: `${perm.decision === 'auto' ? 'The user was not asked about this tab: a setting or an earlier answer allows it.' : 'The user shared this tab.'} Do not close it or navigate away from it unless explicitly asked.`,
     };

@@ -545,8 +545,7 @@ test('a GIF says it when only one of its frames has something covered', async ()
 test('on a page without open fields nothing is touched, nothing waits, and the answer has no note', async () => {
   const site = openSite(`<input type="password" name="password" value="hunter2"><input type="hidden" name="token" value="t0k3n">
     <input name="card-number" placeholder="Card"><input type="checkbox" name="show_password" checked><input type="submit" name="password" value="Sign in">
-    <input class="dots" name="password" value="masked"><input id="unseen" name="password" value="hunter2"><input id="city" value="Oslo">`, { frames: ['<p>an ad</p>'] });
-  Object.defineProperty(site.field('unseen'), 'offsetWidth', { value: 0 });
+    <input class="dots" name="password" value="masked"><input id="city" value="Oslo">`, { frames: ['<p>an ad</p>'] });
   const touched: MutationRecord[] = [];
   const frames: unknown[] = [];
   for (const { window, document } of site.pages) {
@@ -564,6 +563,36 @@ test('on a page without open fields nothing is touched, nothing waits, and the a
   }
   await settle();
   assert.deepEqual([touched, frames], [[], []]);
+});
+
+test('a folded field has dots too, because the print style of a page may unfold it in a PDF: nothing waits and the answer has no note', async () => {
+  let width = 0;
+  const site = openSite(FORM, { meanwhile: () => { width = 100; } });
+  Object.defineProperty(site.field('pw'), 'offsetWidth', { get: () => width });
+  const frames: unknown[] = [];
+  site.page.window.requestAnimationFrame = (act) => frames.push(act);
+  const before = site.html();
+  for (const take of [site.screenshot, () => site.call('capture_page', { mode: 'pdf' })]) {
+    width = 0;
+    assert.equal('note' in (await take()), false);
+    assert.equal(site.html(), before);
+  }
+  assert.deepEqual([site.pictures, frames], [[['Oslo'], ['Oslo']], []]);
+});
+
+test('a folded field that gets its text or is added while the picture is taken does not cost the picture', async () => {
+  const fold = (el: Element) => Object.defineProperty(el, 'offsetWidth', { value: 0 }) as HTMLInputElement;
+  const meanwhile: ((site: Site) => unknown)[] = [
+    ({ field }) => { field('pw').value = 'hunter3'; },
+    ({ document }) => document.body.append(Object.assign(fold(document.createElement('input')), { name: 'cvv', value: '987' })),
+  ];
+  for (const act of meanwhile) {
+    const site: Site = openSite('<input id="pw" name="password"><input id="city" value="Oslo">', { meanwhile: () => act(site) });
+    fold(site.field('pw'));
+    const answer = await site.screenshot();
+    assert.ok(answer.base64);
+    assert.equal('note' in answer, false);
+  }
 });
 
 test('a frame that has no script yet does not make the others forget how their fields were', async () => {

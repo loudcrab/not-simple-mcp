@@ -3,7 +3,8 @@ import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } fr
 import { converted, findArgProblems } from '../../protocol/validate.ts';
 import type { HeldState } from './cdp/held-state.ts';
 import { KeyedLock } from './keyed-lock.ts';
-import { loadPageMarks } from './page-marks.ts';
+import { withoutSecret } from './in-page.ts';
+import { addressForLog, loadPageMarks } from './page-marks.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, hostOf, isHistoryStep, navigationTarget, siteOf } from './security/address.ts';
 import { withoutBadgeCount } from './security/risky-words.ts';
@@ -369,7 +370,7 @@ export class ToolDispatcher {
     const held = this.deps.held();
     let { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
-    Object.assign(note, { agentName, url: tab.url });
+    Object.assign(note, { agentName, url: addressForLog(tabId, tab.url) });
     const wanted = withFullAddress(name, rawArgs);
     const openDialog = this.deps.openDialog(tabId);
     // handle_dialog is closed on an unapproved or blocked site, so leaving it with navigate cancels its dialog.
@@ -390,7 +391,7 @@ export class ToolDispatcher {
 
     let aim = await this.deps.aim(name, tabId, wanted);
     const { args } = aim;
-    Object.assign(note, { url: target, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
+    Object.assign(note, { url: goesTo ?? note.url, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
     const perm = await permissions.checkToolPermission(
       sessionId,
       tabId,
@@ -450,7 +451,7 @@ export class ToolDispatcher {
       const out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
-        if (downloads.length > 0) out.downloads = downloads;
+        if (downloads.length > 0) out.downloads = await withoutSecret(tabId, downloads);
       }
       if (name !== 'browser_batch') {
         await this.checkDomainTransition(call, tabId, target, agentName, out);

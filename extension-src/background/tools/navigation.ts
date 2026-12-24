@@ -3,7 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { httpStatus, listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage, tabWithoutSecret } from '../in-page.ts';
+import { runInPage, tabWithoutSecret, withoutSecret } from '../in-page.ts';
 import { assertNoSecret } from '../page-marks.ts';
 import { holderOf } from '../running-call.ts';
 import { siteInTab } from '../cdp/on-site.ts';
@@ -94,7 +94,7 @@ export class NavigationTools {
                 tabId,
                 url: target,
                 message: 'URL responded with a file download instead of a document navigation.',
-                downloads: dls,
+                downloads: await withoutSecret(tabId, dls),
               };
             }
           }
@@ -123,9 +123,10 @@ export class NavigationTools {
         await this.ctx.tabGroups.injectMinimizedClickGuardIfNeeded(tabId, updatedTab.windowId);
       }
 
+      const shown = await tabWithoutSecret(tabId, { url: updatedTab?.url || target, title: updatedTab?.title || '' });
       await tellPage(tabId, {
         type: 'SHOW_AGENT_INDICATORS',
-        label: `${session.agentName || 'Not Simple MCP'}: ${updatedTab?.title || target}`,
+        label: `${session.agentName || 'Not Simple MCP'}: ${shown.title || target}`,
         accentColor: session.accentColor || '#38bdf8',
         agentName: session.agentName || session.baseTitle,
       });
@@ -135,7 +136,7 @@ export class NavigationTools {
       return {
         status: code && code >= 400 ? 'http_error' : target === 'reload' ? 'reloaded' : 'navigated',
         tabId,
-        ...(await tabWithoutSecret(tabId, { url: updatedTab?.url || target, title: updatedTab?.title || '' })),
+        ...shown,
         ...(code ? { httpStatus: code } : {}),
         ...(isLoading ? { stillLoading: true, message: 'The page has not finished loading after 12 s: use wait_for before you read it.' } : {}),
         ...(args.ignoreCache ? { ignoreCache: true } : {}),
@@ -198,7 +199,8 @@ export class NavigationTools {
 
       if (urlPattern) {
         const t = await chrome.tabs.get(tabId).catch(() => null);
-        if (!containsPattern(t?.url || '', urlPattern)) ok = false;
+        const { url } = await tabWithoutSecret(tabId, { title: '', url: t?.url || '' });
+        if (!containsPattern(url, urlPattern)) ok = false;
       }
 
       if (ok && (selector || text)) {
