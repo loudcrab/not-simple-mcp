@@ -580,6 +580,21 @@ test('a folded field has dots too, because the print style of a page may unfold 
   assert.deepEqual([site.pictures, frames], [[['Oslo'], ['Oslo']], []]);
 });
 
+test('a folded field that gets its text or is added while the picture is taken does not cost the picture', async () => {
+  const fold = (el: Element) => Object.defineProperty(el, 'offsetWidth', { value: 0 }) as HTMLInputElement;
+  const meanwhile: ((site: Site) => unknown)[] = [
+    ({ field }) => { field('pw').value = 'hunter3'; },
+    ({ document }) => document.body.append(Object.assign(fold(document.createElement('input')), { name: 'cvv', value: '987' })),
+  ];
+  for (const act of meanwhile) {
+    const site: Site = openSite('<input id="pw" name="password"><input id="city" value="Oslo">', { meanwhile: () => act(site) });
+    fold(site.field('pw'));
+    const answer = await site.screenshot();
+    assert.ok(answer.base64);
+    assert.equal('note' in answer, false);
+  }
+});
+
 test('a frame that has no script yet does not make the others forget how their fields were', async () => {
   const site = openSite(FORM);
   await site.screenshot();

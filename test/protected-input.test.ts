@@ -271,6 +271,15 @@ test('no tool gives out the title or the address of the tab with the value, and 
     await look('navigate', { tabId, url: `${SITE}/login#more` });
     await fire('downloads.onCreated', { id: 5, filename, state: 'complete' });
     await look('computer', { tabId, action: 'left_click', coordinate: [5, 5] }, /"downloads":\[.*\.pdf/);
+    // One that has begun a second before the call: only navigate itself still counts it.
+    const { now } = Date;
+    Date.now = () => now() - 1000;
+    await fire('downloads.onCreated', { id: 5, filename, state: 'complete' });
+    Date.now = now;
+    const { sendCommand } = fake.debugger;
+    fake.debugger.sendCommand = (async (...command: unknown[]) => (command[1] === 'Page.navigate' ? { isDownload: true } : sendCommand(...(command as unknown as [never])))) as never;
+    await look('navigate', { tabId, url: `${SITE}/file` }, /"download_started".*\.pdf/);
+    fake.debugger.sendCommand = sendCommand;
     await call(me, 'handle_dialog', { tabId, action: 'set_policy', accept: true });
     await cdp('Page.javascriptDialogOpening', { type: 'alert', message: 'Hi', url });
     await look('handle_dialog', { tabId, action: 'get_last' }, /bank\.example/);
