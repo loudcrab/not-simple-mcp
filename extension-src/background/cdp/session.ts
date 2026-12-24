@@ -29,6 +29,7 @@ export class CdpSession {
   private readonly mainFrameIds = new Map<number, string>();
   private readonly navigatingTabs = new Set<number>();
   private readyPromise: Promise<void> | null = null;
+  private readyLoader: (() => Promise<unknown>) | null = null;
   private isReady = true;
   private readonly queuedEvents: { method: string; params: CdpParams; tabId: number | undefined }[] = [];
   private readonly eventListeners: EventListener[] = [];
@@ -60,6 +61,7 @@ export class CdpSession {
       const eventParams = (params || {}) as CdpParams;
       if (!this.isReady) {
         if (this.queuedEvents.length < 2000) this.queuedEvents.push({ method, params: eventParams, tabId: source?.tabId });
+        void this.beginReady();
         return;
       }
       this.dispatchEvent(method, eventParams, source?.tabId);
@@ -69,22 +71,32 @@ export class CdpSession {
   /** Holds debugger events and attaches until sessions and settings have loaded after a service worker restart. */
   waitUntilReady(load: () => Promise<unknown>): void {
     this.isReady = false;
-    const p: Promise<void> = Promise.resolve()
-      .then(load)
-      .then(
-        () => undefined,
-        () => undefined
-      )
-      .finally(() => {
-        if (this.readyPromise !== p) return;
-        this.isReady = true;
-        this.readyPromise = null;
-        while (this.queuedEvents.length > 0) {
-          const ev = this.queuedEvents.shift()!;
-          this.dispatchEvent(ev.method, ev.params, ev.tabId);
-        }
-      });
-    this.readyPromise = p;
+    this.readyLoader = load;
+    this.readyPromise = null;
+  }
+
+  private beginReady(): Promise<void> | null {
+    if (this.isReady) return null;
+    if (!this.readyPromise && this.readyLoader) {
+      const load = this.readyLoader;
+      const p: Promise<void> = Promise.resolve()
+        .then(load)
+        .then(
+          () => undefined,
+          () => undefined
+        )
+        .finally(() => {
+          if (this.readyPromise !== p) return;
+          this.isReady = true;
+          this.readyPromise = null;
+          while (this.queuedEvents.length > 0) {
+            const ev = this.queuedEvents.shift()!;
+            this.dispatchEvent(ev.method, ev.params, ev.tabId);
+          }
+        });
+      this.readyPromise = p;
+    }
+    return this.readyPromise;
   }
 
   /** Latest main-frame URL known from debugger events (or initial tab attach), synchronous. */
@@ -180,7 +192,8 @@ export class CdpSession {
   }
 
   async ensureAttached(tabId: number): Promise<void> {
-    if (this.readyPromise) await this.readyPromise;
+    const wait = this.beginReady();
+    if (wait) await wait;
     this.usedAt.set(tabId, Date.now());
     if (this.attachedTabs.has(tabId)) return;
     if (this.attachPromises.has(tabId)) {

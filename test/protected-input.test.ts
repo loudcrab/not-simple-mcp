@@ -269,12 +269,12 @@ test('no tool gives out the title or the address of the tab with the value, and 
     await look('wait_for', { tabId, urlPattern: '*bank.example/login/*', timeoutMs: 500 }, /"matched":true/);
     await look('wait_for', { tabId, urlPattern: '*quiet*', timeoutMs: 500 }, /timed out/i);
     await look('navigate', { tabId, url: `${SITE}/login#more` });
-    await fire('downloads.onCreated', { id: 5, filename, state: 'complete' });
+    await fire('downloads.onCreated', { id: 5, url: `${SITE}/file`, referrer: url, filename, state: 'complete' });
     await look('computer', { tabId, action: 'left_click', coordinate: [5, 5] }, /"downloads":\[.*\.pdf/);
     // One that has begun a second before the call: only navigate itself still counts it.
     const { now } = Date;
     Date.now = () => now() - 1000;
-    await fire('downloads.onCreated', { id: 5, filename, state: 'complete' });
+    await fire('downloads.onCreated', { id: 5, url: `${SITE}/file`, referrer: url, filename, state: 'complete' });
     Date.now = now;
     const { sendCommand } = fake.debugger;
     fake.debugger.sendCommand = (async (...command: unknown[]) => (command[1] === 'Page.navigate' ? { isDownload: true } : sendCommand(...(command as unknown as [never])))) as never;
