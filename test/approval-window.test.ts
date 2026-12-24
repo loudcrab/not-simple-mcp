@@ -300,3 +300,16 @@ test('the question window opens tall enough and keeps the answer buttons pinned 
   const css = readFileSync('extension-src/shared/design-system.css', 'utf8');
   assert.match(css, /\.nsm-approval-foot\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/s);
 });
+
+test('details of a question can be focused with the keyboard to scroll them', async () => {
+  const page = await openExtensionPage('approval', {
+    reply: ({ type }) => (type === 'UI_GET_STATE' ? { version: '1', pendingApprovals: [{ ...question('r1'), detailPreview: 'line\n'.repeat(50) }] } : { ok: true }),
+  });
+  const detail = page.document.querySelector('.nsm-approval-preview') as HTMLElement | null;
+  assert.ok(detail);
+  assert.equal(detail.tabIndex, 0);
+  assert.equal(detail.getAttribute('tabindex'), '0');
+  assert.equal(detail.getAttribute('role'), 'region');
+  detail.focus();
+  assert.equal(page.document.activeElement, detail);
+});

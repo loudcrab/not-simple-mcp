@@ -465,3 +465,30 @@ test('navigate leaves a refused site with an open dialog by cancelling it, and d
   );
   assert.match(await env.outcome('get_page_text'), /text of a/);
 });
+
+test('the next field of a form is not filled in on the site the page has gone to after the first one', async () => {
+  const html = '<title>t</title><input id="name" aria-label="Name"><input id="city" aria-label="City">';
+  const { call, fake, openTab, pageOf, permissions } = openBrowser({ sites: (url) => (url.startsWith('http') ? html : undefined) });
+  await permissions.saveSettings({ allowedDomains: ['a.example', 'b.example'] });
+  const tabId = await openTab(A);
+  await call('read_page', { tabId, filter: 'all' });
+  pageOf(tabId).document.getElementById('name')!.addEventListener('change', () => void fake.tabs.update(tabId, { url: 'https://b.example/' }));
+  const told = await call('form_input', { tabId, fields: [{ selector: '#name', value: 'x' }, { selector: '#city', value: 'Riga' }] }).then(() => '', (err: Error) => err.message);
+  assert.match(told, /went from 'a\.example' to 'b\.example'/);
+  assert.equal((pageOf(tabId).document.getElementById('city') as HTMLInputElement).value, '');
+});
+
+test('parallel_extract: a page that is read without a tab and leads to a new site gives nothing', async (t) => {
+  const { call, permissions } = openBrowser({ answer: () => 'deny', sites: () => undefined });
+  await permissions.saveSettings({ allowedDomains: ['addons.mozilla.org'] });
+  const { fetch } = globalThis;
+  t.after(() => void (globalThis.fetch = fetch));
+  globalThis.fetch = (async () => {
+    const res = new Response('<title>x</title><p>text of the new site</p>', { headers: { 'content-type': 'text/html' } });
+    Object.defineProperty(res, 'url', { value: NEW });
+    return res;
+  }) as typeof fetch;
+  const out = JSON.stringify(await call('parallel_extract', { urls: ['https://addons.mozilla.org/x'] }));
+  assert.match(out, /"status":"blocked"/);
+  assert.ok(!out.includes('text of the new site'));
+});

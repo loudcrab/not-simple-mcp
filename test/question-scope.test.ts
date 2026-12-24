@@ -204,3 +204,14 @@ test('the question about a button says how far a longer answer goes, and dialog 
     '"Delete" (button, dialog "Remove workspace?")',
   ]);
 });
+
+test('an answer for a field does not hold for a secret field of the same name and kind', async () => {
+  const html = '<title>t</title><input id="word" aria-label="Send to"><input type="password" id="pw" aria-label="Send to">';
+  const { call, openTab, permissions, questions } = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? html : undefined) });
+  await permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await openTab('https://a.example/');
+  await call('read_page', { tabId, filter: 'all' });
+  questions.length = 0;
+  for (const selector of ['#word', '#pw']) await call('form_input', { tabId, selector, value: 'x' });
+  assert.equal(questions.length, 2);
+});
