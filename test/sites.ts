@@ -46,9 +46,16 @@ globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: unknown[]) => {
 }) as typeof setTimeout;
 
 const metrics = (method: string) => (method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {});
+let previousGroups: TabGroupManager | null = null;
 
 /** The whole extension over a fake Chrome: tabs load pages, injected functions run in them, calls go through the dispatcher. */
 export function openBrowser({ sites = () => undefined, debug = metrics, answer = () => 'allow_once' }: Options = {}) {
+  if (previousGroups) {
+    for (const id of previousGroups.sessions.keys()) {
+      previousGroups.clearCompletionTimer(id);
+      previousGroups.clearDisconnectTimer(id);
+    }
+  }
   const env = installFakeChrome();
   const pages = new Map<number, Page>();
   const commands: Command[] = [];
@@ -115,6 +122,7 @@ export function openBrowser({ sites = () => undefined, debug = metrics, answer =
   });
 
   const tabGroups = new TabGroupManager();
+  previousGroups = tabGroups;
   const permissions = new SecurityManager({ tabGroupManager: tabGroups });
   const cdp = new CDPDebuggerManager();
   const tabUi = new TabUiOverlayManager({ tabGroupManager: tabGroups, cdpManager: cdp });
