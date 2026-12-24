@@ -98,14 +98,14 @@ for (const name of ['approval', 'popup', 'sidepanel'])
     assert.deepEqual(answered(), ['r1', 'r2']);
   });
 
-test('the answers stand in one order with the refusal at the end, and both places say when the time is over', async () => {
+test('the answers stand in one order with Deny beside Allow once, and both places say when the time is over', async () => {
   const page = await openPageWithClock();
   await page.show(permission('r1'));
   const window = await openExtensionPage('approval', { reply: () => ({ ...stateOf({}), pendingApprovals: [{ requestId: 'r1', agentName: 'agent', toolName: 'computer', domain: 'shop.example', riskTier: 'sensitive' }] }) });
   const texts = (buttons: Iterable<Element>) => [...buttons].map((b) => b.textContent);
   const inWindow = texts(window.document.querySelectorAll('.nsm-approval-btns button'));
   assert.deepEqual(texts(page.all('.nsm-perm-actions button')), ['Show the question', 'Deny']);
-  assert.deepEqual(inWindow, ['Allow once', 'Allow for 1 hour', 'Allow for this session', 'Always allow on this site', 'Deny']);
+  assert.deepEqual(inWindow, ['Allow once', 'Deny', 'Allow for 1 hour', 'Allow for this session', 'Always allow on this site']);
   for (const place of [window.document.querySelector('.nsm-approval-card'), page.all('.nsm-perm-actions')[0].parentElement]) assert.match(place!.textContent!, /refused after 90 seconds/);
 });
 

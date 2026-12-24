@@ -534,12 +534,19 @@ textarea {
 }
 /* An answer is read whole, also in a narrow side panel. */
 .nsm-approval-btns .nsm-btn {
+  min-width: 0;
   padding: 4px 8px;
   line-height: 18px;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 .nsm-approval-btns > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
+}
+@media (max-height: 400px), (max-width: 320px) {
+  .nsm-approval-foot {
+    position: static;
+  }
 }
 .nsm-window-title {
   margin: 0;

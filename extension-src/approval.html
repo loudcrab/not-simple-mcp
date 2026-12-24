@@ -32,6 +32,19 @@
       #approvals > .nsm-approval-card:only-child .nsm-approval-foot {
         margin-top: auto;
       }
+      @media (max-height: 400px), (max-width: 320px) {
+        #approvals > .nsm-approval-card:only-child {
+          height: auto;
+          min-height: 100%;
+        }
+        #approvals > .nsm-approval-card:only-child .nsm-approval-preview {
+          flex: 0 0 auto;
+          max-height: 120px;
+        }
+        #approvals > .nsm-approval-card:only-child .nsm-approval-foot {
+          margin-top: 8px;
+        }
+      }
       .nsm-window-note {
         flex-shrink: 0;
         padding: 8px 16px;

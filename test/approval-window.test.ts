@@ -264,10 +264,10 @@ test('the page says who wants what where, ignores a click that was meant for som
   assert.deepEqual(answers(), []);
 
   now.mock.mockImplementation(() => 10_600);
-  buttons().at(-1)!.focus();
+  buttons()[1].focus();
   await page.tick();
   assert.equal(page.document.activeElement?.textContent, 'Deny', 'an unchanged queue keeps the focus');
-  buttons().at(-1)!.click();
+  buttons()[1].click();
   await page.settle();
   assert.deepEqual(answers(), [['r2', 'deny']]);
 
@@ -299,6 +299,16 @@ test('the question window opens tall enough and keeps the answer buttons pinned 
   assert.ok(foot?.querySelector('.nsm-approval-btns'), 'answer buttons are inside .nsm-approval-foot');
   const css = readFileSync('extension-src/shared/design-system.css', 'utf8');
   assert.match(css, /\.nsm-approval-foot\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/s);
+  assert.match(css, /@media\s*\([^)]*max-height:\s*400px[^)]*\)[\s\S]*\.nsm-approval-foot\s*\{[^}]*position:\s*static/s);
+  assert.match(css, /\.nsm-approval-btns\s+\.nsm-btn\s*\{[^}]*min-width:\s*0/s);
+  const html = readFileSync('extension-src/approval.html', 'utf8');
+  assert.match(html, /#approvals\s*>\s*\.nsm-approval-card:only-child\s*\{/);
+  assert.match(html, /@media\s*\([^)]*max-height:\s*400px/);
+
+  // "Deny" stands in the first row right beside "Allow once" (index 1, never lower than Allow once).
+  const btnLabels = [...page.document.querySelectorAll('.nsm-approval-btns button')].map((b) => b.textContent);
+  assert.equal(btnLabels[0], 'Allow once');
+  assert.equal(btnLabels[1], 'Deny');
 });
 
 test('details of a question can be focused with the keyboard to scroll them', async () => {
