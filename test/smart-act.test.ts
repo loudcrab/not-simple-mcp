@@ -305,17 +305,30 @@ test('what a click gets to, or what can be scrolled to, is a rival', async () =>
   const box = (style: string) => `<div id="box" style="${style}"><p>Anna <button id="a">Close</button></p><p>Ben ${live}</p></div>`;
   // One that scrolls in one direction says `auto` for both.
   const both = 'overflow-x:auto;overflow-y:auto';
-  const wide = sizes('#box', { scrollWidth: 4000, clientWidth: 1000, scrollHeight: 200, clientHeight: 200 });
-  const long = sizes('#box', { scrollWidth: 1000, clientWidth: 1000, scrollHeight: 4000, clientHeight: 200 });
+  const wide = sizes('#box', { scrollWidth: 4000, clientWidth: 1000, scrollLeft: 1000, scrollHeight: 200, clientHeight: 200 });
+  const long = sizes('#box', { scrollWidth: 1000, clientWidth: 1000, scrollHeight: 4000, clientHeight: 200, scrollTop: 1000 });
   for (const [a, prepare] of [[[3000, 0, 20, 20], wide], [[-900, 0, 20, 20], wide], [[0, -100, 20, 20], long], [[0, -900, 20, 20], long]] as [Layout[string], typeof wide][]) {
     await assert.rejects(meant(box(both), 'click Close', { layout: { ...at, '#a': a }, prepare }), /fits 2 elements/, String(a));
   }
-  // Pushed aside in a box that does not scroll, or not that way, or fixed to the window.
+  // Pushed aside in a box that does not scroll, or not that way, or fixed to the window, or at scrollTop=0.
   for (const [html, a, prepare] of [
     [box('overflow-x:hidden'), [3000, 0, 20, 20], wide],
     [box(both), [-100, 0, 20, 20], long],
     [box(both).replace('<p>', '<p style="position:fixed">'), [-100, 0, 20, 20], wide],
+    [
+      '<div id="box" style="position:relative;overflow-y:auto"><button id="a" style="position:absolute">Close</button><button id="b">Close</button></div>',
+      [10, -400, 80, 20],
+      sizes('#box', { scrollHeight: 1200, clientHeight: 200, scrollTop: 0 }),
+    ],
   ] as [string, Layout[string], typeof wide][]) assert.equal(await meant(html, 'click Close', { layout: { ...at, '#a': a }, prepare }), 'b', html);
+
+  assert.equal(
+    await meant('<style>html{overflow-x:hidden}body{overflow-x:auto}</style><a id="off" href="/main" style="position:absolute">Skip</a><a id="vis" href="/next">Skip</a>', 'click Skip', {
+      layout: { '#off': [-9999, 0, 80, 20], '#vis': [20, 20, 80, 20] },
+      prepare: sizes('body', { scrollWidth: 2000, clientWidth: 1000 }),
+    }),
+    'vis'
+  );
 
   // A page that is read from right to left goes on to the left.
   const far: Layout = { ...at, '#a': [-900, 0, 20, 20] };
@@ -508,6 +521,74 @@ test('nothing is pressed when the click would get to something else, and the err
   const own = openBrowser(`${save}<div id="over"></div>`, { layout: at });
   assert.match((await own.call('computer', { action: 'left_click', ref: own.page.refOf('#save') })).occlusionWarning, /covered by <div#over>/);
   assert.equal(own.clicks().length, 1);
+
+  // F11: a shadow host background does not count as a hit on a pointer-events:none slotted button.
+  {
+    const card = openBrowser('<x-card id="host">Save</x-card>', { layout: { '#host': [0, 0, 200, 60], '#save': [0, 30, 60, 20] } });
+    const { document } = card.page;
+    document.defaultView!.customElements.define('x-card', class extends document.defaultView!.HTMLElement {});
+    document.getElementById('host')!.attachShadow({ mode: 'open' }).innerHTML =
+      '<button id="del">Cancel</button><button id="save" aria-label="Save" style="pointer-events:none"><slot></slot></button>';
+    await assert.rejects(card.call('smart_act', { instruction: 'click Save' }), /pressed nothing/);
+    assert.deepEqual(card.clicks(), []);
+  }
+
+  // Gap 7: recenterRef uses middleOf for a multi-line link after scrolling past a sticky header.
+  {
+    const wrapped = openBrowser('<p id="p">Read <a id="lnk" href="/a">the whole story</a></p><div id="hdr"></div>', {
+      layout: { '#hdr': [0, 0, 1000, 50], '#lnk': [0, 10, 300, 40], '#p': [0, 10, 300, 40] },
+    });
+    const lnk = wrapped.document.getElementById('lnk')!;
+    let calls = 0;
+    lnk.scrollIntoView = () => { if (++calls >= 2) wrapped.document.getElementById('hdr')?.remove(); };
+    Object.defineProperty(lnk, 'getClientRects', {
+      value: () => [
+        new wrapped.page.window.DOMRect(200, 10, 100, 20),
+        new wrapped.page.window.DOMRect(0, 30, 120, 20),
+      ],
+    });
+    await wrapped.call('smart_act', { instruction: 'click the whole story' });
+    assert.deepEqual(wrapped.clicks(), [[60, 40]]);
+  }
+});
+
+test('smart_act stops when the chosen element changes its name before press or fill', async () => {
+  const at: Layout = { '#act': [20, 20, 100, 30] };
+  // Name changes on mouseMoved (hover), including a bracketed counter.
+  for (const [before, after, ask] of [
+    ['Edit', 'Delete forever', 'click Edit'],
+    ['Reply (3)', 'Reply (4)', 'click Reply'],
+  ]) {
+    const hover = openBrowser(`<button id="act">${before}</button>`, {
+      layout: at,
+      reply: (method, { type }) => {
+        if (method === 'Input.dispatchMouseEvent' && type === 'mouseMoved') {
+          hover.document.getElementById('act')!.textContent = after;
+        }
+      },
+    });
+    await assert.rejects(hover.call('smart_act', { instruction: ask }), /changed|pressed nothing/i, `${before} -> ${after}`);
+    assert.deepEqual(hover.clicks(), []);
+  }
+
+  // Name changes on scrollIntoView before press.
+  const moved = openBrowser('<button id="act">Save</button>', { layout: { '#act': [20, 2000, 100, 30] } });
+  const btn = moved.document.getElementById('act')!;
+  const origScroll = btn.scrollIntoView;
+  btn.scrollIntoView = function () {
+    origScroll.call(this);
+    btn.textContent = 'Delete account';
+  };
+  await assert.rejects(moved.call('smart_act', { instruction: 'click Save' }), /changed to "Delete account"/i);
+  assert.deepEqual(moved.clicks(), []);
+
+  // Input label changes before filling.
+  const form = openBrowser('<label id="lbl" for="fld">Email</label><input id="fld">', { layout: { '#fld': [20, 2000, 120, 30] } });
+  form.document.getElementById('fld')!.scrollIntoView = () => {
+    form.document.getElementById('lbl')!.textContent = 'Confirm delete';
+  };
+  await assert.rejects(form.call('smart_act', { instruction: 'fill Email with a@b.example' }), /changed|filled nothing/i);
+  assert.equal((form.document.getElementById('fld') as HTMLInputElement).value, '');
 });
 
 test('what is squeezed to nothing, faded out or behind an open <dialog> cannot be pressed', async () => {

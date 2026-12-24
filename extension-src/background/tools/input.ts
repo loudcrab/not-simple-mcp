@@ -103,10 +103,13 @@ const notNamed = (err: unknown) => {
   return null;
 };
 
-/** smart_act has chosen the element by itself, so it does not press when the click would get to something else. */
+/** smart_act has chosen the element by itself, so it does not press when the click would get to something else or its name changed. */
 function assertReached({ role, name, ref }: { role: string; name: string; ref: string }, check: NsmHitTest | null | undefined) {
   if (check && !check.occluded) return;
   const chosen = `${role} "${name}" [${ref}]`;
+  if (check?.changedTo !== undefined) {
+    throw new NsmError('ELEMENT_OCCLUDED', `smart_act pressed nothing: ${chosen} changed to "${check.changedTo}" before the press. Look at the page and try again.`);
+  }
   const over = check?.occludedBy;
   const why = over
     ? `<${over.tagName}${over.id && `#${over.id}`}>${over.text && ` "${over.text}"`} [${over.ref}] lies on top of ${chosen} and would get the click. Close it or scroll first.`
@@ -310,10 +313,14 @@ export class InputTools {
     return name;
   }
 
-  private async fillSingleFormControl(session: SessionInfo, tabId: number, { ref, selector, value }: { ref?: string | null; selector?: string | null; value: unknown }) {
+  private async fillSingleFormControl(
+    session: SessionInfo,
+    tabId: number,
+    { ref, selector, value, expectedName }: { ref?: string | null; selector?: string | null; value: unknown; expectedName?: string }
+  ) {
     if (value === undefined || value === null) throw new Error('value is required for form_input');
     await assertPage(tabId);
-    const res = await runInPage(tabId, fillControl, ref || null, selector || null, value);
+    const res = await runInPage(tabId, fillControl, ref || null, selector || null, value, expectedName ?? null);
     if (!res || res.error !== undefined) throw new Error(res?.error || 'form_input failed');
 
     await tellPage(tabId, {
@@ -387,7 +394,8 @@ export class InputTools {
     if (!ref && !selector) {
       throw new Error('Provide ref (e.g. "ref_5"), selector, or fields[] array for form_input');
     }
-    const singleOut = await this.fillSingleFormControl(session, tabId, { ref, selector, value });
+    const expectedName = aim.smartAct && 'item' in aim.smartAct && aim.smartAct.match.ref === ref ? aim.smartAct.item.name : undefined;
+    const singleOut = await this.fillSingleFormControl(session, tabId, { ref, selector, value, expectedName });
     await submit();
     if (submitted) singleOut.submitted = true;
     return this.read.maybeAttachActionSnapshot(tabId, args.includeSnapshot, singleOut);
@@ -416,12 +424,12 @@ export class InputTools {
     return found?.warning;
   }
 
-  private async verifyHitTestForRef(tabId: number, ref: string, x: number, y: number, isStrict: boolean) {
+  private async verifyHitTestForRef(tabId: number, ref: string, x: number, y: number, isStrict: boolean, expectedName?: string) {
     if (typeof chrome === 'undefined' || !chrome.scripting) return null;
-    const runCheck = (cx: number, cy: number) => runInPage(tabId, hitTest, ref, cx, cy, isStrict).catch(() => null);
+    const runCheck = (cx: number, cy: number) => runInPage(tabId, hitTest, ref, cx, cy, isStrict, expectedName ?? null).catch(() => null);
 
     const check: (NsmHitTest & { recenteredPoint?: number[] }) | null | undefined = await runCheck(x, y);
-    if (check?.occluded) {
+    if (check?.occluded && check.changedTo === undefined) {
       // Auto-recenter once in case a sticky header/footer covered the edge of the element
       const recentered = await runInPage(tabId, recenterRef, ref).catch(() => null);
       if (recentered) {
@@ -434,9 +442,9 @@ export class InputTools {
   }
 
   /** Where a click on an element will land, scrolled there as the click does it. */
-  private async landing(tabId: number, args: Pick<ComputerArgs, 'ref' | 'coordinate' | 'skipHitTest' | 'checkOcclusion'>, isStrict = false) {
+  private async landing(tabId: number, args: Pick<ComputerArgs, 'ref' | 'coordinate' | 'skipHitTest' | 'checkOcclusion'>, isStrict = false, expectedName?: string) {
     const [x, y, label] = await this.resolveActionCoordinates(tabId, args);
-    const hit = args.ref && args.skipHitTest !== true && args.checkOcclusion !== false ? await this.verifyHitTestForRef(tabId, args.ref, x, y, isStrict) : null;
+    const hit = args.ref && args.skipHitTest !== true && args.checkOcclusion !== false ? await this.verifyHitTestForRef(tabId, args.ref, x, y, isStrict, expectedName) : null;
     return { ref: args.ref, point: hit?.recenteredPoint ?? [x, y], label, hit, occludedBy: hit?.occluded ? hit.occludedBy : undefined };
   }
 
@@ -511,9 +519,9 @@ export class InputTools {
         'hover',
       ].includes(action)
     ) {
-      // What smart_act has chosen by itself is pressed only when the click gets to it.
-      const chosen = action !== 'hover' && aim.smartAct && 'match' in aim.smartAct ? aim.smartAct.match : null;
-      const landing = await this.landing(tabId, action === 'hover' ? { ...args, skipHitTest: true } : args, Boolean(chosen));
+      // What smart_act has chosen by itself is pressed only when the click gets to it and its name has not changed.
+      const chosen = action !== 'hover' && aim.smartAct && 'match' in aim.smartAct ? aim.smartAct : null;
+      const landing = await this.landing(tabId, action === 'hover' ? { ...args, skipHitTest: true } : args, Boolean(chosen), chosen?.item.name);
       const { point: [x, y], label, occludedBy: occlusionInfo } = landing;
       if (occlusionInfo && args.failOnOccluded) {
         throw new NsmError('ELEMENT_OCCLUDED',
@@ -527,9 +535,11 @@ export class InputTools {
         }
       }
 
+      // If the element changed its name, stop before anything else; a disabled button with the same name still says it is disabled.
+      if (chosen && landing.hit?.changedTo !== undefined) assertReached(chosen.match, landing.hit);
       // A switched off button can let the click through: that it is off says more than what lies behind it.
       const warning = await this.assertUsable(tabId, x, y, args.ref, action !== 'hover');
-      if (chosen) assertReached(chosen, landing.hit);
+      if (chosen) assertReached(chosen.match, landing.hit);
       const modifiers = parseModifiers(args.modifiers);
       const holdSec = action === 'long_press' ? Math.min(10, Math.max(0.1, Number(args.duration || 1))) : 0;
 
@@ -553,7 +563,7 @@ export class InputTools {
         });
 
         // The page had time to change, and may answer to the pointer.
-        if (chosen) assertReached(chosen, await runInPage(tabId, hitTest, chosen.ref, x, y, true).catch(() => null));
+        if (chosen) assertReached(chosen.match, await runInPage(tabId, hitTest, chosen.match.ref, x, y, true, chosen.item.name).catch(() => null));
 
         if (action !== 'hover') {
           const button =

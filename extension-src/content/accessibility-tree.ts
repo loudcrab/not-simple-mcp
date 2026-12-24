@@ -262,13 +262,14 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   }
 
   /** What lies past the edge of a box that scrolls in itself can be scrolled to. Nothing scrolls what is fixed to the window. */
-  function scrollsInItself(el: Element, side: 'X' | 'Y'): boolean {
+  function scrollsInItself(el: Element, side: 'X' | 'Y', beforeStart = false): boolean {
     for (const box of drawnAround(el)) {
       // The page itself, and a body that scrolls as the page does.
-      if (box === document.documentElement || (box === document.body && window.getComputedStyle(document.documentElement).overflow === 'visible')) return false;
+      if (box === document.documentElement || (box === document.body && window.getComputedStyle(document.documentElement)[`overflow${side}`] === 'visible')) return false;
       const style = window.getComputedStyle(box);
       const isLonger = side === 'X' ? box.scrollWidth > box.clientWidth : box.scrollHeight > box.clientHeight;
-      if (box !== el && isLonger && /auto|scroll/.test(style[`overflow${side}`])) return true;
+      const canScrollBack = !beforeStart || (side === 'Y' ? box.scrollTop > 0 : box.scrollLeft > 0 || style.direction === 'rtl');
+      if (box !== el && isLonger && canScrollBack && /auto|scroll/.test(style[`overflow${side}`])) return true;
       if (style.position === 'fixed') return false;
     }
     return false;
@@ -289,6 +290,14 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   ];
 
   const getLabel = (el: Element) => hideProtected(readLabel(el));
+
+  /** Normalized name of an element as find and smart_act know it. */
+  function itemNameOf(el: Element, label = getLabel(el)): string {
+    const sensitive = isSensitiveField(el);
+    const isNamed = !sensitive || ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !(el.value && label.includes(el.value)));
+    return isNamed ? label.replace(/\s+/g, ' ').slice(0, 100) : '';
+  }
+  window.__nsmElementName = (el) => itemNameOf(el);
 
   /** A field without a name is told by its place among the others. */
   window.__nsmFieldName = (el) => {
@@ -586,8 +595,13 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       if ((el as HTMLLabelElement).control === target || (el.contains(target) && !matches(target, 'a, button, input, select, textarea'))) return true;
     }
     // Bare words between the tags of a component are drawn in a slot of its button.
-    const words = pageShadowRootOf(hit)?.querySelector('slot:not([name])');
-    return Boolean(words && reaches(target, words)) || isDrawingOf(hit, target);
+    const words = pageShadowRootOf(hit)?.querySelector<HTMLSlotElement>('slot:not([name])');
+    const hasSlottedText = Boolean(
+      words &&
+        window.getComputedStyle(target).pointerEvents !== 'none' &&
+        words.assignedNodes().some((node) => node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim()))
+    );
+    return (hasSlottedText && reaches(target, words as HTMLSlotElement)) || isDrawingOf(hit, target);
   }
 
   function isRelatedInteractiveTarget(target: Element, hit: Element) {
@@ -619,10 +633,15 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return deepElementFromPoint(x + seen.x, y + seen.y);
   };
 
-  window.__nsmCheckHitTest = function (ref, x, y, isStrict = false) {
+  window.__nsmCheckHitTest = function (ref, x, y, isStrict = false, expectedName) {
     const weak = ref && window.__nsmElementMap ? window.__nsmElementMap[ref] : null;
     const target = weak ? weak.deref() : null;
     if (!target || !target.isConnected) return isStrict ? null : { occluded: false };
+
+    if (typeof expectedName === 'string') {
+      const currentName = itemNameOf(target);
+      if (currentName !== expectedName) return { occluded: true, changedTo: currentName };
+    }
 
     // Our own panels take the click as well.
     const hit = window.__nsmElementAt?.(x, y);
@@ -747,7 +766,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         const target = label ?? el;
         const { width, height, right, bottom } = rectOf(target);
         if (label && width === 0 && height === 0) return false;
-        return (right + scrollX <= page.left && !scrollsInItself(target, 'X')) || (bottom + scrollY <= 0 && !scrollsInItself(target, 'Y'));
+        return (right + scrollX <= page.left && !scrollsInItself(target, 'X', true)) || (bottom + scrollY <= 0 && !scrollsInItself(target, 'Y', true));
       }
 
       /** Why nobody can press it as the page stands. Only what is certain: anything else stays a rival of the others. */
