@@ -25,7 +25,10 @@ async function browser(decision: ApprovalDecision = 'deny', settings: object = {
     answer: () => person.first.shift() ?? person.answers,
     sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
     debug: (method, params, tabId) => {
-      if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
+      if (method === 'Page.navigate') {
+        void env.fake.tabs.update(tabId, { url: String(params.url) });
+        queueMicrotask(() => env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: env.tabs.get(tabId)?.url } }));
+      }
       return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
     },
   });
@@ -408,8 +411,10 @@ test('video takes no frame of a refused or closed site, and keeps recording afte
     await env.outcome('capture_page', { mode: 'screencast_start' });
     const frame = (sessionId: number) => env.emit(env.tabId, 'Page.screencastFrame', { data: 'x', sessionId });
     await frame(1);
-    if (kind === 'blocked') await env.fake.tabs.update(env.tabId, { url: target });
-    else await env.outcome('navigate', { url: target });
+    if (kind === 'blocked') {
+      await env.fake.tabs.update(env.tabId, { url: target });
+      await env.emit(env.tabId, 'Page.frameNavigated', { frame: { id: 'main', url: target } });
+    } else await env.outcome('navigate', { url: target });
     await frame(2);
     await env.outcome('navigate', { url: A });
     await frame(3);
@@ -502,7 +507,10 @@ test('a blank window opened by a refused or closed site asks or is blocked until
         ? { html: `<title>${SECRET}</title><main><p>${SECRET}</p><button id="b">Go</button></main>`, url: url === TO_NEW ? NEW : url }
         : undefined,
     debug: (method, params, tabId) => {
-      if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
+      if (method === 'Page.navigate') {
+        void env.fake.tabs.update(tabId, { url: String(params.url) });
+        queueMicrotask(() => env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: env.tabs.get(tabId)?.url } }));
+      }
       return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
     },
   });
@@ -807,4 +815,63 @@ test('logs attribute every console and network entry at arrival and filter at re
     const cons1 = JSON.stringify(await env.call('read_console_messages', { tabId }));
     assert.ok(!cons1.includes(SECRET), `blocked executionContext leaked: ${cons1}`);
   }
+});
+
+test('screencast decides synchronously from debugger address and skips frames during navigation', async () => {
+  const env = openBrowser({
+    answer: () => 'deny',
+    sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
+    debug: (method, params, tabId) => {
+      if (method === 'Page.navigate') {
+        void env.fake.tabs.update(tabId, { url: String(params.url) });
+        queueMicrotask(() => env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: env.tabs.get(tabId)?.url } }));
+      }
+      return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+    },
+  });
+  await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await env.openTab(A);
+
+  const frames: string[] = [];
+  const { sendMessage } = env.fake.runtime as unknown as { sendMessage: (m: { type: string }) => Promise<unknown> };
+  Object.assign(env.fake.runtime, {
+    sendMessage: async (message: { type: string; data?: string }) => {
+      if (message.type === 'SCREENCAST_FRAME') frames.push(String(message.data));
+      if (/^SCREENCAST/.test(message.type)) return { success: true, byteLength: 3, width: 1, height: 1, frameCount: frames.length, durationMs: 1, base64: 'QUJD' };
+      return sendMessage(message);
+    },
+  });
+
+  await env.call('capture_page', { tabId, mode: 'screencast_start' });
+  await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+  // Frame during navigation (between frameStartedLoading and frameNavigated) is skipped.
+  await env.emit(tabId, 'Page.frameStartedLoading', { frameId: 'main' });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_DURING_NAV', sessionId: 40 });
+  assert.ok(!frames.includes('FRAME_DURING_NAV'), `took frame during navigation: ${JSON.stringify(frames)}`);
+
+  // Move to refused site.
+  await env.call('navigate', { tabId, url: TO_NEW }).catch(() => {});
+  // Delay chrome.tabs.get while frame arrives on NEW and tab.url updates back to A (P2-10).
+  const origGet = env.fake.tabs.get;
+  let releaseGet!: () => void;
+  let intercept = true;
+  env.fake.tabs.get = (async (id: number) => {
+    if (intercept && id === tabId) {
+      intercept = false;
+      await new Promise<void>((r) => (releaseGet = r));
+    }
+    return origGet(id);
+  }) as typeof origGet;
+  const pFrame = env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_OF_REFUSED_SITE', sessionId: 42 });
+  await env.fake.tabs.update(tabId, { url: A });
+  releaseGet?.();
+  await pFrame;
+  await new Promise((r) => setTimeout(r, 10));
+  env.fake.tabs.get = origGet;
+  assert.ok(!frames.includes('FRAME_OF_REFUSED_SITE'), `P2-10 leaked refused frame: ${JSON.stringify(frames)}`);
+
+  // Once frameNavigated arrives for allowed A, frames resume.
+  await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_ON_A', sessionId: 43 });
+  assert.ok(frames.includes('FRAME_ON_A'), `expected allowed frame after return: ${JSON.stringify(frames)}`);
 });
