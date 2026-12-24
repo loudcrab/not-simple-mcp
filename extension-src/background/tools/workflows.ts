@@ -13,6 +13,13 @@ export class WorkflowTools {
 
   async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId, call, note, skipLock }: SessionCall) {
     const tabId = await this.ownTab(sessionId, args);
+    if (tabId !== undefined && args.action === 'start') {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (tab) {
+        const led = await this.ctx.permissions.checkSiteInTab(sessionId, tabId, tab.url || '', { call });
+        if (!led.ok) throw new NsmError(led.code, led.error);
+      }
+    }
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'workflow_recorder', null, args, { call, note, ...(await this.asked(args)) });
 
     assertAllowed(perm);

@@ -492,3 +492,67 @@ test('parallel_extract: a page that is read without a tab and leads to a new sit
   assert.match(out, /"status":"blocked"/);
   assert.ok(!out.includes('text of the new site'));
 });
+
+test('a blank window opened by a refused or closed site asks or is blocked until left', async () => {
+  const SECRET = 'blank-secret-4711';
+  const env = openBrowser({
+    answer: () => 'deny',
+    sites: (url): Site | undefined =>
+      /^http|^about:blank#new/.test(url)
+        ? { html: `<title>${SECRET}</title><main><p>${SECRET}</p><button id="b">Go</button></main>`, url: url === TO_NEW ? NEW : url }
+        : undefined,
+    debug: (method, params, tabId) => {
+      if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
+      return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+    },
+  });
+  await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await env.openTab(A);
+  env.tabGroups.registerListeners();
+  await env.call('navigate', { tabId, url: TO_NEW }).catch(() => {});
+
+  const { id } = await env.fake.tabs.create({ url: 'about:blank#new', groupId: env.tabs.get(tabId)?.groupId } as never);
+  await env.fire('tabs.onCreated', { ...env.tabs.get(id as number), openerTabId: tabId });
+  env.questions.length = 0;
+  const read = await env.call('get_page_text', { tabId: id }).then((r) => JSON.stringify(r), (err: Error) => `ERR ${err.message}`);
+  const click = await env.call('computer', { tabId: id, action: 'left_click', coordinate: [1, 1] }).then((r) => JSON.stringify(r), (err: Error) => `ERR ${err.message}`);
+  assert.match(read, /^ERR DomainTransitionPausedError/);
+  assert.ok(!read.includes(SECRET));
+  assert.match(click, /^ERR DomainTransitionPausedError/);
+  assert.equal(env.questions.length, 2);
+
+  // Leaving to a fresh about:blank clears the opener association.
+  await env.call('navigate', { tabId: id, url: 'about:blank' });
+  await env.call('navigate', { tabId: id, url: A });
+  assert.equal(env.questions.length, 2);
+});
+
+test('workflow_recorder start asks on a refused site and gives nothing when denied', async () => {
+  const env = await browser();
+  await env.outcome('navigate', { url: TO_NEW });
+  env.questions.length = 0;
+  const out = await env.outcome('workflow_recorder', { action: 'start' });
+  assert.match(out, /DomainTransitionPausedError/);
+  assert.ok(!out.includes('"status":"recording"'));
+  assert.equal(env.workflows.getActiveRecordings().length, 0);
+  assert.equal(env.questions.length, 1);
+});
+
+test('web_search allows country domains with two-part endings and still refuses other sites', async () => {
+  const serpHtml = '<title>x</title><div class="g"><a href="https://found.example/"><h3>A result</h3></a></div><li class="serp-item"><h2><a href="https://found.example/">A result</a></h2></li>';
+  for (const [engine, to, ok] of [
+    ['google', 'https://www.google.co.uk/search?q=x', true],
+    ['google', 'https://www.google.com.hk/search?q=x', true],
+    ['yandex', 'https://yandex.com.tr/search/?text=x', true],
+    ['google', 'https://google.evil.co.uk/search?q=x', false],
+  ] as const) {
+    const env = openBrowser({
+      answer: () => 'deny',
+      sites: (url) => (url.startsWith('http') ? { html: serpHtml, url: /google|yandex/.test(url) ? to : url } : undefined),
+    });
+    await env.openTab(A);
+    const out = await env.call<{ results: unknown[] }>('web_search', { query: 'x', engine }).then((r) => `${r.results.length}`, (e: Error) => e.message);
+    if (ok) assert.equal(out, '1', to);
+    else assert.match(out, /DomainTransitionPausedError/, to);
+  }
+});
