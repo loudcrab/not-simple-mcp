@@ -280,38 +280,6 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return { left: isRtl ? Math.min(0, clientWidth - scrollWidth) : 0, right: Math.max(window.innerWidth, scrollWidth) };
   }
 
-  /** What a link has besides its address when no script asks for it. */
-  const PLAIN = /^(?:href|class|id|title|style|rel|target|hreflang|lang|dir|role|tabindex|aria-(?:label|labelledby|describedby|current)|data-(?:testid|test-id|cy|qa|v-[\da-f]+)|_ng(?:content|host)-.+)$/;
-
-  /** The address of a link that only leads to another page than the one at `openPage`, or ''. */
-  function plainAddressOf(el: Element, openPage: string): string {
-    if (!(el instanceof HTMLAnchorElement)) return '';
-    for (const { name } of el.attributes) if (!PLAIN.test(name)) return '';
-    // An empty address, or one with nothing after its last sign, is there for a script.
-    if (/^\s*(?:#|javascript:|$)|[#?]\s*$/i.test(el.getAttribute('href') ?? '')) return '';
-    const { href } = el;
-    return href.split('#', 1)[0] === openPage ? '' : href;
-  }
-
-  const ROW = 'li, tr, [role="listitem"], [role="row"], fieldset, article, section';
-
-  /** Of two links with one name and one address: nothing on the page says that each is about something else. */
-  function isOnePress(a: Element, b: Element): boolean {
-    const isAlone = (part: Element, link: Element) => part.textContent.trim() === link.textContent.trim();
-    const [rowA, rowB] = [a.closest(ROW), b.closest(ROW)];
-    if (rowA && rowB && rowA !== rowB && !(isAlone(rowA, a) && isAlone(rowB, b))) return false;
-    const [upA, upB] = [[...drawnAround(a)], [...drawnAround(b)]];
-    const at = upA.findIndex((el) => upB.includes(el));
-    const [partA, partB] = [upA[at - 1], upB[upB.indexOf(upA[at]) - 1]];
-    if (!partA || !partB) return false;
-    // A header and a footer, a logo and a menu, a picture and a title. Two parts of one kind are rows, whatever they are made of.
-    const isMenu = (part: Element) => /header|footer|menu/.test(placeOf(part) ?? '');
-    if (partA.tagName !== partB.tagName) return (isMenu(partA) || isAlone(partA, a)) && (isMenu(partB) || isAlone(partB, b));
-    let next = a.nextSibling;
-    while (next && next.nodeType !== Node.ELEMENT_NODE && !next.textContent?.trim()) next = next.nextSibling;
-    return partA === a && next === b;
-  }
-
   const isModal = (el: Element) => el.getAttribute('aria-modal') === 'true' || (el.tagName === 'DIALOG' && matches(el, ':modal'));
 
   const NAMED_BY_CONTENT = ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'option'];
@@ -672,11 +640,11 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const modals: { el: Element; from: number; to: number }[] = [];
       /** A click at their place gets to them. */
       const hits = new Set<NsmFindItem>();
-      const links = new Map<string, { el: Element; item: NsmFindItem }[]>();
+      /** On the screen, and a click at their place lands on something else. */
+      const covered = new Set<NsmFindItem>();
       const transparent = new Set<Element>();
       // Asked once: each of these makes the browser look at the layout again, and reading changes nothing in it.
       const { innerWidth, innerHeight, scrollX, scrollY } = window;
-      const openPage = location.href.split('#', 1)[0];
       const page = findDataMode ? pageEdges() : { left: 0, right: 0 };
       let measured: { el: Element; rect: DOMRect } | undefined;
       const rectOf = (el: Element) => (measured?.el === el ? measured : (measured = { el, rect: el.getBoundingClientRect() })).rect;
@@ -765,23 +733,6 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       }
 
       const elementOf = ({ ref }: NsmFindItem) => window.__nsmElementMap[ref].deref() as Element;
-
-      /** Wherever a person points, it is at the dialog or at a layer over the whole window that holds nothing of the page. */
-      function coversWindow(dialog: Element, outside: NsmFindItem[]): boolean {
-        const { clientWidth, clientHeight } = document.documentElement;
-        const known = new Map<Element, boolean>();
-        const isCover = (el: Element) => {
-          const { left, top, right, bottom } = el.getBoundingClientRect();
-          if (window.getComputedStyle(el).position !== 'fixed' || left > 1 || top > 1 || right < clientWidth - 1 || bottom < clientHeight - 1) return false;
-          return !outside.some((item) => [...drawnAround(elementOf(item))].includes(el));
-        };
-        const isPart = (el: Element) => el === dialog || (known.get(el) ?? known.set(el, isCover(el)).get(el));
-        const places = [0.1, 0.5, 0.9];
-        return places.every((x) => places.every((y) => {
-          const hit = pageElementAt(x * innerWidth, y * innerHeight);
-          return hit && [...drawnAround(hit)].some(isPart);
-        }));
-      }
 
       function traverse(el: Element, depth: number) {
         if (depth > maxDepth || (truncated && !snapshotMapMode)) return;
@@ -872,9 +823,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
             items.push(item);
             around.push(item);
             if (isHit) hits.add(item);
-            const address = role === 'link' && plainAddressOf(el, openPage);
-            const key = `${address} ${name.toLowerCase()}`;
-            if (address) links.get(key)?.push({ el, item }) ?? links.set(key, [{ el, item }]);
+            else if (hit) covered.add(item);
           }
 
           totalChars += line.length + 1;
@@ -899,7 +848,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           }
         }
         around.length = outer;
-        if (findDataMode && isModal(el)) modals.push({ el, from: firstInside - Number(shouldInclude), to: items.length });
+        if (findDataMode && isModal(el) && !isShut && boxOf(el)) modals.push({ el, from: firstInside - Number(shouldInclude), to: items.length });
         [place, isShut, squeezer] = [outerPlace, wasShut, outerSqueezer];
       }
 
@@ -933,12 +882,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const native = modals.filter(({ el }) => el.tagName === 'DIALOG' && matches(el, ':modal'));
       for (const modal of modals) {
         const outside = [...items.slice(0, modal.from), ...items.slice(modal.to)];
-        // The browser shuts the page behind the one it has opened. Others only call themselves modal.
-        if ((native.length === 1 && native[0] === modal) || coversWindow(modal.el, outside)) for (const item of outside) if (!hits.has(item)) item.outOfReach = true;
-      }
-      for (const group of links.values()) {
-        if (!group.every((one, i) => group.slice(i + 1).every((other) => isOnePress(one.el, other.el)))) continue;
-        for (const { item } of group) if (group.length > 1) item.within = [...(item.within ?? []), ...group.filter((other) => other.item !== item).map((other) => other.item.ref)];
+        // The browser shuts the page behind the one it has opened. For others only what is covered on screen is out of reach.
+        const isNative = native.length === 1 && native[0] === modal;
+        for (const item of outside) if (!hits.has(item) && (isNative || covered.has(item))) item.outOfReach = true;
       }
 
       let pageContent = lines.join('\n');

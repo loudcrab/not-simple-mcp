@@ -194,7 +194,7 @@ export function scoreFindItems(items: NsmFindItem[], query: string): FindMatch[]
 const listed = ({ match, item: { containerText: around, place } }: Ranked) =>
   `${match.role} "${match.name.slice(0, 60)}" [${match.ref}]${place ? ` (${place})` : ''}${around && around !== match.name ? ` in "${around.slice(0, 100)}"` : ''}${match.missing ? `, not on it: ${match.missing.join(', ')}` : ''}`;
 
-/** One element, one inside the other under the same name, or two links to one place: a click on either is the same click. */
+/** One element, or one inside the other under the same name: a click on either is the same click. */
 function distinct(all: Ranked[]): Ranked[] {
   const seen = new Set<string>();
   return all.filter(({ item: { ref, within = [] } }) => {

@@ -136,22 +136,30 @@ const sizes = (selector: string, values: object) => ({ document }: Page) => {
   for (const el of document.querySelectorAll(selector)) for (const [name, value] of Object.entries(values)) Object.defineProperty(el, name, { value });
 };
 
-test('links with one name and one address are one thing to click', async () => {
-  assert.equal(await meant('<a id="pic" href="/p/1" aria-label="Red shoes"><img src="a.png"></a><h3><a id="title" href="/p/1">Red shoes</a></h3>', 'click Red shoes'), 'pic');
-  // A button in each of the two is the same thing as well.
-  assert.ok(await meant('<a href="/p/1"><button>Red shoes</button></a><a href="/p/1"><button>Red shoes</button></a>', 'click Red shoes') !== undefined);
-  assert.equal(await meant('<header><a id="top" href="/contact">Contact</a></header><footer><a href="https://a.example/contact">Contact</a></footer>', 'click Contact'), 'top');
-  // Another address, or one that says nothing because a script handles the click.
+test('links with one name are two candidates regardless of address, and the refusal names their place', async () => {
+  // One inside the other stays one press.
+  assert.equal(await meant('<a id="out" href="/p/1"><button id="in">Red shoes</button></a>', 'click Red shoes'), 'out');
+
+  for (const [html, instruction, said] of [
+    ['<a id="pic" href="/p/1" aria-label="Red shoes"><img src="a.png"></a><h3><a id="title" href="/p/1">Red shoes</a></h3>', 'click Red shoes', /fits 2 elements/],
+    ['<a href="/p/1"><button>Red shoes</button></a><a href="/p/1"><button>Red shoes</button></a>', 'click Red shoes', /fits 2 elements/],
+    ['<header><a id="top" href="/contact">Contact</a></header><footer><a href="https://a.example/contact">Contact</a></footer>', 'click Contact', /fits 2 elements.*\(header\).*\(footer\)/],
+    ['<header><ul><li><a id="top" href="/about" data-testid="about">About</a></li></ul></header><footer><ul><li><a href="/about" data-v-1a2b="">About</a></li></ul></footer>', 'click About', /fits 2 elements.*\(header\).*\(footer\)/],
+    ['<a id="logo" href="/shop" aria-label="Shop"><img src="l.png"></a><nav><ul><li><a href="/shop">Shop</a><ul><li><a href="/n">News</a></li></ul></li></ul></nav>', 'click Shop', /fits 2 elements.*\(menu\)/],
+    ['<header inert><a href="/help">Help</a></header><nav><a id="menu" href="/help">Help</a></nav><footer><a href="/help">Help</a></footer>', 'click Help', /fits 3 elements.*\(menu\).*\(footer\)/],
+    ['<header><div>User Anna <a id="h1" href="/remove">Remove</a></div></header><footer><div>Workspace Acme <a id="f1" href="/remove">Remove</a></div></footer>', 'click Remove', /fits 2 elements.*\(header\).*\(footer\)/],
+    ['<div><img alt="Anna"><a id="a1" href="/remove">Remove</a></div><p><img alt="Ben"><a id="a2" href="/remove">Remove</a></p>', 'click Remove', /fits 2 elements/],
+    ['<div><a id="t1" href="/open" aria-label="Open"><img src="a.png"></a><a id="t2" href="/open" aria-label="Open"><img src="b.png"></a></div>', 'click Open', /fits 2 elements/],
+    ['<div class="card"><div><a id="img" href="/p/42" aria-label="Running Shoes"><img src="a.png"></a></div><div><a href="/p/42">Running Shoes</a></div></div>', 'click Running Shoes', /fits 2 elements/],
+    ['<div role="banner"><a id="top" href="/cart">Cart</a></div><div role="contentinfo"><a href="/cart">Cart</a></div>', 'click Cart', /fits 2 elements.*\(header\).*\(footer\)/],
+    ['<nav><a id="top" href="/deals">Deals</a></nav><nav><a href="/deals">Deals</a></nav>', 'click Deals', /fits 2 elements.*\(menu\).*\(menu\)/],
+  ] as [string, string, RegExp][]) {
+    await assert.rejects(meant(html, instruction), said, html);
+  }
   for (const [a, b] of [['/p/1', '/p/2'], ['#', '#'], ['#remove', '#remove'], ['javascript:void 0', 'javascript:void 0'], ['', '']]) {
     await assert.rejects(meant(`<a href="${a}">Open</a><a href="${b}">Open</a>`, 'click Open'), /fits 2 elements/, a);
   }
   await assert.rejects(meant('<a role="button" href="/cart">Remove</a><a role="button" href="/cart">Remove</a>', 'click Remove'), /fits 2 elements/);
-
-  // A menu made of lists, one with a list under it, and marks that only tests and styles use.
-  assert.equal(await meant('<header><ul><li><a id="top" href="/about" data-testid="about">About</a></li></ul></header><footer><ul><li><a href="/about" data-v-1a2b="">About</a></li></ul></footer>', 'click About'), 'top');
-  assert.equal(await meant('<a id="logo" href="/shop" aria-label="Shop"><img src="l.png"></a><nav><ul><li><a href="/shop">Shop</a><ul><li><a href="/n">News</a></li></ul></li></ul></nav>', 'click Shop'), 'logo');
-  // The same link three times, and the first one cannot be pressed.
-  assert.equal(await meant('<header inert><a href="/help">Help</a></header><nav><a id="menu" href="/help">Help</a></nav><footer><a href="/help">Help</a></footer>', 'click Help'), 'menu');
 });
 
 test('links with one name and one address are two things where the page says so, or where a script may take the click', async () => {
@@ -205,7 +213,7 @@ test('a copy that nobody can press now is no rival, wherever it stands', async (
   }
 });
 
-test('a panel that calls itself modal rules the page out only when it covers it', async () => {
+test('a panel that calls itself modal rules out only what is covered on screen', async () => {
   const page = '<button id="page">Settings</button>', own = '<button id="own">Settings</button>';
   const panel = (inside: string) => `<div id="panel" role="dialog" aria-modal="true">${inside}</div>`;
   const at: Layout = { '#page': [0, 0, 100, 20], '#own': [300, 300, 100, 20], '#panel': [200, 200, 400, 300], '#layer': [0, 0, 1000, 700], '#wrap': [0, 0, 1000, 700] };
@@ -216,23 +224,52 @@ test('a panel that calls itself modal rules the page out only when it covers it'
   assert.equal(await press(page + layer('position:fixed') + panel(own)), 'own');
   assert.equal(await press(`${page}<div id="wrap" style="position:fixed">${panel(own)}</div>`), 'own');
   assert.equal(await press(page + panel(own), { ...at, '#panel': [0, 0, 1024, 768] }), 'own');
-  // The one of the page is far below, and the one of the dialog waits below its edge.
-  assert.equal(await press(page + layer('position:fixed') + panel(own), { ...at, '#page': [0, 5000, 100, 20], '#own': [300, 2000, 100, 20] }), 'own');
   // Another button over the dark layer, which has another name.
   assert.equal(await press(`${page}${layer('position:fixed')}${panel(own)}<button id="chat">Chat</button>`, { ...at, '#chat': [940, 670, 50, 20] }), 'own');
 
   for (const [html, layout] of [
+    // Off-screen behind a dialog that only calls itself modal: the doubt stays.
+    [page + layer('position:fixed') + panel(own), { ...at, '#page': [0, 5000, 100, 20], '#own': [300, 2000, 100, 20] }],
     // A bar at the bottom, a chat window, a side panel: the page beside it can be used.
     [page + panel(own), { ...at, '#own': [300, 610, 100, 20], '#panel': [0, 600, 1000, 100] }],
     [page + panel(own), at],
     [page + panel(own), { ...at, '#page': [0, 5000, 100, 20] }],
-    // A layer that scrolls away with the page, one that is too small, and one that holds the page.
+    // A layer that scrolls away with the page, one that leaves the button uncovered, and one that holds the page.
     [page + layer('position:absolute') + panel(own), { ...at, '#page': [0, 5000, 100, 20] }],
-    [page + layer('position:fixed') + panel(own), { ...at, '#layer': [0, 0, 1000, 640] }],
+    [page + layer('position:fixed') + panel(own), { ...at, '#layer': [0, 0, 1000, 640], '#page': [0, 650, 100, 20] }],
     [`${layer('position:fixed', page)}${panel(own)}`, { ...at, '#page': [0, 5000, 100, 20] }],
     // Drawn over the dialog, outside of it.
     [`${panel(own)}<div>${page}</div>`, { ...at, '#page': [300, 400, 100, 20], '#panel': [0, 0, 1024, 768] }],
   ] as [string, Layout][]) await assert.rejects(press(html, layout), /fits 2 elements/, html);
+
+  // A fixed top bar above a modal backdrop with a horizontally scrolled button stays a rival.
+  await assert.rejects(
+    meant(
+      '<header id="bar" style="position:fixed;overflow-x:auto"><button id="navSave">Save</button></header><div id="bd" style="position:fixed"></div><div id="dlg" role="dialog" aria-modal="true"><button id="dlgSave">Save</button></div>',
+      'click Save',
+      {
+        layout: { '#bar': [0, 0, 1000, 52], '#navSave': [1500, 10, 80, 24], '#bd': [0, 0, 1000, 700], '#dlg': [200, 200, 400, 200], '#dlgSave': [250, 250, 80, 24] },
+        prepare: (p) => { inWindow(p); sizes('#bar', { scrollWidth: 2000, clientWidth: 1000 })(p); },
+      }
+    ),
+    /fits 2 elements/
+  );
+
+  // Two stacked native showModal() dialogs do not let the lower one hide an offscreen button of the top one.
+  assert.equal(
+    await meant('<dialog open id="d1"><button id="b1">Save</button></dialog><dialog open id="d2"><button id="b2">Save</button></dialog>', 'click Save', {
+      layout: { '#d1': [100, 100, 400, 300], '#b1': [150, 150, 80, 20], '#d2': [0, 0, 1000, 700], '#b2': [200, 2000, 80, 20] },
+      prepare: ({ window }) => {
+        const { matches } = window.Element.prototype;
+        Object.assign(window.Element.prototype, {
+          matches(this: Element, sel: string) {
+            return sel === ':modal' ? this.tagName === 'DIALOG' : matches.call(this, sel);
+          },
+        });
+      },
+    }),
+    'b2'
+  );
 
   // Two of them: the one a click gets to is on top, wherever it stands on the page.
   const two = `<div id="low" aria-modal="true"><button id="page">Settings</button></div>${panel(own)}`;

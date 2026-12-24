@@ -42,7 +42,7 @@ declare global {
     tag?: string;
     /** Far outside the visible part of the page. */
     offscreen?: true;
-    /** Refs of the others that a click on it presses as well: around it under the same name, or a link to the same place. */
+    /** Refs of the outer elements around it under the same name. */
     within?: string[];
     /** Nobody can press it as the page stands now, for certain. */
     outOfReach?: true;
