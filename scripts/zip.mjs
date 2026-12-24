@@ -71,9 +71,31 @@ writeZip(
   extension.map((rel) => [rel.slice('extension/'.length), rel])
 );
 
-const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
-  .split('\0')
-  .filter((rel) => rel && !rel.startsWith('extension-src/'));
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'extension-src', 'extension', '.stitch']);
+const isSkippedFile = (name) => name.endsWith('.zip') || name.endsWith('.log') || name.startsWith('.env') || name === '.DS_Store' || name === 'Thumbs.db';
+
+function workspaceFiles(dir = root, prefix = '') {
+  const out = [];
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+    if (ent.isDirectory()) {
+      if (SKIP_DIRS.has(ent.name) || rel === 'mcp-server/dist') continue;
+      out.push(...workspaceFiles(path.join(dir, ent.name), rel));
+    } else if (ent.isFile() && !isSkippedFile(ent.name)) {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
+let tracked;
+try {
+  tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    .split('\0')
+    .filter((rel) => rel && !rel.startsWith('extension-src/'));
+} catch {
+  tracked = workspaceFiles();
+}
 const bundle = [...new Set([...tracked, ...extension, ...filesUnder('mcp-server/dist')])].sort();
 writeZip(
   'not-simple-mcp-bundle.zip',

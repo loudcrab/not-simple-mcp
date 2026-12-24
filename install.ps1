@@ -5,11 +5,22 @@ $HomeDir = $env:USERPROFILE
 $McpEntry = ($RootDir + "\mcp-server\dist\index.js") -replace "\\", "/"
 $ExtensionDir = Join-Path $RootDir "extension"
 
+$Built = $false
+
 # $ErrorActionPreference does not stop the script when an external program fails.
 # npm.cmd and not npm: npm.ps1 reads the line of the call and loses the arguments inside a function.
 function Invoke-Npm {
     npm.cmd @args
-    if ($LASTEXITCODE -ne 0) { throw "npm $args ended with code $LASTEXITCODE. The installation has stopped, no settings were changed." }
+    if ($LASTEXITCODE -ne 0) {
+        $cmd = $args -join ' '
+        if ($Built) {
+            throw "npm $cmd ended with code $LASTEXITCODE. The installation has stopped: no agent settings were changed, but extension/ and mcp-server/dist/ already contain the new build."
+        }
+        if ($cmd -eq 'run build') {
+            throw "npm $cmd ended with code $LASTEXITCODE. The installation has stopped: no agent settings were changed, but files in extension/ or mcp-server/dist/ may already have been updated."
+        }
+        throw "npm $cmd ended with code $LASTEXITCODE. The installation has stopped, no settings were changed."
+    }
 }
 
 # Set-Content -Encoding UTF8 adds a BOM in PowerShell 5.1.
@@ -30,6 +41,8 @@ try {
     if (Test-Path "extension-src") {
         Invoke-Npm install
         Invoke-Npm run build
+        $Built = $true
+        Invoke-Npm run zip
         Invoke-Npm test
     }
 } finally {
@@ -62,6 +75,7 @@ Write-Host "`n[3/3] Setting up the agents..." -ForegroundColor Yellow
 node $McpEntry setup
 if ($LASTEXITCODE -ne 0) {
     Write-Host "`nThe installation is not finished: the lines with ✖ above say what to repair. A file that could not be read was not changed." -ForegroundColor Red
+    if ($Built) { Write-Host "extension/ and mcp-server/dist/ already contain the new build." -ForegroundColor Yellow }
     Write-Host "Then run: node `"$McpEntry`" setup" -ForegroundColor Red
     exit 1
 }

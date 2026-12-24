@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 import { freePort } from '../mcp-server/test/hub-helpers.ts';
@@ -154,6 +155,7 @@ for (const shell of ['powershell', 'pwsh']) {
       assert.deepEqual(Object.keys(JSON.parse(read(s.home, CURSOR)).mcpServers), ['one', 'not-simple-mcp']);
       assert.notEqual(res.code, 0);
       assert.ok(res.out.includes('mcp_config.json') && res.out.includes('was not changed'), res.out);
+      assert.match(res.out, /extension\/ and mcp-server\/dist\/ already contain the new build/);
       assert.ok(!res.out.includes(DONE), res.out);
     });
 
@@ -185,8 +187,8 @@ for (const shell of ['powershell', 'pwsh']) {
       assert.equal(backups(s.home, RULE).length, 1, 'the same rule needs no copy');
     });
 
-    test('stops before touching the profile when an npm step fails', async () => {
-      for (const [i, step] of ['--prefix mcp-server install', 'install', 'run build', 'test'].entries()) {
+    test('stops before touching the profile when an npm step fails and states whether build outputs changed', async () => {
+      for (const [i, step] of ['--prefix mcp-server install', 'install', 'run build', 'run zip', 'test'].entries()) {
         const s = await setup(`${shell}-npm${i}`, { [GEMINI]: '{}' });
         const before = snapshot(s.home);
         const res = install(shell, s, step);
@@ -194,6 +196,14 @@ for (const shell of ['powershell', 'pwsh']) {
         assert.ok(!res.out.includes(DONE), res.out);
         assert.equal(res.npm.at(-1), step);
         assert.deepEqual(snapshot(s.home), before);
+        const flat = res.out.replace(/\r?\n\s*\|\s*/g, ' ');
+        if (step === 'run zip' || step === 'test') {
+          assert.match(flat, /extension\/ and mcp-server\/dist\/ already contain the new build/, `${step}: ${res.out}`);
+        } else if (step === 'run build') {
+          assert.match(flat, /extension\/ or mcp-server\/dist\/ may already have been updated/, `${step}: ${res.out}`);
+        } else {
+          assert.match(flat, /no settings were changed/, `${step}: ${res.out}`);
+        }
       }
     });
 
@@ -243,5 +253,103 @@ describe('install.cmd', { skip: process.platform !== 'win32' && 'Windows only' }
     const res = await runCmd(s, { hidden: true, failingNpm: 'run build' });
     assert.equal(res.code, 1, res.out);
     assert.match(res.out, /npm run build/);
+  });
+});
+
+/** Builds a minimal valid ZIP archive in memory (for stale-archive update tests). */
+function makeZip(entries) {
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, content] of entries) {
+    const data = Buffer.from(content, 'utf8');
+    const packed = zlib.deflateRawSync(data);
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = zlib.crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(20, 4);
+    dir.writeUInt16LE(20, 6);
+    dir.writeUInt16LE(8, 10);
+    dir.writeUInt32LE(crc, 16);
+    dir.writeUInt32LE(packed.length, 20);
+    dir.writeUInt32LE(data.length, 24);
+    dir.writeUInt16LE(nameBuf.length, 28);
+    dir.writeUInt32LE(offset, 42);
+    parts.push(local, nameBuf, packed);
+    central.push(dir, nameBuf);
+    offset += local.length + nameBuf.length + packed.length;
+  }
+  const centralBuf = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, centralBuf, end]);
+}
+
+describe('in-place update over an older checkout with stale release archives', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  test('install.ps1 succeeds when a stale 2.3.0 CWS zip sits in the folder', async () => {
+    const shell = shellPath('pwsh') ? 'pwsh' : 'powershell';
+    const dir = path.join(tmp, 'inplace-230');
+    const home = path.join(dir, 'home');
+    const repo = path.join(dir, 'repo');
+    const stub = path.join(dir, 'stub');
+    for (const d of [home, repo, stub]) fs.mkdirSync(d, { recursive: true });
+    for (const f of ['package.json', 'tsconfig.base.json', 'install.cmd', 'install.ps1', 'extension-src', 'protocol', 'skill', 'scripts', 'mcp-server/package.json', 'mcp-server/src', 'mcp-server/test/hub-helpers.ts', 'test/built.test.ts']) {
+      fs.cpSync(path.join(root, f), path.join(repo, f), { recursive: true });
+    }
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(repo, 'node_modules'), 'junction');
+    fs.symlinkSync(path.join(root, 'mcp-server/node_modules'), path.join(repo, 'mcp-server/node_modules'), 'junction');
+    // Stale 2.3.0 archive left over from an earlier checkout.
+    fs.writeFileSync(
+      path.join(repo, 'not-simple-mcp-cws-extension.zip'),
+      makeZip([
+        ['manifest.json', JSON.stringify({ manifest_version: 3, name: 'Not Simple MCP', version: '2.3.0', description: 'Old archive' })],
+        ['devtools.html', '<!doctype html>'],
+        ['background/userscript-manager.js', '// old'],
+      ])
+    );
+    const tsxCli = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+    fs.writeFileSync(path.join(stub, 'node.cmd'), `@"${process.execPath}" %*\r\n`);
+    // Stub only `npm install` (no network); run the real build, zip and selftest + built.test.ts steps.
+    fs.writeFileSync(
+      path.join(stub, 'npm.cmd'),
+      [
+        '@echo off',
+        'echo %*>>"%~dp0npm.log"',
+        'if "%*"=="run build" goto do_build',
+        'if "%*"=="run zip" goto do_zip',
+        'if "%*"=="test" goto do_test',
+        'exit /b 0',
+        ':do_build',
+        `"${process.execPath}" "${tsxCli}" scripts/build.mjs`,
+        'exit /b %ERRORLEVEL%',
+        ':do_zip',
+        `"${process.execPath}" scripts/zip.mjs`,
+        'exit /b %ERRORLEVEL%',
+        ':do_test',
+        `"${process.execPath}" "${tsxCli}" mcp-server/src/selftest.ts || exit /b 1`,
+        `"${process.execPath}" "${tsxCli}" --test test/built.test.ts`,
+        'exit /b %ERRORLEVEL%',
+      ].join('\r\n') + '\r\n'
+    );
+    const port = await freePort(26_000);
+    fs.mkdirSync(path.join(home, '.cursor'), { recursive: true });
+    fs.writeFileSync(path.join(home, CURSOR), '{}');
+    const res = install(shell, { home, repo, stub, port });
+    assert.equal(res.code, 0, res.out);
+    assert.ok(res.out.includes(DONE), res.out);
+    assert.deepEqual(res.npm, ['--prefix mcp-server install', 'install', 'run build', 'run zip', 'test']);
   });
 });
