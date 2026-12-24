@@ -326,7 +326,7 @@ export class SecurityManager {
     // A tab of the person is theirs to give in every mode.
     const takesTab = toolName === 'tabs_manage_mcp' && sensitive;
     if (preset === 'autopilot' && !takesTab) return 'allow';
-    if (domains.every((domain) => subjects.every((subject) => this.grants.has(sessionId, subject, domain)))) return 'allow';
+    if (domains.length > 0 && subjects.length > 0 && domains.every((domain) => subjects.every((subject) => this.grants.has(sessionId, subject, domain)))) return 'allow';
     if (preset === 'strict_ask') return tier === 'safe_read' && known ? 'allow' : 'ask';
     if (sensitive) return 'ask';
     const needsKnownSite = confirmNewDomains && (tier === 'interact' || opensPages(toolName, args));

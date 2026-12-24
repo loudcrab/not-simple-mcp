@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import '../extension-src/shared/i18n.ts';
 import type { Schedule } from '../extension-src/background/workflow-manager.ts';
-import { languagePack } from './extension-page.ts';
+import { SecurityManager } from '../extension-src/background/security-manager.ts';
+import { languagePack, openExtensionPage } from './extension-page.ts';
 import { settle, startWorker } from './worker.ts';
 
 const { ask, call, answer, questions, addTab, fake, fire } = await startWorker(({ fake }) => {
@@ -112,4 +113,35 @@ test('"Allow for this session" holds for one run of a schedule, as the settings 
 test('the Russian texts name what the English ones do', () => {
   assert.match(DICT.ru.opt_confirm_dangerous, /Оплатить, Удалить, Перевести, Отправить/);
   assert.match(DICT.ru.opt_confirm_workspace, /всех вкладок/);
+});
+
+test('switching from Autopilot to Smart Guard in the popup asks for javascript_tool on an existing localhost session without overwriting switches', async () => {
+  await set({ preset: 'autopilot', allowedDomains: ['localhost', '127.0.0.1'], confirmJsExecution: true });
+  const { createdTabId } = await call('nsm-E', 'tabs_create_mcp', { url: 'http://localhost:19401/' });
+  const tabId = createdTabId as number;
+  await fake.tabs.update(tabId, { url: 'http://localhost:19401/' });
+  assert.deepEqual(questions(), []);
+
+  const popup = await openExtensionPage('popup', { reply: (message) => ask(message) });
+  popup.document.querySelector<HTMLButtonElement>('#perm-segmented [data-preset=smart_guard]')!.click();
+  await popup.settle();
+
+  const state = (await ask({ type: 'UI_GET_STATE' })) as { securitySettings: { preset: string; confirmJsExecution: boolean } };
+  assert.deepEqual([state.securitySettings.preset, state.securitySettings.confirmJsExecution], ['smart_guard', true]);
+
+  const running = call('nsm-E', 'javascript_tool', { tabId, text: 'document.title' });
+  const asked = await answer('deny');
+  await assert.rejects(running, /User denied/);
+  assert.deepEqual([asked.toolName, asked.domain], ['javascript_tool', 'localhost']);
+});
+
+test('an empty domain list in checkToolPermission never vacuously matches grants', async () => {
+  const sec = new SecurityManager();
+  await sec.saveSettings({ preset: 'smart_guard', confirmJsExecution: true });
+  const asking = sec.checkToolPermission('nsm-E', null, 'javascript_tool', [], { text: 'document.title' });
+  for (let i = 0; i < 20 && sec.listPendingApprovals().length === 0; i++) await settle(5);
+  assert.equal(sec.listPendingApprovals().length, 1, 'empty domains must ask, not auto-allow via [].every()');
+  sec.handlePromptResponse(sec.listPendingApprovals()[0].requestId, 'deny');
+  const perm = await asking;
+  assert.equal(perm.allowed, false);
 });
