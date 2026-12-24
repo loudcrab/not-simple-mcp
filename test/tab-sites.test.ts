@@ -877,6 +877,40 @@ test('logs attribute every console and network entry at arrival and filter at re
     const cons1 = JSON.stringify(await env.call('read_console_messages', { tabId }));
     assert.ok(!cons1.includes(SECRET), `blocked executionContext leaked: ${cons1}`);
   }
+
+  // P2-A: Delayed main-frame request (or request from previously visited main site) arriving after returning to A belongs to its documentURL, not A.
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'], confirmNetworkBody: false });
+    const tabId = await env.openTab(A);
+    await env.call('read_network_requests', { tabId, preserveLog: true });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+    await env.fake.tabs.update(tabId, { url: NEW });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: NEW } });
+    await env.call('navigate', { tabId, url: A });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+
+    // 1) Delayed beacon with frameId === 'main'
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'late-main-1',
+      frameId: 'main',
+      type: 'Ping',
+      documentURL: `${NEW}private`,
+      request: { url: `${NEW}api/beacon?tok=${SECRET}`, method: 'POST', headers: { 'x-user': SECRET }, postData: `secret=${SECRET}` },
+    });
+    // 2) Delayed keepalive fetch without frameId from previously visited main site NEW
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'late-main-2',
+      type: 'Fetch',
+      documentURL: `${NEW}private`,
+      request: { url: `${NEW}api/keepalive?tok=${SECRET}`, method: 'POST', headers: {} },
+    });
+
+    const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    assert.ok(!net.includes(SECRET) && !net.includes('api/beacon') && !net.includes('api/keepalive'), `P2-A leaked delayed main-frame request: ${net}`);
+    await assert.rejects(env.call('read_network_body', { tabId, requestId: 'late-main-1' }), /SecurityBlockedError/);
+    await assert.rejects(env.call('read_network_body', { tabId, requestId: 'late-main-2' }), /SecurityBlockedError/);
+  }
 });
 
 test('screencast decides synchronously from debugger address and skips frames during navigation', async () => {

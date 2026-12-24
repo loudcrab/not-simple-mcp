@@ -287,6 +287,7 @@ export class PageLog {
     const mainId = this.session.mainFrameIdOf(tabId);
     const mainUrl = this.session.mainUrl(tabId);
     const isSubframeById = Boolean(frameId && mainId && frameId !== mainId);
+    const isMainFrameById = Boolean(frameId && mainId && frameId === mainId);
 
     // Main-frame navigation Document request (including redirect hops): belongs to the requested document itself.
     if (method === 'Network.requestWillBeSent' && type === 'Document' && !isSubframeById && (loaderId === requestId || !frameId || frameId === mainId)) {
@@ -299,7 +300,7 @@ export class PageLog {
     if (documentURL) {
       const docSite = siteOf(documentURL);
       const mainSite = siteOf(mainUrl);
-      if (docSite && mainSite && docSite !== mainSite) {
+      if (!isMainFrameById && docSite && mainSite && docSite !== mainSite && !this.visitedMainSites.get(tabId)?.has(docSite)) {
         return { url: documentURL, hostPageUrl: mainUrl };
       }
       return { url: documentURL };
