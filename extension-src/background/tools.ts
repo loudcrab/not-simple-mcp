@@ -9,7 +9,7 @@ import {
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { ToolDispatcher, type ToolHandlers } from './dispatch.ts';
 import { guardForms, setDialogCheck, withoutSecret } from './in-page.ts';
-import { assertNoSecret } from './page-marks.ts';
+import { assertNoSecret, loadPageMarks } from './page-marks.ts';
 import { extractPageStructured } from './research-engine.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -79,6 +79,7 @@ export class BrowserToolExecutor {
     cdpManager.closedUrl = (tabId, url) => permissionManager.closedInTabUrl?.(tabId, url) ?? null;
     cdpManager.canReadLog = (sessionId, tabId, url, hostPageUrl) => permissionManager.canReadLog?.(sessionId, tabId, url, hostPageUrl) ?? true;
     cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
+    cdpManager.waitUntilReady?.(() => Promise.all([tabGroupManager.init?.(), permissionManager.loadSettings?.(), loadPageMarks()]));
     setDialogCheck((tabId) => Boolean(cdpManager.getOpenDialog(tabId)));
     const ctx: ToolContext = {
       tabGroups: tabGroupManager,
@@ -144,6 +145,10 @@ export class BrowserToolExecutor {
 
   takeGif(gifId: string) {
     return this.ctx.gif.take(gifId);
+  }
+
+  forgetGif(tabId: number) {
+    this.ctx.gif.forget(tabId);
   }
 
   cleanupTab(tabId: number) {
@@ -237,7 +242,7 @@ export class BrowserToolExecutor {
         storage_manager: (args, { tabId, tab }) => handleStorageManager(tabId, tab.url || '', args),
         upload_image: (args, { tabId }) => this.input.handleUploadImage(tabId, args),
         file_upload: (args, { tabId, call }) => this.input.handleFileUpload(tabId, args, call),
-        gif_creator: (args, { tabId }) => this.ctx.gif.handle(tabId, args),
+        gif_creator: (args, { tabId, sessionId }) => this.ctx.gif.handle(tabId, args, sessionId),
         browser_batch: (args, { sessionId, tabId, call }) => this.batch.handleBrowserBatch(sessionId, tabId, args, call),
         protected_input: (args, call) => this.protectedInput.ask(args, call),
         tab_ui_overlay: async (args, { tabId, session }) => {

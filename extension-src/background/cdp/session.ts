@@ -28,6 +28,9 @@ export class CdpSession {
   private readonly mainUrls = new Map<number, string>();
   private readonly mainFrameIds = new Map<number, string>();
   private readonly navigatingTabs = new Set<number>();
+  private readyPromise: Promise<void> | null = null;
+  private isReady = true;
+  private readonly queuedEvents: { method: string; params: CdpParams; tabId: number | undefined }[] = [];
   private readonly eventListeners: EventListener[] = [];
   private readonly closedListeners: TabListener[] = [];
   private readonly detachedListeners: TabListener[] = [];
@@ -54,8 +57,31 @@ export class CdpSession {
     });
 
     chrome.debugger.onEvent?.addListener((source, method, params) => {
-      this.dispatchEvent(method, (params || {}) as CdpParams, source?.tabId);
+      const eventParams = (params || {}) as CdpParams;
+      if (!this.isReady) {
+        if (this.queuedEvents.length < 2000) this.queuedEvents.push({ method, params: eventParams, tabId: source?.tabId });
+        return;
+      }
+      this.dispatchEvent(method, eventParams, source?.tabId);
     });
+  }
+
+  /** Holds debugger events and attaches until sessions and settings have loaded after a service worker restart. */
+  waitUntilReady(load: () => Promise<unknown>): void {
+    this.isReady = false;
+    const p = Promise.resolve()
+      .then(load)
+      .catch(() => {})
+      .finally(() => {
+        if (this.readyPromise !== p) return;
+        this.isReady = true;
+        this.readyPromise = null;
+        while (this.queuedEvents.length > 0) {
+          const ev = this.queuedEvents.shift()!;
+          this.dispatchEvent(ev.method, ev.params, ev.tabId);
+        }
+      });
+    this.readyPromise = p;
   }
 
   /** Latest main-frame URL known from debugger events (or initial tab attach), synchronous. */
@@ -151,6 +177,7 @@ export class CdpSession {
   }
 
   async ensureAttached(tabId: number): Promise<void> {
+    if (this.readyPromise) await this.readyPromise;
     this.usedAt.set(tabId, Date.now());
     if (this.attachedTabs.has(tabId)) return;
     if (this.attachPromises.has(tabId)) {

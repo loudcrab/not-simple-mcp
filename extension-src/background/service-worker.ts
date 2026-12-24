@@ -25,6 +25,7 @@ const cdpManager = new CDPDebuggerManager();
 
 const tabGroupManager = new TabGroupManager({
   onTabsQuiet: (tabIds, options) => {
+    if (options.ended) for (const id of tabIds) toolExecutor.forgetGif(id);
     cdpManager.detachMany(tabIds, options).catch(() => {});
   },
   onIdleLimit: (idleMs, busyTabs) => {
@@ -196,11 +197,11 @@ chrome.storage.onChanged.addListener(async (_changes, area) => {
 });
 
 async function bootstrap() {
+  const loads = [loadSoundSettings, loadPageMarks, () => securityManager.loadSettings(), tabGroupManager.init, workflowManager.init, userscriptManager.init];
+  // Load sessions and rules before detaching leftovers or opening the bridge.
+  for (const load of loads) await load().catch(console.error);
   await cdpManager.detachLeftovers();
   await i18n.init(registerContextMenus);
-  const loads = [loadSoundSettings, loadPageMarks, () => securityManager.loadSettings(), tabGroupManager.init, workflowManager.init, userscriptManager.init];
-  // What Chrome cannot read now is read again by the first call that needs it. It holds up neither the others nor the connection.
-  for (const load of loads) await load().catch(console.error);
   await bridge.start();
   await chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   await chrome.alarms.create(WS_WATCHDOG_ALARM, { periodInMinutes: 1 }).catch(() => {});

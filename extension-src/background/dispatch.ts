@@ -133,6 +133,7 @@ export interface PermissionContext {
 
 export interface DispatcherDeps {
   tabGroupManager: {
+    init?(): Promise<unknown>;
     assertTabConfinement(sessionId: string, tabId: number): Promise<{ tab: chrome.tabs.Tab; session: SessionInfo }>;
     ownTabId(sessionId: string): Promise<number>;
     onlyTabId(sessionId: string): Promise<number>;
@@ -287,8 +288,8 @@ export class ToolDispatcher {
 
     const info: SessionCall = { sessionId, startTs, call, skipLock, note: { tool: name, tabId: args.tabId as number | undefined } };
     try {
-      // Without them nobody knows which sites are closed and which page holds a secret.
-      await Promise.all([this.deps.permissions.loadSettings(), loadPageMarks()]);
+      // Without them nobody knows which sessions own which tabs, which sites are closed, or which page holds a secret.
+      await Promise.all([this.deps.tabGroupManager.init?.(), this.deps.permissions.loadSettings(), loadPageMarks()]);
       const out = await this.route(name, args, info);
       this.record(info, args.action);
       return out;

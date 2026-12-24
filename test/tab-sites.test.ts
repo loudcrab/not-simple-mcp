@@ -1132,3 +1132,70 @@ test('downloads are shown only for the tab page or allowed sites of this agent, 
   assert.ok(!out.includes(SECRET), `P2-11 leaked blocked/refused/other-tab download: ${out}`);
   assert.ok(out.includes('report.pdf'), `allowed tab download should still be reported: ${out}`);
 });
+
+test('after a service worker restart, no call or debugger event runs before sessions and settings finish loading', async () => {
+  const first = await browser();
+  await first.outcome('navigate', { url: TO_NEW });
+  const savedTabId = first.tabId;
+  const groupId = first.tabs.get(savedTabId)?.groupId ?? 1;
+  const savedSessions = (await first.fake.storage.session.get('nsmSessions')).nsmSessions as Record<string, { groupId: number; answeredSites?: Record<number, string[]> }>;
+  const sessionId = Object.keys(savedSessions)[0];
+
+  // Create a fresh environment where storage.session.get('nsmSessions') is delayed at cold start.
+  let releaseStore!: () => void;
+  const storeWait = new Promise<void>((r) => (releaseStore = r));
+  const env = openBrowser({ answer: () => 'deny', sites: (url) => (url.startsWith('http') ? page(landing(url)) : undefined) });
+  await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const id = await env.openTab(NEW);
+  const envGroupId = env.tabs.get(id)?.groupId ?? groupId;
+  const restored = { [sessionId]: { ...savedSessions[sessionId], groupId: envGroupId, answeredSites: { [id]: ['a.example'] } } };
+  await env.fake.storage.session.set({ nsmSessions: restored });
+
+  const origGet = env.fake.storage.session.get;
+  let delayed = true;
+  env.fake.storage.session.get = (async (keys?: unknown) => {
+    if (delayed && (keys === 'nsmSessions' || (Array.isArray(keys) && keys.includes('nsmSessions')))) {
+      delayed = false;
+      await storeWait;
+    }
+    return origGet(keys as never);
+  }) as typeof origGet;
+
+  // Cold-start fresh managers (just like a restarted service worker) while session storage is still loading.
+  const { CDPDebuggerManager } = await import('../extension-src/background/cdp-manager.ts');
+  const { SecurityManager } = await import('../extension-src/background/security-manager.ts');
+  const { BrowserToolExecutor } = await import('../extension-src/background/tools.ts');
+  const freshGroups = new TabGroupManager();
+  const freshCdp = new CDPDebuggerManager();
+  const freshSec = new SecurityManager({ tabGroupManager: freshGroups });
+  freshSec.approvals.addSurface({ show: ({ requestId }) => queueMicrotask(() => void freshSec.handlePromptResponse(requestId, 'deny')), hide: () => {} });
+  const freshExec = new BrowserToolExecutor({ tabGroupManager: freshGroups, cdpManager: freshCdp, permissionManager: freshSec });
+
+  let handledBeforeInit = false;
+  let handledAfterInit = false;
+  freshCdp.onTabEvent((tid, method) => {
+    if (tid === id && method === 'Page.javascriptDialogOpening') {
+      if (freshGroups.sessions.size === 0) handledBeforeInit = true;
+      else handledAfterInit = true;
+    }
+  });
+
+  // Both a debugger event and a tool call arrive before sessions finish loading.
+  void env.fire('debugger.onEvent', { tabId: id }, 'Page.javascriptDialogOpening', { type: 'alert', message: 'EARLY_SECRET', url: NEW });
+  const callP = freshExec.executeTool(sessionId, 'get_page_text', { tabId: id }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(handledBeforeInit, false, 'debugger event must not run before sessions finish loading');
+  assert.equal(freshGroups.sessions.size, 0, 'sessions still loading');
+
+  // Unblock storage load: queued event replays with sessions loaded and early call sees the dialog without its text.
+  releaseStore();
+  const out = await callP;
+  assert.equal(handledAfterInit, true, 'queued debugger event replayed after sessions loaded');
+  assert.ok(!out.includes('EARLY_SECRET'), `dialog text leaked: ${out}`);
+  assert.match(out, /^ERR DialogOpenError: A dialog \(alert\) is open on a site that is not allowed\./);
+
+  // Once the dialog closes, the next call still asks/blocks on the unapproved site restored from session storage.
+  await env.fire('debugger.onEvent', { tabId: id }, 'Page.javascriptDialogClosed', {});
+  const out2 = await freshExec.executeTool(sessionId, 'get_page_text', { tabId: id }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+  assert.match(out2, /^ERR DomainTransitionPausedError/, `restored session did not enforce site check: ${out2}`);
+});
