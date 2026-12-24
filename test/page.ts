@@ -63,16 +63,17 @@ function applyLayout(window: DOMWindow, layout: Layout) {
       scrollTo(x + width / 2 - window.innerWidth / 2, y + height / 2 - window.innerHeight / 2);
     },
   });
-  document.elementFromPoint = (x, y) => {
-    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return null;
+  document.elementsFromPoint = (x, y) => {
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight || !Object.keys(layout).length) return [];
     const hit = [...document.querySelectorAll('*')].filter((el) => {
       const box = boxOf(el);
-      if (!box) return false;
+      if (!box || el.closest('[inert]') || window.getComputedStyle(el).pointerEvents === 'none') return false;
       const [left, top] = [box[0] - scroll.x, box[1] - scroll.y];
       return x >= left && x < left + box[2] && y >= top && y < top + box[3];
     });
-    return hit.at(-1) ?? document.body;
+    return [document.body, ...hit].reverse();
   };
+  document.elementFromPoint = (x, y) => document.elementsFromPoint(x, y)[0] ?? null;
 }
 
 /** In Chrome `form.id` is the field named "id", when there is one; jsdom does not know that. */
@@ -127,6 +128,8 @@ export function openPage(html: string, url = 'https://a.example/', layout?: Layo
   Object.assign(window.performance, { getEntriesByType: () => [] });
   window.Element.prototype.scrollIntoView = () => {};
   addMissingApis(window);
+  // Without a layout nothing lies anywhere.
+  window.document.elementFromPoint = () => null;
   if (layout) applyLayout(window, layout);
   hideByFieldNames(window.document);
   const closed = new WeakMap<Element, ShadowRoot>();

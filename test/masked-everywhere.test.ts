@@ -96,6 +96,8 @@ const readers: [string, object, RegExp][] = [
 ];
 for (const [tool, args, sees] of readers) {
   test(`${tool} ${JSON.stringify(args)} does not return masked text`, async () => {
+    // smart_act presses only what lies there.
+    pointed = tool === 'smart_act' ? '#go' : '#code';
     const out = JSON.stringify(await call('s', tool, ['web_search', 'parallel_extract', 'semantic_tab_search'].includes(tool) ? args : { tabId, ...args }));
     assert.match(out, sees);
     assert.doesNotMatch(out, LEAK);

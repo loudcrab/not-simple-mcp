@@ -97,6 +97,16 @@ const notNamed = (err: unknown) => {
   return null;
 };
 
+/** smart_act has chosen the element by itself, so it does not press when the click would get to something else. */
+function assertReached(chosen: string, check: NsmHitTest | null | undefined) {
+  if (check && !check.occluded) return;
+  const over = check?.occludedBy;
+  const why = over
+    ? `<${over.tagName}${over.id && `#${over.id}`}>${over.text && ` "${over.text}"`} [${over.ref}] lies on top of ${chosen} and would get the click. Close it or scroll first.`
+    : `the page did not say whether a click gets to ${chosen}. Try again.`;
+  throw new NsmError('ELEMENT_OCCLUDED', `smart_act pressed nothing: ${why}`);
+}
+
 export class InputTools {
   constructor(
     private readonly ctx: ToolContext,
@@ -247,7 +257,7 @@ export class InputTools {
       return { ...out, action: 'form_input', result: await this.handleFormInput(session, tabId, { ref: match.ref, value, includeSnapshot }) };
     }
     const action = act === 'press' || act === 'click' ? 'left_click' : (act as Exclude<Instruction['act'], 'press' | 'click' | 'fill' | 'check' | 'select'>);
-    return { ...out, action, result: await this.handleComputer(session, tabId, { action, ref: match.ref, includeSnapshot }) };
+    return { ...out, action, result: await this.handleComputer(session, tabId, { action, ref: match.ref, includeSnapshot }, `${match.role} "${match.name}" [${match.ref}]`) };
   }
 
   /** "press Escape" means the key, "press Save" the button; "press Delete" can be both when there is such a button. */
@@ -366,9 +376,9 @@ export class InputTools {
     return found?.warning;
   }
 
-  private async verifyHitTestForRef(tabId: number, ref: string, x: number, y: number) {
+  private async verifyHitTestForRef(tabId: number, ref: string, x: number, y: number, isStrict: boolean) {
     if (typeof chrome === 'undefined' || !chrome.scripting) return null;
-    const runCheck = (cx: number, cy: number) => runInPage(tabId, hitTest, ref, cx, cy).catch(() => null);
+    const runCheck = (cx: number, cy: number) => runInPage(tabId, hitTest, ref, cx, cy, isStrict).catch(() => null);
 
     const check: (NsmHitTest & { recenteredPoint?: number[] }) | null | undefined = await runCheck(x, y);
     if (check?.occluded) {
@@ -383,7 +393,8 @@ export class InputTools {
     return check;
   }
 
-  async handleComputer(session: SessionInfo, tabId: number, args: ComputerArgs) {
+  /** `chosen`: what smart_act has chosen by itself. Then a click that would get to something else is not made. */
+  async handleComputer(session: SessionInfo, tabId: number, args: ComputerArgs, chosen?: string) {
     const action = args.action;
     if (!action) throw new Error('action is required for computer tool');
 
@@ -458,7 +469,8 @@ export class InputTools {
       let occlusionInfo: NsmHitTest['occludedBy'];
 
       if (args.ref && action !== 'hover' && args.skipHitTest !== true && args.checkOcclusion !== false) {
-        const hitCheck = await this.verifyHitTestForRef(tabId, args.ref, x, y);
+        const hitCheck = await this.verifyHitTestForRef(tabId, args.ref, x, y, Boolean(chosen));
+        if (chosen) assertReached(chosen, hitCheck);
         if (hitCheck?.recenteredPoint) {
           [x, y] = hitCheck.recenteredPoint;
         }
@@ -495,6 +507,9 @@ export class InputTools {
           y,
           modifiers,
         });
+
+        // The page had time to change, and may answer to the pointer.
+        if (chosen && args.ref && action !== 'hover') assertReached(chosen, await runInPage(tabId, hitTest, args.ref, x, y, true).catch(() => null));
 
         if (action !== 'hover') {
           const button =

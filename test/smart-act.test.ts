@@ -4,7 +4,7 @@ import { pickElement, scoreFindItems } from '../extension-src/background/tools/f
 import { parseInstruction } from '../extension-src/background/tools/instruction.ts';
 import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
 import { openBrowser } from './browser.ts';
-import type { Layout } from './page.ts';
+import type { Layout, Page } from './page.ts';
 
 const item = (role: string, name: string, extra: Partial<NsmFindItem> = {}): NsmFindItem => ({
   ref: name || role, role, name, value: '', placeholder: '', ariaLabel: '', labelText: '', title: '', alt: '', containerText: '', idAttr: '', testId: '', ...extra,
@@ -124,12 +124,17 @@ test('one of several equal buttons is clicked by its ref only, and a field is no
   assert.equal(clicks().length, 3);
 });
 
-/** The id of the element smart_act has acted on. */
-async function meant(html: string, instruction: string, { layout, more }: { layout?: Layout; more?: object } = {}) {
+/** The id of the element smart_act has acted on. `prepare` gives the page what jsdom does not know. */
+async function meant(html: string, instruction: string, { layout, more, prepare }: { layout?: Layout; more?: object; prepare?: (page: Page) => void } = {}) {
   const { call, page } = openBrowser(html, layout && { layout });
+  prepare?.(page);
   const { matched } = await call('smart_act', { instruction, ...more });
   return page.run((ref: string) => window.__nsmElementMap[ref].deref()?.id, matched.ref);
 }
+
+const sizes = (selector: string, values: object) => ({ document }: Page) => {
+  for (const el of document.querySelectorAll(selector)) for (const [name, value] of Object.entries(values)) Object.defineProperty(el, name, { value });
+};
 
 test('links with one name and one address are one thing to click', async () => {
   assert.equal(await meant('<a id="pic" href="/p/1" aria-label="Red shoes"><img src="a.png"></a><h3><a id="title" href="/p/1">Red shoes</a></h3>', 'click Red shoes'), 'pic');
@@ -141,6 +146,29 @@ test('links with one name and one address are one thing to click', async () => {
     await assert.rejects(meant(`<a href="${a}">Open</a><a href="${b}">Open</a>`, 'click Open'), /fits 2 elements/, a);
   }
   await assert.rejects(meant('<a role="button" href="/cart">Remove</a><a role="button" href="/cart">Remove</a>', 'click Remove'), /fits 2 elements/);
+
+  // A menu made of lists, one with a list under it, and marks that only tests and styles use.
+  assert.equal(await meant('<header><ul><li><a id="top" href="/about" data-testid="about">About</a></li></ul></header><footer><ul><li><a href="/about" data-v-1a2b="">About</a></li></ul></footer>', 'click About'), 'top');
+  assert.equal(await meant('<a id="logo" href="/shop" aria-label="Shop"><img src="l.png"></a><nav><ul><li><a href="/shop">Shop</a><ul><li><a href="/n">News</a></li></ul></li></ul></nav>', 'click Shop'), 'logo');
+  // The same link three times, and the first one cannot be pressed.
+  assert.equal(await meant('<header inert><a href="/help">Help</a></header><nav><a id="menu" href="/help">Help</a></nav><footer><a href="/help">Help</a></footer>', 'click Help'), 'menu');
+});
+
+test('links with one name and one address are two things where the page says so, or where a script may take the click', async () => {
+  const twice = (link: string, [before, after] = ['<div>Anna ', '</div>']) => before + link + after + before.replace('Anna', 'Ben') + link + after;
+  for (const html of [
+    twice('<a href="/cart">Remove</a>', ['<ul><li>Anna ', '</li></ul>']),
+    twice('<a href="/cart">Remove</a>', ['<table><tr><td>Anna</td><td>', '</td></tr></table>']),
+    twice('<a href="/cart">Remove</a>'),
+    '<header><ul><li>Anna <a href="/cart">Remove</a></li></ul></header><footer><ul><li>Ben <a href="/cart">Remove</a></li></ul></footer>',
+    '<section>Anna <a href="/cart">Remove</a></section><aside>Ben <a href="/cart">Remove</a></aside>',
+    '<h3>Anna <a href="/cart">Remove</a></h3><p>Ben <a href="/cart">Remove</a></p>',
+    '<p><a href="/cart">Remove</a> Anna, <a href="/cart">Remove</a> Ben</p>',
+    // What a script reads, a handler, an address that says nothing, and that of the page that is open now.
+    ...['data-id="1" href="/cart"', 'data-method="post" href="/cart"', 'onclick="return f()" href="/cart"', '@click="f" href="/cart"', 'href="/cart#"', 'href="?"', 'href="/"', 'href="https://a.example/#top"'].map((attributes) => `<header><a ${attributes}>Remove</a></header><footer><a ${attributes}>Remove</a></footer>`),
+  ]) await assert.rejects(meant(html, 'click Remove'), /fits 2 elements/, html);
+  // Two names are two things, whatever the address.
+  await assert.rejects(meant('<header><a href="/admin">Delete user</a></header><footer><a href="/admin">Delete photo</a></footer>', 'click Delete'), /fits 2 elements/);
 });
 
 test('a copy that nobody can press now is no rival, wherever it stands', async () => {
@@ -148,40 +176,225 @@ test('a copy that nobody can press now is no rival, wherever it stands', async (
   for (const html of [
     `<div inert><button>Save</button></div>${live}`,
     `<div aria-hidden="true"><button>Save</button></div>${live}`,
-    `<button disabled>Save</button>${live}`,
-    `<fieldset disabled><button>Save</button></fieldset>${live}`,
-    `<div role="toolbar" aria-disabled="true"><button>Save</button></div>${live}`,
     `<button>Save</button><div role="dialog" aria-modal="true">${live}</div>`,
     // The one on top is the last one, and a dialog that is off counts for nothing.
     `<div role="dialog" aria-modal="true"><button>Save</button><div role="dialog" aria-modal="true">${live}</div></div>`,
     `<div role="dialog" aria-modal="true">${live}</div><div role="dialog" aria-modal="true" aria-hidden="true"><button>Save</button></div>`,
-  ]) assert.equal(await meant(html, 'click Save', { layout: { button: [0, 0, 100, 20] } }), 'live', html);
+  ]) assert.equal(await meant(html, 'click Save', { layout: { '#live': [0, 0, 100, 20], button: [0, 50, 100, 20], '[aria-modal]:not([aria-hidden])': [0, 0, 1024, 768] } }), 'live', html);
 
   const layout: Layout = { '#shown': [0, 0, 100, 20], '#live': [0, 5000, 100, 20], '#left': [-300, 0, 300, 20], '#right': [2000, 0, 300, 20], '#up': [0, -100, 100, 20] };
   // The copy is on the screen, the one that works is far below.
-  assert.equal(await meant(`<button id="shown" disabled>Save</button>${live}`, 'click Save', { layout }), 'live');
+  assert.equal(await meant(`<div inert><button id="shown">Save</button></div>${live}`, 'click Save', { layout }), 'live');
   // Menus that are pushed over the edge of the page, also one that calls itself a dialog.
   for (const html of ['<button id="left">Save</button>', '<button id="right">Save</button>', '<button id="up">Save</button>', '<div role="dialog" aria-modal="true"><button id="left">Save</button></div>']) {
     assert.equal(await meant(html + live, 'click Save', { layout }), 'live', html);
   }
 
-  const { call, page } = openBrowser(`<button id="shown" disabled>Save</button>${live}`, { layout });
+  const { call, page } = openBrowser(`<div inert><button id="shown">Save</button></div>${live}`, { layout });
   assert.equal((await call('find', { query: 'Save' })).matches[0].ref, page.refOf('#live'));
 
   // Two that work, or two of which none does, or another name: the doubt stays.
-  await assert.rejects(meant(`<button disabled>Save</button>${live}<button>Save</button>`, 'click Save'), /fits 3 elements/);
-  await assert.rejects(meant('<button disabled>Save</button><button disabled>Save</button>', 'click Save'), /fits 2 elements/);
-  await assert.rejects(meant('<button disabled>Save draft</button><button>Save copy</button>', 'click Save'), /fits 2 elements/);
+  const copy = (name: string) => `<div inert><button>${name}</button></div>`;
+  await assert.rejects(meant(`${copy('Save')}${live}<button>Save</button>`, 'click Save'), /fits 3 elements/);
+  await assert.rejects(meant(copy('Save') + copy('Save'), 'click Save'), /fits 2 elements/);
+  await assert.rejects(meant(`${copy('Save draft')}<button>Save copy</button>`, 'click Save'), /fits 2 elements/);
+  assert.equal(await meant(`${copy('Save changes')}<button id="b">Save changes</button>`, 'click Save'), 'b');
+  // One that is switched off is seen, and can be the one that is meant: in the row of the owner, in a form that is not filled in.
+  for (const off of ['<button disabled>Save</button>', '<fieldset disabled><button>Save</button></fieldset>', '<div role="toolbar" aria-disabled="true"><button>Save</button></div>']) {
+    await assert.rejects(meant(off + live, 'click Save'), /fits 2 elements/, off);
+  }
+});
+
+test('a panel that calls itself modal rules the page out only when it covers it', async () => {
+  const page = '<button id="page">Settings</button>', own = '<button id="own">Settings</button>';
+  const panel = (inside: string) => `<div id="panel" role="dialog" aria-modal="true">${inside}</div>`;
+  const at: Layout = { '#page': [0, 0, 100, 20], '#own': [300, 300, 100, 20], '#panel': [200, 200, 400, 300], '#layer': [0, 0, 1000, 700], '#wrap': [0, 0, 1000, 700] };
+  const inWindow = sizes('html', { clientWidth: 1000, clientHeight: 700 });
+  const layer = (style: string, inside = '') => `<div id="layer" style="${style}">${inside}</div>`;
+  const press = (html: string, layout = at) => meant(html, 'click Settings', { layout, prepare: inWindow });
+
+  assert.equal(await press(page + layer('position:fixed') + panel(own)), 'own');
+  assert.equal(await press(`${page}<div id="wrap" style="position:fixed">${panel(own)}</div>`), 'own');
+  assert.equal(await press(page + panel(own), { ...at, '#panel': [0, 0, 1024, 768] }), 'own');
+  // The one of the page is far below, and the one of the dialog waits below its edge.
+  assert.equal(await press(page + layer('position:fixed') + panel(own), { ...at, '#page': [0, 5000, 100, 20], '#own': [300, 2000, 100, 20] }), 'own');
+  // Another button over the dark layer, which has another name.
+  assert.equal(await press(`${page}${layer('position:fixed')}${panel(own)}<button id="chat">Chat</button>`, { ...at, '#chat': [940, 670, 50, 20] }), 'own');
+
+  for (const [html, layout] of [
+    // A bar at the bottom, a chat window, a side panel: the page beside it can be used.
+    [page + panel(own), { ...at, '#own': [300, 610, 100, 20], '#panel': [0, 600, 1000, 100] }],
+    [page + panel(own), at],
+    [page + panel(own), { ...at, '#page': [0, 5000, 100, 20] }],
+    // A layer that scrolls away with the page, one that is too small, and one that holds the page.
+    [page + layer('position:absolute') + panel(own), { ...at, '#page': [0, 5000, 100, 20] }],
+    [page + layer('position:fixed') + panel(own), { ...at, '#layer': [0, 0, 1000, 640] }],
+    [`${layer('position:fixed', page)}${panel(own)}`, { ...at, '#page': [0, 5000, 100, 20] }],
+    // Drawn over the dialog, outside of it.
+    [`${panel(own)}<div>${page}</div>`, { ...at, '#page': [300, 400, 100, 20], '#panel': [0, 0, 1024, 768] }],
+  ] as [string, Layout][]) await assert.rejects(press(html, layout), /fits 2 elements/, html);
+
+  // Two of them: the one a click gets to is on top, wherever it stands on the page.
+  const two = `<div id="low" aria-modal="true"><button id="page">Settings</button></div>${panel(own)}`;
+  assert.equal(await press(two, { ...at, '#low': [0, 0, 1024, 768], '#panel': [0, 0, 1024, 768] }), 'own');
+  // One that was left in a hidden part, and nothing else on the page is open. In a part that is switched off it is not.
+  assert.equal(await press(`${page}<div aria-hidden="true">${panel(own)}</div>`, { ...at, '#panel': [0, 0, 1024, 768] }), 'own');
+  assert.equal(await press(`${page}<div inert>${panel(own)}</div>`), 'page');
+  // The panels of the extension lie over everything and cover nothing.
+  const panels = (html: string, layout: Layout) => meant(`${html}<div id="panels"></div>`, 'click Settings', { layout: { ...layout, '#panels': [450, 600, 200, 60] }, prepare: (opened) => {
+    inWindow(opened);
+    opened.run(() => { window.__nsmPanels = document.querySelector('#panels')!; });
+  } });
+  assert.equal(await panels(page + layer('position:fixed') + panel(own), at), 'own');
+  await assert.rejects(panels(page + panel(own), { ...at, '#page': [500, 620, 100, 20] }), /fits 2 elements/);
+  await assert.rejects(panels(page, { '#page': [500, 620, 100, 20] }), /pressed nothing: <div#panels> "a panel of this extension"/);
+});
+
+test('what a click gets to, or what can be scrolled to, is a rival', async () => {
+  const live = '<button id="b">Close</button>';
+  const at: Layout = { '#a': [0, 0, 20, 20], '#b': [0, 100, 20, 20] };
+  const flat = sizes('.flat', { offsetHeight: 0 });
+  // What floats out of a box without height, seen or not, a bar that hides only sideways, and an icon.
+  for (const [html, layout] of [
+    ['<div class="flat" style="overflow:hidden"><button id="a" style="position:fixed">Close</button></div>', at],
+    ['<div class="flat" style="overflow:hidden"><button id="a" style="position:fixed">Close</button></div><i id="over"></i>', { ...at, '#over': [0, 0, 20, 20] }],
+    ['<div class="flat" style="overflow:hidden"><div style="position:absolute"><button id="a">Close</button></div></div>', { ...at, '#a': [0, 5000, 20, 20] }],
+    ['<div class="flat" style="overflow-x:clip"><button id="a">Close</button></div>', { ...at, '#a': [0, 5000, 20, 20] }],
+    ['<svg id="a" role="button" aria-label="Close" style="display:block;overflow:hidden"></svg>', at],
+  ] as [string, Layout][]) await assert.rejects(meant(html + live, 'click Close', { layout, prepare: (page) => { flat(page); sizes('svg', { getClientRects: () => [{}] })(page); } }), /fits 2 elements/, html);
+  assert.equal(await meant(`<div class="flat" style="overflow:hidden;position:relative"><button id="a" style="position:absolute">Close</button></div>${live}`, 'click Close', { layout: { ...at, '#a': [0, 5000, 20, 20] }, prepare: flat }), 'b');
+
+  // Cards, a wide table and a list that scroll in themselves. The start of the list is found as well.
+  const box = (style: string) => `<div id="box" style="${style}"><p>Anna <button id="a">Close</button></p><p>Ben ${live}</p></div>`;
+  // One that scrolls in one direction says `auto` for both.
+  const both = 'overflow-x:auto;overflow-y:auto';
+  const wide = sizes('#box', { scrollWidth: 4000, clientWidth: 1000, scrollHeight: 200, clientHeight: 200 });
+  const long = sizes('#box', { scrollWidth: 1000, clientWidth: 1000, scrollHeight: 4000, clientHeight: 200 });
+  for (const [a, prepare] of [[[3000, 0, 20, 20], wide], [[-900, 0, 20, 20], wide], [[0, -100, 20, 20], long], [[0, -900, 20, 20], long]] as [Layout[string], typeof wide][]) {
+    await assert.rejects(meant(box(both), 'click Close', { layout: { ...at, '#a': a }, prepare }), /fits 2 elements/, String(a));
+  }
+  // Pushed aside in a box that does not scroll, or not that way, or fixed to the window.
+  for (const [html, a, prepare] of [
+    [box('overflow-x:hidden'), [3000, 0, 20, 20], wide],
+    [box(both), [-100, 0, 20, 20], long],
+    [box(both).replace('<p>', '<p style="position:fixed">'), [-100, 0, 20, 20], wide],
+  ] as [string, Layout[string], typeof wide][]) assert.equal(await meant(html, 'click Close', { layout: { ...at, '#a': a }, prepare }), 'b', html);
+
+  // A page that is read from right to left goes on to the left.
+  const far: Layout = { ...at, '#a': [-900, 0, 20, 20] };
+  const page = sizes('html', { scrollWidth: 3000, clientWidth: 1000 });
+  await assert.rejects(meant(`<body dir="rtl"><button id="a">Close</button>${live}</body>`, 'click Close', { layout: far, prepare: page }), /fits 2 elements/);
+  assert.equal(await meant(`<button id="a">Close</button>${live}`, 'click Close', { layout: far, prepare: page }), 'b');
+});
+
+test('a control that is drawn by the page itself, or only when the pointer comes, is there', async () => {
+  // Both the switch of a form and the plain box are called so.
+  const other = '<section><input id="plain" type="checkbox" aria-label="Enabled"></section>';
+  for (const [html, size] of [
+    ['<label>Enabled <span><input id="own" type="checkbox" style="opacity:0"></span></label>', { offsetWidth: 0, offsetHeight: 0 }],
+    ['<div><input id="own" type="checkbox" aria-label="Enabled" style="opacity:0"><i></i></div>', {}],
+  ] as [string, object][]) {
+    await assert.rejects(meant(html + other, 'check Enabled', { prepare: sizes('#own', size) }), /fits 2 elements/, html);
+    assert.equal(await meant(html, 'check Enabled', { prepare: sizes('#own', size) }), 'own');
+  }
+  await assert.rejects(meant('<div>Anna <button style="opacity:0">Delete</button></div><div>Ben <button>Delete</button></div>', 'click Delete'), /fits 2 elements/);
+  await assert.rejects(meant('<div>Anna <input id="a" type="checkbox" aria-label="Pick" style="opacity:0"> Ben <input id="b" type="checkbox" aria-label="Pick"></div>', 'check Pick', { layout: { '#a': [0, 0, 20, 20], '#b': [0, 50, 20, 20] } }), /fits 2 elements/);
+  // Nobody can press these: the click goes through, or there is nothing to press.
+  assert.equal(await meant('<button style="opacity:0;pointer-events:none">Delete</button><button id="live">Delete</button>', 'click Delete'), 'live');
+  assert.equal(await meant('<button id="dot" style="opacity:0">Delete</button><button id="live">Delete</button>', 'click Delete', { prepare: sizes('#dot', { offsetWidth: 1, offsetHeight: 1 }) }), 'live');
+
+  // A field over its drawing is one thing with it, and the drawing stands for both.
+  const at: Layout = { '#drawn': [0, 0, 100, 20], '#field': [0, 0, 100, 20], '#next': [0, 100, 100, 20] };
+  for (const html of [
+    '<div><button id="drawn">City</button><select id="field" aria-label="City" style="opacity:0"></select></div>',
+    '<label><input id="field" type="checkbox" style="opacity:0"><span id="drawn" role="checkbox" aria-label="City" aria-checked="false"></span>City</label>',
+    '<div><button id="drawn">City</button><input id="field" type="file" style="opacity:0"></div>',
+  ]) assert.equal(await meant(html, 'click City', { layout: at }), 'drawn', html);
+});
+
+test('nothing is pressed when the click would get to something else, and the error says what lies on top', async () => {
+  const press = (html: string, layout: Layout, instruction = 'click Save', prepare?: (page: Page) => void) => {
+    const browser = openBrowser(html, { layout });
+    prepare?.(browser.page);
+    return { ...browser, done: browser.call('smart_act', { instruction }) };
+  };
+  const save = '<button id="save">Save</button>';
+  const at: Layout = { '#save': [0, 0, 100, 20], '#over': [0, 0, 300, 300] };
+  for (const [html, said, instruction] of [
+    [`${save}<div id="over"></div>`, /pressed nothing: <div#over> \[ref_\d+\] lies on top of button "Save" \[ref_\d+\]/],
+    [`${save}<button id="over">Delete all</button>`, /<button#over> "Delete all" \[ref_\d+\] lies on top/],
+    // A field that belongs to something else, though nobody sees it.
+    [`<form>${save}<input id="over" type="file" aria-label="Picture" style="opacity:0"><button>Send</button></form>`, /<input#over> "Picture"/],
+    [`<div>${save}<input id="over" aria-label="Save"></div>`, /<input#over> "Save"/],
+    // Another button in the middle of what is meant.
+    ['<a id="save" href="/a">Anna <button id="over">Delete</button></a>', /<button#over> "Delete"/, 'click Anna'],
+    ['<label id="over">I agree to the <a id="save" href="/t" style="pointer-events:none">terms</a><input type="checkbox"></label>', /<label#over>/, 'click terms'],
+    [`${save}<div id="over"></div>`, /pressed nothing/, 'right-click Save'],
+    [`${save}<div id="over"></div>`, /pressed nothing/, 'double-click Save'],
+  ] as [string, RegExp, string?][]) {
+    const { done, mouse } = press(html, at, instruction);
+    await assert.rejects(done, said, html);
+    assert.deepEqual([...mouse('mouseMoved'), ...mouse('mousePressed')], [], html);
+  }
+
+  // The element, a part of it, its label, and a field nobody sees over its own drawing.
+  for (const [html, instruction] of [
+    [save], ['<button id="save">Save <b id="over">now</b></button>', 'click Save now'],
+    ['<a id="save" href="/a"><span id="over" role="button">Save</span></a>'],
+    ['<input id="save" type="checkbox" aria-label="Save"><label id="over" for="save">Save</label>'],
+    ['<label id="over">Dark <span id="save" role="switch" aria-label="Save" style="pointer-events:none"></span><input type="checkbox"></label>'],
+    [`<div>${save}<input id="over" type="file" style="opacity:0"></div>`],
+  ]) {
+    const { done, clicks } = press(html, at, instruction);
+    await done;
+    assert.equal(clicks().length, 1, html);
+  }
+  // In a component the text is handed over to the button, whether the page can look into it or not.
+  for (const mode of ['open', 'closed'] as const) {
+    const { done, clicks } = press('<x-button><span id="over">Save</span></x-button>', at, 'click Save', ({ document }) => {
+      document.querySelector('x-button')!.attachShadow({ mode }).innerHTML = '<button id="save" aria-label="Save"><slot></slot></button>';
+      document.defaultView!.customElements.define('x-button', class extends document.defaultView!.HTMLElement {});
+    });
+    await done;
+    assert.equal(clicks().length, 1, mode);
+  }
+  // The middle of a link over two lines lies between its parts.
+  const lines = press('<p id="text">Read <a id="save" href="/a">the whole story</a></p>', { '#save': [0, 0, 300, 40], '#text': [0, 0, 300, 40] }, 'click the whole story', (page) => {
+    sizes('#save', { getClientRects: () => [new page.window.DOMRect(200, 0, 100, 20), new page.window.DOMRect(0, 20, 120, 20)] })(page);
+  });
+  await lines.done;
+  assert.deepEqual(lines.clicks(), [[60, 30]]);
+  // The pointer may rest on what lies on top.
+  const { done, clicks } = press(`${save}<div id="over"></div>`, at, 'hover Save');
+  await done;
+  assert.deepEqual(clicks(), []);
+
+  // Something comes up when the pointer gets there, or the element goes away.
+  for (const [change, said] of [
+    [(document: Document) => { document.querySelector('.menu')!.id = 'menu'; }, /pressed nothing: <div#menu>/],
+    [(document: Document) => document.querySelector('#save')!.remove(), /pressed nothing: the page did not say/],
+  ] as const) {
+    const late = openBrowser(`${save}<div class="menu"></div>`, {
+      layout: { ...at, '#menu': [0, 0, 300, 300] },
+      reply: (method, { type }) => { if (method === 'Input.dispatchMouseEvent' && type === 'mouseMoved') change(late.document); },
+    });
+    await assert.rejects(late.call('smart_act', { instruction: 'click Save' }), said);
+    assert.deepEqual(late.clicks(), []);
+  }
+  // An agent that says itself where to press is only warned.
+  const own = openBrowser(`${save}<div id="over"></div>`, { layout: at });
+  assert.match((await own.call('computer', { action: 'left_click', ref: own.page.refOf('#save') })).occlusionWarning, /covered by <div#over>/);
+  assert.equal(own.clicks().length, 1);
 });
 
 test('what is squeezed to nothing, faded out or behind an open <dialog> cannot be pressed', async () => {
   const live = '<button id="live">Menu</button>';
-  const press = async (html: string) => {
-    const { call, page } = openBrowser(html, { layout: { button: [0, 0, 100, 20] } });
+  const press = async (html: string, layout: Layout = {}) => {
+    const { call, page } = openBrowser(html, { layout: { ...layout, button: [0, 0, 100, 20] } });
     const { document, Element } = page.window;
     for (const flat of document.querySelectorAll('.flat')) Object.defineProperty(flat, 'offsetHeight', { value: 0 });
     // What jsdom does not know.
-    Element.prototype.checkVisibility = function (options?: CheckVisibilityOptions) { return !(options?.opacityProperty && this.closest('#faded')); };
+    Element.prototype.checkVisibility = function (options?: CheckVisibilityOptions) { return !this.closest('#gone') && !(options?.opacityProperty && this.closest('#faded')); };
     const { matches } = Element.prototype;
     Object.assign(Element.prototype, { matches(this: Element, selector: string) { return selector === ':modal' ? this.id === 'modal' : matches.call(this, selector); } });
     const { matched } = await call('smart_act', { instruction: 'click Menu' });
@@ -190,9 +403,14 @@ test('what is squeezed to nothing, faded out or behind an open <dialog> cannot b
   for (const html of [
     `<nav class="flat" style="overflow:hidden"><button>Menu</button></nav>${live}`,
     `<nav id="faded"><button>Menu</button></nav>${live}`,
-    `${live}<div id="faded" role="dialog" aria-modal="true"><button>Menu</button></div>`,
+    `${live}<div id="faded" style="pointer-events:none" role="dialog" aria-modal="true"><button>Menu</button></div>`,
     `<button>Menu</button><dialog open id="modal">${live}</dialog>`,
   ]) assert.ok(await press(html), html);
+  // Far below nobody sees whether a click gets there: when it goes through, or when nothing is drawn, it does not.
+  const below: Layout = { 'nav button': [0, 5000, 100, 20] };
+  assert.ok(await press(`<nav id="faded" style="pointer-events:none"><button>Menu</button></nav>${live}`, below));
+  assert.ok(await press(`<nav id="gone"><button>Menu</button></nav>${live}`, below));
+  await assert.rejects(press(`<nav id="faded"><button>Menu</button></nav>${live}`, below), /fits 2 elements/);
   // What floats out of a box without height is there, and a dialog beside the page leaves the page as it is.
   const boxless = ['', 'overflow:hidden;display:contents', 'overflow:hidden;display:inline'].map((style) => `<nav class="flat" style="${style}"><button>Menu</button></nav>${live}`);
   for (const html of [...boxless, `<button>Menu</button><dialog open>${live}</dialog>`]) {
@@ -209,6 +427,12 @@ test('of a field and a button with one name a verb of pressing means the button,
   // A switched off button is still the one that is meant.
   await assert.rejects(meant('<input aria-label="Search"><button disabled>Search</button>', 'click Search'), /disabled/);
   assert.equal(await meant(search, 'click the Search field'), 'field');
+  // Of the two only one can be pressed now: the button that has opened the dialog is behind it, or its menu is closed.
+  const over: Layout = { '#open': [0, 0, 100, 20], '#field': [100, 100, 100, 20], '#panel': [0, 0, 1024, 768] };
+  assert.equal(await meant('<header><button id="open">Search</button></header><div id="panel" role="dialog" aria-modal="true"><input id="field" aria-label="Search"></div>', 'click Search', { layout: over }), 'field');
+  assert.equal(await meant('<input id="field" aria-label="Search"><div inert><button>Search</button></div>', 'click Search'), 'field');
+  // "open" presses as well, though it does not choose.
+  assert.equal(await meant('<button id="reports">Reports</button>', 'open Reports'), 'reports');
 
   const news = '<input id="field" aria-label="Email"><label><input id="box" type="checkbox"> Email</label>';
   for (const instruction of ['type "a" in Email', 'enter a into Email', 'fill Email with a', 'введи a в Email']) assert.equal(await meant(news, instruction), 'field', instruction);
@@ -228,13 +452,16 @@ test('of a field and a button with one name a verb of pressing means the button,
   assert.deepEqual([matched.role, matched.name], ['button', 'Search']);
 });
 
-test('a word that names a kind decides between names, and the very name comes first', async () => {
-  assert.equal(await meant('<a href="/help">Search help</a><button id="b">Search products</button><a href="/tips">Search tips</a>', 'click the Search button'), 'b');
-  assert.equal(await meant('<a id="a" href="/buy">Buy tickets</a><button>Buy now</button>', 'click the Buy link'), 'a');
+test('a word that names a kind decides between two of one name, and the very name comes first', async () => {
+  assert.equal(await meant('<a href="/save">Save changes</a><button id="b">Save changes</button>', 'click the Save button'), 'b');
+  assert.equal(await meant('<a id="a" href="/d">Delete</a><button>Delete all data</button>', 'click the Delete button'), 'a');
   // "Search" and "menu" are names as well as kinds.
   assert.equal(await meant('<button>Advanced search</button><button id="b">Search</button>', 'click the Search button'), 'b');
   assert.equal(await meant('<button>Open menu</button><button id="b">Menu</button>', 'нажми кнопку Menu'), 'b');
   await assert.rejects(meant('<button>Search products</button><button>Search orders</button><a href="/help">Search help</a>', 'click the Search button'), /fits 3 elements/);
+  // Under different names it says too little: a link can look like the button that is meant.
+  await assert.rejects(meant('<a href="/d">Delete this row</a><button>Delete all data</button>', 'click the Delete button'), /fits 2 elements.*Delete all data.*Delete this row/);
+  await assert.rejects(meant('<a href="/buy">Buy tickets</a><button>Buy now</button>', 'click the Buy link'), /fits 2 elements/);
 });
 
 test('a refusal says where each one stands, as far as the page says it', async () => {
