@@ -311,7 +311,9 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
         ? t('ask_risky', { place, what: context.targetLabel })
         : typings.length && !presses.length
           ? t('ask_typing', { place, field: typings.map((name) => cut(name)).join(', ') })
-          : t('ask_risky', { place, what: [...what ? [cut(what.trim())] : [], ...typings.map((name) => cut(name))].join(', ') });
+          : presses.length && !typings.length
+            ? t('ask_press', { place, what: cut(what.trim()) })
+            : t('ask_risky', { place, what: [...what ? [cut(what.trim())] : [], ...typings.map((name) => cut(name))].join(', ') });
       return ask('Potentially irreversible or financial action detected', summary, theCall(), covers);
     }
   }

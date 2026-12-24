@@ -244,6 +244,23 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     unseenIn = (/^https?:/.test(src) ? src : location.href).split(/[?#]/)[0];
     return null;
   };
+  /** Title of a dialog from its label, labelledby or heading, so two dialogs with a "Delete" button ask separately. */
+  const dialogTitle = (dialog: Element) => {
+    const tidy = (src: Element, raw: string | null | undefined) =>
+      (window.__nsmRedactText?.(src, raw || '') ?? raw ?? '').replace(/\s+/g, ' ').trim();
+    const byLabel = tidy(dialog, dialog.getAttribute('aria-label'));
+    if (byLabel) return byLabel;
+    const ids = (dialog.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+    const byIds = ids
+      .map((id) => document.getElementById(id))
+      .filter((node): node is HTMLElement => Boolean(node))
+      .map((node) => tidy(node, node.textContent))
+      .filter(Boolean)
+      .join(' ');
+    if (byIds) return byIds;
+    const heading = dialog.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]');
+    return heading ? tidy(heading, heading.textContent) : '';
+  };
   /** What kind of thing it is, and the parts of the page it stands in. */
   const at = (el: Element) => {
     const parts = {
@@ -254,7 +271,16 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
       footer: 'footer, [role="contentinfo"]',
     };
     const kind = el.getAttribute('role') || (el.matches('a[href]') ? 'link' : el.matches(BUTTONS) ? 'button' : el.tagName.toLowerCase());
-    return [kind, ...Object.entries(parts).flatMap(([part, selector]) => (el.closest(selector) ? [part] : []))].join(', ');
+    return [
+      kind,
+      ...Object.entries(parts).flatMap(([part, selector]) => {
+        const found = el.closest(selector);
+        if (!found) return [];
+        if (part !== 'dialog') return [part];
+        const title = dialogTitle(found).slice(0, 80);
+        return [title ? `dialog "${title}"` : 'dialog'];
+      }),
+    ].join(', ');
   };
   const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {

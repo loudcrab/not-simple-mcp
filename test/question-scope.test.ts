@@ -133,7 +133,7 @@ test('the question about typing says how far a longer answer goes, and names the
   const env = await browser(['deny']);
   await env.run(type(SENTENCES[0]));
   const { summary, detailPreview } = env.questions[0];
-  assert.equal(summary, 'Sensitive action on a.example: typing in "Message". A longer permission is for any text in this field.');
+  assert.equal(summary, 'Sensitive action on a.example: typing in "Message". A longer permission is for any text in every field "Message" in this part of the page.');
   assert.match(detailPreview, /text: Thanks, I will send the report tomorrow\./);
 });
 
@@ -170,4 +170,37 @@ test('a number in brackets is always shown, and for paying, deleting and sending
     env.permissions.approvals.addSurface({ show: () => { env.at('pay').textContent = second; }, hide: () => {} });
     assert.match(await env.run(click('pay', first)), /asked about/);
   }
+});
+
+test('the question about a button says how far a longer answer goes, and dialog titles tell two dialogs apart', async () => {
+  const env = await browser(['deny']);
+  await env.run(click('send'));
+  assert.equal(
+    env.questions[0].summary,
+    'Sensitive action on a.example: "Send". A longer permission is for every "Send" button in this part of the page, for example in each row of a list.'
+  );
+
+  // Two dialogs with different titles: aria-label, aria-labelledby and heading.
+  const DIALOGS = `<title>Shop</title><main>
+    <div role="dialog" aria-label="Delete file?"><button id="d1">Delete</button></div>
+    <div role="dialog" aria-label="Delete project?"><button id="d2">Delete</button></div>
+    <dialog open aria-labelledby="t3"><span id="t3">Remove draft?</span><button id="d3">Delete</button></dialog>
+    <dialog open><h2>Remove workspace?</h2><button id="d4">Delete</button></dialog></main>`;
+  const d = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? DIALOGS : undefined) });
+  await d.permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await d.openTab('https://a.example/');
+  await d.call('read_page', { tabId, filter: 'all' });
+  const { refOf } = d.pageOf(tabId);
+  d.questions.length = 0;
+  for (const id of ['d1', 'd1', 'd2', 'd3', 'd4']) {
+    await d.call('computer', { tabId, action: 'left_click', ref: refOf(`#${id}`) });
+  }
+  assert.equal(d.questions.length, 4);
+  const targets = d.questions.map((q) => /target=(.*)/.exec(q.detailPreview)?.[1]);
+  assert.deepEqual(targets, [
+    '"Delete" (button, dialog "Delete file?")',
+    '"Delete" (button, dialog "Delete project?")',
+    '"Delete" (button, dialog "Remove draft?")',
+    '"Delete" (button, dialog "Remove workspace?")',
+  ]);
 });
