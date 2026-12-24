@@ -14,16 +14,47 @@ async function run<Args extends unknown[], Result>(world: 'MAIN' | 'ISOLATED', t
   return withoutSecret(tabId, result, held);
 }
 
+/** Holds aside binary `{ base64, mimeType }` blobs so IPC never copies megabytes of images or PDFs through the page. */
+function detachBinary(value: unknown, kept: { target: Record<string, unknown>; base64: string }[]): unknown {
+  if (Array.isArray(value)) return value.map((item) => detachBinary(item, kept));
+  if (!value || typeof value !== 'object') return value;
+  const copy: Record<string, unknown> = {};
+  const obj = value as Record<string, unknown>;
+  const hasBinary = typeof obj.base64 === 'string' && typeof obj.mimeType === 'string';
+  for (const [k, v] of Object.entries(obj)) {
+    if (hasBinary && k === 'base64') copy[k] = '';
+    else copy[k] = detachBinary(v, kept);
+  }
+  if (hasBinary) kept.push({ target: copy, base64: obj.base64 as string });
+  return copy;
+}
+
+function attachBinary(value: unknown, orig: unknown): unknown {
+  if (Array.isArray(value) && Array.isArray(orig)) return value.map((item, i) => attachBinary(item, orig[i]));
+  if (!value || typeof value !== 'object' || !orig || typeof orig !== 'object') return value;
+  const v = value as Record<string, unknown>;
+  const o = orig as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  const hasBinary = typeof o.base64 === 'string' && typeof o.mimeType === 'string';
+  for (const [k, item] of Object.entries(v)) {
+    out[k] = hasBinary && k === 'base64' ? o.base64 : attachBinary(item, o[k]);
+  }
+  return out;
+}
+
 /** For everything that comes from a page: it may show the value a person typed anywhere, and only that very document knows it. */
-export async function withoutSecret<Result>(tabId: number, result: Result, held?: string): Promise<Result> {
+export async function withoutSecret<Result>(tabId: number, result: Result, held?: string, timeoutMs?: number): Promise<Result> {
   await loadPageMarks();
   held ??= heldDocument(tabId);
   if (!held || !result) return result;
+  const kept: { target: Record<string, unknown>; base64: string }[] = [];
+  const payload = typeof result === 'object' ? detachBinary(result, kept) : result;
   const target = { tabId, documentIds: [held] };
-  const clean = () => chrome.scripting.executeScript({ target, func: hideInResult, args: [result] });
-  const frames = await inTab(tabId, 'Checking the answer of the page', clean).catch(() => null);
+  const clean = () => chrome.scripting.executeScript({ target, func: hideInResult, args: [payload] });
+  const frames = await inTab(tabId, 'Checking the answer of the page', clean, timeoutMs).catch(() => null);
   if (!frames?.[0]?.result) throw new Error('The action ran, but the page changed before its answer could be checked for the value the person typed. Look at the page again.');
-  return frames[0].result as Result;
+  const checked = frames[0].result;
+  return (kept.length ? attachBinary(checked, result) : checked) as Result;
 }
 
 /** For a tab in an answer: its title and address come from Chrome, so its page has not looked at them yet. */

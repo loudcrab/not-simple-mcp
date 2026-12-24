@@ -98,6 +98,55 @@ async function fillIn(value = VALUE) {
   await result;
 }
 
+function repeatInTab(shown: string) {
+  const url = `${SITE}/login/${encodeURIComponent(shown)}`;
+  page.window.history.pushState(null, '', url);
+  page.document.title = `Hello ${shown}`;
+  return Object.assign(tabs.get(tabId)!, { title: page.document.title, url, active: true });
+}
+
+test('UI_GET_STATE checks session tab titles, URLs, and activeTabUrl for typed values', async () => {
+  await fillIn();
+  repeatInTab(VALUE);
+  const state = (await ask({ type: 'UI_GET_STATE' })) as { activeTabUrl: string; sessions: { tabs: { title: string; url: string }[] }[] };
+  assert.deepEqual(formsIn(state), [], `UI_GET_STATE leaked: activeTabUrl=${state.activeTabUrl} tabs=${JSON.stringify(state.sessions[0]?.tabs)}`);
+  assert.match(state.activeTabUrl, /^https:\/\/bank\.example\/login\/\[REDACTED\]$/);
+});
+
+test('permission questions and OS notifications check tab.url while site decisions still use the real URL', async () => {
+  await fillIn();
+  repeatInTab(VALUE);
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'strict_ask' } });
+  const pending = call(me, 'form_input', { tabId, selector: '#city', value: 'Bergen' }).catch((e: Error) => e.message);
+  await settle();
+  const queueMsg = toExtension.findLast((m) => m.type === 'APPROVAL_QUEUE_UPDATED');
+  const notifs = [...notifications.values()];
+  await worker.answer('deny');
+  await pending;
+  assert.deepEqual(formsIn({ queueMsg, notifs }), [], `question/notification leaked: ${JSON.stringify({ queueMsg, notifs })}`);
+
+  // Site/path rules still inspect the real address (not the redacted one).
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot', blockedDomains: [`bank.example/login/${encodeURIComponent(VALUE)}`] } });
+  await assert.rejects(call(me, 'form_input', { tabId, selector: '#city', value: 'Bergen' }), /SecurityBlockedError/);
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { blockedDomains: [] } });
+});
+
+test('inspect_element cssCascade is checked before leaving the extension', async () => {
+  await fillIn();
+  cssRuleValue = `Hello ${VALUE}`;
+  const out = await call(me, 'inspect_element', { tabId, selector: '#echo' });
+  assert.deepEqual(formsIn(out), [], `inspect_element cssCascade leaked: ${JSON.stringify(out)}`);
+});
+
+test('chrome_context search_history does not match query words against JSON keys or [REDACTED]', async () => {
+  await fillIn('redfox-title-99');
+  const secretEntry = { title: 'Hello redfox-title-99', url: `${SITE}/redfox-title-99`, visitCount: 1, lastVisitTime: Date.now() };
+  Object.assign(fake, { history: { search: async ({ text }: { text: string }) => (secretEntry.url.includes(text) ? [secretEntry] : []) } });
+  const byRed = (await call(me, 'chrome_context', { action: 'search_history', query: 'red' })) as { count: number; items: unknown[] };
+  const byTitle = (await call(me, 'chrome_context', { action: 'search_history', query: 'title' })) as { count: number; items: unknown[] };
+  assert.deepEqual({ byRed: byRed.count, byTitle: byTitle.count }, { byRed: 0, byTitle: 0 }, JSON.stringify({ byRed, byTitle }));
+});
+
 test('typed values in URLs are hidden across canonical percent encoding, mixed-case non-ASCII, and query plus signs', async () => {
   const valQuote = "pass'word 42";
   await fillIn(valQuote);

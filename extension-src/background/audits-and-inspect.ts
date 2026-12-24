@@ -277,11 +277,19 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
 
 /** What the query has found only by a hidden value is left out: the answer would tell the value. */
 async function foundWithoutSecrets<Item extends object>(items: Item[], query: string): Promise<Item[]> {
-  const words = query.toLowerCase().split(/\s+/);
+  const words = query ? query.toLowerCase().split(/\s+/) : [];
   const shown = await withoutAnySecret(items);
+  const visible = (item: Item) =>
+    (['title', 'url', 'filename'] as const)
+      .map((key) => (item as Record<string, unknown>)[key])
+      .filter((v): v is string => typeof v === 'string')
+      .map((v) => v.split(REDACTED).join(' '))
+      .join('\n')
+      .toLowerCase();
   return shown.filter((item, i) => {
-    const text = JSON.stringify(item);
-    return text === JSON.stringify(items[i]) || words.every((word) => text.toLowerCase().includes(word));
+    if (words.length === 0 || JSON.stringify(item) === JSON.stringify(items[i])) return true;
+    const text = visible(item);
+    return words.every((word) => text.includes(word));
   });
 }
 
