@@ -270,3 +270,49 @@ test('a reset together with other settings sets them afterwards', async () => {
   assert.equal((await emulate({ preset: 'reset' })).applied, undefined);
   await assert.rejects(emulate({ preset: 'reset', timezone: 'Mars/Base' }), /Mars\/Base.*was reset/);
 });
+
+test('reset succeeds when Chrome restricts timezone and locale overrides to trusted clients, and explicit calls explain it plainly', async () => {
+  let failCpu = false;
+  const { emulate, sent } = await browser((method) => {
+    if (method === 'Emulation.setTimezoneOverride') {
+      throw new Error('{"code":-32000,"message":"Timezone override is only available to trusted clients"}');
+    }
+    if (method === 'Emulation.setLocaleOverride') {
+      throw new Error('{"code":-32000,"message":"Locale override is only available to trusted clients"}');
+    }
+    if (failCpu && method === 'Emulation.setCPUThrottlingRate') {
+      throw new Error('no such agent');
+    }
+    return {};
+  });
+
+  await emulate({ colorScheme: 'dark', userAgent: 'Bot/1' });
+  const resetRes = (await emulate({ preset: 'reset' })) as { reset?: boolean; applied?: string[] };
+  assert.equal(resetRes.reset, true);
+  assert.equal(resetRes.applied, undefined);
+  assert.deepEqual(sent('Emulation.setUserAgentOverride').at(-1), { userAgent: '' });
+  assert.deepEqual(sent('Emulation.setEmulatedMedia').at(-1), { features: [] });
+
+  // Prior settings must not come back after the reset.
+  await emulate({ reducedMotion: true });
+  assert.deepEqual(sent('Emulation.setEmulatedMedia').at(-1), {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+
+  // Combining reset with another supported setting succeeds.
+  const combo = (await emulate({ preset: 'reset', colorScheme: 'light' })) as { reset?: boolean; applied?: string[] };
+  assert.equal(combo.reset, true);
+  assert.deepEqual(combo.applied?.map((a) => a.split('=')[0]), ['media']);
+
+  // Explicit timezone and locale fail with a clear explanation that this Chrome refuses them to extensions.
+  await assert.rejects(emulate({ timezone: 'Asia/Tokyo' }), /Chrome does not allow extensions.*timezone/i);
+  const uaBeforeLocale = sent('Emulation.setUserAgentOverride').length;
+  await assert.rejects(emulate({ locale: 'de-DE' }), /Chrome does not allow extensions.*locale/i);
+  assert.equal(sent('Emulation.setUserAgentOverride').length, uaBeforeLocale);
+
+  // Another reset failure still rejects and only reports the real failure.
+  failCpu = true;
+  const err: Error = await emulate({ preset: 'reset' }).then(() => assert.fail(), (e) => e);
+  assert.match(err.message, /setCPUThrottlingRate.*no such agent/);
+  assert.doesNotMatch(err.message, /setTimezoneOverride|setLocaleOverride/);
+});

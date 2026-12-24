@@ -4,7 +4,7 @@ import { defineTool, freeObject } from '../define.ts';
 export const emulate_environment = defineTool({
   name: 'emulate_environment',
   description:
-    'Per-tab CDP device/network/CPU/geo/theme emulation (mobile/tablet/desktop/reset presets, Slow 3G/Offline, dark mode, geolocation, timezone, locale, userAgent).',
+    'Per-tab CDP device/network/CPU/geo/theme emulation (mobile/tablet/desktop/reset presets, Slow 3G/Offline, dark mode, geolocation, userAgent). timezone and locale are refused by newer Chrome versions for extensions (trusted clients only).',
   scope: 'tab',
   risk: 'safe_read',
   pageContent: false,
@@ -24,8 +24,8 @@ export const emulate_environment = defineTool({
       longitude: z.number().optional(),
       accuracy: z.number().optional(),
     }).optional(),
-    timezone: z.string().optional(),
-    locale: z.string().optional(),
+    timezone: z.string().describe('IANA timezone ID (e.g. "Europe/Berlin"). Newer Chrome refuses timezone overrides to extensions.').optional(),
+    locale: z.string().describe('BCP-47 locale (e.g. "de-DE"). Newer Chrome refuses locale overrides to extensions.').optional(),
     userAgent: z.string().optional(),
   },
   hidden: {

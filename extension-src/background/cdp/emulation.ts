@@ -22,6 +22,9 @@ const VIEWPORT_PRESETS: Record<
 };
 
 const wrongArgument = (message: string) => new NsmError('INVALID_ARGS', message);
+const RESTRICTED_IN_CHROME = new Set(['Emulation.setTimezoneOverride', 'Emulation.setLocaleOverride']);
+const isTrustedClientOnly = (err: unknown) =>
+  /only available to trusted clients/i.test(err instanceof Error ? err.message : String(err));
 
 /** Chrome may accept an override that the page does not show, so the page is asked. */
 async function confirm(session: CdpSession, tabId: number, setting: string, expression: string, wanted: string) {
@@ -40,7 +43,16 @@ async function setTimezone(session: CdpSession, tabId: number, timezoneId: strin
   } catch {
     throw wrongArgument(`timezone '${timezoneId}' is not known; use a name like Europe/Berlin`);
   }
-  await session.sendCommand(tabId, 'Emulation.setTimezoneOverride', { timezoneId });
+  try {
+    await session.sendCommand(tabId, 'Emulation.setTimezoneOverride', { timezoneId });
+  } catch (err) {
+    if (isTrustedClientOnly(err)) {
+      throw new Error(
+        'This Chrome does not allow extensions to override timezone (Emulation.setTimezoneOverride is restricted to trusted clients)'
+      );
+    }
+    throw err;
+  }
   await confirm(session, tabId, `timezone '${timezoneId}'`, `[${days}].map((day) => new Date(day).toLocaleString('en-US')).join()`, wanted);
 }
 
@@ -50,7 +62,16 @@ async function setLocale(session: CdpSession, tabId: number, locale: string) {
     known = Intl.DateTimeFormat.supportedLocalesOf(locale);
   } catch {}
   if (!known.length) throw wrongArgument(`locale '${locale}' is not known; use a name like de-DE`);
-  await session.sendCommand(tabId, 'Emulation.setLocaleOverride', { locale });
+  try {
+    await session.sendCommand(tabId, 'Emulation.setLocaleOverride', { locale });
+  } catch (err) {
+    if (isTrustedClientOnly(err)) {
+      throw new Error(
+        'This Chrome does not allow extensions to override locale (Emulation.setLocaleOverride is restricted to trusted clients)'
+      );
+    }
+    throw err;
+  }
   const { locale: wanted } = new Intl.DateTimeFormat(locale).resolvedOptions();
   await confirm(session, tabId, `locale '${locale}'`, 'Intl.DateTimeFormat().resolvedOptions().locale', wanted);
 }
@@ -95,7 +116,14 @@ async function reset(session: CdpSession, tabId: number, emulated: Map<number, E
   // Also when Chrome refuses a part: a later call must not bring anything back.
   if (emulated.has(tabId)) emulated.set(tabId, {});
   const failed: string[] = [];
-  await Promise.all(steps.map(([method, params]) => session.sendCommand(tabId, method, params).catch((err: Error) => failed.push(`${method}: ${err.message}`))));
+  await Promise.all(
+    steps.map(([method, params]) =>
+      session.sendCommand(tabId, method, params).catch((err: Error) => {
+        if (RESTRICTED_IN_CHROME.has(method) && isTrustedClientOnly(err)) return;
+        failed.push(`${method}: ${err.message}`);
+      })
+    )
+  );
   if (failed.length) throw new Error(`Not everything was reset: ${failed.join('; ')}`);
   emulated.delete(tabId);
 }

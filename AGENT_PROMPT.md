@@ -79,7 +79,7 @@ The usual fields of each tool. `tools/list` has all of them with their meaning. 
 31. `network_intercept`: `{ tabId, action: "add"|"mock"|"block"|"list"|"remove"|"clear"|"set_extra_headers", urlPattern?, method?, routeAction?: "fulfill"|"abort"|"modify_headers", status?, headers?, extraHeaders?, injectTraceparent?, body?, errorReason?, delayMs?, routeId? }`
 32. `set_logpoints`: `{ tabId, action: "add"|"list"|"remove"|"clear", urlPattern?, lineNumber?, columnNumber?, expression?, condition?, logpointId? }`
 33. `wipe_logs`: `{ tabId, clearConsole?, clearNetwork?, clearDialogs?, clearTraces?, clearSnapshotCache?, preserveLog? }`
-34. `emulate_environment`: `{ tabId, preset?: "mobile"|"tablet"|"desktop"|"desktop_hd"|"reset", width?, height?, deviceScaleFactor?, mobile?, network?: "none"|"offline"|"slow_3g"|"fast_3g"|"4g", cpuThrottlingRate?, colorScheme?: "dark"|"light", reducedMotion?, geolocation?, timezone?, locale?, userAgent? }`
+34. `emulate_environment`: `{ tabId, preset?: "mobile"|"tablet"|"desktop"|"desktop_hd"|"reset", width?, height?, deviceScaleFactor?, mobile?, network?: "none"|"offline"|"slow_3g"|"fast_3g"|"4g", cpuThrottlingRate?, colorScheme?: "dark"|"light", reducedMotion?, geolocation?, timezone?, locale?, userAgent? }` — newer Chrome refuses `timezone` and `locale` overrides to extensions.
 35. `configure_webauthn`: `{ tabId, action: "enable"|"add_credential"|"list_credentials"|"clear_credentials"|"set_user_verified"|"disable", protocol?: "ctap2"|"u2f", transport?: "internal"|"usb"|"nfc"|"ble", hasResidentKey?, hasUserVerification?, isUserVerified?, automaticPresenceSimulation? }`
 36. `resize_window`: `{ tabId, width, height }`
 
