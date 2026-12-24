@@ -110,8 +110,12 @@ export class Dialogs {
     return { tabId, responded: true, accept: Boolean(accept) };
   }
 
-  getLastDialog(tabId: number) {
-    return this.lastDialogs.get(tabId) || null;
+  async getLastDialog(tabId: number) {
+    const last = this.lastDialogs.get(tabId);
+    if (!last) return null;
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab || this.session.closedSite({ ...tab, url: last.url || tab.url })) return null;
+    return last;
   }
 
   forgetLast(tabId: number) {

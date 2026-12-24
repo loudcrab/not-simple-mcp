@@ -241,7 +241,7 @@ export class NavigationTools {
       return this.ctx.cdp.respondToDialog(tabId, { accept: args.accept, promptText: args.promptText });
     }
     if (action === 'get_last') {
-      return { tabId, dialog: this.ctx.cdp.getLastDialog(tabId) };
+      return { tabId, dialog: await this.ctx.cdp.getLastDialog(tabId) };
     }
     throw new Error(`Unknown handle_dialog action: ${action}`);
   }

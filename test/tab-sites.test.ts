@@ -309,7 +309,7 @@ test('a plan in Autopilot opens nothing for later', async () => {
 
 test('console, network logs and read_network_body give nothing from a refused or closed site', async () => {
   const SECRET = 'account4711';
-  const BANK = 'https://www.paypal.com/';
+  const BANK = 'https://www.chase.com/';
   const setup = async (decision: ApprovalDecision = 'deny', blockedDomains: string[] = []) => {
     const person = { answers: decision };
     const env = openBrowser({
@@ -391,7 +391,7 @@ test('console, network logs and read_network_body give nothing from a refused or
 });
 
 test('video takes no frame of a refused or closed site, and keeps recording after returning', async () => {
-  const BANK = 'https://www.paypal.com/';
+  const BANK = 'https://www.chase.com/';
   for (const [kind, target] of [['refused', TO_NEW], ['blocked', BANK]] as const) {
     const env = await browser();
     const offscreen: string[] = [];
@@ -424,4 +424,44 @@ test('video takes no frame of a refused or closed site, and keeps recording afte
     const acked = env.commands.filter((c) => c.method === 'Page.screencastFrameAck').map((c) => c.params.sessionId);
     assert.deepEqual(acked, [1, 2, 3], kind);
   }
+});
+
+test('handle_dialog get_last hides a dialog from a refused or closed site', async () => {
+  const SECRET = 'secret-dialog-4711';
+  const env = await browser();
+  await env.outcome('navigate', { url: TO_NEW });
+  await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: SECRET, url: NEW });
+  await env.emit(env.tabId, 'Page.javascriptDialogClosed', {});
+  await env.outcome('navigate', { url: A });
+  env.questions.length = 0;
+  const out = await env.outcome('handle_dialog', { action: 'get_last' });
+  assert.ok(!out.includes(SECRET), out);
+  assert.match(out, /"dialog":null/);
+
+  // A dialog on an allowed site is still returned.
+  await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: 'hello-a', url: A });
+  await env.emit(env.tabId, 'Page.javascriptDialogClosed', {});
+  assert.match(await env.outcome('handle_dialog', { action: 'get_last' }), /hello-a/);
+});
+
+test('navigate leaves a refused site with an open dialog by cancelling it, and does not touch it on a refused move', async () => {
+  const env = await browser();
+  await env.outcome('navigate', { url: TO_NEW });
+  await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete everything?', url: NEW });
+  env.commands.length = 0;
+
+  // Reloading or going to a blocked or refused address does not dismiss the dialog.
+  assert.match(await env.outcome('navigate', { url: 'reload' }), /DialogOpenError/);
+  assert.match(await env.outcome('navigate', { url: 'https://www.chase.com/' }), /SecurityBlockedError/);
+  assert.match(await env.outcome('navigate', { url: 'https://other-new.example/' }), /PermissionDeniedError/);
+  assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), []);
+
+  // Leaving to an allowed site cancels the dialog (accept: false) and navigates away.
+  const left = await env.outcome('navigate', { url: A });
+  assert.match(left, /"status":"navigated"/);
+  assert.deepEqual(
+    env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog').map((c) => c.params),
+    [{ accept: false, promptText: undefined }]
+  );
+  assert.match(await env.outcome('get_page_text'), /text of a/);
 });

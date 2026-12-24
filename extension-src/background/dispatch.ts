@@ -150,6 +150,7 @@ export interface DispatcherDeps {
     checkSiteInTab(sessionId: string, tabId: number, url: string, context?: { agentName?: string; call?: RunningCall; cameFrom?: string }): Promise<TransitionResult>;
     settleSite(sessionId: string, tabId: number, url: string, options?: { leaving?: boolean }): void;
     closedFor(toolName: string, url: string): string | null;
+    closedInTab(tab: chrome.tabs.Tab): string | null;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
   };
@@ -160,6 +161,7 @@ export interface DispatcherDeps {
   };
   aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
+  cancelDialog(tabId: number): Promise<unknown>;
   attachDebugger(tabId: number): Promise<unknown>;
   guardForms(tabId: number): Promise<unknown>;
   held(): HeldState;
@@ -366,10 +368,12 @@ export class ToolDispatcher {
     let { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
     Object.assign(note, { agentName, url: tab.url });
-    const openDialog = this.deps.openDialog(tabId);
-    if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
-
     const wanted = withFullAddress(name, rawArgs);
+    const openDialog = this.deps.openDialog(tabId);
+    // handle_dialog is closed on an unapproved or blocked site, so leaving it with navigate cancels its dialog.
+    const leavingClosedDialog = Boolean(openDialog && name === 'navigate' && wanted.url !== 'reload' && permissions.closedInTab(tab));
+    if (openDialog && !WORKS_BEHIND_DIALOG.has(name) && !leavingClosedDialog) throw dialogError(openDialog);
+
     const goesTo = name === 'navigate' && !isHistoryStep(String(wanted.url)) ? String(wanted.url) : undefined;
     const staysHere = !ASKS_ELSEWHERE.has(name) || wanted.url === 'reload';
     const led = staysHere && (await this.assertSite(call, tabId, tab.url || '', agentName));
@@ -416,6 +420,11 @@ export class ToolDispatcher {
       }
     }
     call.throwIfStopped();
+    if (leavingClosedDialog && this.deps.openDialog(tabId)) {
+      await this.deps.cancelDialog(tabId).catch((err: unknown) => {
+        if (!/no dialog/i.test(messageOf(err))) throw err;
+      });
+    }
 
     await tabGroupManager.markRunning(sessionId);
     downloadTracker.noteTabAction(tabId);
