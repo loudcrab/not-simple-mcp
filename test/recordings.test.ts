@@ -422,6 +422,14 @@ test('a GIF recording belongs to the session that started it, also on a shared t
     return sendMessage(msg);
   };
 
+  // B44 & B47: another session cannot record frames into or clear agent-1's active GIF recording on the same tab.
+  await env.call('gif_creator', { tabId: sharedTabId, action: 'start_recording' }, 'agent-1');
+  const gifRecorder = (env.executor as unknown as { ctx: { gif: { record: (t: number, meta: { label: string }, s?: string) => Promise<void>; handle: (t: number, a: { action: 'clear' }, s?: string) => Promise<unknown> } } }).ctx.gif;
+  await gifRecorder.record(sharedTabId as number, { label: 'agent-2-click' }, 'agent-2');
+  await gifRecorder.handle(sharedTabId as number, { action: 'clear' }, 'agent-2');
+  const stoppedOwn = await env.call<{ status: string; frameCount: number }>('gif_creator', { tabId: sharedTabId, action: 'stop_recording' }, 'agent-1');
+  assert.deepEqual([stoppedOwn.status, stoppedOwn.frameCount], ['recording_stopped', 2], 'B44/B47: agent-2 must neither append frames nor clear agent-1 recording (1 start + 1 stop = 2)');
+
   // P2-12: shared tab (groupId === -1) handed from agent-1 to agent-2 does NOT pass GIF frames.
   await env.call('gif_creator', { tabId: sharedTabId, action: 'start_recording' }, 'agent-1');
   await env.call('tabs_manage_mcp', { action: 'close_group' }, 'agent-1');

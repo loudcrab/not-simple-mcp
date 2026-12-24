@@ -1163,6 +1163,7 @@ test('dialogs keep their opening site, hide text on refused or closed sites, and
     assert.match(res, /DialogOpenError/);
     assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), []);
   }
+  // B31 (P5-2): if tab moves to allowed site A while user approves navigate to another site, stillClosed re-check throws DialogOpenError and never cancels A's dialog.
   {
     const env = await browser('deny');
     await env.outcome('navigate', { url: TO_NEW });
@@ -1178,8 +1179,33 @@ test('dialogs keep their opening site, hide text on refused or closed sites, and
       },
       hide: () => {},
     });
-    await env.call('navigate', { tabId: env.tabId, url: 'https://other.example/' }).catch(() => {});
+    const res = await env.call('navigate', { tabId: env.tabId, url: 'https://other.example/' }).then(() => 'OK', (e: Error) => e.message);
+    assert.match(res, /DialogOpenError.*Allowed site confirm/, `B31: expected DialogOpenError for A, got: ${res}`);
     assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), [], 'P5-2 cancelled dialog of allowed site A');
+  }
+
+  // B32: when a call succeeds with a dialog attached (e.g. browser_batch), out.dialog is omitted if the dialog's site is closed.
+  {
+    const env = await browser('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const origSend = env.fake.debugger.sendCommand;
+    env.fake.debugger.sendCommand = (async (target: { tabId: number }, method: string, params?: Record<string, unknown>) => {
+      if (method === 'Page.navigate' && String(params?.url) === TO_NEW) {
+        await env.fake.tabs.update(target.tabId, { url: NEW });
+        await env.emit(target.tabId, 'Page.frameNavigated', { frame: { id: 'main', url: NEW } });
+        await env.emit(target.tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: SECRET, url: NEW });
+        return {};
+      }
+      return (origSend as unknown as (t: unknown, m: string, p?: unknown) => Promise<unknown>)(target, method, params);
+    }) as typeof origSend;
+    const batchOut = JSON.stringify(
+      await env.call('browser_batch', {
+        tabId: env.tabId,
+        steps: [{ tool: 'navigate', arguments: { url: TO_NEW } }],
+        stopOnError: false,
+      })
+    );
+    assert.ok(!batchOut.includes(SECRET) && !batchOut.includes('"dialog":'), `B32 leaked closed-site out.dialog in batch result: ${batchOut}`);
   }
 
   // P2-C: moving a tab between agent groups updates owner and drops dialog policy; same-session adoption keeps it; group close / ungroup drops it.
@@ -1445,13 +1471,33 @@ test('downloads are shown only for the tab page or allowed sites of this agent, 
       bytesReceived: 100,
       totalBytes: 200,
     });
+    // B37: download from blocked chase.com with an ALLOWED referrer (a.example) must still be hidden.
+    await env.fire('downloads.onCreated', {
+      id: 781,
+      url: `${BANK}export/ref_${SECRET}.pdf`,
+      finalUrl: `${BANK}export/ref_${SECRET}.pdf`,
+      referrer: `${A}page`,
+      filename: `C:\\Users\\alice\\Downloads\\blocked_from_allowed_${SECRET}.pdf`,
+      mime: 'application/pdf',
+      state: 'in_progress',
+      bytesReceived: 100,
+      totalBytes: 200,
+    });
   };
   await env.permissions.saveSettings({ allowedDomains: ['a.example', 'other.example'] });
   // Open a separate non-agent user tab on other.example to verify user's own tab downloads never appear in agent tab.
   await env.fake.tabs.create({ url: 'https://other.example/docs', groupId: -1 } as never);
   const out = JSON.stringify(await env.call('navigate', { tabId: env.tabId, url: `${A}ok` }));
-  assert.ok(!out.includes(SECRET), `P2-11 leaked blocked/refused/other-tab download: ${out}`);
+  assert.ok(!out.includes(SECRET), `P2-11/B37 leaked blocked/refused/other-tab download: ${out}`);
   assert.ok(out.includes('report.pdf'), `allowed tab download should still be reported: ${out}`);
+
+  // B38: when the tab itself is on a refused/closed site NEW, even a download pointing to an allowed domain A is hidden.
+  await env.fake.tabs.update(env.tabId, { url: NEW });
+  assert.equal(
+    env.permissions.canSeeDownload('s', env.tabId, NEW, { url: `${A}allowed.pdf`, finalUrl: `${A}allowed.pdf`, referrer: '' }),
+    false,
+    'B38: download on a tab whose page is refused/closed must not be visible'
+  );
 });
 
 test('after a service worker restart, no call or debugger event runs before sessions and settings finish loading', async () => {

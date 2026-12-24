@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach } from 'node:test';
+import { withoutSecret } from '../extension-src/background/in-page.ts';
 import { openExtensionPage } from './extension-page.ts';
 import { executeIn, type Injection, openPage } from './page.ts';
 import { installCanvas, Screen } from './screen.ts';
@@ -320,6 +321,12 @@ test('workflow_recorder omits element and ancestor ids that contain a typed valu
   const stopped = await call(me, 'workflow_recorder', { action: 'stop', tabId });
   page.document.addEventListener = add;
   assert.equal(JSON.stringify(stopped).includes('SecretToken742'), false, `workflow_recorder leaked id: ${JSON.stringify(stopped)}`);
+  // K16 & K17: verify chrome.storage.local itself never persisted a secret element or ancestor id selector.
+  assert.equal(
+    JSON.stringify(worker.areas.local.nsmWorkflows).includes('SecretToken742'),
+    false,
+    `K16/K17: workflow_recorder wrote secret selector to chrome.storage.local: ${JSON.stringify(worker.areas.local.nsmWorkflows)}`
+  );
 });
 
 test('slot names, image alt, main names, and smart_act changedTo refusals are checked before truncation', async () => {
@@ -587,4 +594,46 @@ test('list_all_tabs, request_user_tab hint and semantic_tab_search compare queri
   };
   assert.equal(JSON.stringify(searched).includes(secret), false, `semantic_tab_search leaked secret: ${JSON.stringify(searched)}`);
   assert.equal(searched.matches.some((m) => m.tabId === other.id), false, `semantic_tab_search matched secret before redaction: ${JSON.stringify(searched)}`);
+});
+
+test('session-level exit redaction, dialog fast-fail in withoutSecret, and delete_bookmark fallback when a secret tab is blocked by a dialog', async () => {
+  const secret = 'UndoListSecret8821';
+  await fillIn(secret);
+
+  // K20: session-level tool (needsNoTab) output holding a typed secret is checked via withoutResponsiveSecrets at dispatcher exit.
+  const planOut = await call(me, 'update_plan', { domains: ['bank.example'], approach: `Use ${secret} here` });
+  assert.equal(JSON.stringify(planOut).includes(secret), false, `K20: session tool answer leaked secret: ${JSON.stringify(planOut)}`);
+
+  // Open a JS dialog on Tab A so withoutSecret / withoutAnySecret cannot inspect the page.
+  await worker.fire('debugger.onEvent', { tabId }, 'Page.javascriptDialogOpening', { type: 'alert', message: 'Wait', url: `${SITE}/login` });
+  try {
+    // K25: withoutSecret throws immediately when a dialog is open without calling executeScript.
+    execCalls.length = 0;
+    await assert.rejects(withoutSecret(tabId, { text: 'anything' }), /showing a dialog/);
+    assert.equal(execCalls.length, 0, 'K25: withoutSecret must not call executeScript while a dialog is open');
+
+    // K27: chrome_context delete_bookmark falls back to bookmarkId in the question when withoutAnySecret cannot check the secret tab.
+    await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'smart_guard', allowedDomains: ['bank.example'] } });
+    const origBookmarks = (fake as Record<string, unknown>).bookmarks;
+    Object.assign(fake, {
+      bookmarks: {
+        get: async () => [{ id: '8', title: `Secret ${secret}`, url: `https://other.example/${secret}` }],
+        remove: async () => {},
+      },
+    });
+    try {
+      const delP = call(me, 'chrome_context', { action: 'delete_bookmark', bookmarkId: '8' }).catch((e: Error) => e.message);
+      await settle();
+      const [asked] = (await ask({ type: 'UI_GET_STATE' })).pendingApprovals as { summary: string }[];
+      await worker.answer('deny');
+      await delP;
+      assert.ok(asked, 'delete_bookmark should ask the user');
+      assert.equal(asked.summary.includes(secret), false, `K27: delete_bookmark question leaked secret: ${asked.summary}`);
+      assert.equal(asked.summary, 'Delete bookmark: 8');
+    } finally {
+      Object.assign(fake, { bookmarks: origBookmarks });
+    }
+  } finally {
+    await worker.fire('debugger.onEvent', { tabId }, 'Page.javascriptDialogClosed', {});
+  }
 });
