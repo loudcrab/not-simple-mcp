@@ -690,3 +690,92 @@ test('a page Chrome shows instead of a site, and one of its own, have no fields 
     assert.ok((await site.screenshot()).base64, url);
   }
 });
+
+const fold = (el: Element) => Object.defineProperty(el, 'offsetWidth', { value: 0, configurable: true }) as HTMLInputElement;
+
+test('a folded field is byte-for-byte identical after screenshot, PDF, and failed picture', async () => {
+  const site = openSite(
+    `<div style="display:none"><input id="card" name="cardnumber" value="4111222233334444"><input id="cvv" name="cvv" value="789" style="color: red;"></div><input id="city" value="Oslo">`
+  );
+  fold(site.field('card'));
+  fold(site.field('cvv'));
+  const before = site.html();
+  assert.equal(site.field('card').getAttribute('style'), null);
+  assert.equal(site.field('cvv').getAttribute('style'), 'color: red;');
+
+  await site.screenshot();
+  assert.equal(site.html(), before);
+  assert.equal(site.field('card').getAttribute('style'), null);
+  assert.equal(site.field('cvv').getAttribute('style'), 'color: red;');
+
+  await site.call('capture_page', { mode: 'pdf' });
+  assert.equal(site.html(), before);
+  assert.deepEqual(site.pictures, [['Oslo'], ['Oslo']]);
+
+  const siteFail = openSite(
+    `<div style="display:none"><input id="card" name="cardnumber" value="4111222233334444"><input id="cvv" name="cvv" value="789" style="color: red;"></div>`,
+    { reply: (method) => { if (method === 'Page.printToPDF') throw new Error('CDP capture failed'); return undefined; } }
+  );
+  fold(siteFail.field('card'));
+  fold(siteFail.field('cvv'));
+  const beforeFail = siteFail.html();
+  await assert.rejects(siteFail.call('capture_page', { mode: 'pdf' }), /CDP capture failed/);
+  assert.equal(siteFail.html(), beforeFail);
+  assert.equal(siteFail.field('card').getAttribute('style'), null);
+  assert.equal(siteFail.field('cvv').getAttribute('style'), 'color: red;');
+});
+
+test('a folded field keeps style, value, removal, setAttribute, and field-sizing width changes made during a picture', async () => {
+  const site1 = openSite(`<input id="card" name="cardnumber" value="4111222233334444">`, {
+    meanwhile: () => {
+      site1.field('card').style.color = 'green';
+      site1.field('card').value = '5555666677778888';
+    },
+  });
+  fold(site1.field('card'));
+  await site1.screenshot();
+  assert.equal(site1.field('card').style.color, 'green');
+  assert.equal(site1.field('card').style.getPropertyValue(DOTS), '');
+  assert.equal(site1.field('card').value, '5555666677778888');
+
+  const site2 = openSite(`<input id="card" name="cardnumber" value="4111222233334444">`, {
+    meanwhile: () => {
+      site2.field('card').remove();
+    },
+  });
+  fold(site2.field('card'));
+  await site2.screenshot();
+  assert.equal(site2.document.getElementById('card'), null);
+
+  const site3 = openSite(`<input id="card" name="cardnumber" value="4111222233334444">`, {
+    meanwhile: () => {
+      site3.field('card').setAttribute('style', 'background: yellow');
+    },
+  });
+  fold(site3.field('card'));
+  await site3.screenshot();
+  assert.equal(site3.field('card').style.background, 'yellow');
+  assert.equal(site3.field('card').style.getPropertyValue(DOTS), '');
+
+  const site4 = openSite(`<input id="card" class="fit" name="cardnumber" value="4111222233334444">`, {
+    meanwhile: () => {
+      site4.field('card').style.width = '240px';
+    },
+  });
+  fold(site4.field('card'));
+  await site4.screenshot();
+  assert.equal(site4.field('card').style.width, '240px', `page's width set during capture was wiped: style="${site4.field('card').getAttribute('style')}"`);
+});
+
+test('1000 folded secret fields are covered fast and restored identically after PDF', async () => {
+  const inputs = Array.from({ length: 1000 }, (_, i) => `<input id="f${i}" name="cardnumber_${i}" value="411122223333${String(i).padStart(4, '0')}">`).join('');
+  const site = openSite(`<div style="display:none">${inputs}</div>`);
+  for (let i = 0; i < 1000; i++) fold(site.field(`f${i}`));
+  const before = site.html();
+  const t0 = performance.now();
+  await site.call('capture_page', { mode: 'pdf' });
+  const ms = Math.round(performance.now() - t0);
+  assert.equal(site.html(), before);
+  assert.deepEqual(site.pictures, [[]]);
+  assert.ok(ms < 5000, `too slow: ${ms}ms`);
+});

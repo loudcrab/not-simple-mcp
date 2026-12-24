@@ -74,6 +74,8 @@ interface FieldArgs {
 export interface ActionContext {
   /** Every address the call reaches. */
   urls?: string[];
+  /** Checked addresses for display in questions, when different from `urls`. */
+  shownUrls?: string[];
   /** What the page calls the element the call acts on. */
   targetLabel?: string;
   isSensitiveField?: boolean;
@@ -339,7 +341,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
       tier: interactive ? 'interact' : 'safe_read',
       reason: `Interactive browser action (${toolName})`,
       summary: context.summary || `${toolName} @ ${site || 'page'}`,
-      detailPreview: [...urls.filter(Boolean), theCall(shown)].join('\n'),
+      detailPreview: [...(context.shownUrls ?? urls).filter(Boolean), theCall(shown)].join('\n'),
     };
   }
 

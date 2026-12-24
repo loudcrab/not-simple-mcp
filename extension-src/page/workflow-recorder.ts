@@ -34,7 +34,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
     if (!el || !el.tagName) return '';
     // Not el.id: in a form that may be a field named "id".
     const ownId = el.getAttribute('id');
-    if (ownId && !/^\d/.test(ownId)) {
+    if (ownId && !/^\d/.test(ownId) && !repeatsSecret(ownId)) {
       return `#${CSS.escape(ownId)}`;
     }
     for (const attr of ['data-testid', 'data-test-id', 'data-qa', 'data-cy', 'name', 'aria-label']) {
@@ -50,7 +50,7 @@ export function startWorkflowRecorder(badgeText: string, leftOutText: string) {
       const node: Element = cur;
       let seg = cur.tagName.toLowerCase();
       const id = cur.getAttribute('id');
-      if (id && !/^\d/.test(id)) {
+      if (id && !/^\d/.test(id) && !repeatsSecret(id)) {
         parts.unshift(`#${CSS.escape(id)}`);
         break;
       }

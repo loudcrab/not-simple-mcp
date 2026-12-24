@@ -8,7 +8,7 @@ import {
 } from './audits-and-inspect.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { ToolDispatcher, type ToolHandlers } from './dispatch.ts';
-import { guardForms, withoutSecret } from './in-page.ts';
+import { guardForms, setDialogCheck, withoutSecret } from './in-page.ts';
 import { assertNoSecret } from './page-marks.ts';
 import { extractPageStructured } from './research-engine.ts';
 import type { SecurityManager } from './security-manager.ts';
@@ -77,6 +77,7 @@ export class BrowserToolExecutor {
     const ensureOffscreen = deps.ensureOffscreenDocument || (async () => {});
     cdpManager.closedSite = (tab) => permissionManager.closedInTab(tab);
     cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
+    setDialogCheck((tabId) => Boolean(cdpManager.getOpenDialog(tabId)));
     const ctx: ToolContext = {
       tabGroups: tabGroupManager,
       cdp: cdpManager,

@@ -3,8 +3,8 @@ import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } fr
 import { converted, findArgProblems } from '../../protocol/validate.ts';
 import type { HeldState } from './cdp/held-state.ts';
 import { KeyedLock } from './keyed-lock.ts';
-import { withoutSecret } from './in-page.ts';
-import { addressForLog, loadPageMarks } from './page-marks.ts';
+import { QUICK_CHECK_MS, recentlyUnresponsive, withoutResponsiveSecrets, withoutSecret } from './in-page.ts';
+import { addressForLog, heldDocument, loadPageMarks, tabsWithSecret } from './page-marks.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, hostOf, isHistoryStep, navigationTarget, siteOf } from './security/address.ts';
 import { withoutBadgeCount } from './security/risky-words.ts';
@@ -335,7 +335,8 @@ export class ToolDispatcher {
     if (needsNoTab(name, args)) {
       const run = async () => {
         if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
-        return (session as unknown as Record<string, SessionHandler>)[name](args, info);
+        const out = await (session as unknown as Record<string, SessionHandler>)[name](args, info);
+        return tabsWithSecret().length > 0 ? withoutResponsiveSecrets(out) : out;
       };
       // The one tool of the session that opens a page in the tab it is given.
       if (name !== 'web_search' || typeof args.tabId !== 'number' || skipLock) return run();
@@ -443,15 +444,16 @@ export class ToolDispatcher {
       throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The tab went from '${hostOf(target) || 'a blank page'}' to '${hostOf(url) || 'a blank page'}' during the call, and nothing was done there. Look at the page before you go on.`);
     };
 
+    const heldBefore = heldDocument(tabId);
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
       if (acts && !aim.error) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
       await call.assertPage();
       if (aim.error) throw aim.error;
-      const out = await handler(aim.args, { ...info, tab, session, aim });
+      let out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
-        if (downloads.length > 0) out.downloads = await withoutSecret(tabId, downloads);
+        if (downloads.length > 0) out.downloads = downloads;
       }
       if (name !== 'browser_batch') {
         await this.checkDomainTransition(call, tabId, target, agentName, out);
@@ -465,9 +467,23 @@ export class ToolDispatcher {
         if (lost.length) notices.push(`No longer set on this tab, because the debugger has left it since: ${lost.join(', ')}. Set again what you still need.`);
         if (notices.length) out.notice = notices.join(' ');
       }
+      // Every answer from a tab that holds a typed value is checked once more before leaving the extension.
+      if (!call.dialog && !this.deps.openDialog(tabId)) {
+        const doc = heldDocument(tabId) ?? (!acts && name !== 'navigate' ? heldBefore : undefined);
+        if (doc) out = await withoutSecret(tabId, out, doc);
+      }
       return out;
     } catch (err) {
-      if (!call.dialog) throw err;
+      if (!call.dialog) {
+        if (heldDocument(tabId) && !this.deps.openDialog(tabId) && !recentlyUnresponsive(tabId)) {
+          const msg = messageOf(err);
+          const clean = await withoutSecret(tabId, msg, undefined, QUICK_CHECK_MS).catch(() => null);
+          if (clean !== null && clean !== msg) {
+            throw err instanceof NsmError ? new NsmError(err.code, clean) : new Error(clean);
+          }
+        }
+        throw err;
+      }
       note.about = [note.about, '(a dialog opened)'].filter(Boolean).join(' ');
       return { status: 'dialog_open', dialog: shownDialog(call.dialog) };
     } finally {

@@ -276,14 +276,33 @@ export async function handleStorageManager(tabId: number, tabUrl: string, args: 
 }
 
 /** What the query has found only by a hidden value is left out: the answer would tell the value. */
-async function foundWithoutSecrets<Item extends object>(items: Item[], query: string): Promise<Item[]> {
-  const words = query.toLowerCase().split(/\s+/);
-  const shown = await withoutAnySecret(items);
-  return shown.filter((item, i) => {
-    const text = JSON.stringify(item);
-    return text === JSON.stringify(items[i]) || words.every((word) => text.toLowerCase().includes(word));
+async function foundWithoutSecrets<Item extends object>(items: Item[], query: string): Promise<{ items: Item[]; notChecked: number }> {
+  if (items.length === 0) return { items: [], notChecked: 0 };
+  const checked = await withoutAnySecret(items);
+  if (!checked.checked) return { items: [], notChecked: items.length };
+  const words = query ? query.toLowerCase().split(/\s+/) : [];
+  const visible = (item: Item) =>
+    (['title', 'url', 'filename'] as const)
+      .map((key) => (item as Record<string, unknown>)[key])
+      .filter((v): v is string => typeof v === 'string')
+      .map((v) => v.split(REDACTED).join(' '))
+      .join('\n')
+      .toLowerCase();
+  const kept = checked.result.filter((item, i) => {
+    if (words.length === 0 || JSON.stringify(item) === JSON.stringify(items[i])) return true;
+    const text = visible(item);
+    return words.every((word) => text.includes(word));
   });
+  return { items: kept, notChecked: 0 };
 }
+
+const uncheckedNote = (notChecked: number) =>
+  notChecked
+    ? {
+        notChecked,
+        note: `${notChecked} ${notChecked === 1 ? 'item was' : 'items were'} left out because a tab holding a value the person typed could not be checked right now.`,
+      }
+    : {};
 
 export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
   const action = args.action || 'list_all_tabs';
@@ -320,8 +339,8 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
       visitCount: h.visitCount || 0,
       lastVisitTime: h.lastVisitTime ? new Date(h.lastVisitTime).toISOString() : '',
     }));
-    const found = await foundWithoutSecrets(visits, query);
-    return { count: found.length, items: found };
+    const { items: found, notChecked } = await foundWithoutSecrets(visits, query);
+    return { count: found.length, items: found, ...uncheckedNote(notChecked) };
   }
 
   if (action === 'search_bookmarks') {
@@ -334,8 +353,8 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
       title: b.title || '',
       url: b.url || '',
     }));
-    const found = await foundWithoutSecrets(marks, query);
-    return { count: found.length, bookmarks: found };
+    const { items: found, notChecked } = await foundWithoutSecrets(marks, query);
+    return { count: found.length, bookmarks: found, ...uncheckedNote(notChecked) };
   }
 
   if (action === 'add_bookmark') {
@@ -368,8 +387,8 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
       fileSize: d.fileSize,
       startTime: d.startTime,
     }));
-    const found = await foundWithoutSecrets(files, query);
-    return { count: found.length, downloads: found };
+    const { items: found, notChecked } = await foundWithoutSecrets(files, query);
+    return { count: found.length, downloads: found, ...uncheckedNote(notChecked) };
   }
 
   if (action === 'list_extensions') {

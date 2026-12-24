@@ -157,7 +157,7 @@ const FIELDS = {
     ...['Code from SMS', 'Personal access token', 'Your one-time passcode here'].map((hint) => `<label>Code <input placeholder="${hint}"></label>`),
     ...['<label>Код <input placeholder="Код из СМС"></label>', '<label>Código <input placeholder="Código enviado por SMS"></label>', '<label>Codice <input placeholder="Codice ricevuto via SMS"></label>', '<label>Kode <input placeholder="6 digit kode OTP"></label>'],
     ...['<label>कोड <input placeholder="6 अंकों का सत्यापन कोड"></label>', '<label>コード <input placeholder="SMSで届いた認証コード"></label>', '<label>코드 <input placeholder="문자로 받은 인증번호 6자리"></label>', '<label>Key <input placeholder="Production API key"></label>'],
-    ...['<label>확인 <input placeholder="인증번호 6자리를 꼭 입력하세요"></label>', '<label>पुष्टि <input placeholder="6 अंकों का सत्यापन कोड दर्ज करें"></label>', '<label>PIN <input name="pinCode"></label>', '<label>City <input name="pinCode"></label>', '<label>Pincode <input name="atm_pin"></label>'],
+    ...['<label>확인 <input placeholder="인증번호 6자리를 꼭 입력하세요"></label>', '<label>पुष्टि <input placeholder="6 अंकों का सत्यापन कोड दर्ज करें"></label>', '<label>確認 <input placeholder="SMS の 認証コードを入力"></label>', '<label>PIN <input name="pinCode"></label>', '<label>City <input name="pinCode"></label>', '<label>Pincode <input name="atm_pin"></label>'],
     ...['<label>Login / Card number <input></label>', '<label>Token (never share it) <input></label>', '<input name="session_token">', '<input name="PHPSESSID">'],
   ],
   ordinary: [

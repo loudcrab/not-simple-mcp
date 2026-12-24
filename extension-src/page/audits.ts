@@ -120,7 +120,8 @@ export function auditA11ySeo(limit: number) {
   // 3. Images missing alt
   each(document.querySelectorAll('img'), (img) => {
     if (!img.hasAttribute('alt') && img.getAttribute('role') !== 'presentation') {
-      addIssue('serious', 'a11y', `Image missing alt attribute (src=${String(img.src).slice(0, 60)})`, img);
+      const src = window.__nsmHideProtected?.(String(img.src)) ?? String(img.src);
+      addIssue('serious', 'a11y', `Image missing alt attribute (src=${src.slice(0, 60)})`, img);
     }
   });
 
@@ -269,7 +270,7 @@ export function readWebVitals() {
   });
   const resources = (performance.getEntriesByType('resource') as ResourceTiming[])
     .map((r) => ({
-      name: r.name.slice(0, 140),
+      name: (window.__nsmHideProtected?.(r.name) ?? r.name).slice(0, 140),
       type: r.initiatorType,
       durationMs: Math.round(r.duration),
       transferKB: Number(((r.transferSize || 0) / 1024).toFixed(1)),
@@ -426,7 +427,7 @@ export function readPerformanceInsights() {
   const renderBlockingResources = (performance.getEntriesByType('resource') as ResourceTiming[])
     .filter((r) => r.renderBlockingStatus === 'blocking')
     .map((r) => ({
-      url: r.name.slice(0, 160),
+      url: (window.__nsmHideProtected?.(r.name) ?? r.name).slice(0, 160),
       type: r.initiatorType,
       durationMs: Math.round(r.duration),
     }))
@@ -498,7 +499,9 @@ export function describeElement(targetRef: string | null, sel: string | null, ma
   const attrs: Record<string, string> = {};
   const secret = Boolean(window.__nsmIsSensitive?.(el));
   // Array.from and String: in a form these may be fields named "attributes" or "innerText".
-  for (const a of Array.from(el.attributes)) attrs[a.name] = secret && a.name === 'value' ? '[REDACTED]' : a.value.slice(0, 120);
+  for (const a of Array.from(el.attributes)) {
+    attrs[a.name] = secret && a.name === 'value' ? '[REDACTED]' : (window.__nsmHideProtected?.(a.value) ?? a.value).slice(0, 120);
+  }
   const rawText = String(el.innerText || el.textContent || '');
 
   const pathParts: string[] = [];

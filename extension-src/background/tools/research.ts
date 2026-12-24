@@ -14,7 +14,9 @@ async function changeAsked({ action, title, url, bookmarkId = '', extensionId = 
   const named = (name = '', address = '') => [cut(name), address && `(${cut(address)})`].filter(Boolean).join(' ');
   if (action === 'add_bookmark') return t('ask_bookmark_add', { what: named(title, url) });
   if (action === 'delete_bookmark') {
-    const [mark] = await withoutAnySecret(await chrome.bookmarks.get(bookmarkId).catch(() => []));
+    const raw = await chrome.bookmarks.get(bookmarkId).catch(() => []);
+    const checked = await withoutAnySecret(raw);
+    const [mark] = checked.checked ? checked.result : [];
     return t('ask_bookmark_delete', { what: named(mark?.title, mark?.url) || bookmarkId });
   }
   if (action !== 'reload_extension') return undefined;

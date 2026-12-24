@@ -2,8 +2,10 @@ import type { RuntimeMessage } from '../shared/messages.ts';
 import type { HubBridge } from './bridge.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { nativeAllowed } from './hub-link.ts';
+import { tabWithoutSecret } from './in-page.ts';
 import { showSession } from './notifications.ts';
 import type { ApprovalWindow } from './own-windows.ts';
+import { loadPageMarks } from './page-marks.ts';
 import { hostOf } from './security/address.ts';
 import type { SecurityManager } from './security-manager.ts';
 import { holderOf, RunningCall, stopCalls, stoppedByUser } from './running-call.ts';
@@ -48,19 +50,26 @@ export function createUiApi(deps: UiApiDeps) {
 
   async function uiState() {
     const soundSettings = await loadSoundSettings();
-    await securityManager.loadSettings();
+    await Promise.all([securityManager.loadSettings(), loadPageMarks()]);
     await tabGroupManager.init();
     await workflowManager.init();
     await userscriptManager.init();
     const [activeTab] = await chrome.tabs
       .query({ active: true, lastFocusedWindow: true })
       .catch((): chrome.tabs.Tab[] => []);
-    const [sessions, usList, hasMgmtPerm, nativeHostAllowed] = await Promise.all([
+    const [rawSessions, usList, hasMgmtPerm, nativeHostAllowed, activeTabUrl] = await Promise.all([
       tabGroupManager.listAllSessions(),
       userscriptManager.list({ url: activeTab?.url || '' }),
       chrome.permissions.contains({ permissions: ['management'] }).catch(() => false),
       nativeAllowed(),
+      activeTab?.id && activeTab.url ? tabWithoutSecret(activeTab.id, { title: '', url: activeTab.url }).then((t) => t.url) : Promise.resolve(activeTab?.url || ''),
     ]);
+    const sessions = await Promise.all(
+      rawSessions.map(async (session) => ({
+        ...session,
+        tabs: await Promise.all(session.tabs.map((tab) => tabWithoutSecret(tab.tabId, tab))),
+      }))
+    );
     return {
       name: 'Not Simple MCP',
       version: chrome.runtime.getManifest().version,
@@ -90,7 +99,7 @@ export function createUiApi(deps: UiApiDeps) {
       managementPermissionGranted: Boolean(hasMgmtPerm),
       nativeHostAllowed,
       activeTabId: activeTab?.id || null,
-      activeTabUrl: activeTab?.url || '',
+      activeTabUrl,
       lastUserPick: await toolExecutor.picker.last(),
       tracePillEnabled: Boolean(traceManager.showTracePill),
       traceSpanCount: traceManager.spans.length,

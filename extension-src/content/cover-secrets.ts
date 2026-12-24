@@ -40,11 +40,15 @@ import { shadowRootOf } from '../shared/shadow-root.ts';
 
   /** Reads, and returns what writes: a read after a write makes Chrome lay out the whole page again, for every field. */
   function drawDots(el: TextField) {
-    const { style, scrollLeft: left, scrollTop: top } = el;
-    const { fieldSizing, width, height } = getComputedStyle(el) as CSSStyleDeclaration & { fieldSizing?: string };
+    const { style, scrollLeft: left, scrollTop: top, offsetWidth } = el;
+    // A folded field has no size on screen, so leave its width and height untouched.
+    const fixed = offsetWidth > 0 ? (getComputedStyle(el) as CSSStyleDeclaration & { fieldSizing?: string }) : null;
     const before = el.getAttribute('style');
     // A field as wide as its text would get another size.
-    const dots = Object.entries({ '-webkit-text-security': 'disc', ...(fieldSizing === 'content' ? { width, height } : {}) });
+    const dots = Object.entries({
+      '-webkit-text-security': 'disc',
+      ...(fixed?.fieldSizing === 'content' ? { width: fixed.width, height: fixed.height } : {}),
+    });
     const old = dots.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
     return () => {
       for (const [name, value] of dots) style.setProperty(name, value, 'important');

@@ -4,7 +4,9 @@ import { NsmError } from '../../protocol/errors.ts';
 import '../shared/i18n.ts';
 import type { PageMessage, SecurityPreset, SecuritySettings, SoundKind } from '../shared/messages.ts';
 import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult } from './dispatch.ts';
+import { withoutSecret } from './in-page.ts';
 import { clearNotification, notifyPermission } from './notifications.ts';
+import { addressForLog, holdsSecret } from './page-marks.ts';
 import { askedInPage } from './page-questions.ts';
 import type { RunningCall } from './running-call.ts';
 import { closedScheme, hostOf, siteOf, withoutWww } from './security/address.ts';
@@ -316,10 +318,30 @@ export class SecurityManager {
     this.playOffscreenSound('action_required');
     const asked = tier === 'sensitive' || unknown.length === 0 ? domains : unknown;
     const site = asked.filter(Boolean).join(', ');
-    const question = { sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary, detailPreview };
+    let shownSummary = summary;
+    let shownDetail = detailPreview;
+    if (typeof tabId === 'number' && holdsSecret(tabId)) {
+      const checked = await withoutSecret(tabId, { summary, detailPreview }, undefined, 800).catch(() => null);
+      if (checked) {
+        shownSummary = checked.summary;
+        shownDetail = checked.detailPreview;
+      } else {
+        const safeUrls = urls.map((u) => addressForLog(tabId, u));
+        const fallback = classify(this.settings, toolName, args, { ...context, urls, shownUrls: safeUrls });
+        shownSummary = fallback.summary;
+        shownDetail = fallback.detailPreview;
+        for (let i = 0; i < urls.length; i++) {
+          if (urls[i] && urls[i] !== safeUrls[i]) {
+            shownSummary = shownSummary.split(urls[i]).join(safeUrls[i]);
+            shownDetail = shownDetail.split(urls[i]).join(safeUrls[i]);
+          }
+        }
+      }
+    }
+    const question = { sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary: shownSummary, detailPreview: shownDetail };
     const decision = await askedInPage(tabId, this.approvals.ask(question, context.call))
       .catch((stopped: unknown) => {
-        logRefusal(asked, 'cancelled', summary);
+        logRefusal(asked, 'cancelled', shownSummary);
         throw stopped;
       })
       .finally(() => this.tabGroupManager?.markAnswered(sessionId).catch(() => {}));
@@ -333,7 +355,7 @@ export class SecurityManager {
       // The action is allowed all the same: only the next session has to ask again.
       if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.own.allowedDomains, ...asked] }).catch(console.error);
     } else if (decision !== 'allow_once') {
-      return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
+      return refuse(asked, decision, shownSummary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
     }
     // The answer was about the page they saw.
     const siteNow = siteOf(await inTab());

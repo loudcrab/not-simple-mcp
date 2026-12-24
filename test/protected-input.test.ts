@@ -215,12 +215,12 @@ test('what Chrome and DevTools say about its tab is checked as well', async () =
       assertNoLeak(out, tool);
     }
   }
-  // A page that does not answer costs the list its title and address, and nothing else.
+  // A page that does not answer leaves only its site in the list, and nothing else.
   const { executeScript } = fake.scripting;
   fake.scripting.executeScript = (async () => { throw new Error('The page hangs'); }) as never;
   const { tabs: unread } = (await call(me, 'tabs_context_mcp')) as { tabs: { tabId: number; title: string; url: string }[] };
   fake.scripting.executeScript = executeScript;
-  assert.deepEqual(unread.map(({ tabId: id, title, url }) => [id, title, url]), [[tabId, '[REDACTED]', '']]);
+  assert.deepEqual(unread.map(({ tabId: id, title, url }) => [id, title, url]), [[tabId, '[REDACTED]', `${SITE}/[REDACTED]`]]);
 });
 
 /** The page shows the value in its title and its address, as a greeting or a search does. */
@@ -705,4 +705,15 @@ test('the window warns about a site without encryption, and no tool lists it', a
     assert.equal((shown.document.getElementById('insecure') as HTMLElement).hidden, hidden, origin);
     assert.equal(shown.document.getElementById('site')?.textContent, origin);
   }
+});
+
+test('starting a recording from the context menu does not keep a typed value from tab.title as the workflow name', async () => {
+  await fillIn();
+  const tab = Object.assign(tabs.get(tabId)!, { title: `Hello ${VALUE}`, url: `${SITE}/login` });
+  await fire('contextMenus.onClicked', { menuItemId: 'nsm-record-workflow' }, tab);
+  await settle();
+  const state = (await ask({ type: 'UI_GET_STATE' })) as { activeRecordings: { name: string }[] };
+  assert.equal(state.activeRecordings.length, 1);
+  assertNoLeak(state.activeRecordings, 'context menu recording name');
+  await ask({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'stop', tabId, save: false } });
 });

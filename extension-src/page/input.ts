@@ -341,12 +341,13 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     const icon = el.querySelector('[alt], [aria-label], svg title');
     const shown = window.__nsmRedactText?.(el, el.innerText || '') ?? el.innerText;
     const said = [!isSecret && (shown || (el.matches(BUTTONS) && el.value)), attr('aria-label'), attr('title'), attr('alt'), attr('alt', icon) || attr('aria-label', icon) || icon?.textContent];
-    const words = said.map((text) => tidy(String(text || '').trim())).filter(Boolean);
+    const clean = (raw: string) => window.__nsmHideProtected?.(raw) ?? raw;
+    const words = said.map((text) => tidy(clean(String(text || '').trim()))).filter(Boolean);
     if (words.length) return [...new Set(words)].join(', ');
     // The text of a web component is in its host.
     const { host } = el.getRootNode() as ShadowRoot;
     const label = isSecret && el.labels?.[0];
-    return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement, tidy) : '');
+    return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || clean(attr('name') || attr('placeholder') || '') || (host ? nameOf(host as HTMLInputElement, tidy) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
   const flat = (text: string) => text.replace(/\s+/g, ' ');
@@ -354,8 +355,9 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     if (el.matches(BUTTONS)) return nameOf(el as HTMLInputElement, flat);
     return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || nameOf(el as HTMLInputElement, flat);
   };
+  const joined = labels.join(' | ');
   return {
-    targetLabel: labels.join(' | ').slice(0, 240),
+    targetLabel: (window.__nsmHideProtected?.(joined) ?? joined).slice(0, 240),
     isSensitiveField,
     pressed: [...new Set(pressed)].map((el) => ({ name: wholeName(el), at: at(el) })),
     fields,
@@ -380,7 +382,11 @@ export function checkPoint(x: number, y: number, ref: string | null, isClick: bo
   if (!isClick) return {};
   if (!ref) window.__nsmClearStopPill?.(x, y);
   const el = ref ? window.__nsmElementMap?.[ref]?.deref() : window.__nsmElementAt?.(x, y);
-  const name = (found: Element) => `<${found.tagName.toLowerCase()}> "${((found as HTMLElement).innerText || found.getAttribute('aria-label') || '').trim().slice(0, 60)}"`;
+  const name = (found: Element) => {
+    const raw = ((found as HTMLElement).innerText || found.getAttribute('aria-label') || '').trim();
+    const shown = window.__nsmRedactText?.(found, raw) ?? window.__nsmHideProtected?.(raw) ?? raw;
+    return `<${found.tagName.toLowerCase()}> "${shown.slice(0, 60)}"`;
+  };
   const control = el?.closest('button, input, select, textarea, option');
   if (control?.matches(':disabled')) return { error: `${ref ?? what} is ${name(control)}, which is disabled: a click does nothing.` };
   const marked = el?.closest('[aria-disabled="true"]');
