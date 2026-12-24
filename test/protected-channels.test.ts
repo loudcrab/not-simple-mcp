@@ -555,3 +555,36 @@ test('smart_act error text with candidate lists is checked like an answer', asyn
     'nearest candidates error text was checked by hideInResult at dispatcher exit'
   );
 });
+
+test('list_all_tabs, request_user_tab hint and semantic_tab_search compare queries against already-covered text', async () => {
+  const secret = 'UniqueSecret4491';
+  await fillIn(secret);
+
+  // Another tab (not holding protected_input itself) carries Tab A's secret in its title and URL.
+  const other = await fake.tabs.create({ url: `https://other.example/confirm?tok=${secret}`, title: `Receipt ${secret}`, active: false });
+  const safe = await fake.tabs.create({ url: 'https://safe.example/home', title: 'Ordinary Home', active: true });
+
+  // 1) chrome_context list_all_tabs(query) must NOT match Tab A's secret in `other`.
+  const listed = (await call(me, 'chrome_context', { action: 'list_all_tabs', query: 'UniqueSecret' })) as {
+    tabs: { tabId: number; title: string; url: string }[];
+  };
+  assert.equal(JSON.stringify(listed).includes(secret), false, `list_all_tabs leaked secret: ${JSON.stringify(listed)}`);
+  assert.equal(listed.tabs.some((t) => t.tabId === other.id), false, `list_all_tabs matched secret before redaction: ${JSON.stringify(listed)}`);
+
+  // 2) request_user_tab(hint) must NOT match `other` by Tab A's secret (falls back to active `safe` tab instead).
+  const reqP = call(me, 'request_user_tab', { hint: 'UniqueSecret' }).catch((e: Error) => e.message);
+  await settle();
+  const [asked] = (await ask({ type: 'UI_GET_STATE' })).pendingApprovals as { summary: string; tabId?: number }[];
+  await worker.answer('deny');
+  await reqP;
+  assert.ok(asked, 'request_user_tab should ask about fallback active tab');
+  assert.notEqual(asked.tabId, other.id, `request_user_tab hint matched secret tab: ${JSON.stringify(asked)}`);
+  assert.equal(asked.tabId, safe.id);
+
+  // 3) semantic_tab_search(query, scope: 'all_tabs') must NOT match `other` by Tab A's secret.
+  const searched = (await call(me, 'semantic_tab_search', { query: 'UniqueSecret', scope: 'all_tabs' })) as {
+    matches: { tabId: number; title: string; url: string }[];
+  };
+  assert.equal(JSON.stringify(searched).includes(secret), false, `semantic_tab_search leaked secret: ${JSON.stringify(searched)}`);
+  assert.equal(searched.matches.some((m) => m.tabId === other.id), false, `semantic_tab_search matched secret before redaction: ${JSON.stringify(searched)}`);
+});

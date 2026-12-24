@@ -7,7 +7,8 @@ import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { Lifecycle } from '../shared/messages.ts';
 import { fullAddress, hostOf } from './security/address.ts';
-import { hasOpenDialog, QUICK_CHECK_MS, runInPage, tabWithoutSecret } from './in-page.ts';
+import { hasOpenDialog, QUICK_CHECK_MS, runInPage, tabWithoutSecret, withoutAnySecret } from './in-page.ts';
+import { REDACTED } from '../shared/sensitive.ts';
 import { ensureAccessibilityScript, NO_TEXT } from './tools/page-scripts.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';
 import type { ExtractMode, PageMetadata, StructuredPage } from '../page/research.ts';
@@ -578,23 +579,36 @@ export async function handleSemanticTabSearch(
     if (page) scannedTabs++;
     else unread.push(tabId);
 
-    const hay = `${snippetData.title} ${url} ${snippetData.headings} ${page?.bodyPreview || ''}`.toLowerCase();
+    const checked = await withoutAnySecret({
+      title: snippetData.title || title,
+      url,
+      headings: snippetData.headings || '',
+      excerpt: snippetData.excerpt || '',
+      bodyPreview: page?.bodyPreview || '',
+    });
+    if (!checked.checked) {
+      if (!unread.includes(tabId)) unread.push(tabId);
+      continue;
+    }
+    const clean = checked.result;
+    const visible = (s: string) => s.split(REDACTED).join(' ').toLowerCase();
+    const hay = visible(`${clean.title} ${clean.url} ${clean.headings} ${clean.bodyPreview}`);
     let score = 0;
     if (hay.includes(query)) score += 50;
     for (const tok of tokens) {
-      if (snippetData.title.toLowerCase().includes(tok)) score += 20;
-      if (url.toLowerCase().includes(tok)) score += 15;
+      if (visible(clean.title).includes(tok)) score += 20;
+      if (visible(clean.url).includes(tok)) score += 15;
       if (hay.includes(tok)) score += 10;
     }
 
     if (score > 0) {
       matches.push({
         tabId,
-        title: snippetData.title || title,
-        url,
+        title: clean.title,
+        url: clean.url,
         groupId: t.groupId,
         score,
-        excerpt: snippetData.excerpt,
+        excerpt: clean.excerpt,
       });
     }
   }

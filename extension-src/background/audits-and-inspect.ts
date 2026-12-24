@@ -16,7 +16,7 @@ import {
 import type { DevToolsSelection } from '../shared/messages.ts';
 import { isSecretName, REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
-import { frameworkOf, runInPage, tabWithoutSecret, withMark, withoutAnySecret } from './in-page.ts';
+import { frameworkOf, runInPage, tabWithoutSecret, withMark, withoutAnySecret, withoutResponsiveSecrets } from './in-page.ts';
 import { isOwnWindow } from './own-windows.ts';
 import { assertNoSecret } from './page-marks.ts';
 import { isLocalPage } from './security/address.ts';
@@ -312,18 +312,25 @@ export async function handleChromeContext(args: ToolArgs<'chrome_context'>) {
   if (action === 'list_all_tabs') {
     const own = (await chrome.tabs.query({})).filter((t) => !isOwnWindow(t));
     // Before the search: what it finds would tell what is hidden.
-    const tabs = await Promise.all(own.map(async (t) => ({ ...t, ...(await tabWithoutSecret(t.id as number, { title: t.title || '', url: t.url || '' })) })));
-    const filtered = query ? tabs.filter((t) => `${t.title}\n${t.url}`.toLowerCase().includes(query.toLowerCase())) : tabs;
-    return {
-      totalTabs: tabs.length,
-      tabs: filtered.slice(0, limit).map((t) => ({
+    const perTab = await Promise.all(
+      own.map(async (t) => ({
         tabId: t.id,
         windowId: t.windowId,
         groupId: t.groupId,
         active: Boolean(t.active),
-        title: t.title,
-        url: t.url,
-      })),
+        ...(await tabWithoutSecret(t.id as number, { title: t.title || '', url: t.url || '' })),
+      }))
+    );
+    const checked = await withoutAnySecret(perTab);
+    const tabs = checked.checked ? checked.result : query ? [] : await withoutResponsiveSecrets(perTab);
+    const notChecked = !checked.checked && query ? perTab.length : 0;
+    const filtered = query
+      ? tabs.filter((t) => `${t.title}\n${t.url}`.split(REDACTED).join(' ').toLowerCase().includes(query.toLowerCase()))
+      : tabs;
+    return {
+      totalTabs: perTab.length,
+      tabs: filtered.slice(0, limit),
+      ...uncheckedNote(notChecked),
     };
   }
 

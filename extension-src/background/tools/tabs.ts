@@ -2,7 +2,8 @@ import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
-import { tabWithoutSecret } from '../in-page.ts';
+import { tabWithoutSecret, withoutAnySecret } from '../in-page.ts';
+import { REDACTED } from '../../shared/sensitive.ts';
 import { activeTab } from '../own-windows.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
 import { cut } from '../security/classify.ts';
@@ -134,8 +135,10 @@ export class TabTools {
     const query = hint.toLowerCase();
     const candidates = query ? (await chrome.tabs.query({})).filter(isUsers) : [];
     // Before the search, as in chrome_context: what it finds would tell what is hidden.
-    const shown = await Promise.all(candidates.map(shownTab));
-    const named = candidates.find((_, i) => `${shown[i].title}\n${shown[i].url}`.toLowerCase().includes(query));
+    const perTab = await Promise.all(candidates.map(shownTab));
+    const checked = candidates.length ? await withoutAnySecret(perTab) : { checked: true, result: perTab };
+    const shown = checked.checked ? checked.result : [];
+    const named = candidates.find((_, i) => shown[i] && `${shown[i].title}\n${shown[i].url}`.split(REDACTED).join(' ').toLowerCase().includes(query));
     const inFront = named || (await activeTab());
     if (!inFront || !isUsers(inFront)) {
       throw new NsmError('INVALID_ARGS', 'InvalidArgsError: No tab of the user matches the hint, and the one in front cannot be shared. Ask the user which tab to open, or pass its tabId.');
