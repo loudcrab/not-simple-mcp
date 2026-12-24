@@ -133,7 +133,7 @@ test('the question about typing says how far a longer answer goes, and names the
   const env = await browser(['deny']);
   await env.run(type(SENTENCES[0]));
   const { summary, detailPreview } = env.questions[0];
-  assert.equal(summary, 'Sensitive action on a.example: typing in "Message". A longer permission is for any text in this field.');
+  assert.equal(summary, 'Sensitive action on a.example: typing in "Message". A longer permission is for any text in every field "Message" in this part of the page.');
   assert.match(detailPreview, /text: Thanks, I will send the report tomorrow\./);
 });
 
@@ -145,4 +145,86 @@ test('a counter that goes on while the person thinks changes nothing, another na
     env.permissions.approvals.addSurface({ show: () => { at!('post').textContent = now; }, hide: () => {} });
     assert.match(await env.run(click('post')), outcome);
   }
+});
+
+test('a number in brackets is always shown, and for paying, deleting and sending it is part of the answer', async () => {
+  // Always shown, including on Reply (3) and Pay (500).
+  for (const [id, text, num] of [['post', 'Reply (3)', /3/], ['pay', 'Pay (500)', /500/], ['pay', 'Delete (3000)', /3000/], ['send', 'Send (250)', /250/]] as const) {
+    const env = await browser(['deny']);
+    await env.run(click(id, text));
+    assert.match(env.questions[0].summary, num, text);
+    assert.match(env.questions[0].detailPreview, num, text);
+  }
+
+  // Paying, deleting and sending ask separately when the number in brackets changes.
+  for (const [first, second] of [['Pay (500)', 'Pay (5000)'], ['Delete (3)', 'Delete (3000)'], ['Send (10)', 'Send (250)'], ['Оплатить (500)', 'Оплатить (5000)']] as const) {
+    const env = await browser();
+    assert.equal(await env.run(click('pay', first)), '');
+    assert.equal(await env.run(click('pay', second)), '');
+    assert.equal(env.questions.length, 2, `${first} -> ${second}`);
+  }
+
+  // Changing the number while the person thinks stops the click for paying, deleting and sending.
+  for (const [first, second] of [['Pay (500)', 'Pay (5000)'], ['Delete (3)', 'Delete (3000)'], ['Send (10)', 'Send (250)']] as const) {
+    const env = await browser();
+    env.permissions.approvals.addSurface({ show: () => { env.at('pay').textContent = second; }, hide: () => {} });
+    assert.match(await env.run(click('pay', first)), /asked about/);
+  }
+});
+
+test('the question about a button says how far a longer answer goes, and dialog titles tell two dialogs apart', async () => {
+  const env = await browser(['deny']);
+  await env.run(click('send'));
+  assert.equal(
+    env.questions[0].summary,
+    'Sensitive action on a.example: "Send". A longer permission is for every "Send" button in this part of the page, for example in each row of a list.'
+  );
+
+  // Two dialogs with different titles: aria-label, aria-labelledby and heading.
+  const DIALOGS = `<title>Shop</title><main>
+    <div role="dialog" aria-label="Delete file?"><button id="d1">Delete</button></div>
+    <div role="dialog" aria-label="Delete project?"><button id="d2">Delete</button></div>
+    <dialog open aria-labelledby="t3"><span id="t3">Remove draft?</span><button id="d3">Delete</button></dialog>
+    <dialog open><h2>Remove workspace?</h2><button id="d4">Delete</button></dialog></main>`;
+  const d = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? DIALOGS : undefined) });
+  await d.permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await d.openTab('https://a.example/');
+  await d.call('read_page', { tabId, filter: 'all' });
+  const { refOf } = d.pageOf(tabId);
+  d.questions.length = 0;
+  for (const id of ['d1', 'd1', 'd2', 'd3', 'd4']) {
+    await d.call('computer', { tabId, action: 'left_click', ref: refOf(`#${id}`) });
+  }
+  assert.equal(d.questions.length, 4);
+  const targets = d.questions.map((q) => /target=(.*)/.exec(q.detailPreview)?.[1]);
+  assert.deepEqual(targets, [
+    '"Delete" (button, dialog "Delete file?")',
+    '"Delete" (button, dialog "Delete project?")',
+    '"Delete" (button, dialog "Remove draft?")',
+    '"Delete" (button, dialog "Remove workspace?")',
+  ]);
+});
+
+test('an answer for a field does not hold for a secret field of the same name and kind', async () => {
+  const html = '<title>t</title><input id="word" aria-label="Send to"><input type="password" id="pw" aria-label="Send to">';
+  const { call, openTab, permissions, questions } = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? html : undefined) });
+  await permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await openTab('https://a.example/');
+  await call('read_page', { tabId, filter: 'all' });
+  questions.length = 0;
+  for (const selector of ['#word', '#pw']) await call('form_input', { tabId, selector, value: 'x' });
+  assert.equal(questions.length, 2);
+});
+
+test('two clickable divs with long names sharing the first 100 characters ask separately', async () => {
+  const LONG = 'Send the report of the week to everybody who is on the list of the department and to the head of it too: ';
+  const html = `<title>t</title><div id="a" onclick="1">${LONG}Anna</div><div id="b" onclick="1">${LONG}Boris</div>`;
+  const { call, openTab, pageOf, permissions, questions } = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? html : undefined) });
+  await permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await openTab('https://a.example/');
+  await call('read_page', { tabId, filter: 'all' });
+  const { refOf } = pageOf(tabId);
+  questions.length = 0;
+  for (const id of ['#a', '#b']) await call('computer', { tabId, action: 'left_click', ref: refOf(id) });
+  assert.equal(questions.length, 2);
 });

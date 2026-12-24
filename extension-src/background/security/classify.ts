@@ -9,7 +9,7 @@ import type { Aim } from '../tools/input.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
 import { blockedBy, closedFor, siteRule } from './policy.ts';
-import { isDangerous } from './risky-words.ts';
+import { isDangerous, withoutBadgeCount } from './risky-words.ts';
 
 const { t } = globalThis.NsmI18n;
 
@@ -132,7 +132,10 @@ export function addressesOf(toolName: string, args: ActionArgs, url: string): st
 }
 
 /** For a name in the first line of a question: a page or an agent has chosen it, and it must not push the rest out of sight. */
-export const cut = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+export const cut = (text: string, max = 80) => {
+  const flat = text.replace(/[\r\n]+/g, ' ');
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
 
 const sizeOf = (base64: string) => `${Math.ceil((base64.length * 3) / 4 / 1024)} KB`;
 
@@ -248,7 +251,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     }
     if (toolName === 'set_logpoints' && (act || 'add') === 'add') {
       const at = `${args.urlPattern || ''}:${args.lineNumber || ''}`;
-      return ask('Setting live CDP logpoint expression', t('ask_logpoint', { at }), listed(args));
+      return ask('Setting live CDP logpoint expression', t('ask_logpoint', { at: cut(at) }), listed(args));
     }
     if (toolName === 'navigate' && args.initScript) {
       return ask('Injecting pre-document initScript on navigation', t('ask_init_script', { place }), args.initScript);
@@ -262,7 +265,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     const { files: contents, paths } = args as { files?: { name?: string }[]; paths?: string[] };
     const picture = [args.filename, args.base64Data ? sizeOf(args.base64Data) : args.imageId].filter(Boolean).join(', ');
     const files = contents?.map((f) => f.name).join(', ') || paths?.join(', ') || picture || 'image';
-    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place, files }), listed(args), `${toolName}\n${args.base64Data ?? args.imageId ?? files}`);
+    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place, files: cut(files) }), listed(args), `${toolName}\n${args.base64Data ?? args.imageId ?? files}`);
   }
 
   if (toolName === 'read_network_body' && settings.confirmNetworkBody) {
@@ -273,7 +276,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     const names = [...Object.keys(args.headers || args.extraHeaders || {}), ...(args.injectTraceparent ? ['traceparent'] : [])];
     const pattern =
       act === 'set_extra_headers' ? `${act}: ${names.join(', ')}` : `${act === 'block' ? 'abort' : args.routeAction || 'fulfill'}: ${args.urlPattern || '*'}`;
-    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern }), listed(args));
+    return ask('Intercepting / mocking live HTTP traffic', t('ask_mock', { pattern: cut(pattern) }), listed(args));
   }
 
   if (toolName === 'storage_manager' && settings.confirmStorageAccess) {
@@ -311,7 +314,9 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
         ? t('ask_risky', { place, what: context.targetLabel })
         : typings.length && !presses.length
           ? t('ask_typing', { place, field: typings.map((name) => cut(name)).join(', ') })
-          : t('ask_risky', { place, what: [...what ? [cut(what.trim())] : [], ...typings.map((name) => cut(name))].join(', ') });
+          : presses.length && !typings.length
+            ? t('ask_press', { place, what: cut(what.trim()) })
+            : t('ask_risky', { place, what: [...what ? [cut(what.trim())] : [], ...typings.map((name) => cut(name))].join(', ') });
       return ask('Potentially irreversible or financial action detected', summary, theCall(), covers);
     }
   }
@@ -357,12 +362,12 @@ function inQuestion(args: ActionArgs, { pressed = [], fields = [], unseenIn }: A
     return [{ name, cover, isSecret: field?.isSecret, isRisky: field?.isSecret || isDangerous(`${name} ${selector} ${value}`) }];
   });
   const isDrag = args.action === 'left_click_drag';
-  const all = isDrag && pressed.length ? [{ name: pressed.map(({ name }) => name).join(' | '), at: pressed.map(({ at }) => at).join(' | ') }] : pressed;
+  const all = isDrag && pressed.length ? [{ name: pressed.map(({ name }) => name).join(' | '), at: pressed.map(({ at }) => at).join(' | '), coverName: pressed.map(({ name }) => withoutBadgeCount(name)).join(' | ') }] : pressed.map((one) => ({ ...one, coverName: withoutBadgeCount(one.name) }));
   const risky = all.filter(({ name }) => isDangerous(name));
   const risks = typed.filter(({ isRisky }) => isRisky);
   const typings = risky.length ? typed.filter(({ isSecret }) => isSecret) : risks.length ? risks : typed;
   const presses = risky.length ? risky : typings.length || !all.every(({ name }) => name) ? [] : all;
-  const covers = [...presses.map(({ name, at }) => `${isDrag ? 'dragging' : 'pressing'} ${at} ${name}`), ...typings.map(({ cover }) => cover)];
+  const covers = [...presses.map(({ coverName, at }) => `${isDrag ? 'dragging' : 'pressing'} ${at} ${coverName}`), ...typings.map(({ cover }) => cover)];
   return { presses: presses.map(({ name }) => name), typings: typings.map(({ name }) => name), covers: covers.length ? covers : [exactly] };
 }
 
@@ -388,12 +393,14 @@ function classifyUserscript(
   const everywhere = matches.length === 0 || matches.some((pattern) => /^(?:<all_urls>|(?:\*|https?):\/\/\*\/\*)$/.test(pattern));
   const some = matches.slice(0, 3).join(', ') + (matches.length > 3 ? ` + ${matches.length - 3}` : '');
   const scope = everywhere ? t('ask_every_site') : some;
-  const title = t(`ask_script_${change}`, { name, scope });
+  const shownName = cut(name);
+  const title = t(`ask_script_${change}`, { name: shownName, scope: cut(scope) });
   if (!settings.confirmJsExecution) {
     return { tier: 'interact', reason: `Userscript ${act}`, summary: title, detailPreview: matches.join(', ') };
   }
   const runs = act !== 'delete' && !(act === 'toggle' && !args.enabled);
   const detail = [
+    shownName !== name ? `name: ${name}` : '',
     `matches: ${matches.join(', ') || '*://*/*'}`,
     excludeMatches.length ? `except: ${excludeMatches.join(', ')}` : '',
     runs && js ? `JavaScript${world === 'MAIN' ? ' (as a part of the page)' : ''}:\n${js}` : '',

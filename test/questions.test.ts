@@ -260,7 +260,10 @@ test('a click by ref on a covered button is asked about as the button that lies 
     assert.match(questions[0], /^"Delete account/);
   }
   assert.deepEqual(clicks(), []);
-  assert.deepEqual(await run('computer', { action: 'left_click', ref }, 'allow_once'), { outcome: 'done', questions: ['"Delete account"'] });
+  assert.deepEqual(await run('computer', { action: 'left_click', ref }, 'allow_once'), {
+    outcome: 'done',
+    questions: ['"Delete account". A longer permission is for every "Delete account" button in this part of the page, for example in each row of a list.'],
+  });
   assert.equal(clicks().length, 1);
 
   // What lies on top may be harmless, or belong to the button itself.
@@ -268,7 +271,9 @@ test('a click by ref on a covered button is asked about as the button that lies 
   assert.deepEqual((await run('computer', { action: 'left_click', ref })).questions, []);
   document.getElementById('open')!.innerHTML = '<b id="top">Delete</b> file';
   document.querySelector('button#top')?.remove();
-  assert.deepEqual((await run('computer', { action: 'left_click', ref })).questions, ['"Delete file"']);
+  assert.deepEqual((await run('computer', { action: 'left_click', ref })).questions, [
+    '"Delete file". A longer permission is for every "Delete file" button in this part of the page, for example in each row of a list.',
+  ]);
 });
 
 test('a button that comes to lie on top after the question is not pressed', async () => {

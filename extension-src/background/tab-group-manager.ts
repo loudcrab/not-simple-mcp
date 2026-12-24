@@ -41,6 +41,8 @@ export interface AgentSession {
   heldState?: Record<number, string[]>;
   /** The sites an answer of the person holds for in each tab, see `SecurityManager.isNewSite`. */
   answeredSites?: Record<number, string[]>;
+  /** For a blank child tab opened by a page: the opener's URL, whose origin the blank document inherits until left. */
+  blankOpenerUrl?: Record<number, string>;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -240,7 +242,10 @@ export class TabGroupManager {
   }
 
   private async forgetAgentOpenedTab(tabId: number) {
-    for (const session of this.sessions.values()) delete session.answeredSites?.[tabId];
+    for (const session of this.sessions.values()) {
+      delete session.answeredSites?.[tabId];
+      delete session.blankOpenerUrl?.[tabId];
+    }
     await sessionStore.remove(`sessionOpenedTab.${tabId}`).catch(() => {});
   }
 
@@ -257,7 +262,7 @@ export class TabGroupManager {
         const session = this.findSessionByGroupId(opener.groupId);
         if (!session) return;
 
-        this.answerAsIn(session, tab.id, tab.openerTabId);
+        this.answerAsIn(session, tab.id, tab.openerTabId, opener.url, tab.url || tab.pendingUrl);
         await this.markAgentOpenedTab(tab.id);
         await chrome.tabs.group({
           tabIds: [tab.id],
@@ -282,9 +287,9 @@ export class TabGroupManager {
         const session = this.findSessionByGroupId(srcTab.groupId);
         if (!session) return;
 
-        this.answerAsIn(session, tabId, sourceTabId);
-        await this.markAgentOpenedTab(tabId);
         const newTab = await chrome.tabs.get(tabId).catch(() => null);
+        this.answerAsIn(session, tabId, sourceTabId, srcTab.url, newTab?.url || newTab?.pendingUrl || details.url);
+        await this.markAgentOpenedTab(tabId);
         if (newTab && newTab.windowId !== session.windowId) {
           await chrome.tabs.move(tabId, { windowId: session.windowId, index: -1 });
         }
@@ -333,8 +338,12 @@ export class TabGroupManager {
   }
 
   /** A tab that a page has opened comes with the answers of that page, not with one for its own site. */
-  answerAsIn(session: AgentSession, tabId: number, openerTabId: number) {
+  answerAsIn(session: AgentSession, tabId: number, openerTabId: number, openerUrl?: string, childUrl?: string) {
     session.answeredSites = { ...session.answeredSites, [tabId]: session.answeredSites?.[openerTabId] ?? [] };
+    const effectiveOpener = (openerUrl && siteOf(openerUrl) ? openerUrl : session.blankOpenerUrl?.[openerTabId]) || '';
+    if (effectiveOpener && (!childUrl || /^about:blank(?:[?#]|$)/i.test(childUrl))) {
+      session.blankOpenerUrl = { ...session.blankOpenerUrl, [tabId]: effectiveOpener };
+    }
   }
 
   /** The person gives their tab together with the page in it. A tab the session has already is no gift. */

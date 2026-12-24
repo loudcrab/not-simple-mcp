@@ -276,3 +276,40 @@ test('the page says who wants what where, ignores a click that was meant for som
   await page.tick();
   assert.equal(page.isClosed(), true, 'a window left behind by a restarted service worker closes itself');
 });
+
+test('the question window opens tall enough and keeps the answer buttons pinned at the bottom', async () => {
+  let createdHeight = 0;
+  const { create } = worker.fake.windows;
+  worker.fake.windows.create = async (options) => {
+    createdHeight = (options as { height?: number }).height ?? 0;
+    return create(options);
+  };
+  const waiting = risky();
+  await asked(1);
+  worker.fake.windows.create = create;
+  assert.ok(createdHeight >= 540, `window height ${createdHeight} < 540`);
+  await answer('deny');
+  await waiting;
+
+  const page = await openExtensionPage('approval', {
+    reply: ({ type }) => (type === 'UI_GET_STATE' ? { version: '1', pendingApprovals: [{ ...question('r1'), detailPreview: 'x\n'.repeat(200) }] } : { ok: true }),
+  });
+  const foot = page.document.querySelector('.nsm-approval-foot');
+  assert.ok(foot, 'buttons live inside .nsm-approval-foot');
+  assert.ok(foot?.querySelector('.nsm-approval-btns'), 'answer buttons are inside .nsm-approval-foot');
+  const css = readFileSync('extension-src/shared/design-system.css', 'utf8');
+  assert.match(css, /\.nsm-approval-foot\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/s);
+});
+
+test('details of a question can be focused with the keyboard to scroll them', async () => {
+  const page = await openExtensionPage('approval', {
+    reply: ({ type }) => (type === 'UI_GET_STATE' ? { version: '1', pendingApprovals: [{ ...question('r1'), detailPreview: 'line\n'.repeat(50) }] } : { ok: true }),
+  });
+  const detail = page.document.querySelector('.nsm-approval-preview') as HTMLElement | null;
+  assert.ok(detail);
+  assert.equal(detail.tabIndex, 0);
+  assert.equal(detail.getAttribute('tabindex'), '0');
+  assert.equal(detail.getAttribute('role'), 'region');
+  detail.focus();
+  assert.equal(page.document.activeElement, detail);
+});

@@ -131,6 +131,30 @@ test('a star in the allowed sites opens nothing that is locked, a site that is n
   await personSets({ preset: 'autopilot', allowedDomains: ['work.example'] });
 });
 
+test('a wildcard over a public country suffix does not open locked sites, while a named site under it stays open', async () => {
+  const own = ['*.co.uk', '*.com.br', '*.org.uk', '*.bank.co.uk', '*.shop.com.br'];
+  await administratorSets({ confirmNewDomains: true });
+  await personSets({ preset: 'smart_guard', allowedDomains: own });
+  const visits = async (url: string) => {
+    const going = call('me', 'tabs_create_mcp', { url }).then(() => 'open', () => 'refused');
+    await settle();
+    if (questions().length) await answer('deny');
+    return going;
+  };
+  assert.deepEqual(
+    [
+      await visits('https://evil.co.uk/'),
+      await visits('https://evil.com.br/'),
+      await visits('https://evil.org.uk/'),
+      await visits('https://app.bank.co.uk/'),
+      await visits('https://pay.shop.com.br/'),
+    ],
+    ['refused', 'refused', 'refused', 'open', 'open']
+  );
+  await administratorSets({});
+  await personSets({ preset: 'autopilot', allowedDomains: ['work.example'] });
+});
+
 test('a form an agent shows on a page goes away when the rules switch such forms off', async () => {
   await administratorSets({});
   await personSets({ preset: 'autopilot', enableInteractiveTabUi: true });

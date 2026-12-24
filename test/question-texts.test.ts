@@ -181,3 +181,27 @@ for (const settings of [{}, { preset: 'strict_ask', confirmDangerousClicks: fals
   await call('read_page', { tabId });
   assert.doesNotMatch(JSON.stringify(permissions.getAuditLog()), /hunter2/);
 });
+
+test('long names are cut in the first line of the question and stand whole in the details', async () => {
+  const { asked, tabId } = await shop();
+  const longPattern = `*${'abc/'.repeat(600)}END*`;
+  const longFile = `${'report-'.repeat(200)}END.pdf`;
+  const longScript = `Helper ${'very long name '.repeat(6)}END`;
+  const multilineScript = `Helper${'\n'.repeat(40)}END`;
+  const longUrl = `https://a.example/${'path/'.repeat(200)}END`;
+
+  for (const [label, tool, args, marker] of [
+    ['mock', 'network_intercept', { tabId, action: 'add', urlPattern: longPattern, body: 'x' }, 'END*'],
+    ['logpoint', 'set_logpoints', { tabId, action: 'add', urlPattern: longPattern, lineNumber: 1, expression: 'x' }, 'END*'],
+    ['upload', 'file_upload', { tabId, files: [{ name: longFile, base64: 'QUJD' }], selector: '#file' }, 'END.pdf'],
+    ['script name', 'userscript_manager', { action: 'create', name: longScript, matches: ['https://a.example/*'], js: '1' }, 'END'],
+    ['script multiline', 'userscript_manager', { action: 'create', name: multilineScript, matches: ['https://a.example/*'], js: '1' }, 'END'],
+    ['script match', 'userscript_manager', { action: 'create', name: 'Helper', matches: [longUrl], js: '1' }, 'END'],
+    ['bookmark url', 'chrome_context', { action: 'add_bookmark', title: 'News', url: longUrl }, 'END'],
+  ] as [string, string, object, string][]) {
+    const { summary, detailPreview } = await asked(tool, args);
+    assert.ok(summary.length <= 200, `${label}: summary too long (${summary.length})`);
+    assert.doesNotMatch(summary, /\r|\n/, `${label}: summary has newline`);
+    assert.ok(detailPreview.includes(marker), `${label}: detailPreview missing whole name (${detailPreview.slice(0, 200)})`);
+  }
+});

@@ -21,7 +21,7 @@ export class Screencast {
   constructor(session: CdpSession) {
     this.session = session;
     session.onTabEvent((tabId, method, params) => {
-      if (method === 'Page.screencastFrame' && params.data) this.forwardFrame(tabId, params);
+      if (method === 'Page.screencastFrame' && params.data) void this.forwardFrame(tabId, params).catch(() => {});
     });
     session.held.register('screen recording', this.screencasts, (tabId) => this.abort(tabId));
     session.onTabClosed((tabId) => this.forget(tabId));
@@ -47,14 +47,18 @@ export class Screencast {
     if (bySession.size === 0) this.finished.delete(tabId);
   }
 
-  private forwardFrame(tabId: number, params: CdpParams) {
+  private async forwardFrame(tabId: number, params: CdpParams) {
     const sc = this.screencasts.get(tabId);
-    if (sc && sc.active) {
+    const ack = () =>
+      chrome.debugger
+        .sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId })
+        .catch(() => {});
+    if (!sc || !sc.active) return void ack();
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (sc.active && tab && !this.session.closedSite(tab)) {
       askOffscreen({ type: 'SCREENCAST_FRAME', tabId, data: params.data as string, format: sc.format }).catch(() => {});
     }
-    chrome.debugger
-      .sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId })
-      .catch(() => {});
+    ack();
   }
 
   private abort(tabId: number) {

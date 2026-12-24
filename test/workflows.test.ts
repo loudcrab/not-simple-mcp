@@ -367,6 +367,9 @@ test('a recording of an earlier version is loaded without the names that are val
     { ...recorded, type: 'input', selector: '#token', label: 'Token', value: '{{token}}' },
     // The name of a cookie, and in a form that of a meeting.
     { ...recorded, type: 'input', selector: '#session', label: 'Session', value: 'Morning' },
+    // Only the label says it.
+    { ...recorded, type: 'input', selector: '#field_8', label: 'Код из СМС', value: 'made-up-1' },
+    { ...recorded, type: 'input', selector: '#field_9', label: 'Card number', value: 'made-up-1' },
   ];
   areas.local.nsmWorkflows = [{ id: 'old', name: 'Old', startUrl: SITE, steps }];
   const tabId = await env.openTab(SITE);
@@ -378,6 +381,7 @@ test('a recording of an earlier version is loaded without the names that are val
   assert.deepEqual(kept.map((s) => [s.leftOut, s.label]).slice(1), [
     [undefined, undefined], [true, undefined], [undefined, undefined], [true, undefined], [true, undefined],
     [undefined, 'Reset password'], [undefined, 'on'], [undefined, 'City'], [undefined, undefined], [undefined, 'Session'],
+    [true, undefined], [true, undefined],
   ]);
   assert.deepEqual([kept[7].value, kept[9].value, kept[10].value], [true, '{{token}}', 'Morning']);
 

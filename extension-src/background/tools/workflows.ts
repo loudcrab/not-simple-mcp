@@ -4,7 +4,7 @@ import { assertAllowed, type SessionCall } from '../dispatch.ts';
 import { activeTab } from '../own-windows.ts';
 import type { RunningCall } from '../running-call.ts';
 import '../../shared/i18n.ts';
-import type { ActionContext } from '../security/classify.ts';
+import { cut, type ActionContext } from '../security/classify.ts';
 import { leftOutNote, variablesNote, type Schedule } from '../workflow-manager.ts';
 import type { ToolContext } from './context.ts';
 
@@ -13,6 +13,13 @@ export class WorkflowTools {
 
   async runWorkflowRecorder(args: ToolArgs<'workflow_recorder'>, { sessionId, call, note, skipLock }: SessionCall) {
     const tabId = await this.ownTab(sessionId, args);
+    if (tabId !== undefined && args.action === 'start') {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (tab) {
+        const led = await this.ctx.permissions.checkSiteInTab(sessionId, tabId, tab.url || '', { call });
+        if (!led.ok) throw new NsmError(led.code, led.error);
+      }
+    }
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'workflow_recorder', null, args, { call, note, ...(await this.asked(args)) });
 
     assertAllowed(perm);
@@ -34,21 +41,24 @@ export class WorkflowTools {
       const steps = workflows.findWorkflow(sc.workflowId)?.steps.map((s, i) =>
         [`${i + 1}.`, s.type, s.url, s.label, s.selector, s.key, s.coordinate, s.value].filter((part) => part != null).join(' ')
       );
+      const shown = cut(sc.workflowName);
       return {
-        summary: t('ask_flow_schedule', { name: sc.workflowName, when: when(sc) }),
-        detail: [sc.workflowId, sc.startUrl, `lifecycle: ${sc.lifecycle}`, ...(steps ?? [])].join('\n'),
+        summary: t('ask_flow_schedule', { name: shown, when: when(sc) }),
+        detail: [shown !== sc.workflowName ? `name: ${sc.workflowName}` : '', sc.workflowId, sc.startUrl, `lifecycle: ${sc.lifecycle}`, ...(steps ?? [])].filter(Boolean).join('\n'),
       };
     }
     if (args.action === 'unschedule') {
       const sc = workflows.schedules.get(args.scheduleId || '');
       if (!sc) throw new Error(`Schedule '${args.scheduleId}' not found`);
-      return { summary: t('ask_flow_unschedule', { name: sc.workflowName, when: when(sc) }), detail: `${sc.id}\n${sc.startUrl}` };
+      const shown = cut(sc.workflowName);
+      return { summary: t('ask_flow_unschedule', { name: shown, when: when(sc) }), detail: [shown !== sc.workflowName ? `name: ${sc.workflowName}` : '', sc.id, sc.startUrl].filter(Boolean).join('\n') };
     }
     if (args.action === 'delete') {
       const wf = workflows.findWorkflow(args.workflowId || args.name);
       if (!wf) throw new Error(`Workflow '${args.workflowId || args.name}' not found`);
       const schedules = [...workflows.schedules.values()].filter((sc) => sc.workflowId === wf.id).map(when);
-      return { summary: t('ask_flow_delete', { name: wf.name }), detail: [wf.id, wf.startUrl, ...schedules].join('\n') };
+      const shown = cut(wf.name);
+      return { summary: t('ask_flow_delete', { name: shown }), detail: [shown !== wf.name ? `name: ${wf.name}` : '', wf.id, wf.startUrl, ...schedules].filter(Boolean).join('\n') };
     }
     return {};
   }

@@ -4,6 +4,40 @@
     <meta charset="utf-8" />
     <title>Not Simple MCP</title>
     <link rel="stylesheet" href="shared/design-system.css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      #approvals {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+      }
+      #approvals > .nsm-approval-card:only-child {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+      #approvals > .nsm-approval-card:only-child .nsm-approval-preview {
+        flex: 1 1 0;
+        max-height: none;
+        min-height: 56px;
+      }
+      #approvals > .nsm-approval-card:only-child .nsm-approval-foot {
+        margin-top: auto;
+      }
+      .nsm-window-note {
+        flex-shrink: 0;
+        padding: 8px 16px;
+        border-top: 1px solid var(--line);
+      }
+    </style>
   </head>
   <body>
     <header class="nsm-header">

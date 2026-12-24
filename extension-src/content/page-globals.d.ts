@@ -123,6 +123,8 @@ declare global {
     __nsmMarks?: Map<string, Element[]>;
     /** The element that holds the panels of the extension. Known by itself: a page can give the same id. */
     __nsmPanels?: Element;
+    /** Moves the Stop pill away from a point an agent is about to check or click, so the click reaches the page. */
+    __nsmClearStopPill?: (x: number, y: number) => void;
     /** Missing until the content script has run in this frame. */
     __nsmGetOrAssignRef?: (el: Element) => string | null;
     /** Fields that a person filled for an agent: what is in them is a secret wherever else it shows up. */

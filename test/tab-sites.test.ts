@@ -306,3 +306,253 @@ test('a plan in Autopilot opens nothing for later', async () => {
   await outcome('navigate', { url: NEW });
   assert.equal(questions.length, 1);
 });
+
+test('console, network logs and read_network_body give nothing from a refused or closed site', async () => {
+  const SECRET = 'account4711';
+  const BANK = 'https://www.chase.com/';
+  const setup = async (decision: ApprovalDecision = 'deny', blockedDomains: string[] = []) => {
+    const person = { answers: decision };
+    const env = openBrowser({
+      answer: () => person.answers,
+      sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') {
+          void env.fake.tabs.update(tabId, { url: String(params.url) });
+          queueMicrotask(() => env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: env.tabs.get(tabId)?.url } }));
+        }
+        if (method === 'Network.getResponseBody') return { body: SECRET, base64Encoded: false };
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'], blockedDomains });
+    const tabId = await env.openTab(A);
+    await env.call('read_console_messages', { tabId });
+    env.questions.length = 0;
+    const outcome = (tool: string, args: object = {}) => env.call(tool, { tabId, ...args }).then((out) => JSON.stringify(out), (err: Error) => `ERR ${err.message}`);
+    const talk = (id: string, text: string, url: string) => {
+      void env.emit(tabId, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: text }], timestamp: Date.now() });
+      void env.emit(tabId, 'Network.requestWillBeSent', { requestId: id, type: 'XHR', request: { url, method: 'POST', headers: {}, postData: text } });
+    };
+    return { ...env, tabId, person, outcome, talk };
+  };
+
+  // Refused site with preserveLog: logs from A stay, logs and body from NEW are gone.
+  for (const preserveLog of [true, false]) {
+    const env = await setup();
+    await env.outcome('read_console_messages', { preserveLog });
+    env.talk('r0', 'kept-on-a', `${A}api/ok`);
+    await env.outcome('navigate', { url: TO_NEW });
+    env.talk('r1', SECRET, `${NEW}api/${SECRET}`);
+    await env.outcome('navigate', { url: A });
+    const logs = (await env.outcome('read_console_messages')) + (await env.outcome('read_network_requests'));
+    assert.ok(!logs.includes(SECRET), `preserveLog=${preserveLog}: ${logs}`);
+    if (preserveLog) assert.ok(logs.includes('kept-on-a'));
+    env.person.answers = 'allow_once';
+    const body = await env.outcome('read_network_body', { requestId: 'r1' });
+    assert.match(body, /^ERR SecurityBlockedError/, `body preserveLog=${preserveLog}: ${body}`);
+    assert.ok(!body.includes(SECRET));
+  }
+
+  // Refused site followed by about:blank (without and with preserveLog).
+  for (const preserveLog of [false, true]) {
+    const env = await setup();
+    await env.outcome('read_console_messages', { preserveLog });
+    await env.outcome('navigate', { url: TO_NEW });
+    env.talk('r1', SECRET, `${NEW}api/${SECRET}`);
+    await env.outcome('navigate', { url: 'about:blank' });
+    const logs = (await env.outcome('read_console_messages')) + (await env.outcome('read_network_requests'));
+    assert.ok(!logs.includes(SECRET), `about:blank preserveLog=${preserveLog}: ${logs}`);
+    env.person.answers = 'allow_once';
+    const body = await env.outcome('read_network_body', { requestId: 'r1' });
+    assert.match(body, /^ERR SecurityBlockedError/);
+  }
+
+  // Blocked site (paypal.com) and blocked path on an allowed domain (a.example/admin) with preserveLog.
+  for (const [closedUrl, blockedDomains] of [[BANK, []], [`${A}admin`, ['a.example/admin']]] as [string, string[]][]) {
+    const env = await setup('deny', blockedDomains);
+    await env.outcome('read_console_messages', { preserveLog: true });
+    await env.fake.tabs.update(env.tabId, { url: closedUrl });
+    await env.emit(env.tabId, 'Page.frameNavigated', { frame: { id: 'main', url: closedUrl } });
+    env.talk('r1', SECRET, `${closedUrl}api/${SECRET}`);
+    await env.outcome('navigate', { url: A });
+    const logs = (await env.outcome('read_console_messages')) + (await env.outcome('read_network_requests'));
+    assert.ok(!logs.includes(SECRET), `${closedUrl}: ${logs}`);
+    env.person.answers = 'allow_once';
+    assert.match(await env.outcome('read_network_body', { requestId: 'r1' }), /^ERR SecurityBlockedError/);
+  }
+
+  // An allowed visit with preserveLog keeps its logs.
+  const allowed = await setup('allow_once');
+  await allowed.outcome('read_console_messages', { preserveLog: true });
+  await allowed.outcome('navigate', { url: TO_NEW });
+  allowed.talk('r1', 'seen-when-allowed', `${NEW}api/seen`);
+  await allowed.outcome('navigate', { url: A });
+  assert.ok((await allowed.outcome('read_console_messages')).includes('seen-when-allowed'));
+});
+
+test('video takes no frame of a refused or closed site, and keeps recording after returning', async () => {
+  const BANK = 'https://www.chase.com/';
+  for (const [kind, target] of [['refused', TO_NEW], ['blocked', BANK]] as const) {
+    const env = await browser();
+    const offscreen: string[] = [];
+    const { sendMessage } = env.fake.runtime as unknown as { sendMessage: (m: { type: string }) => Promise<unknown> };
+    Object.assign(env.fake.runtime, {
+      sendMessage: async (message: { type: string; tabId?: number }) => {
+        if (/^SCREENCAST/.test(message.type)) {
+          offscreen.push(`${message.type} ${env.tabs.get(message.tabId ?? -1)?.url}`);
+          return { success: true, byteLength: 3, width: 1, height: 1, frameCount: offscreen.length, durationMs: 1, base64: 'QUJD' };
+        }
+        return sendMessage(message);
+      },
+    });
+    await env.outcome('capture_page', { mode: 'screencast_start' });
+    const frame = (sessionId: number) => env.emit(env.tabId, 'Page.screencastFrame', { data: 'x', sessionId });
+    await frame(1);
+    if (kind === 'blocked') await env.fake.tabs.update(env.tabId, { url: target });
+    else await env.outcome('navigate', { url: target });
+    await frame(2);
+    await env.outcome('navigate', { url: A });
+    await frame(3);
+    env.questions.length = 0;
+    await env.outcome('capture_page', { mode: 'screencast_stop' });
+    assert.deepEqual(
+      offscreen.filter((m) => /FRAME/.test(m)),
+      [`SCREENCAST_FRAME ${A}`, `SCREENCAST_FRAME ${A}`],
+      kind
+    );
+    // Chrome must receive ack for every frame, including the skipped one, so frames keep arriving after returning.
+    const acked = env.commands.filter((c) => c.method === 'Page.screencastFrameAck').map((c) => c.params.sessionId);
+    assert.deepEqual(acked, [1, 2, 3], kind);
+  }
+});
+
+test('handle_dialog get_last hides a dialog from a refused or closed site', async () => {
+  const SECRET = 'secret-dialog-4711';
+  const env = await browser();
+  await env.outcome('navigate', { url: TO_NEW });
+  await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: SECRET, url: NEW });
+  await env.emit(env.tabId, 'Page.javascriptDialogClosed', {});
+  await env.outcome('navigate', { url: A });
+  env.questions.length = 0;
+  const out = await env.outcome('handle_dialog', { action: 'get_last' });
+  assert.ok(!out.includes(SECRET), out);
+  assert.match(out, /"dialog":null/);
+
+  // A dialog on an allowed site is still returned.
+  await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: 'hello-a', url: A });
+  await env.emit(env.tabId, 'Page.javascriptDialogClosed', {});
+  assert.match(await env.outcome('handle_dialog', { action: 'get_last' }), /hello-a/);
+});
+
+test('navigate leaves a refused site with an open dialog by cancelling it, and does not touch it on a refused move', async () => {
+  const env = await browser();
+  await env.outcome('navigate', { url: TO_NEW });
+  await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete everything?', url: NEW });
+  env.commands.length = 0;
+
+  // Reloading or going to a blocked or refused address does not dismiss the dialog.
+  assert.match(await env.outcome('navigate', { url: 'reload' }), /DialogOpenError/);
+  assert.match(await env.outcome('navigate', { url: 'https://www.chase.com/' }), /SecurityBlockedError/);
+  assert.match(await env.outcome('navigate', { url: 'https://other-new.example/' }), /PermissionDeniedError/);
+  assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), []);
+
+  // Leaving to an allowed site cancels the dialog (accept: false) and navigates away.
+  const left = await env.outcome('navigate', { url: A });
+  assert.match(left, /"status":"navigated"/);
+  assert.deepEqual(
+    env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog').map((c) => c.params),
+    [{ accept: false, promptText: undefined }]
+  );
+  assert.match(await env.outcome('get_page_text'), /text of a/);
+});
+
+test('the next field of a form is not filled in on the site the page has gone to after the first one', async () => {
+  const html = '<title>t</title><input id="name" aria-label="Name"><input id="city" aria-label="City">';
+  const { call, fake, openTab, pageOf, permissions } = openBrowser({ sites: (url) => (url.startsWith('http') ? html : undefined) });
+  await permissions.saveSettings({ allowedDomains: ['a.example', 'b.example'] });
+  const tabId = await openTab(A);
+  await call('read_page', { tabId, filter: 'all' });
+  pageOf(tabId).document.getElementById('name')!.addEventListener('change', () => void fake.tabs.update(tabId, { url: 'https://b.example/' }));
+  const told = await call('form_input', { tabId, fields: [{ selector: '#name', value: 'x' }, { selector: '#city', value: 'Riga' }] }).then(() => '', (err: Error) => err.message);
+  assert.match(told, /went from 'a\.example' to 'b\.example'/);
+  assert.equal((pageOf(tabId).document.getElementById('city') as HTMLInputElement).value, '');
+});
+
+test('parallel_extract: a page that is read without a tab and leads to a new site gives nothing', async (t) => {
+  const { call, permissions } = openBrowser({ answer: () => 'deny', sites: () => undefined });
+  await permissions.saveSettings({ allowedDomains: ['addons.mozilla.org'] });
+  const { fetch } = globalThis;
+  t.after(() => void (globalThis.fetch = fetch));
+  globalThis.fetch = (async () => {
+    const res = new Response('<title>x</title><p>text of the new site</p>', { headers: { 'content-type': 'text/html' } });
+    Object.defineProperty(res, 'url', { value: NEW });
+    return res;
+  }) as typeof fetch;
+  const out = JSON.stringify(await call('parallel_extract', { urls: ['https://addons.mozilla.org/x'] }));
+  assert.match(out, /"status":"blocked"/);
+  assert.ok(!out.includes('text of the new site'));
+});
+
+test('a blank window opened by a refused or closed site asks or is blocked until left', async () => {
+  const SECRET = 'blank-secret-4711';
+  const env = openBrowser({
+    answer: () => 'deny',
+    sites: (url): Site | undefined =>
+      /^http|^about:blank#new/.test(url)
+        ? { html: `<title>${SECRET}</title><main><p>${SECRET}</p><button id="b">Go</button></main>`, url: url === TO_NEW ? NEW : url }
+        : undefined,
+    debug: (method, params, tabId) => {
+      if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
+      return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+    },
+  });
+  await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await env.openTab(A);
+  env.tabGroups.registerListeners();
+  await env.call('navigate', { tabId, url: TO_NEW }).catch(() => {});
+
+  const { id } = await env.fake.tabs.create({ url: 'about:blank#new', groupId: env.tabs.get(tabId)?.groupId } as never);
+  await env.fire('tabs.onCreated', { ...env.tabs.get(id as number), openerTabId: tabId });
+  env.questions.length = 0;
+  const read = await env.call('get_page_text', { tabId: id }).then((r) => JSON.stringify(r), (err: Error) => `ERR ${err.message}`);
+  const click = await env.call('computer', { tabId: id, action: 'left_click', coordinate: [1, 1] }).then((r) => JSON.stringify(r), (err: Error) => `ERR ${err.message}`);
+  assert.match(read, /^ERR DomainTransitionPausedError/);
+  assert.ok(!read.includes(SECRET));
+  assert.match(click, /^ERR DomainTransitionPausedError/);
+  assert.equal(env.questions.length, 2);
+
+  // Leaving to a fresh about:blank clears the opener association.
+  await env.call('navigate', { tabId: id, url: 'about:blank' });
+  await env.call('navigate', { tabId: id, url: A });
+  assert.equal(env.questions.length, 2);
+});
+
+test('workflow_recorder start asks on a refused site and gives nothing when denied', async () => {
+  const env = await browser();
+  await env.outcome('navigate', { url: TO_NEW });
+  env.questions.length = 0;
+  const out = await env.outcome('workflow_recorder', { action: 'start' });
+  assert.match(out, /DomainTransitionPausedError/);
+  assert.ok(!out.includes('"status":"recording"'));
+  assert.equal(env.workflows.getActiveRecordings().length, 0);
+  assert.equal(env.questions.length, 1);
+});
+
+test('web_search allows country domains with two-part endings and still refuses other sites', async () => {
+  const serpHtml = '<title>x</title><div class="g"><a href="https://found.example/"><h3>A result</h3></a></div><li class="serp-item"><h2><a href="https://found.example/">A result</a></h2></li>';
+  for (const [engine, to, ok] of [
+    ['google', 'https://www.google.co.uk/search?q=x', true],
+    ['google', 'https://www.google.com.hk/search?q=x', true],
+    ['yandex', 'https://yandex.com.tr/search/?text=x', true],
+    ['google', 'https://google.evil.co.uk/search?q=x', false],
+  ] as const) {
+    const env = openBrowser({
+      answer: () => 'deny',
+      sites: (url) => (url.startsWith('http') ? { html: serpHtml, url: /google|yandex/.test(url) ? to : url } : undefined),
+    });
+    await env.openTab(A);
+    const out = await env.call<{ results: unknown[] }>('web_search', { query: 'x', engine }).then((r) => `${r.results.length}`, (e: Error) => e.message);
+    if (ok) assert.equal(out, '1', to);
+    else assert.match(out, /DomainTransitionPausedError/, to);
+  }
+});

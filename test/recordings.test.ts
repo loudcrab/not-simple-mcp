@@ -373,3 +373,20 @@ test('a failed stop does not poison later stops, and normal tab updates keep a r
   await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop' }), /Encoder crashed/);
   await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop' }), /No active screencast/);
 });
+
+test('a GIF recording does not go with its tab to another agent', async () => {
+  const { call, gif, fake, tabGroups, tabs } = await recording('A');
+  const tabId = [...tabs.values()].findLast((tab) => tab.url === 'https://shop.example/')?.id as number;
+  for (const mode of ['active', 'stopped'] as const) {
+    await gif('start_recording');
+    if (mode === 'stopped') await gif('stop_recording');
+    for (const next of ['other', 's']) {
+      const { groupId } = await tabGroups.getOrCreateSessionTabContext(next, { displayName: next });
+      await fake.tabs.group({ tabIds: [tabId], groupId });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const stopped = await call<{ status: string; frameCount: number }>('gif_creator', { tabId, action: 'stop_recording' }, next);
+      assert.deepEqual([stopped.status, stopped.frameCount], ['not_recording', 0], `${mode} -> ${next}`);
+      await assert.rejects(call('gif_creator', { tabId, action: 'export', download: false }, next), /No GIF frames/, `${mode} -> ${next}`);
+    }
+  }
+});

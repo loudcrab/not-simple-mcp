@@ -115,6 +115,7 @@ export class BrowserToolExecutor {
       downloadTracker: ctx.downloads,
       aim: (name, tabId, args) => (name === 'userscript_manager' ? this.userscripts.aim(args) : this.input.aim(name, tabId, args)),
       openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
+      cancelDialog: (tabId) => cdpManager.respondToDialog(tabId, { accept: false }),
       attachDebugger: (tabId) => cdpManager.ensureAttached(tabId),
       guardForms,
       held: () => cdpManager.held,

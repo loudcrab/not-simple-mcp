@@ -3,9 +3,11 @@ import { TOOLS, isToolName, type ToolArgs, type ToolName, type ToolsInScope } fr
 import { converted, findArgProblems } from '../../protocol/validate.ts';
 import type { HeldState } from './cdp/held-state.ts';
 import { KeyedLock } from './keyed-lock.ts';
-import { loadPageMarks } from './page-marks.ts';
+import { withoutSecret } from './in-page.ts';
+import { addressForLog, loadPageMarks } from './page-marks.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, hostOf, isHistoryStep, navigationTarget, siteOf } from './security/address.ts';
+import { withoutBadgeCount } from './security/risky-words.ts';
 import { tabsOfBatch } from './tools/batch.ts';
 import type { Aim } from './tools/input.ts';
 import type { Userscript } from './userscript-manager.ts';
@@ -150,6 +152,7 @@ export interface DispatcherDeps {
     checkSiteInTab(sessionId: string, tabId: number, url: string, context?: { agentName?: string; call?: RunningCall; cameFrom?: string }): Promise<TransitionResult>;
     settleSite(sessionId: string, tabId: number, url: string, options?: { leaving?: boolean }): void;
     closedFor(toolName: string, url: string): string | null;
+    closedInTab(tab: chrome.tabs.Tab): string | null;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
   };
@@ -160,6 +163,7 @@ export interface DispatcherDeps {
   };
   aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
+  cancelDialog(tabId: number): Promise<unknown>;
   attachDebugger(tabId: number): Promise<unknown>;
   guardForms(tabId: number): Promise<unknown>;
   held(): HeldState;
@@ -184,7 +188,8 @@ const runsUserscript = (name: string, args: RawArgs) =>
   name === 'userscript_manager' && args.action === 'run_now' && typeof args.tabId === 'number';
 
 /** What the person was asked about, whichever way the page draws it. */
-const askedAbout = ({ targetLabel, pressed, fields }: Aim) => (pressed || fields ? JSON.stringify([pressed, fields]) : targetLabel);
+const askedAbout = ({ targetLabel, pressed, fields }: Aim) =>
+  pressed || fields ? JSON.stringify([pressed?.map(({ name, at }) => [withoutBadgeCount(name), at]), fields]) : targetLabel;
 const shownAs = ({ targetLabel, fields }: Aim) => targetLabel ?? fields?.map((field) => field?.name ?? '').join(', ') ?? '';
 
 /** Works while the page is stuck behind a dialog. */
@@ -365,11 +370,13 @@ export class ToolDispatcher {
     const held = this.deps.held();
     let { tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId);
     const agentName = session.agentName || session.baseTitle;
-    Object.assign(note, { agentName, url: tab.url });
-    const openDialog = this.deps.openDialog(tabId);
-    if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
-
+    Object.assign(note, { agentName, url: addressForLog(tabId, tab.url) });
     const wanted = withFullAddress(name, rawArgs);
+    const openDialog = this.deps.openDialog(tabId);
+    // handle_dialog is closed on an unapproved or blocked site, so leaving it with navigate cancels its dialog.
+    const leavingClosedDialog = Boolean(openDialog && name === 'navigate' && wanted.url !== 'reload' && permissions.closedInTab(tab));
+    if (openDialog && !WORKS_BEHIND_DIALOG.has(name) && !leavingClosedDialog) throw dialogError(openDialog);
+
     const goesTo = name === 'navigate' && !isHistoryStep(String(wanted.url)) ? String(wanted.url) : undefined;
     const staysHere = !ASKS_ELSEWHERE.has(name) || wanted.url === 'reload';
     const led = staysHere && (await this.assertSite(call, tabId, tab.url || '', agentName));
@@ -384,7 +391,7 @@ export class ToolDispatcher {
 
     let aim = await this.deps.aim(name, tabId, wanted);
     const { args } = aim;
-    Object.assign(note, { url: target, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
+    Object.assign(note, { url: goesTo ?? note.url, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
     const perm = await permissions.checkToolPermission(
       sessionId,
       tabId,
@@ -416,6 +423,11 @@ export class ToolDispatcher {
       }
     }
     call.throwIfStopped();
+    if (leavingClosedDialog && this.deps.openDialog(tabId)) {
+      await this.deps.cancelDialog(tabId).catch((err: unknown) => {
+        if (!/no dialog/i.test(messageOf(err))) throw err;
+      });
+    }
 
     await tabGroupManager.markRunning(sessionId);
     downloadTracker.noteTabAction(tabId);
@@ -439,7 +451,7 @@ export class ToolDispatcher {
       const out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
-        if (downloads.length > 0) out.downloads = downloads;
+        if (downloads.length > 0) out.downloads = await withoutSecret(tabId, downloads);
       }
       if (name !== 'browser_batch') {
         await this.checkDomainTransition(call, tabId, target, agentName, out);

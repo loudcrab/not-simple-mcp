@@ -171,7 +171,7 @@ chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
         await workflowManager.stopRecording(tab.id, { save: true });
         playSound('complete').catch(() => {});
       } else {
-        await workflowManager.startRecording(tab.id, { name: tab.title || 'Recorded Flow' });
+        await workflowManager.startRecording(tab.id);
       }
     }
   } catch (e) {

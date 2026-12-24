@@ -1,6 +1,7 @@
 // Which pages hold a value that a person typed for an agent, and in which pages code of an agent ran. Both last as long as
 // the document, also when the person comes back to it, and outlive a restart of the service worker.
 import { NsmError } from '../../protocol/errors.ts';
+import { REDACTED } from '../shared/sensitive.ts';
 import { once, sessionStore } from './storage.ts';
 
 export interface PageMark {
@@ -17,6 +18,9 @@ const holding = new Map<number, string>();
 export const holdsSecret = (tabId: number) => holding.has(tabId);
 /** The document with the secret that the tab shows now. */
 export const heldDocument = (tabId: number) => holding.get(tabId);
+export const tabsWithSecret = () => [...holding.keys()];
+/** An address as a log keeps it, without asking the page: of a page with a secret only the site. */
+export const addressForLog = (tabId: number, url = '') => (holdsSecret(tabId) ? `${URL.canParse(url) ? new URL(url).origin : ''}/${REDACTED}` : url);
 
 /** The document a tab shows now. */
 export async function pageIn(tabId: number): Promise<PageMark | null> {

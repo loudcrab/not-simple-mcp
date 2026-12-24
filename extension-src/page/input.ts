@@ -251,6 +251,23 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     unseenIn = (/^https?:/.test(src) ? src : location.href).split(/[?#]/)[0];
     return null;
   };
+  /** Title of a dialog from its label, labelledby or heading, so two dialogs with a "Delete" button ask separately. */
+  const dialogTitle = (dialog: Element) => {
+    const tidy = (src: Element, raw: string | null | undefined) =>
+      (window.__nsmRedactText?.(src, raw || '') ?? raw ?? '').replace(/\s+/g, ' ').trim();
+    const byLabel = tidy(dialog, dialog.getAttribute('aria-label'));
+    if (byLabel) return byLabel;
+    const ids = (dialog.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+    const byIds = ids
+      .map((id) => document.getElementById(id))
+      .filter((node): node is HTMLElement => Boolean(node))
+      .map((node) => tidy(node, node.textContent))
+      .filter(Boolean)
+      .join(' ');
+    if (byIds) return byIds;
+    const heading = dialog.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]');
+    return heading ? tidy(heading, heading.textContent) : '';
+  };
   /** What kind of thing it is, and the parts of the page it stands in. */
   const at = (el: Element) => {
     const parts = {
@@ -261,9 +278,21 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
       footer: 'footer, [role="contentinfo"]',
     };
     const kind = el.getAttribute('role') || (el.matches('a[href]') ? 'link' : el.matches(BUTTONS) ? 'button' : el.tagName.toLowerCase());
-    return [kind, ...Object.entries(parts).flatMap(([part, selector]) => (el.closest(selector) ? [part] : []))].join(', ');
+    return [
+      kind,
+      ...Object.entries(parts).flatMap(([part, selector]) => {
+        const found = el.closest(selector);
+        if (!found) return [];
+        if (part !== 'dialog') return [part];
+        const title = dialogTitle(found).slice(0, 80);
+        return [title ? `dialog "${title}"` : 'dialog'];
+      }),
+    ].join(', ');
   };
-  const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
+  const elementAt = (x: number, y: number) => {
+    window.__nsmClearStopPill?.(x, y);
+    return (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
+  };
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
     if (ref) return window.__nsmElementMap?.[ref]?.deref();
     if (point) return elementAt(point[0], point[1]);
@@ -324,14 +353,13 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     // The text of a web component is in its host.
     const { host } = el.getRootNode() as ShadowRoot;
     const label = isSecret && el.labels?.[0];
-    return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
+    return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement, tidy) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
-  // How many there are now, as in "Reply (3)", is no part of a name. Any other number is.
-  const withoutCount = (text: string) => text.replace(/\s+/g, ' ').replace(/ ?\(\d+\+?\)$/, '');
+  const flat = (text: string) => text.replace(/\s+/g, ' ');
   const wholeName = (el: Element) => {
-    if (el.matches(BUTTONS)) return nameOf(el as HTMLInputElement, withoutCount);
-    return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || withoutCount(nameOf(el as HTMLInputElement));
+    if (el.matches(BUTTONS)) return nameOf(el as HTMLInputElement, flat);
+    return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || nameOf(el as HTMLInputElement, flat);
   };
   return {
     targetLabel: labels.join(' | ').slice(0, 240),
@@ -357,6 +385,7 @@ export function checkPoint(x: number, y: number, ref: string | null, isClick: bo
     return { error: `${what} is outside the visible page, which is ${width}x${height} CSS pixels. Scroll first.` };
   }
   if (!isClick) return {};
+  if (!ref) window.__nsmClearStopPill?.(x, y);
   const el = ref ? window.__nsmElementMap?.[ref]?.deref() : window.__nsmElementAt?.(x, y);
   const name = (found: Element) => `<${found.tagName.toLowerCase()}> "${((found as HTMLElement).innerText || found.getAttribute('aria-label') || '').trim().slice(0, 60)}"`;
   const control = el?.closest('button, input, select, textarea, option');
@@ -372,6 +401,7 @@ export function visibleSize() {
 }
 
 export function hitTest(ref: string, x: number, y: number, isStrict: boolean, expectedName: string | null = null) {
+  window.__nsmClearStopPill?.(x, y);
   return typeof window.__nsmCheckHitTest === 'function' ? window.__nsmCheckHitTest(ref, x, y, isStrict, expectedName) : null;
 }
 
@@ -385,6 +415,7 @@ export function recenterRef(targetRef: string) {
 
 /** Mouse events without the debugger, for pages where CDP input fails. */
 export function dispatchMouse(x: number, y: number, targetRef: string | null, act: string) {
+  window.__nsmClearStopPill?.(x, y);
   const el = (window.__nsmElementMap?.[targetRef ?? '']?.deref() || window.__nsmElementAt?.(x, y)) as HTMLElement | null | undefined;
   if (!el) return false;
   const at = { clientX: x + (window.visualViewport?.offsetLeft ?? 0), clientY: y + (window.visualViewport?.offsetTop ?? 0) };
@@ -496,6 +527,7 @@ export function putFiles(items: PageFile[], targetRef: string | null, coord: num
     if (found.error !== undefined) return { error: found.error };
     target = window.__nsmElementMap[targetRef]?.deref();
   } else if (Array.isArray(coord) && coord.length >= 2) {
+    window.__nsmClearStopPill?.(coord[0], coord[1]);
     target = window.__nsmElementAt?.(coord[0], coord[1]);
     if (!target) return refuse(`(${coord[0]}, ${coord[1]}) is outside the visible page.`);
   } else {

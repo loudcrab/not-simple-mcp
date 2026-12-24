@@ -181,11 +181,18 @@ export class SecurityManager {
   /** Without a session there is no tab of an agent. */
   private answeredSites = (sessionId: string, tabId: number) => this.tabGroupManager?.sessions.get(sessionId)?.answeredSites?.[tabId];
 
+  /** A blank tab opened by a page shares that page's origin until navigated away. */
+  private effectiveUrl(sessionId: string, tabId: number, url = ''): string {
+    if (hostOf(url) || !/^about:blank(?:[?#]|$)/i.test(url)) return url;
+    return this.tabGroupManager?.sessions.get(sessionId)?.blankOpenerUrl?.[tabId] || url;
+  }
+
   /** The page in the tab is on a site that the person has not answered for, neither in this tab nor for longer. A closed one is refused and needs no answer. */
   isNewSite(sessionId: string, tabId: number, url = '', answered = this.answeredSites(sessionId, tabId)): boolean {
+    const actual = this.effectiveUrl(sessionId, tabId, url);
     const { preset, confirmDomainTransition } = this.settings;
-    if (!answered || preset === 'autopilot' || !confirmDomainTransition || this.blockedBy(url)) return false;
-    return !answered.includes(siteOf(url)) && !this.isDomainAllowed(sessionId, siteOf(url));
+    if (!answered || preset === 'autopilot' || !confirmDomainTransition || this.blockedBy(actual)) return false;
+    return !answered.includes(siteOf(actual)) && !this.isDomainAllowed(sessionId, siteOf(actual));
   }
 
   /** For a tool that opens an address by itself and asks nobody on the way: it may have led to a site that is closed or new. */
@@ -197,15 +204,18 @@ export class SecurityManager {
 
   /** Why an agent may not see the page in this tab, outside of a call that asks about it. */
   closedInTab(tab: chrome.tabs.Tab): string | null {
-    if (this.isUrlBlocked(tab.url)) return this.blockedBy(tab.url || '');
     const session = this.tabGroupManager?.findSessionByTab(tab);
-    return session && this.isNewSite(session.sessionId, tab.id as number, tab.url) ? `The user has not allowed '${hostOf(tab.url)}' yet.` : null;
+    const actual = session ? this.effectiveUrl(session.sessionId, tab.id as number, tab.url) : tab.url || '';
+    if (this.isUrlBlocked(actual)) return this.blockedBy(actual);
+    return session && this.isNewSite(session.sessionId, tab.id as number, actual) ? `The user has not allowed '${hostOf(actual)}' yet.` : null;
   }
 
   /** The tab may stay on this site without another question. Not in Autopilot, where nobody was asked, and an answer for an hour ends. */
-  settleSite(sessionId: string, tabId: number, url: string, { leaving = false } = {}) {
+  settleSite(sessionId: string, tabId: number, url: string, { leaving = false, keepBlank = false } = {}) {
     const session = this.tabGroupManager?.sessions.get(sessionId);
-    if (!session || this.settings.preset === 'autopilot') return;
+    if (!session) return;
+    if (leaving || (!keepBlank && !/^about:blank(?:[?#]|$)/i.test(url))) delete session.blankOpenerUrl?.[tabId];
+    if (this.settings.preset === 'autopilot') return;
     // Until the page has come, the tab stands where it was.
     const before = leaving ? (session.answeredSites?.[tabId] ?? []) : [];
     const stays = this.grants.endsFor(sessionId, siteOf(url)) ? [] : [siteOf(url)];
@@ -223,15 +233,16 @@ export class SecurityManager {
     { agentName, call, cameFrom = url }: { agentName?: string; call?: RunningCall; cameFrom?: string } = {}
   ): Promise<TransitionResult> {
     await this.loadSettings();
-    const isClosed = Boolean(this.blockedBy(url));
-    const isNew = this.isNewSite(sessionId, tabId, url);
+    const actual = this.effectiveUrl(sessionId, tabId, url);
+    const isClosed = Boolean(this.blockedBy(actual));
+    const isNew = this.isNewSite(sessionId, tabId, actual);
     const site = this.answeredSites(sessionId, tabId)?.at(-1);
     const from = site ? `https://${site}/` : cameFrom === url ? '' : cameFrom;
     const led: TransitionResult =
-      isNew || (isClosed && url !== cameFrom)
-        ? await this.checkUnexpectedDomainTransition(sessionId, tabId, from, url, agentName, call)
+      isNew || (isClosed && (actual !== cameFrom || actual !== url))
+        ? await this.checkUnexpectedDomainTransition(sessionId, tabId, from, actual, agentName, call)
         : { ok: true };
-    if (led.ok && !isClosed) this.settleSite(sessionId, tabId, url);
+    if (led.ok && !isClosed) this.settleSite(sessionId, tabId, actual, { keepBlank: actual !== url });
     return led;
   }
 

@@ -47,7 +47,7 @@ export class ApprovalWindow implements ApprovalSurface {
       if (ifOpen.focused) chrome.runtime.sendMessage({ type: 'APPROVAL_WINDOW_RAISED' }).catch(() => {});
       const open = this.windowId !== undefined && (await chrome.windows.update(this.windowId, ifOpen).catch(() => null));
       if (open) return;
-      this.windowId = (await chrome.windows.create({ url: APPROVAL_PAGE, type: 'popup', width: 440, height: 420, focused: true }))?.id;
+      this.windowId = (await chrome.windows.create({ url: APPROVAL_PAGE, type: 'popup', width: 440, height: 560, focused: true }))?.id;
     });
   }
 
