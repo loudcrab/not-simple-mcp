@@ -101,6 +101,10 @@ test('the text of a page is searched soon for what a person has typed', async ()
     const seen = await soon(what, () => run((all) => window.__nsmHideProtected?.(all), `${text} MADE-UP-1`));
     assert.ok(seen?.endsWith(' [REDACTED]'), what);
   }
+  for (const [what, text] of Object.entries({ 'percent signs': `${SITE}?q=${of('%20a%FF%4')}+MADE%2DUP%2D1`, 'query plus': `${SITE}?q=${of('a+')}+made-up-1` })) {
+    const seen = await soon(what, () => run((all) => window.__nsmHideProtected?.(all), text));
+    assert.ok(seen?.endsWith('+[REDACTED]'), what);
+  }
 });
 
 test('an address that holds itself many times is still noted, and a secret deep in it stays hidden', async () => {

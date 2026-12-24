@@ -372,33 +372,131 @@ function placesOf(secret: string, text: string): Place[] {
 /** Where every letter of `inOneCase(text)` stands in `text`: ß gives two of them, an accent none. */
 function lettersOf(text: string): Place[] {
   const letters: Place[] = [];
-  for (const { 0: letter, index } of text.matchAll(/\s+|\P{M}\p{M}*|\p{M}+/gu)) {
+  for (const { 0: letter, index } of text.matchAll(/\s+|[^\p{M}\uff9e\uff9f][\p{M}\uff9e\uff9f]*|[\p{M}\uff9e\uff9f]+/gu)) {
     for (let n = inOneCase(letter).length; n > 0; n--) letters.push([index, index + letter.length]);
   }
   return letters;
 }
 
-/** What the person typed into a protected field, also the way it looks in an address. */
-function protectedTexts(): string[] {
-  // shortcut: a value of up to 3 characters is hidden in fields only, or it would hide half of the page.
-  const values = (window.__nsmProtectedFields ?? []).map((field) => field.value.trim()).filter((value) => value.length > 3);
-  // In an address É and é have codes of their own.
-  const cases = values.flatMap((value) => [value, value.toLowerCase(), value.toUpperCase()]);
-  const inAddress = (value: string) => [encodeURIComponent(value), encodeURI(value), new URLSearchParams([['', value]]).toString().slice(1)];
-  return [...new Set(cases.flatMap((value) => [value, ...inAddress(value)]))];
+const hexDigit = (code: number) =>
+  code >= 48 && code <= 57 ? code - 48 : code >= 65 && code <= 70 ? code - 55 : code >= 97 && code <= 102 ? code - 87 : -1;
+
+function percentByte(text: string, at: number): number {
+  if (at + 2 >= text.length || text.charCodeAt(at) !== 37) return -1;
+  const hi = hexDigit(text.charCodeAt(at + 1));
+  const lo = hexDigit(text.charCodeAt(at + 2));
+  return hi < 0 || lo < 0 ? -1 : (hi << 4) | lo;
 }
 
-/** The one place that compares: `text` without the `masked` texts, as they are, and without what the person typed, in any case. */
-function hide(text: string, masked: string[] = []): string {
-  if (text.includes(REDACTED)) return text.split(REDACTED).map((part) => hide(part, masked)).join(REDACTED);
-  const typed = protectedTexts();
-  let places = [...new Set([...masked, ...typed])].flatMap((secret) => placesOf(secret, text));
-  const inText = typed.length ? inOneCase(text) : '';
-  const found = [...new Set(typed.filter(countsInAnyCase).map(inOneCase))].flatMap((secret) => placesOf(secret, inText));
-  if (found.length) {
-    const letters = lettersOf(text);
-    places = places.concat(found.map(([start, end]) => [letters[start][0], letters[end - 1][1]]));
+/** Decodes one valid UTF-8 `%XX` sequence at `at`, or null when it is not valid UTF-8. */
+function percentChar(text: string, at: number): [char: string, end: number] | null {
+  const b0 = percentByte(text, at);
+  if (b0 < 0) return null;
+  if (b0 < 0x80) return [String.fromCharCode(b0), at + 3];
+  if (b0 >= 0xc2 && b0 <= 0xdf) {
+    const b1 = percentByte(text, at + 3);
+    if (b1 < 0x80 || b1 > 0xbf) return null;
+    return [String.fromCodePoint(((b0 & 0x1f) << 6) | (b1 & 0x3f)), at + 6];
   }
+  if (b0 >= 0xe0 && b0 <= 0xef) {
+    const b1 = percentByte(text, at + 3);
+    const b2 = percentByte(text, at + 6);
+    if (b1 < 0x80 || b1 > 0xbf || b2 < 0x80 || b2 > 0xbf || (b0 === 0xe0 && b1 < 0xa0) || (b0 === 0xed && b1 >= 0xa0)) return null;
+    return [String.fromCodePoint(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)), at + 9];
+  }
+  if (b0 >= 0xf0 && b0 <= 0xf4) {
+    const b1 = percentByte(text, at + 3);
+    const b2 = percentByte(text, at + 6);
+    const b3 = percentByte(text, at + 9);
+    if (b1 < 0x80 || b1 > 0xbf || b2 < 0x80 || b2 > 0xbf || b3 < 0x80 || b3 > 0xbf || (b0 === 0xf0 && b1 < 0x90) || (b0 === 0xf4 && b1 >= 0x90)) return null;
+    return [String.fromCodePoint(((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)), at + 12];
+  }
+  return null;
+}
+
+/**
+ * Decodes percent-encoded UTF-8 bytes and `+` in query strings (`?...` up to `#`, whitespace or markup delimiters).
+ * With `withMap`, also returns the span `[start, end]` in `text` for every UTF-16 code unit of the decoded string.
+ */
+function decodeForMatch(text: string, withMap: false): string;
+function decodeForMatch(text: string, withMap: true): { text: string; map: Place[] };
+function decodeForMatch(text: string, withMap: boolean) {
+  const chunks: string[] = [];
+  const map: Place[] = [];
+  let inQuery = false;
+  let runStart = 0;
+  const flush = (end: number) => {
+    if (end <= runStart) return;
+    chunks.push(text.slice(runStart, end));
+    if (withMap) for (let j = runStart; j < end; j++) map.push([j, j + 1]);
+  };
+  for (let i = 0; i < text.length; ) {
+    const code = text.charCodeAt(i);
+    if (code === 63) {
+      inQuery = true;
+      i++;
+    } else if (inQuery && (code === 35 || code <= 32 || code === 34 || code === 60 || code === 62)) {
+      inQuery = false;
+      i++;
+    } else if (inQuery && code === 43) {
+      flush(i);
+      chunks.push(' ');
+      if (withMap) map.push([i, i + 1]);
+      i++;
+      runStart = i;
+    } else if (code === 37) {
+      const decoded = percentChar(text, i);
+      if (!decoded) {
+        i++;
+        continue;
+      }
+      flush(i);
+      const [char, next] = decoded;
+      chunks.push(char);
+      if (withMap) for (let k = 0; k < char.length; k++) map.push([i, next]);
+      i = next;
+      runStart = i;
+    } else {
+      i++;
+    }
+  }
+  flush(text.length);
+  const out = chunks.length === 1 ? chunks[0] : chunks.join('');
+  return withMap ? { text: out, map } : out;
+}
+
+/** What the person typed into a protected field. */
+function protectedValues(): string[] {
+  // shortcut: a value of up to 3 characters is hidden in fields only, or it would hide half of the page.
+  return [...new Set((window.__nsmProtectedFields ?? []).map((field) => field.value.trim()).filter((value) => value.length > 3))];
+}
+
+/** The one place that compares: `text` without the `masked` texts, as they are, and without what the person typed, decoded and in any case. */
+function hide(text: string, masked: string[] = []): string {
+  const typed = protectedValues();
+  if (typed.length === 0 && masked.length === 0) return text;
+  if (text.includes(REDACTED)) return text.split(REDACTED).map((part) => hide(part, masked)).join(REDACTED);
+  const places = masked.length ? [...new Set(masked)].flatMap((secret) => placesOf(secret, text)) : [];
+  if (typed.length) {
+    const mayDecode = text.includes('%') || (text.includes('+') && text.includes('?'));
+    const decoded = mayDecode ? decodeForMatch(text, false) : text;
+    const decodedChanged = decoded !== text;
+    const anyCase = [...new Set(typed.filter(countsInAnyCase).map(inOneCase))];
+    const exactOnly = typed.filter((value) => !countsInAnyCase(value));
+    const exactFound = exactOnly.flatMap((secret) => placesOf(secret, decoded));
+    const inDecoded = anyCase.length ? inOneCase(decoded) : '';
+    const caseFound = anyCase.flatMap((secret) => placesOf(secret, inDecoded));
+    if (exactFound.length || caseFound.length) {
+      const map = decodedChanged ? decodeForMatch(text, true).map : null;
+      const toOrig = (start: number, end: number): Place => (map ? [map[start][0], map[end - 1][1]] : [start, end]);
+      for (const [start, end] of exactFound) places.push(toOrig(start, end));
+      if (caseFound.length) {
+        const letters = lettersOf(decoded);
+        for (const [start, end] of caseFound) places.push(toOrig(letters[start][0], letters[end - 1][1]));
+      }
+    }
+  }
+  if (places.length === 0) return text;
   let out = '';
   let done = 0;
   for (const [start, end] of places.sort(([a], [b]) => a - b)) {
@@ -410,9 +508,9 @@ function hide(text: string, masked: string[] = []): string {
 
 export const hideProtected = (text: string): string => hide(text);
 
-/** Every line of text that a sensitive element inside `root` or a protected field holds. */
+/** Every line of text that a sensitive element inside `root` holds. */
 export function secretTexts(root: Element): string[] {
-  const secrets = new Set(protectedTexts());
+  const secrets = new Set<string>();
   for (const el of root.querySelectorAll?.<HTMLElement>('*') ?? []) {
     if (!isSensitiveField(el)) continue;
     // Rendered text and markup text break lines differently, so they are compared line by line.
