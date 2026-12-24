@@ -6,7 +6,7 @@ import { ensureAccessibilityScript } from './page-scripts.ts';
 export class CaptureTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async handleCapturePage(tabId: number, args: ToolArgs<'capture_page'>) {
+  async handleCapturePage(tabId: number, args: ToolArgs<'capture_page'>, sessionId = 'default') {
     const mode = args.mode || 'fullpage_screenshot';
     if (mode === 'pdf') {
       const pdf = await this.ctx.cdp.printToPdf(tabId, args);
@@ -14,10 +14,10 @@ export class CaptureTools {
       return pdf;
     }
     if (mode === 'screencast_start') {
-      return this.ctx.cdp.startScreencast(tabId, args, this.ctx.ensureOffscreen);
+      return this.ctx.cdp.startScreencast(tabId, args, this.ctx.ensureOffscreen, sessionId);
     }
     if (mode === 'screencast_stop') {
-      return this.ctx.cdp.stopScreencast(tabId, (video) => checkFileSize('video', video, args));
+      return this.ctx.cdp.stopScreencast(tabId, (video) => checkFileSize('video', video, args), sessionId);
     }
     const fullSize = onlyForFile(args);
     if (mode === 'element') {

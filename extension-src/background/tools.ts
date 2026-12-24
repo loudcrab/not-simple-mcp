@@ -205,7 +205,7 @@ export class BrowserToolExecutor {
         network_intercept: (args, { tabId }) => this.network.handleNetworkIntercept(tabId, args),
         emulate_environment: (args, { tabId }) => this.ctx.cdp.emulateEnvironment(tabId, args),
         resize_window: (args, { tab }) => this.tabs.handleResizeWindow(tab, args),
-        capture_page: (args, { tabId }) => this.capture.handleCapturePage(tabId, args),
+        capture_page: (args, { tabId, sessionId }) => this.capture.handleCapturePage(tabId, args, sessionId),
         handle_dialog: (args, { tabId }) => this.navigation.handleDialog(tabId, args),
         a11y_seo_audit: async (args, { tabId }) => {
           await ensureAccessibilityScript(tabId);

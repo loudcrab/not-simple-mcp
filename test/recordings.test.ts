@@ -274,6 +274,106 @@ test('a video whose tab is closed, or whose agent is done, is not kept, also whi
   }
 });
 
+test('a video belongs to the session that started it, also on a shared tab or during a move', async () => {
+  const startEnv = async (reply?: (msg: { type: string }) => Promise<unknown>) => {
+    const env = openBrowser({ sites: () => '<p>secret</p>' });
+    Object.assign(env.tabGroups, {
+      onTabsQuiet: (ids: number[], options: { ended: boolean }) => env.cdp.detachMany(ids, options),
+    });
+    env.tabGroups.registerListeners();
+    const tabId = await env.openTab('https://shop.example/');
+    const { sendMessage } = env.fake.runtime;
+    env.fake.runtime.sendMessage = async (msg) =>
+      !msg.type.startsWith('SCREENCAST_')
+        ? sendMessage(msg)
+        : reply
+          ? reply(msg)
+          : msg.type === 'SCREENCAST_STOP'
+            ? { success: true, base64: 'VIDEO_A', byteLength: 300 * 1024 }
+            : { success: true };
+    return { env, tabId };
+  };
+
+  // Kept video on a shared tab: another session cannot take it, the owner still can.
+  {
+    const { env, tabId } = await startEnv();
+    await env.call('capture_page', { tabId, mode: 'screencast_start' }, 's');
+    await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop' }, 's'), /300 KB/);
+    await env.tabGroups.grantSharedTab('other', tabId, { displayName: 'Other' });
+    await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 'other'), /No active screencast/);
+    const own = await env.call<{ base64: string }>('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 's');
+    assert.equal(own.base64, 'VIDEO_A');
+  }
+
+  // Live recording on a shared tab: another session cannot stop it or take it, and the owner's recording goes on.
+  {
+    const { env, tabId } = await startEnv();
+    await env.call('capture_page', { tabId, mode: 'screencast_start' }, 's');
+    await env.tabGroups.grantSharedTab('other', tabId, { displayName: 'Other' });
+    await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 'other'), /No active screencast/);
+    const own = await env.call<{ base64: string }>('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 's');
+    assert.equal(own.base64, 'VIDEO_A');
+  }
+
+  // Shared tab taken out of the owner's group: the other session still cannot take the video.
+  {
+    const { env, tabId } = await startEnv();
+    await env.call('capture_page', { tabId, mode: 'screencast_start' }, 's');
+    await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop' }, 's'), /300 KB/);
+    await env.tabGroups.grantSharedTab('other', tabId, { displayName: 'Other' });
+    await env.fake.tabs.ungroup(tabId);
+    await new Promise((r) => setTimeout(r, 20));
+    await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 'other'), /No active screencast/);
+  }
+
+  // Tab moved to another group while the encoder is still starting: the recording is aborted and not left for the other session.
+  {
+    let moved = false;
+    const { env, tabId } = await startEnv(async (msg) => {
+      if (msg.type === 'SCREENCAST_START' && !moved) {
+        moved = true;
+        const { groupId } = await env.tabGroups.getOrCreateSessionTabContext('other', { displayName: 'Other' });
+        await env.fake.tabs.group({ tabIds: [tabId], groupId });
+      }
+      return msg.type === 'SCREENCAST_STOP' ? { success: true, base64: 'RACE_A', byteLength: 50 * 1024 } : { success: true };
+    });
+    await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_start' }, 's'), /aborted|moved/i);
+    await new Promise((r) => setTimeout(r, 20));
+    await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 'other'), /No active screencast/);
+  }
+});
+
+test('a failed stop does not poison later stops, and normal tab updates keep a recording', async () => {
+  const env = openBrowser({ sites: () => '<p>x</p>' });
+  Object.assign(env.tabGroups, {
+    onTabsQuiet: (ids: number[], options: { ended: boolean }) => env.cdp.detachMany(ids, options),
+  });
+  env.tabGroups.registerListeners();
+  const tabId = await env.openTab('https://shop.example/');
+  let failStop = false;
+  const { sendMessage } = env.fake.runtime;
+  env.fake.runtime.sendMessage = async (msg) => {
+    if (!msg.type.startsWith('SCREENCAST_')) return sendMessage(msg);
+    if (msg.type === 'SCREENCAST_STOP') {
+      return failStop ? { success: false, error: 'Encoder crashed' } : { success: true, base64: 'KEPT', byteLength: 300 * 1024 };
+    }
+    return { success: true };
+  };
+
+  // Normal tabs.onUpdated without a group change does not drop an active recording or kept video.
+  await env.call('capture_page', { tabId, mode: 'screencast_start' });
+  await env.fire('tabs.onUpdated', tabId, { title: 'New title' }, await env.fake.tabs.get(tabId));
+  await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop' }), /300 KB/);
+  await env.fire('tabs.onUpdated', tabId, { status: 'complete' }, await env.fake.tabs.get(tabId));
+  assert.equal((await env.call<{ base64: string }>('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true })).base64, 'KEPT');
+
+  // An encoder failure during stop is not cached in finished.
+  failStop = true;
+  await env.call('capture_page', { tabId, mode: 'screencast_start' });
+  await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop' }), /Encoder crashed/);
+  await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop' }), /No active screencast/);
+});
+
 test('a GIF recording does not go with its tab to another agent', async () => {
   const { call, gif, fake, tabGroups, tabs } = await recording('A');
   const tabId = [...tabs.values()].findLast((tab) => tab.url === 'https://shop.example/')?.id as number;

@@ -14,9 +14,9 @@ interface EncodedVideo {
 /** Tab video: CDP frames go to the encoder in the offscreen document. */
 export class Screencast {
   private readonly session: CdpSession;
-  private readonly screencasts = new Map<number, { active: boolean; format: string }>();
-  /** Stopped, and not given to the agent yet. */
-  private readonly finished = new Map<number, ReturnType<Screencast['finish']>>();
+  private readonly screencasts = new Map<number, { active: boolean; format: string; sessionId: string }>();
+  /** Stopped, and not given to its session yet. */
+  private readonly finished = new Map<number, Map<string, ReturnType<Screencast['finish']>>>();
 
   constructor(session: CdpSession) {
     this.session = session;
@@ -36,8 +36,15 @@ export class Screencast {
   }
 
   /** A finished video needs no debugger, so it outlives a pause. The next agent on this tab must not get it. */
-  forget(tabId: number) {
-    this.finished.delete(tabId);
+  forget(tabId: number, sessionId?: string) {
+    if (sessionId === undefined) {
+      this.finished.delete(tabId);
+      return;
+    }
+    const bySession = this.finished.get(tabId);
+    if (!bySession) return;
+    bySession.delete(sessionId);
+    if (bySession.size === 0) this.finished.delete(tabId);
   }
 
   private async forwardFrame(tabId: number, params: CdpParams) {
@@ -68,62 +75,84 @@ export class Screencast {
       fps = 25,
       everyNthFrame = 1,
     }: Partial<ToolArgs<'capture_page'>> = {},
-    ensureOffscreen: (() => Promise<unknown>) | null = null
+    ensureOffscreen: (() => Promise<unknown>) | null = null,
+    sessionId = 'default'
   ) {
     if (this.screencasts.has(tabId)) throw new Error(`Tab ${tabId} is already being recorded. Call screencast_stop first.`);
-    await this.session.ensureAttached(tabId);
-    if (typeof ensureOffscreen === 'function') await ensureOffscreen();
+    const rec = { active: false, format: 'jpeg', sessionId };
+    this.screencasts.set(tabId, rec);
 
-    const enc = await askOffscreen({
-      type: 'SCREENCAST_START',
-      tabId,
-      width: maxWidth,
-      height: maxHeight,
-      fps,
-    });
-    if (!enc || !enc.success) {
-      throw new Error(enc?.error || 'Failed to initialize offscreen WebM screencast encoder');
-    }
+    try {
+      await this.session.ensureAttached(tabId);
+      if (typeof ensureOffscreen === 'function') await ensureOffscreen();
 
-    this.screencasts.set(tabId, {
-      active: true,
-      format: 'jpeg',
-    });
+      const enc = await askOffscreen({
+        type: 'SCREENCAST_START',
+        tabId,
+        width: maxWidth,
+        height: maxHeight,
+        fps,
+      });
+      if (!enc || !enc.success) {
+        throw new Error(enc?.error || 'Failed to initialize offscreen WebM screencast encoder');
+      }
+      if (this.screencasts.get(tabId) !== rec) {
+        askOffscreen({ type: 'SCREENCAST_ABORT', tabId }).catch(() => {});
+        throw new Error(`Screencast on tab ${tabId} was aborted before it started`);
+      }
 
-    await this.session.sendCommand(tabId, 'Page.startScreencast', {
-      format: 'jpeg',
-      quality: Math.min(100, Math.max(30, Number(quality || 82))),
-      maxWidth: Number(maxWidth || 1280),
-      maxHeight: Number(maxHeight || 800),
-      everyNthFrame: Math.max(1, Number(everyNthFrame || 1)),
-    }).catch((err: unknown) => {
-      this.abort(tabId);
+      rec.active = true;
+      await this.session.sendCommand(tabId, 'Page.startScreencast', {
+        format: 'jpeg',
+        quality: Math.min(100, Math.max(30, Number(quality || 82))),
+        maxWidth: Number(maxWidth || 1280),
+        maxHeight: Number(maxHeight || 800),
+        everyNthFrame: Math.max(1, Number(everyNthFrame || 1)),
+      });
+      if (this.screencasts.get(tabId) !== rec) {
+        this.session.sendCommand(tabId, 'Page.stopScreencast', {}).catch(() => {});
+        throw new Error(`Screencast on tab ${tabId} was aborted before it started`);
+      }
+    } catch (err) {
+      if (this.screencasts.get(tabId) === rec) this.abort(tabId);
       throw err;
-    });
-    this.forget(tabId);
+    }
+    this.forget(tabId, sessionId);
 
     return { status: 'screencast_recording', tabId, maxWidth, maxHeight, fps };
   }
 
-  /** A video cannot be made again: when `check` refuses it, the next call gets the same one. */
-  async stopScreencast(tabId: number, check: (video: { byteLength: number }) => void = () => {}) {
-    // Kept from the first moment: what is forgotten while the video is made does not come back.
-    const making = this.finished.get(tabId) ?? this.finish(tabId);
-    this.finished.set(tabId, making);
-    const video = await making;
+  /** A video cannot be made again: when `check` refuses it, the next call of its session gets the same one. */
+  async stopScreencast(tabId: number, check: (video: { byteLength: number }) => void = () => {}, sessionId = 'default') {
+    let bySession = this.finished.get(tabId);
+    let making = bySession?.get(sessionId);
+    if (!making) {
+      const sc = this.screencasts.get(tabId);
+      if (!sc || !sc.active || sc.sessionId !== sessionId) {
+        throw new Error(`No active screencast recording on tab ${tabId}`);
+      }
+      // Kept from the first moment: what is forgotten while the video is made does not come back.
+      making = this.finish(tabId, sc);
+      bySession ??= new Map();
+      this.finished.set(tabId, bySession);
+      bySession.set(sessionId, making);
+    }
+    let video: Awaited<ReturnType<Screencast['finish']>>;
+    try {
+      video = await making;
+    } catch (err) {
+      if (this.finished.get(tabId)?.get(sessionId) === making) this.forget(tabId, sessionId);
+      throw err;
+    }
     check(video);
-    this.finished.delete(tabId);
+    if (this.finished.get(tabId)?.get(sessionId) === making) this.forget(tabId, sessionId);
     return video;
   }
 
-  private async finish(tabId: number) {
-    const sc = this.screencasts.get(tabId);
-    if (!sc) {
-      throw new Error(`No active screencast recording on tab ${tabId}`);
-    }
+  private async finish(tabId: number, sc: { active: boolean; format: string; sessionId: string }) {
     sc.active = false;
     await this.session.sendCommand(tabId, 'Page.stopScreencast', {}).catch(() => {});
-    this.screencasts.delete(tabId);
+    if (this.screencasts.get(tabId) === sc) this.screencasts.delete(tabId);
 
     const encoded = await askOffscreen<EncodedVideo>({
       type: 'SCREENCAST_STOP',

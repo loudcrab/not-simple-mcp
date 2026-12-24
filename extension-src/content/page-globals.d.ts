@@ -42,8 +42,12 @@ declare global {
     tag?: string;
     /** Far outside the visible part of the page. */
     offscreen?: true;
-    /** Refs of the others that a click on it presses as well: around it under the same name, or a link to the same place. */
+    /** Refs of the outer elements around it under the same name. */
     within?: string[];
+    /** Ref of the visible drawing that stands over or under this transparent field. */
+    drawnBy?: string;
+    /** Has an inline onclick handler or non-negative tabindex. */
+    clickable?: true;
     /** Nobody can press it as the page stands now, for certain. */
     outOfReach?: true;
     /** The parts of the page around it: "footer > form". */
@@ -92,6 +96,7 @@ declare global {
 
   interface NsmHitTest {
     occluded: boolean;
+    changedTo?: string;
     point?: [number, number];
     occludedBy?: {
       ref: string | null;
@@ -152,8 +157,10 @@ declare global {
     __nsmUncoverSecrets?: () => number;
     /** What `inspectFramework` has to hide around this element. */
     __nsmSecretFor?: (el: Element) => PageSecret;
+    /** Normalized accessible name of an element as smart_act sees it. */
+    __nsmElementName?: (el: Element) => string;
     /** `isStrict`: only the element, a part of it or its label counts as the element, and null says that it is gone. */
-    __nsmCheckHitTest?: (ref: string | null, x: number, y: number, isStrict?: boolean) => NsmHitTest | null;
+    __nsmCheckHitTest?: (ref: string | null, x: number, y: number, isStrict?: boolean, expectedName?: string | null) => NsmHitTest | null;
     __nsmResolveRef: (ref: string, scrollIntoViewIfNeeded?: boolean) => NsmResolvedRef | { error: string };
     __generateAccessibilityTree: (
       filter?: string,

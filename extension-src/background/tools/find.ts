@@ -26,8 +26,8 @@ export const TARGETS = {
   select: LISTS,
 };
 
-const isControl = ({ role }: NsmFindItem) => CLICKABLE.includes(role) || TARGETS.fill.includes(role);
-const isPressed = ({ item }: Ranked) => CLICKABLE.includes(item.role);
+const isControl = ({ role, clickable }: NsmFindItem) => Boolean(clickable) || CLICKABLE.includes(role) || TARGETS.fill.includes(role);
+const isPressed = ({ item }: Ranked) => Boolean(item.clickable) || CLICKABLE.includes(item.role);
 /** A list of choices is opened like a button, unless it is a field with suggestions. */
 const isTypedInto = ({ item: { role, tag = '' } }: Ranked) => TEXT_FIELDS.includes(role) && (role !== 'combobox' || ['input', 'textarea'].includes(tag));
 
@@ -126,7 +126,9 @@ function rank(items: NsmFindItem[], query: string): Ranked[] {
     // "Search" and "menu" are names as well: a word that is on the label does not name the kind.
     const name = words.filter((word) => !ROLE_WORDS.has(word) || label.includes(word)).join(' ');
     const said = name ? [...phrases, name] : phrases;
-    const exact = words.length ? said.some((phrase) => labels.includes(phrase)) : texts.some((text) => text.trim() === query.trim());
+    const mainTexts = item.name ? [item.name] : [item.ariaLabel, item.labelText, item.alt].filter(Boolean);
+    const mainLabels = mainTexts.map((text) => wordsOf(text).join(' '));
+    const exact = words.length ? said.some((phrase) => mainLabels.includes(phrase)) : mainTexts.some((text) => text.trim() === query.trim());
     let score = exact ? 100 : 0;
     if (!exact && said.some((phrase) => labels.some((text) => ` ${text} `.includes(` ${phrase} `)))) score += 40;
     if (isControl(item)) score += 12;
@@ -194,12 +196,27 @@ export function scoreFindItems(items: NsmFindItem[], query: string): FindMatch[]
 const listed = ({ match, item: { containerText: around, place } }: Ranked) =>
   `${match.role} "${match.name.slice(0, 60)}" [${match.ref}]${place ? ` (${place})` : ''}${around && around !== match.name ? ` in "${around.slice(0, 100)}"` : ''}${match.missing ? `, not on it: ${match.missing.join(', ')}` : ''}`;
 
-/** One element, one inside the other under the same name, or two links to one place: a click on either is the same click. */
-function distinct(all: Ranked[]): Ranked[] {
+/** One element, or one inside the other under the same name, or a transparent field with its drawing. */
+function distinct(all: Ranked[], preferField = false): Ranked[] {
+  const refs = new Set(all.map(({ item }) => item.ref));
+  const skip = new Set<string>();
+  const kidsOf = new Map<string, NsmFindItem[]>();
+  for (const { item } of all) {
+    if (item.drawnBy && refs.has(item.drawnBy)) skip.add(preferField ? item.drawnBy : item.ref);
+    for (const outer of item.within ?? []) (kidsOf.get(outer) ?? kidsOf.set(outer, []).get(outer)!).push(item);
+  }
+  const multi = new Set<string>();
+  for (const [outer, kids] of kidsOf) {
+    if (kids.some((a, i) => kids.slice(i + 1).some((b) => !a.within?.includes(b.ref) && !b.within?.includes(a.ref)))) {
+      multi.add(outer);
+    }
+  }
   const seen = new Set<string>();
   return all.filter(({ item: { ref, within = [] } }) => {
-    const isSeen = [ref, `around ${ref}`, ...within].some((key) => seen.has(key));
-    for (const key of [ref, ...within.map((outer) => `around ${outer}`)]) seen.add(key);
+    if (skip.has(ref)) return false;
+    const own = within.filter((outer) => !multi.has(outer));
+    const isSeen = [ref, `around ${ref}`, ...own].some((key) => seen.has(key));
+    for (const key of [ref, ...own.map((outer) => `around ${outer}`)]) seen.add(key);
     return !isSeen;
   });
 }
@@ -227,9 +244,9 @@ export function pickElement(items: NsmFindItem[], target: string, roles?: string
   const best = whole[0];
   if (best) {
     const rivals = whole.filter((one) => isControl(one.item) === isControl(best.item) && (one.fit === best.fit || (!best.exact && one.match.name !== best.match.name)));
-    const [meant, ...others] = distinct(narrowed(rivals, verb));
+    const [meant, ...others] = distinct(narrowed(rivals, verb), Boolean(roles));
     if (!others.length) return { item: meant.item, match: meant.match };
-    const equal = distinct(rivals);
+    const equal = distinct(rivals, Boolean(roles));
     const more = equal.length > 5 ? `; and ${equal.length - 5} more` : '';
     throw new Error(`"${target}" fits ${equal.length} elements, name the one you mean: ${equal.slice(0, 5).map(listed).join('; ')}${more}. Use a longer phrase if their names differ, or a ref with computer or form_input.`);
   }

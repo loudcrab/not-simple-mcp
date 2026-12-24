@@ -55,7 +55,10 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   }
 
   function ownText(label: Element): string {
-    return redactText(label, textWithout(label, 'input, select, textarea, button')).replace(/\s+/g, ' ').trim();
+    const plain = textWithout(label, 'input, select, textarea, button, a').replace(/\s+/g, ' ').trim();
+    const full = textWithout(label, 'input, select, textarea, button').replace(/\s+/g, ' ').trim();
+    const text = plain && full.toLowerCase() === `${plain} ${plain}`.toLowerCase() ? plain : full;
+    return redactText(label, text);
   }
 
   /** The text of the elements aria-labelledby names. */
@@ -192,7 +195,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       button: 'button',
       input: (() => {
         const t = (el.getAttribute('type') || 'text').toLowerCase();
-        if (t === 'submit' || t === 'button' || t === 'reset') return 'button';
+        if (t === 'submit' || t === 'button' || t === 'reset' || t === 'image') return 'button';
         if (t === 'checkbox') return 'checkbox';
         if (t === 'radio') return 'radio';
         if (t === 'range') return 'slider';
@@ -261,13 +264,14 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   }
 
   /** What lies past the edge of a box that scrolls in itself can be scrolled to. Nothing scrolls what is fixed to the window. */
-  function scrollsInItself(el: Element, side: 'X' | 'Y'): boolean {
+  function scrollsInItself(el: Element, side: 'X' | 'Y', beforeStart = false): boolean {
     for (const box of drawnAround(el)) {
       // The page itself, and a body that scrolls as the page does.
-      if (box === document.documentElement || (box === document.body && window.getComputedStyle(document.documentElement).overflow === 'visible')) return false;
+      if (box === document.documentElement || (box === document.body && window.getComputedStyle(document.documentElement)[`overflow${side}`] === 'visible')) return false;
       const style = window.getComputedStyle(box);
       const isLonger = side === 'X' ? box.scrollWidth > box.clientWidth : box.scrollHeight > box.clientHeight;
-      if (box !== el && isLonger && /auto|scroll/.test(style[`overflow${side}`])) return true;
+      const canScrollBack = !beforeStart || (side === 'Y' ? box.scrollTop > 0 : box.scrollLeft > 0 || style.direction === 'rtl');
+      if (box !== el && isLonger && canScrollBack && /auto|scroll/.test(style[`overflow${side}`])) return true;
       if (style.position === 'fixed') return false;
     }
     return false;
@@ -280,38 +284,6 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return { left: isRtl ? Math.min(0, clientWidth - scrollWidth) : 0, right: Math.max(window.innerWidth, scrollWidth) };
   }
 
-  /** What a link has besides its address when no script asks for it. */
-  const PLAIN = /^(?:href|class|id|title|style|rel|target|hreflang|lang|dir|role|tabindex|aria-(?:label|labelledby|describedby|current)|data-(?:testid|test-id|cy|qa|v-[\da-f]+)|_ng(?:content|host)-.+)$/;
-
-  /** The address of a link that only leads to another page than the one at `openPage`, or ''. */
-  function plainAddressOf(el: Element, openPage: string): string {
-    if (!(el instanceof HTMLAnchorElement)) return '';
-    for (const { name } of el.attributes) if (!PLAIN.test(name)) return '';
-    // An empty address, or one with nothing after its last sign, is there for a script.
-    if (/^\s*(?:#|javascript:|$)|[#?]\s*$/i.test(el.getAttribute('href') ?? '')) return '';
-    const { href } = el;
-    return href.split('#', 1)[0] === openPage ? '' : href;
-  }
-
-  const ROW = 'li, tr, [role="listitem"], [role="row"], fieldset, article, section';
-
-  /** Of two links with one name and one address: nothing on the page says that each is about something else. */
-  function isOnePress(a: Element, b: Element): boolean {
-    const isAlone = (part: Element, link: Element) => part.textContent.trim() === link.textContent.trim();
-    const [rowA, rowB] = [a.closest(ROW), b.closest(ROW)];
-    if (rowA && rowB && rowA !== rowB && !(isAlone(rowA, a) && isAlone(rowB, b))) return false;
-    const [upA, upB] = [[...drawnAround(a)], [...drawnAround(b)]];
-    const at = upA.findIndex((el) => upB.includes(el));
-    const [partA, partB] = [upA[at - 1], upB[upB.indexOf(upA[at]) - 1]];
-    if (!partA || !partB) return false;
-    // A header and a footer, a logo and a menu, a picture and a title. Two parts of one kind are rows, whatever they are made of.
-    const isMenu = (part: Element) => /header|footer|menu/.test(placeOf(part) ?? '');
-    if (partA.tagName !== partB.tagName) return (isMenu(partA) || isAlone(partA, a)) && (isMenu(partB) || isAlone(partB, b));
-    let next = a.nextSibling;
-    while (next && next.nodeType !== Node.ELEMENT_NODE && !next.textContent?.trim()) next = next.nextSibling;
-    return partA === a && next === b;
-  }
-
   const isModal = (el: Element) => el.getAttribute('aria-modal') === 'true' || (el.tagName === 'DIALOG' && matches(el, ':modal'));
 
   const NAMED_BY_CONTENT = ['button', 'a', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'option'];
@@ -320,6 +292,14 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   ];
 
   const getLabel = (el: Element) => hideProtected(readLabel(el));
+
+  /** Normalized name of an element as find and smart_act know it. */
+  function itemNameOf(el: Element, label = getLabel(el)): string {
+    const sensitive = isSensitiveField(el);
+    const isNamed = !sensitive || ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !(el.value && label.includes(el.value)));
+    return isNamed ? label.replace(/\s+/g, ' ').slice(0, 100) : '';
+  }
+  window.__nsmElementName = (el) => itemNameOf(el);
 
   /** A field without a name is told by its place among the others. */
   window.__nsmFieldName = (el) => {
@@ -330,34 +310,56 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return `<${el.tagName.toLowerCase()}> ${[...others].indexOf(el) + 1}`;
   };
 
+  function contentTextOf(el: Element): string {
+    if (!el.querySelector('slot')) return redactText(el, (el as HTMLElement).innerText || el.textContent || '');
+    const read = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent || '';
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      const child = node as Element;
+      if (child.tagName === 'SLOT') {
+        const assigned = (child as HTMLSlotElement).assignedNodes?.({ flatten: true }) ?? [];
+        return (assigned.length ? assigned : [...child.childNodes]).map(read).join('');
+      }
+      const st = window.getComputedStyle(child);
+      if (st.display === 'none' || st.visibility === 'hidden') return '';
+      return child.querySelector('slot')
+        ? [...child.childNodes].map(read).join('')
+        : redactText(child, (child as HTMLElement).innerText || child.textContent || '');
+    };
+    return redactText(el, [...childNodesOf(el)].map(read).join(''));
+  }
+
   function readLabel(el: Element): string {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';
-    const isButton = tag === 'button' || type === 'button' || type === 'submit' || type === 'reset';
+    const isButton = tag === 'button' || type === 'button' || type === 'submit' || type === 'reset' || type === 'image';
     const named = labelledByText(el) || el.getAttribute('aria-label')?.trim() || (!isButton && labelTextOf(el));
     if (named) return named;
-    for (const attr of ['placeholder', 'title', 'alt']) {
-      const text = el.getAttribute(attr)?.trim();
-      if (text) return text;
-    }
+    const alt = el.getAttribute('alt')?.trim();
+    if (alt) return alt;
     const drawn = tag === 'svg' && el.querySelector(':scope > title')?.textContent?.trim();
     if (drawn) return drawn;
     const caption = type && isButton && el.getAttribute('value')?.trim();
     if (caption) return caption;
-    // What is chosen in a list is its value, not its name.
-    if (tag === 'select') return '';
     if (tag === 'label') return ownText(el).slice(0, 140);
     if (NAMED_BY_CONTENT.includes(tag) || ROLES_NAMED_BY_CONTENT.includes(el.getAttribute('role') || '')) {
-      const txt = redactText(el, (el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+      const txt = contentTextOf(el).trim().replace(/\s+/g, ' ');
       if (txt) return txt.slice(0, 140);
     }
-    let directText = '';
-    for (const node of childNodesOf(el)) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        directText += node.textContent;
+    // What is chosen in a list or written in a textarea is its value, not its name.
+    if (tag !== 'select' && tag !== 'textarea') {
+      let directText = '';
+      for (const node of childNodesOf(el)) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          directText += node.textContent;
+        }
       }
+      if (directText.trim()) return isSensitiveField(el) ? REDACTED : hideProtected(directText.trim()).slice(0, 120);
     }
-    if (directText.trim()) return isSensitiveField(el) ? REDACTED : hideProtected(directText.trim()).slice(0, 120);
+    for (const attr of ['placeholder', 'title']) {
+      const text = el.getAttribute(attr)?.trim();
+      if (text) return text;
+    }
     return '';
   }
 
@@ -390,13 +392,22 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return offsetWidth > 0 || offsetHeight > 0 || el.getClientRects().length > 0;
   }
 
+  function visibleLabelOf(el: Element): Element | undefined {
+    if (!matches(el, 'input[type="checkbox"], input[type="radio"]')) return undefined;
+    const labels = labelsIn(el.getRootNode());
+    const id = idOf(el);
+    const found = labels.get(el) ?? (id ? labels.get(id) ?? labelsIn(document).get(id) : undefined);
+    return found?.find(isVisible);
+  }
+
   /** The page draws something of its own under a control nobody sees, or shows it when the pointer comes. It takes the click either way. */
   function isTransparentControl(el: Element): boolean {
     const { opacity, display, visibility, pointerEvents } = window.getComputedStyle(el);
     if (opacity !== '0' || display === 'none' || visibility !== 'visible' || !isInteractive(el)) return false;
     const isBox = matches(el, 'input[type="checkbox"], input[type="radio"]');
-    if (isBox && labelsIn(el.getRootNode()).get(el)?.some(isVisible)) return true;
+    if (isBox && visibleLabelOf(el)) return true;
     const { offsetWidth, offsetHeight } = el as HTMLElement;
+    if (isBox && offsetWidth >= 1 && offsetHeight >= 1 && pointerEvents !== 'none' && getLabel(el)) return true;
     return offsetWidth > 1 && offsetHeight > 1 && pointerEvents !== 'none';
   }
 
@@ -404,7 +415,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
   /** A transparent field over what the page draws for it. A click on the drawing is a click on the field. */
   function isDrawingOf(field: Element, drawn: Element): boolean {
-    if (!matches(field, FIELDS) || window.getComputedStyle(field).opacity !== '0') return false;
+    if (!matches(field, FIELDS) || window.getComputedStyle(field).opacity !== '0' || getRole(drawn) === 'link') return false;
     const label = field.closest('label');
     const [over, under] = [field.getBoundingClientRect(), middleOf(drawn)];
     const isOver = under.x >= over.left && under.x <= over.right && under.y >= over.top && under.y <= over.bottom;
@@ -414,6 +425,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     // Not one field over a whole form.
     return ![...box.querySelectorAll(`a, button, ${FIELDS}, [role], [tabindex]`)].some((el) => el !== field && !el.contains(drawn) && !drawn.contains(el));
   }
+
+  const isClickableAttr = (el: Element) =>
+    el.hasAttribute('onclick') || (el.hasAttribute('tabindex') && /^\+?\d+$/.test((el.getAttribute('tabindex') ?? '').trim()));
 
   function isInteractive(el: Element) {
     const tag = el.tagName.toLowerCase();
@@ -583,8 +597,13 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       if ((el as HTMLLabelElement).control === target || (el.contains(target) && !matches(target, 'a, button, input, select, textarea'))) return true;
     }
     // Bare words between the tags of a component are drawn in a slot of its button.
-    const words = pageShadowRootOf(hit)?.querySelector('slot:not([name])');
-    return Boolean(words && reaches(target, words)) || isDrawingOf(hit, target);
+    const words = pageShadowRootOf(hit)?.querySelector<HTMLSlotElement>('slot:not([name])');
+    const hasSlottedText = Boolean(
+      words &&
+        window.getComputedStyle(target).pointerEvents !== 'none' &&
+        words.assignedNodes().some((node) => node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim()))
+    );
+    return (hasSlottedText && reaches(target, words as HTMLSlotElement)) || isDrawingOf(hit, target);
   }
 
   function isRelatedInteractiveTarget(target: Element, hit: Element) {
@@ -616,10 +635,15 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return deepElementFromPoint(x + seen.x, y + seen.y);
   };
 
-  window.__nsmCheckHitTest = function (ref, x, y, isStrict = false) {
+  window.__nsmCheckHitTest = function (ref, x, y, isStrict = false, expectedName) {
     const weak = ref && window.__nsmElementMap ? window.__nsmElementMap[ref] : null;
     const target = weak ? weak.deref() : null;
     if (!target || !target.isConnected) return isStrict ? null : { occluded: false };
+
+    if (typeof expectedName === 'string') {
+      const currentName = itemNameOf(target);
+      if (currentName !== expectedName) return { occluded: true, changedTo: currentName };
+    }
 
     // Our own panels take the click as well.
     const hit = window.__nsmElementAt?.(x, y);
@@ -672,11 +696,11 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const modals: { el: Element; from: number; to: number }[] = [];
       /** A click at their place gets to them. */
       const hits = new Set<NsmFindItem>();
-      const links = new Map<string, { el: Element; item: NsmFindItem }[]>();
+      /** On the screen, and a click at their place lands on something else. */
+      const covered = new Set<NsmFindItem>();
       const transparent = new Set<Element>();
       // Asked once: each of these makes the browser look at the layout again, and reading changes nothing in it.
       const { innerWidth, innerHeight, scrollX, scrollY } = window;
-      const openPage = location.href.split('#', 1)[0];
       const page = findDataMode ? pageEdges() : { left: 0, right: 0 };
       let measured: { el: Element; rect: DOMRect } | undefined;
       const rectOf = (el: Element) => (measured?.el === el ? measured : (measured = { el, rect: el.getBoundingClientRect() })).rect;
@@ -740,48 +764,28 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       }
 
       function isBeforeStart(el: Element) {
-        const { right, bottom } = rectOf(el);
-        return (right + scrollX <= page.left && !scrollsInItself(el, 'X')) || (bottom + scrollY <= 0 && !scrollsInItself(el, 'Y'));
+        const label = visibleLabelOf(el);
+        const target = label ?? el;
+        const { width, height, right, bottom } = rectOf(target);
+        if (label && width === 0 && height === 0) return false;
+        return (right + scrollX <= page.left && !scrollsInItself(target, 'X', true)) || (bottom + scrollY <= 0 && !scrollsInItself(target, 'Y', true));
       }
 
       /** Why nobody can press it as the page stands. Only what is certain: anything else stays a rival of the others. */
       function isOutOfReach(el: Element, isHit: boolean, isOnScreen: boolean): boolean {
         if (isShut || isHit) return isShut;
-        const { width, height, left } = rectOf(el);
+        const { width, height } = rectOf(el);
         if (squeezer || ((width === 0 || height === 0) && isSqueezed(el))) return true;
+        const box = visibleLabelOf(el) ?? el;
+        const boxRect = rectOf(box);
         // Over an edge of the page: a menu that is pushed aside until it is opened.
-        if (width > 0 && (isBeforeStart(el) || (left + scrollX >= page.right && !scrollsInItself(el, 'X')))) return true;
+        if (boxRect.width > 0 && (isBeforeStart(el) || (boxRect.left + scrollX >= page.right && !scrollsInItself(box, 'X')))) return true;
         if (el.checkVisibility?.({ opacityProperty: true }) !== false) return false;
         // Faded out, or in a part that is not drawn.
         return isOnScreen || !el.checkVisibility() || (!transparent.has(el) && window.getComputedStyle(el).pointerEvents === 'none');
       }
 
-      /** The page's own drawing of a field stands for both. */
-      function isRepeated(item: NsmFindItem, i: number): boolean {
-        if (!item.name || !transparent.has(elementOf(item))) return false;
-        // shortcut: a drawing is one of the four before or after its field, look further when a page has it elsewhere
-        const near = items.slice(Math.max(0, i - 4), i + 5);
-        return near.some((other) => other !== item && other.name === item.name && isInteractive(elementOf(other)) && isDrawingOf(elementOf(item), elementOf(other)));
-      }
-
       const elementOf = ({ ref }: NsmFindItem) => window.__nsmElementMap[ref].deref() as Element;
-
-      /** Wherever a person points, it is at the dialog or at a layer over the whole window that holds nothing of the page. */
-      function coversWindow(dialog: Element, outside: NsmFindItem[]): boolean {
-        const { clientWidth, clientHeight } = document.documentElement;
-        const known = new Map<Element, boolean>();
-        const isCover = (el: Element) => {
-          const { left, top, right, bottom } = el.getBoundingClientRect();
-          if (window.getComputedStyle(el).position !== 'fixed' || left > 1 || top > 1 || right < clientWidth - 1 || bottom < clientHeight - 1) return false;
-          return !outside.some((item) => [...drawnAround(elementOf(item))].includes(el));
-        };
-        const isPart = (el: Element) => el === dialog || (known.get(el) ?? known.set(el, isCover(el)).get(el));
-        const places = [0.1, 0.5, 0.9];
-        return places.every((x) => places.every((y) => {
-          const hit = pageElementAt(x * innerWidth, y * innerHeight);
-          return hit && [...drawnAround(hit)].some(isPart);
-        }));
-      }
 
       function traverse(el: Element, depth: number) {
         if (depth > maxDepth || (truncated && !snapshotMapMode)) return;
@@ -866,6 +870,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
               value: itemValue,
               ...(isNear(el) ? {} : { offscreen: true }),
               ...(within.length ? { within } : {}),
+              ...(isClickableAttr(el) ? { clickable: true } : {}),
               ...(isOutOfReach(el, isHit, isOnScreen) ? { outOfReach: true } : {}),
               ...(place ? { place } : {}),
               ...extractFindMetadata(el, containerTexts),
@@ -873,9 +878,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
             items.push(item);
             around.push(item);
             if (isHit) hits.add(item);
-            const address = role === 'link' && plainAddressOf(el, openPage);
-            const key = `${address} ${name.toLowerCase()}`;
-            if (address) links.get(key)?.push({ el, item }) ?? links.set(key, [{ el, item }]);
+            else if (hit) covered.add(item);
           }
 
           totalChars += line.length + 1;
@@ -900,7 +903,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
           }
         }
         around.length = outer;
-        if (findDataMode && isModal(el)) modals.push({ el, from: firstInside - Number(shouldInclude), to: items.length });
+        if (findDataMode && isModal(el) && !isShut && boxOf(el)) modals.push({ el, from: firstInside - Number(shouldInclude), to: items.length });
         [place, isShut, squeezer] = [outerPlace, wasShut, outerSqueezer];
       }
 
@@ -934,12 +937,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       const native = modals.filter(({ el }) => el.tagName === 'DIALOG' && matches(el, ':modal'));
       for (const modal of modals) {
         const outside = [...items.slice(0, modal.from), ...items.slice(modal.to)];
-        // The browser shuts the page behind the one it has opened. Others only call themselves modal.
-        if ((native.length === 1 && native[0] === modal) || coversWindow(modal.el, outside)) for (const item of outside) if (!hits.has(item)) item.outOfReach = true;
-      }
-      for (const group of links.values()) {
-        if (!group.every((one, i) => group.slice(i + 1).every((other) => isOnePress(one.el, other.el)))) continue;
-        for (const { item } of group) if (group.length > 1) item.within = [...(item.within ?? []), ...group.filter((other) => other.item !== item).map((other) => other.item.ref)];
+        // The browser shuts the page behind the one it has opened. For others only what is covered on screen is out of reach.
+        const isNative = native.length === 1 && native[0] === modal;
+        for (const item of outside) if (!hits.has(item) && (isNative || covered.has(item))) item.outOfReach = true;
       }
 
       let pageContent = lines.join('\n');
@@ -961,7 +961,22 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         ...(truncated ? { truncated } : {}),
         scroll: [Math.round(window.scrollX), Math.round(window.scrollY)],
       };
-      if (findDataMode) result.items = transparent.size ? items.filter((item, i) => !isRepeated(item, i)) : items;
+      if (findDataMode) {
+        if (transparent.size) {
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            const field = elementOf(item);
+            if (!item.name || !transparent.has(field)) continue;
+            // shortcut: a drawing is one of the four before or after its field, look further when a page has it elsewhere
+            const near = items.slice(Math.max(0, i - 4), i + 5);
+            const drawn = near.find(
+              (other) => other !== item && other.name === item.name && !transparent.has(elementOf(other)) && isInteractive(elementOf(other)) && isDrawingOf(field, elementOf(other))
+            );
+            if (drawn) item.drawnBy = drawn.ref;
+          }
+        }
+        result.items = items;
+      }
       if (snapshotMapMode) result.refSignatures = refSignatures;
       return result;
     } catch (err) {

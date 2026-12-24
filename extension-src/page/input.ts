@@ -25,7 +25,8 @@ type FillResult =
 export async function fillControl(
   targetRef: string | null,
   targetSel: string | null,
-  inputVal: unknown
+  inputVal: unknown,
+  expectedName: string | null = null
 ): Promise<FillResult> {
   let el: FormControl | null | undefined = null;
   let resolved: { x: number; y: number; label: string } | null = null;
@@ -54,6 +55,12 @@ export async function fillControl(
   }
   if (!el || !el.isConnected) {
     return { error: `Element ${targetRef || targetSel} detached or not found` };
+  }
+  if (typeof expectedName === 'string' && window.__nsmElementName) {
+    const currentName = window.__nsmElementName(el);
+    if (currentName !== expectedName) {
+      return { error: `smart_act filled nothing: ${targetRef || targetSel} was "${expectedName}" and changed to "${currentName}" before filling.` };
+    }
   }
 
   if (el.tagName.toLowerCase() === 'label') {
@@ -399,9 +406,9 @@ export function visibleSize() {
   return [Math.round(window.innerWidth / scale), Math.round(window.innerHeight / scale)];
 }
 
-export function hitTest(ref: string, x: number, y: number, isStrict: boolean) {
+export function hitTest(ref: string, x: number, y: number, isStrict: boolean, expectedName: string | null = null) {
   window.__nsmClearStopPill?.(x, y);
-  return typeof window.__nsmCheckHitTest === 'function' ? window.__nsmCheckHitTest(ref, x, y, isStrict) : null;
+  return typeof window.__nsmCheckHitTest === 'function' ? window.__nsmCheckHitTest(ref, x, y, isStrict, expectedName) : null;
 }
 
 export function recenterRef(targetRef: string) {
