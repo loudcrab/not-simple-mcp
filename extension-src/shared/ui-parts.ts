@@ -222,7 +222,9 @@ function createUiParts() {
       for (const [decision, cls, key] of ANSWERS) {
         btns.append(textButton(t(key), () => guard.counts() && onResolve(app.requestId, decision), cls));
       }
-      box.append(btns, el('p', 'nsm-approval-note', t('approval_timeout')));
+      const foot = el('div', 'nsm-approval-foot');
+      foot.append(btns, el('p', 'nsm-approval-note', t('approval_timeout')));
+      box.append(foot);
       return [app.requestId, box];
     }));
     if (changed) guard.changed();
