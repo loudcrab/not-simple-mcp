@@ -237,4 +237,28 @@ test('a video that did not fit is kept through a pause and a refused recording, 
   await new Promise((resolve) => setTimeout(resolve, 60));
   await env.cdp.detachMany([tabId], { ended: true });
   await assert.rejects(stop(), /No active screencast/);
+
+  // The person puts the tab into the group of another agent.
+  await refuse();
+  const { groupId } = await env.tabGroups.getOrCreateSessionTabContext('other', { displayName: 'Other' });
+  await env.fake.tabs.group({ tabIds: [tabId], groupId });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, 'other'), /No active screencast/);
+});
+
+test('a video whose tab is closed, or whose agent is done, is not kept, also while it is being made', async () => {
+  for (const isBeingMade of [true, false]) for (const isClosed of [true, false]) {
+    const env = openBrowser({ sites: () => '<p>x</p>' });
+    const tabId = await env.openTab('https://shop.example/');
+    const leave = async () => { await (isClosed ? env.fire('tabs.onRemoved', tabId, {}) : env.cdp.detachMany([tabId], { ended: true })); };
+    env.fake.runtime.sendMessage = async ({ type }: { type: string }) => {
+      if (type === 'SCREENCAST_STOP' && isBeingMade) await leave();
+      return { success: true, base64: 'video', byteLength: 300 * 1024 };
+    };
+    const capture = (mode: 'screencast_start' | 'screencast_stop', args: object = {}) => env.call('capture_page', { tabId, mode, ...args });
+    await capture('screencast_start');
+    await assert.rejects(capture('screencast_stop'), /300 KB/);
+    if (!isBeingMade) await leave();
+    await assert.rejects(capture('screencast_stop', { includeBase64: true }), /No active screencast/, `${isBeingMade} ${isClosed}`);
+  }
 });
