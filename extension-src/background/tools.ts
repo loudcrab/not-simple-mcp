@@ -78,7 +78,8 @@ export class BrowserToolExecutor {
     cdpManager.closedSite = (tab) => permissionManager.closedInTab(tab);
     cdpManager.closedUrl = (tabId, url) => permissionManager.closedInTabUrl?.(tabId, url) ?? null;
     cdpManager.resolveUrl = (tabId, url) => permissionManager.resolveTabUrl?.(tabId, url) ?? url;
-    cdpManager.canReadLog = (sessionId, tabId, url, hostPageUrl) => permissionManager.canReadLog?.(sessionId, tabId, url, hostPageUrl) ?? true;
+    cdpManager.canReadLog = (sessionId, tabId, url, hostPageUrl, targetUrls) =>
+      permissionManager.canReadLog?.(sessionId, tabId, url, hostPageUrl, targetUrls) ?? true;
     cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
     cdpManager.waitUntilReady?.(() => Promise.all([tabGroupManager.init?.(), permissionManager.loadSettings?.(), loadPageMarks()]));
     setDialogCheck((tabId) => Boolean(cdpManager.getOpenDialog(tabId)));

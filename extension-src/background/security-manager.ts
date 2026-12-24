@@ -235,9 +235,11 @@ export class SecurityManager {
    * Whether `sessionId` may read a console or network log entry attributed to `url` in `tabId`.
    * Entries without a known site stay hidden. A subframe of another site inside an allowed page is hidden only when
    * that subframe's site is blocked, and shown when it is merely unknown so ordinary debugging keeps working.
+   * Target request URLs (including redirect hops) are judged ONLY against blocked sites, not against the allowed list.
    */
-  canReadLog(sessionId: string, tabId: number, url: string, hostPageUrl?: string): boolean {
+  canReadLog(sessionId: string, tabId: number, url: string, hostPageUrl?: string, targetUrls?: string[]): boolean {
     if (!url) return false;
+    if (targetUrls?.some((u) => u && this.isUrlBlocked(u))) return false;
     const effective = this.effectiveUrl(sessionId, tabId, url);
     if (hostPageUrl) {
       if (this.isUrlBlocked(effective)) return false;

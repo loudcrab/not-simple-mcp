@@ -19,8 +19,8 @@ export class CdpSession {
   closedUrl: (tabId: number, url: string) => string | null = () => null;
   /** Resolves `about:blank` in `tabId` to its opener URL synchronously (for log attribution at arrival). */
   resolveUrl: (tabId: number, url: string) => string = (_tabId, url) => url;
-  /** Whether a session may read a console/network log entry from `url` (optionally hosted in `hostPageUrl`). */
-  canReadLog: (sessionId: string, tabId: number, url: string, hostPageUrl?: string) => boolean = () => true;
+  /** Whether a session may read a console/network log entry from `url` (optionally hosted in `hostPageUrl` or targeting `targetUrls`). */
+  canReadLog: (sessionId: string, tabId: number, url: string, hostPageUrl?: string, targetUrls?: string[]) => boolean = () => true;
   /** The person is asked before a dangerous button is pressed. */
   asksBeforeRisk = () => true;
   readonly held = new HeldState();

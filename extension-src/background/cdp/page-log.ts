@@ -40,6 +40,8 @@ interface EntrySource {
   url: string;
   /** Hosting main-frame URL when the entry came from a subframe. */
   hostPageUrl?: string;
+  /** Target URL(s) of a network request (including redirects and final response URL), checked only against blocked sites. */
+  targetUrls?: string[];
 }
 
 export interface ConsoleEntry {
@@ -103,6 +105,7 @@ interface RequestEvent {
   redirectResponse?: ResponseInfo;
 }
 interface ResponseInfo {
+  url?: string;
   status: number;
   statusText?: string;
   mimeType?: string;
@@ -218,7 +221,7 @@ export class PageLog {
   }
 
   private isVisible(sessionId: string, tabId: number, source: EntrySource | undefined): boolean {
-    return Boolean(source && this.session.canReadLog(sessionId, tabId, source.url, source.hostPageUrl));
+    return Boolean(source && this.session.canReadLog(sessionId, tabId, source.url, source.hostPageUrl, source.targetUrls));
   }
 
   private rememberFrame(tabId: number, frameId: string, url: string) {
@@ -452,10 +455,16 @@ export class PageLog {
         this.inFlightRequests.set(tabId, inflight);
       }
 
+      const rawRequestUrl = request?.url ?? (params as { url?: string }).url ?? '';
       const redirected = map.get(requestId);
       if (redirected && redirectResponse) {
         this.takeResponse(tabId, redirected, redirectResponse);
         redirected.encodedDataLength = redirectResponse.encodedDataLength || 0;
+        const redirSource = this.entrySource.get(redirected);
+        if (redirSource && rawRequestUrl) {
+          redirSource.targetUrls ??= [];
+          if (!redirSource.targetUrls.includes(rawRequestUrl) && redirSource.targetUrls.length < 20) redirSource.targetUrls.push(rawRequestUrl);
+        }
       }
       const isSocket = method === 'Network.webSocketCreated';
       // A socket stays open for as long as the page lives: it does not keep the network busy.
@@ -495,7 +504,15 @@ export class PageLog {
         addCappedSet(ids, requestId, MAX_REQUEST_SOURCES);
         Object.assign(entry, { url: addressForLog(tabId, entry.url), requestHeaders: {}, postData: undefined, postDataTruncated: undefined });
       }
-      const source = this.resolveSource(tabId, this.requestSourceOf(tabId, method, params as RequestEvent & { url?: string }));
+      const prevTargets = redirected ? this.entrySource.get(redirected)?.targetUrls : undefined;
+      const targetUrls = [
+        ...(prevTargets ?? []),
+        ...(rawRequestUrl && !prevTargets?.includes(rawRequestUrl) ? [rawRequestUrl] : []),
+      ].slice(-20);
+      const source = this.resolveSource(tabId, {
+        ...this.requestSourceOf(tabId, method, params as RequestEvent & { url?: string }),
+        ...(targetUrls.length ? { targetUrls } : {}),
+      });
       this.entrySource.set(entry, source);
       let reqSources = this.requestSource.get(tabId);
       if (!reqSources) {
@@ -533,7 +550,16 @@ export class PageLog {
       const map = this.networkById.get(tabId);
       const entry = map && map.get(requestId);
       const { response } = params as { response?: ResponseInfo };
-      if (entry && response) this.takeResponse(tabId, entry, response);
+      if (entry && response) {
+        if (response.url) {
+          const src = this.entrySource.get(entry);
+          if (src) {
+            src.targetUrls ??= [];
+            if (!src.targetUrls.includes(response.url) && src.targetUrls.length < 20) src.targetUrls.push(response.url);
+          }
+        }
+        this.takeResponse(tabId, entry, response);
+      }
       return;
     }
 

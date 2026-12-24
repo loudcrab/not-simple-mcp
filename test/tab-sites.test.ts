@@ -911,6 +911,82 @@ test('logs attribute every console and network entry at arrival and filter at re
     await assert.rejects(env.call('read_network_body', { tabId, requestId: 'late-main-1' }), /SecurityBlockedError/);
     await assert.rejects(env.call('read_network_body', { tabId, requestId: 'late-main-2' }), /SecurityBlockedError/);
   }
+
+  // P2-B: Cross-origin request (direct or after redirect) from allowed page to a BLOCKED site is hidden (with headers) and body refused,
+  // while requests to ordinary non-allowed API/CDN/login sites remain visible and readable.
+  {
+    const { env } = makeEnv('allow_session');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'], confirmNetworkBody: false });
+    const tabId = await env.openTab(A);
+    await env.call('read_network_requests', { tabId });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+
+    // 1) Direct fetch to blocked chase.com
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'x-bank-direct',
+      frameId: 'main',
+      type: 'Fetch',
+      documentURL: A,
+      request: { url: `${BANK}api/account`, method: 'GET', headers: { 'x-bank-req': SECRET } },
+    });
+    await env.emit(tabId, 'Network.responseReceived', {
+      requestId: 'x-bank-direct',
+      response: { status: 200, statusText: 'OK', mimeType: 'application/json', headers: { 'x-acct': SECRET } },
+    });
+
+    // 2) Redirect from allowed page to blocked chase.com
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'x-bank-redir',
+      frameId: 'main',
+      type: 'Fetch',
+      documentURL: A,
+      request: { url: `${A}bounce`, method: 'GET', headers: {} },
+    });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'x-bank-redir',
+      frameId: 'main',
+      type: 'Fetch',
+      documentURL: A,
+      redirectResponse: { status: 302, statusText: 'Found', headers: { location: `${BANK}api/redir` } },
+      request: { url: `${BANK}api/redir`, method: 'GET', headers: { 'x-redir-req': SECRET } },
+    });
+    await env.emit(tabId, 'Network.responseReceived', {
+      requestId: 'x-bank-redir',
+      response: { status: 200, statusText: 'OK', mimeType: 'application/json', headers: { 'x-redir-res': SECRET } },
+    });
+
+    // 3) Ordinary non-allowed (not blocked) API, CDN, and login requests stay visible and readable
+    for (const [id, url] of [
+      ['ok-api', 'https://api.service.example/v1/items'],
+      ['ok-cdn', 'https://cdn.assets.example/app.js'],
+      ['ok-login', 'https://login.provider.example/oauth/status'],
+    ]) {
+      await env.emit(tabId, 'Network.requestWillBeSent', {
+        requestId: id,
+        frameId: 'main',
+        type: 'Fetch',
+        documentURL: A,
+        request: { url, method: 'GET', headers: {} },
+      });
+      await env.emit(tabId, 'Network.responseReceived', {
+        requestId: id,
+        response: { status: 200, statusText: 'OK', mimeType: 'application/json', headers: {} },
+      });
+    }
+
+    const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    const har = JSON.stringify(await env.call('read_network_requests', { tabId, exportHar: true }));
+    assert.ok(!net.includes('chase.com') && !net.includes(SECRET), `P2-B leaked blocked target/headers in network list: ${net}`);
+    assert.ok(!har.includes('chase.com') && !har.includes(SECRET), `P2-B leaked blocked target/headers in HAR: ${har}`);
+    await assert.rejects(env.call('read_network_body', { tabId, requestId: 'x-bank-direct' }), /SecurityBlockedError/);
+    await assert.rejects(env.call('read_network_body', { tabId, requestId: 'x-bank-redir' }), /SecurityBlockedError/);
+
+    for (const url of ['api.service.example/v1/items', 'cdn.assets.example/app.js', 'login.provider.example/oauth/status']) {
+      assert.ok(net.includes(url), `ordinary non-blocked cross-origin request hidden: ${url}`);
+    }
+    const okBody = JSON.stringify(await env.call('read_network_body', { tabId, requestId: 'ok-api' }));
+    assert.ok(okBody.includes('"requestId":"ok-api"'), `ordinary cross-origin body should be readable: ${okBody}`);
+  }
 });
 
 test('screencast decides synchronously from debugger address and skips frames during navigation', async () => {
