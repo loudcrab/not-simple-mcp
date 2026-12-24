@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
+import { isDangerous, withoutBadgeCount } from '../extension-src/background/security/risky-words.ts';
 import { openBrowser } from './sites.ts';
 
 const HTML = `<title>Inbox</title><main>
@@ -301,5 +302,38 @@ test('full dialog titles and structured answer keys prevent prefix truncation an
     env.questions.length = 0;
     for (const ref of refs) await env.call('computer', { tabId, action: 'left_click', ref });
     assert.equal(env.questions.length, 2, 'shadow-host buttons with different endings past 100 chars must ask separately');
+  }
+});
+
+test('numbers in brackets for paying, deleting and sending stay part of the answer in all twelve languages', () => {
+  const cases: [lang: string, pay: string, del: string, send: string][] = [
+    ['en', 'Pay (500)', 'Delete (3)', 'Send (10)'],
+    ['ru', 'Оплатить (500)', 'Удалить (3)', 'Отправить (10)'],
+    ['de', 'Bezahlen (500)', 'Löschen (3)', 'Senden (10)'],
+    ['es', 'Pagar (500)', 'Eliminar (3)', 'Enviar (10)'],
+    ['es-419', 'Pagar (500)', 'Borrar (3)', 'Enviar (10)'],
+    ['fr', 'Payer (500)', 'Supprimer (3)', 'Envoyer (10)'],
+    ['hi', 'भुगतान करें (500)', 'हटाएं (3)', 'भेजें (10)'],
+    ['id', 'Bayar (500)', 'Hapus (3)', 'Kirim (10)'],
+    ['it', 'Paga (500)', 'Elimina (3)', 'Invia (10)'],
+    ['ja', '支払う (500)', '削除 (3)', '送信 (10)'],
+    ['ko', '결제 (500)', '삭제 (3)', '전송 (10)'],
+    ['pt-BR', 'Pagar (500)', 'Excluir (3)', 'Enviar (10)'],
+  ];
+  for (const [lang, pay, del, send] of cases) {
+    for (const label of [pay, del, send]) {
+      assert.equal(isDangerous(label), true, `${lang} not dangerous: ${label}`);
+      assert.equal(withoutBadgeCount(label), label, `${lang} stripped bracketed number: ${label}`);
+    }
+  }
+  for (const variant of [
+    'Pay (500+)', 'Оплата (500)', 'Удаление (3)', 'Отправка (10)', 'Перевод (500)',
+    'Kaufen (5)', 'Überweisen (500)', 'Absenden (5)', 'Cancella (3)', 'Apagar (3)',
+    'Transférer (500)', 'मिटाएँ (3)', '보내기 (5)', '송금 (500)', '購入 (5)', '送る (5)',
+  ]) {
+    assert.equal(withoutBadgeCount(variant), variant, `variant stripped: ${variant}`);
+  }
+  for (const badge of ['Reply (3)', 'Ответить (3)', 'Approve (4)', 'Publish (2)', 'Merge (5)', 'Подтвердить (2)']) {
+    assert.notEqual(withoutBadgeCount(badge), badge, `badge was not stripped: ${badge}`);
   }
 });

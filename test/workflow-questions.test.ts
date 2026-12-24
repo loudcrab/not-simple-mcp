@@ -37,7 +37,7 @@ test('an agent deletes a workflow, sets a schedule or takes one away only with a
 });
 
 test('the question names the workflow, says when it runs and shows its real steps', async () => {
-  const { own, schedule, recorder, questions } = await browser();
+  const { own, schedule, recorder, questions, workflows } = await browser();
   const { workflow: other } = await recorder<{ workflow: { id: string } }>({
     action: 'save',
     name: 'Morning report',
@@ -58,6 +58,19 @@ test('the question names the workflow, says when it runs and shows its real step
   const [summary, detail] = await asked({ action: 'delete', workflowId: own });
   assert.equal(summary, 'Delete the recorded flow "Morning report"');
   assert.match(detail, /every 90 min/, 'its schedule goes with it');
+
+  // Long workflow names (>80 chars in stored flows/schedules) are shortened in the first line and kept whole in details.
+  const longName = `Quarterly ${'reconciliation '.repeat(12)}final`;
+  const { workflow: longWf } = await recorder<{ workflow: { id: string } }>({ action: 'save', name: 'temp', startUrl: 'https://a.example/', steps });
+  workflows.workflows.get(longWf.id)!.name = longName;
+  const [schedSummary, schedDetail] = await asked({ action: 'schedule', workflowId: longWf.id, intervalMinutes: 15 });
+  assert.ok(schedSummary.includes('…') && !schedSummary.includes(longName) && schedDetail.includes(longName), `schedule cut/detail mismatch: ${schedSummary}`);
+  const { id: longSchedId } = await schedule({ workflowId: longWf.id, intervalMinutes: 15 });
+  workflows.schedules.get(longSchedId)!.workflowName = longName;
+  const [unschedSummary, unschedDetail] = await asked({ action: 'unschedule', scheduleId: longSchedId });
+  assert.ok(unschedSummary.includes('…') && !unschedSummary.includes(longName) && unschedDetail.includes(longName), `unschedule cut/detail mismatch: ${unschedSummary}`);
+  const [delSummary, delDetail] = await asked({ action: 'delete', workflowId: longWf.id });
+  assert.ok(delSummary.includes('…') && !delSummary.includes(longName) && delDetail.includes(longName), `delete cut/detail mismatch: ${delSummary}`);
 });
 
 test('a recorded click into a field: the schedule shows it, and its run asks about that field', async () => {

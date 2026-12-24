@@ -813,6 +813,25 @@ test('smart_act and computer click a button under the Stop pill instead of hitti
     await fb.call('computer', { action: 'left_click', coordinate: [500, 320] });
     const fbLog = fb.page.runIn('ISOLATED', () => JSON.stringify((window as unknown as { __testStopLog: { clear: boolean[]; restore: number } }).__testStopLog));
     assert.deepEqual(JSON.parse(fbLog), { clear: [true], restore: 1 });
+
+    // putFiles by coordinate under the Stop pill peeks through it without moving the pill.
+    const up = openBrowser('<input id="f" type="file"><div id="nsm-agent-shadow-host"></div>', {
+      layout: { '#f': [450, 300, 100, 40], '#nsm-agent-shadow-host': [400, 300, 300, 44] },
+    });
+    up.page.runIn('ISOLATED', () => {
+      const h = window.document.getElementById('nsm-agent-shadow-host')!;
+      let cleared = 0;
+      (window as unknown as { __testUploadClear: () => number }).__testUploadClear = () => cleared;
+      window.__nsmPanels = h;
+      window.__nsmIsStopPillAt = (x: number, y: number) => {
+        const r = h.getBoundingClientRect();
+        return r.width > 0 && x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8;
+      };
+      window.__nsmClearStopPill = () => { cleared++; };
+    });
+    const upRes = (await up.call('file_upload', { coordinate: [500, 320], files: [{ name: 'a.txt', base64: 'aGk=' }] })) as { success?: boolean; count?: number };
+    assert.deepEqual([upRes.success, upRes.count], [true, 1]);
+    assert.equal(up.page.runIn('ISOLATED', () => (window as unknown as { __testUploadClear: () => number }).__testUploadClear()), 0);
   } finally {
     chrome.tabs.sendMessage = origSend;
   }

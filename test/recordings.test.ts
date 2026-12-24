@@ -452,4 +452,16 @@ test('a GIF recording belongs to the session that started it, also on a shared t
   await env.fire('tabs.onRemoved', tabId2, {});
   (pauseEncode as () => void)();
   await assert.rejects(expP, /No GIF frames/);
+
+  // Post-await ownership check in record(): if the recording is forgotten while capturing a frame, the late frame is dropped.
+  const tabId3 = await env.openTab('https://shop.example/');
+  await env.call('gif_creator', { tabId: tabId3, action: 'start_recording' });
+  delayNextShot = true;
+  pauseShot = null;
+  const clickP = env.call('computer', { tabId: tabId3, action: 'left_click', coordinate: [5, 5] });
+  while (!pauseShot) await new Promise((r) => setTimeout(r, 5));
+  env.executor.forgetGif(tabId3);
+  (pauseShot as () => void)();
+  await clickP;
+  await assert.rejects(env.call('gif_creator', { tabId: tabId3, action: 'export', download: false }), /No GIF frames/);
 });

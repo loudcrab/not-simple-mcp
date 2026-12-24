@@ -138,3 +138,18 @@ test('the first start speaks the language of the browser, an update keeps the ch
   assert.equal(await start('en-GB'), 'en');
   assert.equal(await start('nb'), 'en');
 });
+
+test('all twelve languages name both the action and its scope in button and field questions', () => {
+  const allPacks: [string, Record<string, string>][] = [
+    ['en', DICT.en],
+    ['ru', DICT.ru],
+    ...loaded.map((l): [string, Record<string, string>] => [l, languagePack(l)]),
+  ];
+  assert.equal(allPacks.length, 12);
+  for (const [lang, texts] of allPacks) {
+    assert.ok(texts.ask_press.includes('{place}') && texts.ask_press.includes('{what}'), `${lang} ask_press`);
+    assert.ok(texts.ask_typing.includes('{place}') && texts.ask_typing.includes('{field}'), `${lang} ask_typing`);
+    assert.equal((texts.ask_press.match(/\{what\}/g) || []).length, 2, `${lang} ask_press {what} count`);
+    assert.equal((texts.ask_typing.match(/\{field\}/g) || []).length, 2, `${lang} ask_typing {field} count`);
+  }
+});

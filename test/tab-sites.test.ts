@@ -787,11 +787,74 @@ test('logs attribute every console and network entry at arrival and filter at re
     await env.call('navigate', { tabId, url: A });
     const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
     assert.ok(!net.includes('/admin/api/'), `SPA closed path leaked: ${net}`);
-    const log = (env.cdp as unknown as { log: { requestSource?: Map<number, Map<string, unknown>>; closedRequests?: Map<number, Set<string>>; requestPage?: Map<number, Map<string, string>> } }).log;
-    const reqSize = (log.requestSource ?? log.requestPage)?.get(tabId)?.size ?? 0;
-    const closedSize = log.closedRequests?.get(tabId)?.size ?? 0;
-    assert.ok(reqSize <= 2000, `request map exceeded cap: ${reqSize}`);
-    assert.ok(closedSize <= 2000, `closedRequests grew without bound: ${closedSize}`);
+    const log = (env.cdp as unknown as {
+      log: {
+        requestSource?: Map<number, Map<string, unknown>>;
+        withheld?: Map<number, Set<string>>;
+        frameUrls?: Map<number, Map<string, string>>;
+        contextInfo?: Map<number, Map<number, unknown>>;
+        visitedMainSites?: Map<number, Set<string>>;
+      };
+    }).log;
+    assert.ok((log.requestSource?.get(tabId)?.size ?? 0) <= 2000, 'requestSource exceeded cap');
+    assert.ok((log.withheld?.get(tabId)?.size ?? 0) <= 2000, 'withheld exceeded cap');
+    // Also check frameUrls, contextInfo and visitedMainSites caps.
+    for (let i = 1; i <= 600; i++) {
+      await env.emit(tabId, 'Page.frameNavigated', { frame: { id: `sub-${i}`, parentId: 'main', url: `https://sub${i}.example/` } });
+      await env.emit(tabId, 'Runtime.executionContextCreated', { context: { id: i, origin: `https://sub${i}.example`, auxData: { frameId: `sub-${i}` } } });
+    }
+    assert.ok((log.frameUrls?.get(tabId)?.size ?? 0) <= 200, 'frameUrls exceeded cap');
+    assert.ok((log.contextInfo?.get(tabId)?.size ?? 0) <= 500, 'contextInfo exceeded cap');
+  }
+
+  // Ordinary reload, SPA navigation, about:blank buffer clear, Document loaderId attribution, and redacted dialog URL (WARNING 1 parts 3, 4, 5, 10)
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'], blockedDomains: ['a.example/admin'] });
+    const tabId = await env.openTab(`${A}home`);
+    await env.call('read_console_messages', { tabId });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: `${A}home` } });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'BEFORE_RELOAD' }] });
+    await env.emit(tabId, 'Network.requestWillBeSent', { requestId: 'pre-reload', type: 'XHR', documentURL: `${A}home`, request: { url: `${A}api/1`, method: 'GET', headers: {} } });
+
+    // Ordinary same-site reload keeps allowed pre-reload and post-reload entries intact.
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: `${A}home` } });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'AFTER_RELOAD' }] });
+    const afterReload = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    assert.ok(afterReload.includes('BEFORE_RELOAD') && afterReload.includes('AFTER_RELOAD'), `reload buffer behavior wrong: ${afterReload}`);
+
+    // SPA navigation (Page.navigatedWithinDocument) to blocked path hides its entries, and back to allowed shows new ones.
+    await env.emit(tabId, 'Page.navigatedWithinDocument', { frameId: 'main', url: `${A}admin` });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'SPA_ADMIN_SECRET' }] });
+    await env.emit(tabId, 'Page.navigatedWithinDocument', { frameId: 'main', url: `${A}home` });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'SPA_HOME_OK' }] });
+    const spaLogs = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    assert.ok(!spaLogs.includes('SPA_ADMIN_SECRET') && spaLogs.includes('SPA_HOME_OK'), `SPA log filtering wrong: ${spaLogs}`);
+
+    // Document request with loaderId === requestId is attributed to its target URL (NEW), not stale documentURL (A).
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'doc-nav-1',
+      loaderId: 'doc-nav-1',
+      type: 'Document',
+      documentURL: `${A}home`,
+      request: { url: `${NEW}secret-doc`, method: 'GET', headers: {} },
+    });
+    const docNet = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    assert.ok(!docNet.includes('secret-doc'), `Document loaderId request leaked: ${docNet}`);
+
+    // Navigating to about:blank without preserveLog clears allowed buffers.
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: 'about:blank' } });
+    const blankCons = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    assert.ok(!blankCons.includes('SPA_HOME_OK'), `about:blank with preserveLog=false should clear buffers: ${blankCons}`);
+
+    // Dialog on allowed page whose URL contains a protected secret: get_last still recognizes the real site via lastDialogUrls while redacting the secret.
+    const secretUrl = `${A}?token=${SECRET}`;
+    await env.fake.tabs.update(tabId, { url: secretUrl });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: secretUrl } });
+    await env.emit(tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: 'Order saved', url: secretUrl });
+    await env.emit(tabId, 'Page.javascriptDialogClosed', {});
+    const last = JSON.stringify(await env.call('handle_dialog', { tabId, action: 'get_last' }));
+    assert.ok(last.includes('Order saved'), `get_last should return dialog on allowed site even with secret in URL: ${last}`);
   }
 
   // Entries with no known site stay hidden; executionContextCreated attributes subframe console entries.
