@@ -125,6 +125,7 @@
   "opt_allowlist_title": "許可するサイト (1 行に 1 つ、*.example.com も可)",
   "opt_allowlist_note": "「{always}」と答えたサイトはここに追加され、行を削除するまですべてのエージェントに有効です。「{session}」は Chrome を閉じるか「{stop}」を押すまで有効で、スケジュールでは1回の実行だけに有効です。",
   "opt_blocklist_title": "ブロックするサイト (1 行に 1 つ、*.example.com や example.com/admin も可)",
+  "opt_blocklist_note": "ポートは無視されます: localhost:19402 と書くと localhost のすべてのポートがブロックされます。",
   "opt_tab_ui_card_title": "ページ上のエージェント画面",
   "opt_enable_tab_ui": "エージェントがウェブページにカードやバーを表示することを許可",
   "opt_tab_ui_note": "初期設定はオフです。オンにすると、ブロックしたサイト以外のすべてのサイトで使えます。ブラウザのページ (chrome://) では常に使えません。",

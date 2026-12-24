@@ -111,10 +111,19 @@ function setActiveTone(tone: string | null) {
 }
 
 document.querySelectorAll('#sec-preset-cards [data-preset]').forEach((card) => {
-  card.addEventListener('click', () => {
-    setActivePreset(card.getAttribute('data-preset'));
-    // Always saved: the popup may have changed the mode since it was shown here.
-    delete shown.security.preset;
+  card.addEventListener('click', async () => {
+    const mode = card.getAttribute('data-preset') || '';
+    const before = selectedPreset;
+    setActivePreset(mode);
+    const reply = await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode });
+    if (showErrors(reply)) {
+      setActivePreset(before);
+      return;
+    }
+    const savedMode = ('mode' in reply ? reply.mode : mode) as SecurityPreset;
+    setActivePreset(savedMode);
+    shown.security.preset = savedMode;
+    showToast(t('toast_saved'));
   });
 });
 
@@ -524,6 +533,8 @@ inputById('opt-native-host').addEventListener('change', async (e) => {
     if (inputById('btn-save-all').disabled) return loadState();
     const state = await getState();
     if (!state) return;
+    setActivePreset(state.securitySettings.preset);
+    shown.security.preset = state.securitySettings.preset;
     showBridge(state);
     showFlows(state);
   }, 1800);

@@ -268,3 +268,37 @@ test('another language keeps what a person has typed and not saved yet', async (
   await settle();
   assert.equal(field('sec-blocklist').value, 'bank.example');
 });
+
+test('choosing a security mode in settings takes effect at once, follows popup changes, and reverts on error', async () => {
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'autopilot' });
+  const { document, field, settle, tick, toast } = await openSettings();
+  field('sec-blocklist').value = 'draft.example';
+  document.querySelector<HTMLElement>('[data-preset=smart_guard]')!.click();
+  await settle();
+  assert.equal((await state()).securitySettings.preset, 'smart_guard');
+  assert.equal(toast(), 'Settings saved');
+  assert.equal(field('sec-blocklist').value, 'draft.example');
+  assert.ok(!(await state()).securitySettings.blockedDomains.includes('draft.example'));
+
+  await ask({ type: 'POPUP_SET_PERMISSION_MODE', mode: 'strict_ask' });
+  await tick();
+  assert.equal(document.querySelector('[data-preset=strict_ask]')!.getAttribute('aria-pressed'), 'true');
+
+  const failing = await openSettings((message) => (message.type === 'POPUP_SET_PERMISSION_MODE' ? { ok: false, error: 'Storage full' } : ask(message)));
+  failing.document.querySelector<HTMLElement>('[data-preset=autopilot]')!.click();
+  await failing.settle();
+  assert.match(failing.toast()!, /Storage full/);
+  assert.equal(failing.document.querySelector('[data-preset=strict_ask]')!.getAttribute('aria-pressed'), 'true');
+  assert.equal(failing.document.querySelector('[data-preset=autopilot]')!.getAttribute('aria-pressed'), 'false');
+});
+
+test('the blocked-sites field states that ports are ignored for the host', async () => {
+  const { document, field, window, settle } = await openSettings();
+  assert.equal(field('sec-blocklist').getAttribute('aria-describedby'), 'sec-blocklist-note');
+  const note = () => document.getElementById('sec-blocklist-note')!.textContent!;
+  assert.match(note(), /localhost:19402.*every port/i);
+  field('lang').value = 'ru';
+  field('lang').dispatchEvent(new window.Event('change'));
+  await settle();
+  assert.match(note(), /localhost:19402.*все порты/i);
+});

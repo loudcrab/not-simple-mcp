@@ -125,6 +125,7 @@
   "opt_allowlist_title": "Sites permitidos, um por linha (*.example.com funciona)",
   "opt_allowlist_note": "A resposta “{always}” adiciona o site aqui, para todos os agentes, até você apagar a linha. “{session}” vale até o Chrome fechar ou você clicar em “{stop}”, e em um agendamento só para uma execução.",
   "opt_blocklist_title": "Sites bloqueados, um por linha (*.example.com e example.com/admin funcionam)",
+  "opt_blocklist_note": "Portas são ignoradas: localhost:19402 bloqueia todas as portas de localhost.",
   "opt_tab_ui_card_title": "Interface do agente nas páginas",
   "opt_enable_tab_ui": "Permitir que os agentes mostrem cartões e barras nas páginas da web",
   "opt_tab_ui_note": "Desativado por padrão. Quando ativado, funciona em todos os sites, menos nos bloqueados. As páginas do navegador (chrome://) continuam bloqueadas.",

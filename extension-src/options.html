@@ -415,7 +415,8 @@
             </section>
             <section class="studio-card">
               <h2 id="sec-blocklist-title" data-i18n="opt_blocklist_title">Blocked Domains</h2>
-              <textarea id="sec-blocklist" aria-labelledby="sec-blocklist-title" class="nsm-textarea" rows="6"></textarea>
+              <textarea id="sec-blocklist" aria-labelledby="sec-blocklist-title" aria-describedby="sec-blocklist-note" class="nsm-textarea" rows="6"></textarea>
+              <p id="sec-blocklist-note" class="nsm-switch-desc" data-i18n="opt_blocklist_note">Ports are ignored: localhost:19402 blocks every port on localhost.</p>
               <p id="sec-managed-blocklist" class="nsm-switch-desc" hidden><span data-i18n="managed_blocked">Also blocked by your administrator:</span> <span id="sec-managed-sites" class="nsm-mono"></span></p>
             </section>
           </div>

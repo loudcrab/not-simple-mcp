@@ -171,6 +171,7 @@ declare global {
       opt_allowlist_title: 'Allowed sites, one per line (*.example.com works)',
       opt_allowlist_note: 'The answer "{always}" adds the site here, for every agent, until you delete the line. "{session}" ends when Chrome closes or with "{stop}", and in a schedule with its run.',
       opt_blocklist_title: 'Blocked sites, one per line (*.example.com and example.com/admin work)',
+      opt_blocklist_note: 'Ports are ignored: localhost:19402 blocks every port on localhost.',
 
       // Interactive In-Tab UI & Sound Settings (Options)
       opt_tab_ui_card_title: 'Agent UI on pages',
@@ -513,6 +514,7 @@ declare global {
       opt_allowlist_title: 'Разрешённые сайты, по одному в строке (можно *.example.com)',
       opt_allowlist_note: 'Ответ «{always}» добавляет сайт сюда: для всех агентов, пока вы не удалите строку. «{session}» действует, пока вы не закроете Chrome или не нажмёте «{stop}», а в расписании только на один запуск.',
       opt_blocklist_title: 'Заблокированные сайты, по одному в строке (можно *.example.com и example.com/admin)',
+      opt_blocklist_note: 'Порты не учитываются: запись localhost:19402 блокирует все порты на localhost.',
 
       // Interactive In-Tab UI & Sound Settings (Options)
       opt_tab_ui_card_title: 'Интерфейс агента на страницах',

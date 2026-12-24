@@ -125,6 +125,7 @@
   "opt_allowlist_title": "Situs yang diizinkan, satu per baris (*.example.com bisa dipakai)",
   "opt_allowlist_note": "Jawaban \"{always}\" menambahkan situs ke sini, untuk semua agen, sampai Anda menghapus barisnya. \"{session}\" berlaku sampai Chrome ditutup atau Anda menekan \"{stop}\", dan dalam jadwal hanya untuk satu kali jalan.",
   "opt_blocklist_title": "Situs yang diblokir, satu per baris (*.example.com dan example.com/admin bisa dipakai)",
+  "opt_blocklist_note": "Port diabaikan: localhost:19402 memblokir semua port di localhost.",
   "opt_tab_ui_card_title": "Antarmuka agen di halaman",
   "opt_enable_tab_ui": "Izinkan agen menampilkan kartu dan bilah di halaman web",
   "opt_tab_ui_note": "Nonaktif secara default. Jika diaktifkan, berlaku di semua situs kecuali yang diblokir. Halaman browser (chrome://) tetap diblokir.",

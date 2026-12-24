@@ -125,6 +125,7 @@
   "opt_allowlist_title": "Erlaubte Websites, eine pro Zeile (*.example.com ist möglich)",
   "opt_allowlist_note": "Die Antwort „{always}“ trägt die Website hier ein, für alle Agenten, bis Sie die Zeile löschen. „{session}“ gilt, bis Chrome geschlossen wird oder Sie „{stop}“ drücken, in einem Zeitplan nur für einen Lauf.",
   "opt_blocklist_title": "Blockierte Websites, eine pro Zeile (*.example.com und example.com/admin sind möglich)",
+  "opt_blocklist_note": "Ports werden ignoriert: localhost:19402 blockiert jeden Port auf localhost.",
   "opt_tab_ui_card_title": "Agenten-Oberfläche auf Seiten",
   "opt_enable_tab_ui": "Agenten dürfen Karten und Leisten auf Webseiten zeigen",
   "opt_tab_ui_note": "Standardmäßig aus. Eingeschaltet gilt es auf jeder Website außer den blockierten. Browserseiten (chrome://) bleiben gesperrt.",

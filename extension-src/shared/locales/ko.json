@@ -125,6 +125,7 @@
   "opt_allowlist_title": "허용한 사이트, 한 줄에 하나씩 (*.example.com 가능)",
   "opt_allowlist_note": "‘{always}’ 답변은 사이트를 여기에 추가하며, 줄을 지울 때까지 모든 에이전트에 적용됩니다. ‘{session}’ 답변은 Chrome을 닫거나 ‘{stop}’ 버튼을 누를 때까지 유효하며, 일정에서는 한 번의 실행에만 유효합니다.",
   "opt_blocklist_title": "차단한 사이트, 한 줄에 하나씩 (*.example.com, example.com/admin 가능)",
+  "opt_blocklist_note": "포트는 무시됩니다: localhost:19402를 입력하면 localhost의 모든 포트가 차단됩니다.",
   "opt_tab_ui_card_title": "페이지의 에이전트 화면",
   "opt_enable_tab_ui": "에이전트가 웹페이지에 카드와 막대를 표시하도록 허용",
   "opt_tab_ui_note": "기본값은 꺼짐입니다. 켜면 차단한 사이트를 뺀 모든 사이트에서 작동합니다. 브라우저 페이지(chrome://)는 계속 차단됩니다.",

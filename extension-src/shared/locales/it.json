@@ -125,6 +125,7 @@
   "opt_allowlist_title": "Siti consentiti, uno per riga (*.example.com funziona)",
   "opt_allowlist_note": "La risposta «{always}» aggiunge qui il sito, per tutti gli agenti, finché non elimini la riga. «{session}» vale finché non chiudi Chrome o non premi «{stop}», e in una pianificazione solo per un’esecuzione.",
   "opt_blocklist_title": "Siti bloccati, uno per riga (*.example.com ed example.com/admin funzionano)",
+  "opt_blocklist_note": "Le porte vengono ignorate: localhost:19402 blocca tutte le porte di localhost.",
   "opt_tab_ui_card_title": "Interfaccia dell’agente sulle pagine",
   "opt_enable_tab_ui": "Consenti agli agenti di mostrare schede e barre sulle pagine web",
   "opt_tab_ui_note": "Disattivato per impostazione predefinita. Se attivo, funziona su ogni sito tranne quelli bloccati. Le pagine del browser (chrome://) restano bloccate.",
