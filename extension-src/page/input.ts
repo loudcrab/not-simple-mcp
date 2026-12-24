@@ -320,11 +320,10 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
-  // How many there are now, as in "Reply (3)", is no part of a name. Any other number is.
-  const withoutCount = (text: string) => text.replace(/\s+/g, ' ').replace(/ ?\(\d+\+?\)$/, '');
+  const flat = (text: string) => text.replace(/\s+/g, ' ');
   const wholeName = (el: Element) => {
-    if (el.matches(BUTTONS)) return nameOf(el as HTMLInputElement, withoutCount);
-    return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || withoutCount(nameOf(el as HTMLInputElement));
+    if (el.matches(BUTTONS)) return nameOf(el as HTMLInputElement, flat);
+    return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || flat(nameOf(el as HTMLInputElement));
   };
   return {
     targetLabel: labels.join(' | ').slice(0, 240),

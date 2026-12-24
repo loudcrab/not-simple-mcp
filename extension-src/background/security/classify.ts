@@ -9,7 +9,7 @@ import type { Aim } from '../tools/input.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { hostOf } from './address.ts';
 import { blockedBy, closedFor, siteRule } from './policy.ts';
-import { isDangerous } from './risky-words.ts';
+import { isDangerous, withoutBadgeCount } from './risky-words.ts';
 
 const { t } = globalThis.NsmI18n;
 
@@ -357,12 +357,12 @@ function inQuestion(args: ActionArgs, { pressed = [], fields = [], unseenIn }: A
     return [{ name, cover, isSecret: field?.isSecret, isRisky: field?.isSecret || isDangerous(`${name} ${selector} ${value}`) }];
   });
   const isDrag = args.action === 'left_click_drag';
-  const all = isDrag && pressed.length ? [{ name: pressed.map(({ name }) => name).join(' | '), at: pressed.map(({ at }) => at).join(' | ') }] : pressed;
+  const all = isDrag && pressed.length ? [{ name: pressed.map(({ name }) => name).join(' | '), at: pressed.map(({ at }) => at).join(' | '), coverName: pressed.map(({ name }) => withoutBadgeCount(name)).join(' | ') }] : pressed.map((one) => ({ ...one, coverName: withoutBadgeCount(one.name) }));
   const risky = all.filter(({ name }) => isDangerous(name));
   const risks = typed.filter(({ isRisky }) => isRisky);
   const typings = risky.length ? typed.filter(({ isSecret }) => isSecret) : risks.length ? risks : typed;
   const presses = risky.length ? risky : typings.length || !all.every(({ name }) => name) ? [] : all;
-  const covers = [...presses.map(({ name, at }) => `${isDrag ? 'dragging' : 'pressing'} ${at} ${name}`), ...typings.map(({ cover }) => cover)];
+  const covers = [...presses.map(({ coverName, at }) => `${isDrag ? 'dragging' : 'pressing'} ${at} ${coverName}`), ...typings.map(({ cover }) => cover)];
   return { presses: presses.map(({ name }) => name), typings: typings.map(({ name }) => name), covers: covers.length ? covers : [exactly] };
 }
 

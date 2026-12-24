@@ -146,3 +146,28 @@ test('a counter that goes on while the person thinks changes nothing, another na
     assert.match(await env.run(click('post')), outcome);
   }
 });
+
+test('a number in brackets is always shown, and for paying, deleting and sending it is part of the answer', async () => {
+  // Always shown, including on Reply (3) and Pay (500).
+  for (const [id, text, num] of [['post', 'Reply (3)', /3/], ['pay', 'Pay (500)', /500/], ['pay', 'Delete (3000)', /3000/], ['send', 'Send (250)', /250/]] as const) {
+    const env = await browser(['deny']);
+    await env.run(click(id, text));
+    assert.match(env.questions[0].summary, num, text);
+    assert.match(env.questions[0].detailPreview, num, text);
+  }
+
+  // Paying, deleting and sending ask separately when the number in brackets changes.
+  for (const [first, second] of [['Pay (500)', 'Pay (5000)'], ['Delete (3)', 'Delete (3000)'], ['Send (10)', 'Send (250)'], ['Оплатить (500)', 'Оплатить (5000)']] as const) {
+    const env = await browser();
+    assert.equal(await env.run(click('pay', first)), '');
+    assert.equal(await env.run(click('pay', second)), '');
+    assert.equal(env.questions.length, 2, `${first} -> ${second}`);
+  }
+
+  // Changing the number while the person thinks stops the click for paying, deleting and sending.
+  for (const [first, second] of [['Pay (500)', 'Pay (5000)'], ['Delete (3)', 'Delete (3000)'], ['Send (10)', 'Send (250)']] as const) {
+    const env = await browser();
+    env.permissions.approvals.addSurface({ show: () => { env.at('pay').textContent = second; }, hide: () => {} });
+    assert.match(await env.run(click('pay', first)), /asked about/);
+  }
+});

@@ -6,6 +6,7 @@ import { KeyedLock } from './keyed-lock.ts';
 import { loadPageMarks } from './page-marks.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
 import { fullAddress, hostOf, isHistoryStep, navigationTarget, siteOf } from './security/address.ts';
+import { withoutBadgeCount } from './security/risky-words.ts';
 import { tabsOfBatch } from './tools/batch.ts';
 import type { Aim } from './tools/input.ts';
 import type { Userscript } from './userscript-manager.ts';
@@ -186,7 +187,8 @@ const runsUserscript = (name: string, args: RawArgs) =>
   name === 'userscript_manager' && args.action === 'run_now' && typeof args.tabId === 'number';
 
 /** What the person was asked about, whichever way the page draws it. */
-const askedAbout = ({ targetLabel, pressed, fields }: Aim) => (pressed || fields ? JSON.stringify([pressed, fields]) : targetLabel);
+const askedAbout = ({ targetLabel, pressed, fields }: Aim) =>
+  pressed || fields ? JSON.stringify([pressed?.map(({ name, at }) => [withoutBadgeCount(name), at]), fields]) : targetLabel;
 const shownAs = ({ targetLabel, fields }: Aim) => targetLabel ?? fields?.map((field) => field?.name ?? '').join(', ') ?? '';
 
 /** Works while the page is stuck behind a dialog. */
