@@ -120,6 +120,10 @@ export class Dialogs {
     return { tabId, policy: { accept: policy.accept, promptText: policy.promptText } };
   }
 
+  clearPolicy(tabId: number) {
+    this.dialogPolicies.delete(tabId);
+  }
+
   async respondToDialog(tabId: number, { accept = true, promptText }: DialogAnswer = {}) {
     await withTimeout(
       'Page.handleJavaScriptDialog',

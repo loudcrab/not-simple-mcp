@@ -50,6 +50,7 @@ export class CDPDebuggerManager extends CdpSession {
   readonly extraHttpHeaders = this.routes.extraHttpHeaders;
 
   readonly setDialogPolicy = this.dialogs.setDialogPolicy.bind(this.dialogs);
+  readonly clearDialogPolicy = this.dialogs.clearPolicy.bind(this.dialogs);
   readonly respondToDialog = this.dialogs.respondToDialog.bind(this.dialogs);
   readonly getOpenDialog = this.dialogs.getOpenDialog.bind(this.dialogs);
   readonly getDialogUrl = this.dialogs.getDialogUrl.bind(this.dialogs);

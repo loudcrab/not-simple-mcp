@@ -1181,6 +1181,57 @@ test('dialogs keep their opening site, hide text on refused or closed sites, and
     await env.call('navigate', { tabId: env.tabId, url: 'https://other.example/' }).catch(() => {});
     assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), [], 'P5-2 cancelled dialog of allowed site A');
   }
+
+  // P2-C: moving a tab between agent groups updates owner and drops dialog policy; same-session adoption keeps it; group close / ungroup drops it.
+  {
+    const env = openBrowser({
+      answer: () => 'deny',
+      sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    env.tabGroups.registerListeners();
+
+    const tabId = await env.openTab(A, 'sessA');
+    await env.permissions.approvePlanDomains('sessA', ['new.example']);
+    await env.call('navigate', { tabId, url: NEW }, 'sessA');
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: NEW } });
+    await env.call('handle_dialog', { tabId, action: 'set_policy', accept: true }, 'sessA');
+
+    // Move tab directly from sessA's group into sessB's group (sessB has NOT allowed NEW)
+    const { groupId: groupB } = await env.tabGroups.getOrCreateSessionTabContext('sessB', { displayName: 'sessB' });
+    await env.fake.tabs.group({ tabIds: [tabId], groupId: groupB });
+    assert.equal(env.tabGroups.findSessionByTabId(tabId)?.sessionId, 'sessB', 'tabOwners must update on cross-group move');
+
+    const beforeCross = env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog' && c.params.accept === true).length;
+    await env.emit(tabId, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Confirm action?', url: NEW });
+    const afterCross = env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog' && c.params.accept === true).length;
+    assert.equal(afterCross, beforeCross, 'P2-C: sessA dialog policy must not fire after tab moved to sessB');
+    await env.emit(tabId, 'Page.javascriptDialogClosed', {});
+
+    // Same-session move (adopting a shared tab of sessC into sessC's own group) must NOT drop sessC's dialog policy.
+    const { id: sharedId } = await env.fake.tabs.create({ url: A, groupId: -1 } as never);
+    await env.tabGroups.grantSharedTab('sessC', sharedId as number, { adoptIntoGroup: false });
+    await env.emit(sharedId as number, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+    await env.call('handle_dialog', { tabId: sharedId, action: 'set_policy', accept: true }, 'sessC');
+    await env.tabGroups.grantSharedTab('sessC', sharedId as number, { adoptIntoGroup: true });
+    const beforeOwn = env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog' && c.params.accept === true).length;
+    await env.emit(sharedId as number, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Save draft?', url: A });
+    const afterOwn = env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog' && c.params.accept === true).length;
+    assert.equal(afterOwn, beforeOwn + 1, 'same-session adoption into own group must keep dialog policy');
+    await env.emit(sharedId as number, 'Page.javascriptDialogClosed', {});
+
+    // Closing sessC's group drops its dialog policy and owner.
+    await env.call('tabs_manage_mcp', { action: 'close_group' }, 'sessC');
+    const beforeClosed = env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog' && c.params.accept === true).length;
+    await env.emit(sharedId as number, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Save draft?', url: A });
+    const afterClosed = env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog' && c.params.accept === true).length;
+    assert.equal(afterClosed, beforeClosed, 'closing group must drop dialog policy');
+    assert.equal(env.tabGroups.findSessionByTabId(sharedId as number), null, 'closing group must clear tabOwners');
+  }
 });
 
 test('blankOpenerUrl survives about:blank#hash and failed navigation, inherits across blank children, and blocks blocked openers', async () => {

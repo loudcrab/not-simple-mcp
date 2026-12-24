@@ -82,6 +82,9 @@ export class BrowserToolExecutor {
       permissionManager.canReadLog?.(sessionId, tabId, url, hostPageUrl, targetUrls) ?? true;
     cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
     cdpManager.waitUntilReady?.(() => Promise.all([tabGroupManager.init?.(), permissionManager.loadSettings?.(), loadPageMarks()]));
+    tabGroupManager.onTabOwnerChanged?.((tabIds) => {
+      for (const id of tabIds) cdpManager.clearDialogPolicy?.(id);
+    });
     setDialogCheck((tabId) => Boolean(cdpManager.getOpenDialog(tabId)));
     const ctx: ToolContext = {
       tabGroups: tabGroupManager,

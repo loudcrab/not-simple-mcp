@@ -55,7 +55,8 @@ export class CdpSession {
       this.usedAt.delete(tabId);
       this.mainUrls.delete(tabId);
       this.mainFrameIds.delete(tabId);
-      this.navigatingTabs.delete(tabId);
+      this.navigatingFrames.delete(tabId);
+      this.navigatingDocRequests.delete(tabId);
       this.held.tabClosed(tabId);
       for (const listener of this.closedListeners) listener(tabId);
     });

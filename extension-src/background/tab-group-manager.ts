@@ -131,6 +131,9 @@ export class TabGroupManager {
   readonly sessions = new Map<string, AgentSession>();
   /** Fast synchronous lookup of the session that currently owns a tab (for CDP event checks). */
   private readonly tabOwners = new Map<number, string>();
+  /** Tabs currently being grouped by TabGroupManager itself for the same session. */
+  private readonly ownMoves = new Set<number>();
+  private readonly tabOwnerListeners: ((tabIds: number[]) => void)[] = [];
   private readonly completionTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private colorCursor = 0;
@@ -255,6 +258,50 @@ export class TabGroupManager {
     await sessionStore.remove(`sessionOpenedTab.${tabId}`).catch(() => {});
   }
 
+  onTabOwnerChanged(listener: (tabIds: number[]) => void) {
+    this.tabOwnerListeners.push(listener);
+  }
+
+  private notifyTabOwnerChanged(tabIds: number[]) {
+    if (!tabIds.length) return;
+    for (const listener of this.tabOwnerListeners) listener(tabIds);
+  }
+
+  private dropTabFromSession(sessionId: string, tabId: number) {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    delete session.answeredSites?.[tabId];
+    delete session.logAllowedSites?.[tabId];
+    delete session.blankOpenerUrl?.[tabId];
+    if (Array.isArray(session.sharedTabIds) && session.sharedTabIds.includes(tabId)) {
+      session.sharedTabIds = session.sharedTabIds.filter((id) => id !== tabId);
+    }
+  }
+
+  private releaseSessionTabIds(session: AgentSession, extraTabIds: number[] = []): number[] {
+    const ids = new Set<number>(extraTabIds);
+    for (const id of session.sharedTabIds || []) ids.add(id);
+    for (const id of Object.keys(session.answeredSites || {})) ids.add(Number(id));
+    for (const [tabId, owner] of this.tabOwners) {
+      if (owner === session.sessionId) ids.add(tabId);
+    }
+    const list = [...ids].filter((id) => Number.isFinite(id));
+    for (const id of list) {
+      if (this.tabOwners.get(id) === session.sessionId) this.tabOwners.delete(id);
+    }
+    return list;
+  }
+
+  private async groupForOwnSession<T>(sessionId: string, tabId: number, work: () => Promise<T>): Promise<T> {
+    this.tabOwners.set(tabId, sessionId);
+    this.ownMoves.add(tabId);
+    try {
+      return await work();
+    } finally {
+      this.ownMoves.delete(tabId);
+    }
+  }
+
   /** Call at the top level: the event may be what woke the service worker, so each handler loads the sessions first. */
   registerListeners() {
     // 1. Auto-adopt child tabs created with openerTabId in a managed group
@@ -270,10 +317,12 @@ export class TabGroupManager {
 
         this.answerAsIn(session, tab.id, tab.openerTabId, opener.url, tab.url || tab.pendingUrl);
         await this.markAgentOpenedTab(tab.id);
-        await chrome.tabs.group({
-          tabIds: [tab.id],
-          groupId: session.groupId,
-        });
+        await this.groupForOwnSession(session.sessionId, tab.id, () =>
+          chrome.tabs.group({
+            tabIds: [tab.id as number],
+            groupId: session.groupId,
+          })
+        );
         session.lastActivityAt = Date.now();
         await this.persistToStorage();
       } catch (e) {
@@ -299,10 +348,12 @@ export class TabGroupManager {
         if (newTab && newTab.windowId !== session.windowId) {
           await chrome.tabs.move(tabId, { windowId: session.windowId, index: -1 });
         }
-        await chrome.tabs.group({
-          tabIds: [tabId],
-          groupId: session.groupId,
-        });
+        await this.groupForOwnSession(session.sessionId, tabId, () =>
+          chrome.tabs.group({
+            tabIds: [tabId],
+            groupId: session.groupId,
+          })
+        );
         session.lastActivityAt = Date.now();
         await this.persistToStorage();
       } catch (e) {
@@ -317,17 +368,38 @@ export class TabGroupManager {
       if (session) {
         this.clearCompletionTimer(session.sessionId);
         this.clearDisconnectTimer(session.sessionId);
+        const released = this.releaseSessionTabIds(session);
         this.sessions.delete(session.sessionId);
-        this.onTabsQuiet(session.sharedTabIds, { ended: true });
+        this.notifyTabOwnerChanged(released);
+        this.onTabsQuiet(released, { ended: true });
         await this.persistToStorage();
       }
     });
 
-    // A tab the person takes out of the group is theirs again.
+    // Every change of groupId updates ownership and drops any prior session's dialog policy.
     chrome.tabs?.onUpdated?.addListener(async (tabId, { groupId }, tab) => {
-      if (groupId !== -1) return;
+      if (groupId === undefined) return;
+      if (this.ownMoves.has(tabId)) return;
       await this.init();
-      if (this.findSessionByTab(tab)) return;
+      const prevOwnerId = this.tabOwners.get(tabId);
+      const groupSession = groupId !== -1 ? this.findSessionByGroupId(groupId) : null;
+      const nextSession = groupSession ?? (groupId === -1 ? this.findSessionByTab(tab) : null);
+
+      if (nextSession) {
+        if (prevOwnerId === nextSession.sessionId) return;
+        for (const s of this.sessions.values()) {
+          if (s.sessionId !== nextSession.sessionId) this.dropTabFromSession(s.sessionId, tabId);
+        }
+        this.tabOwners.set(tabId, nextSession.sessionId);
+        this.notifyTabOwnerChanged([tabId]);
+        if (prevOwnerId) this.onTabsQuiet([tabId], { ended: true });
+        await this.persistToStorage();
+        return;
+      }
+
+      if (groupId !== -1 && this.findSessionByTab(tab)) return;
+      this.tabOwners.delete(tabId);
+      this.notifyTabOwnerChanged([tabId]);
       this.onTabsQuiet([tabId], { ended: true });
       await this.forgetAgentOpenedTab(tabId);
     });
@@ -414,6 +486,11 @@ export class TabGroupManager {
       session = this.sessions.get(sessionId) as AgentSession;
     }
     if (!Array.isArray(session.sharedTabIds)) session.sharedTabIds = [];
+    const prevOwnerId = this.tabOwners.get(tabId);
+    if (prevOwnerId && prevOwnerId !== session.sessionId) {
+      this.dropTabFromSession(prevOwnerId, tabId);
+      this.notifyTabOwnerChanged([tabId]);
+    }
     this.takeWithPage(session, tab);
     if (!session.sharedTabIds.includes(tabId)) {
       session.sharedTabIds.push(tabId);
@@ -422,7 +499,9 @@ export class TabGroupManager {
       if (tab.windowId !== session.windowId) {
         await chrome.tabs.move(tabId, { windowId: session.windowId, index: -1 }).catch(() => {});
       }
-      await chrome.tabs.group({ tabIds: [tabId], groupId: session.groupId }).catch(() => {});
+      await this.groupForOwnSession(session.sessionId, tabId, () =>
+        chrome.tabs.group({ tabIds: [tabId], groupId: session.groupId }).catch(() => {})
+      );
     }
     session.lastActivityAt = Date.now();
     await this.persistToStorage();
@@ -591,10 +670,12 @@ export class TabGroupManager {
     const chosenColor = await this.pickUnusedColor(windowId, color);
     const cleanTitle = this.stripPrefix(displayName || 'Not Simple');
 
-    const groupId = await chrome.tabs.group({
-      tabIds: [newTabId],
-      createProperties: { windowId },
-    });
+    const groupId = await this.groupForOwnSession(sessionId, newTabId, () =>
+      chrome.tabs.group({
+        tabIds: [newTabId],
+        createProperties: { windowId },
+      })
+    );
 
     await chrome.tabGroups.update(groupId, {
       title: cleanTitle,
@@ -654,7 +735,7 @@ export class TabGroupManager {
       const newTab = await chrome.tabs.create({ windowId: session.windowId, url: url || 'about:blank', active: Boolean(active) });
       tabId = newTab.id as number;
       await this.markAgentOpenedTab(tabId);
-      await chrome.tabs.group({ tabIds: [tabId], groupId: session.groupId });
+      await this.groupForOwnSession(session.sessionId, tabId, () => chrome.tabs.group({ tabIds: [tabId], groupId: session.groupId }));
     }
 
     const tab = hasPage ? await this.waitForTabComplete(tabId, 6000) : null;
@@ -887,7 +968,11 @@ export class TabGroupManager {
 
     const groupTabs = await chrome.tabs.query({ groupId: session.groupId });
     const sharedSet = new Set(Array.isArray(session.sharedTabIds) ? session.sharedTabIds : []);
-    const tabIds = Array.from(new Set([...groupTabs.map((t) => t.id as number).filter(Boolean), ...sharedSet]));
+    const tabIds = this.releaseSessionTabIds(
+      session,
+      groupTabs.map((t) => t.id as number).filter(Boolean)
+    );
+    this.notifyTabOwnerChanged(tabIds);
     this.onTabsQuiet(tabIds, { ended: true });
 
     let closedTabs = 0;
@@ -1068,11 +1153,16 @@ export class TabGroupManager {
         lifecycle,
       });
       const targetTab = await chrome.tabs.get(tabId).catch(() => null);
+      const prevOwnerId = this.tabOwners.get(tabId);
+      if (prevOwnerId && prevOwnerId !== sessionId) {
+        this.dropTabFromSession(prevOwnerId, tabId);
+        this.notifyTabOwnerChanged([tabId]);
+      }
       if (targetTab) this.takeWithPage(this.sessions.get(sessionId) as AgentSession, targetTab);
       if (targetTab && targetTab.windowId !== ctx.windowId) {
         await chrome.tabs.move(tabId, { windowId: ctx.windowId, index: -1 });
       }
-      await chrome.tabs.group({ tabIds: [tabId], groupId: ctx.groupId });
+      await this.groupForOwnSession(sessionId, tabId, () => chrome.tabs.group({ tabIds: [tabId], groupId: ctx.groupId }));
     } else if (action === 'close_tabs') {
       const rawToClose = Array.isArray(tabIds) && tabIds.length ? tabIds : typeof tabId === 'number' ? [tabId] : [];
       if (!rawToClose.length) throw new NsmError('INVALID_ARGS', 'close_tabs needs tabId or tabIds. Nothing was closed.');
@@ -1089,7 +1179,12 @@ export class TabGroupManager {
       const closed = await Promise.all(toClose.map((id) => this.closeTab(id)));
       stayedOpen.push(...toClose.filter((_, i) => !closed[i]));
       if (Array.isArray(session.sharedTabIds)) {
-        session.sharedTabIds = session.sharedTabIds.filter((id) => !toClose.includes(id) || stayedOpen.includes(id));
+        const dropped = toClose.filter((id) => !stayedOpen.includes(id));
+        session.sharedTabIds = session.sharedTabIds.filter((id) => !dropped.includes(id));
+        for (const id of dropped) {
+          if (this.tabOwners.get(id) === sessionId) this.tabOwners.delete(id);
+        }
+        this.notifyTabOwnerChanged(dropped);
       }
     } else if (action === 'complete') {
       this.reportFinished(sessionId);
