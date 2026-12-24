@@ -1156,6 +1156,58 @@ test('blankOpenerUrl survives about:blank#hash and failed navigation, inherits a
     assert.match(readBlocked, /^ERR DomainTransitionBlockedError/, `blocked opener blank tab not blocked: ${readBlocked}`);
     assert.equal(env.questions.length, 0);
   }
+
+  // P2-E: blank tab attributes console & network entries to its opener at arrival, clears on leaving unless preserveLog, and stays readable for allowed openers.
+  {
+    const env = openBrowser({
+      answer: () => 'deny',
+      sites: (url): Site | undefined => (/^http|^about:blank/.test(url) ? { html: `<title>s</title><main><p>${SECRET}</p></main>`, url } : undefined),
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') {
+          const dest = String(params.url);
+          void env.fake.tabs.update(tabId, { url: dest });
+          queueMicrotask(() => env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'm', url: dest } }));
+        }
+        if (method === 'Network.getResponseBody') return { body: `{"secret":"${SECRET}"}`, base64Encoded: false };
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'], confirmNetworkBody: false });
+    env.tabGroups.registerListeners();
+
+    // Refused opener -> blank child logs console & network -> navigates to allowed A: logs stay hidden even with preserveLog=true.
+    const parentId = await env.openTab(A);
+    await env.fake.tabs.update(parentId, { url: NEW });
+    const { id: refusedChild } = await env.fake.tabs.create({ url: 'about:blank', groupId: env.tabs.get(parentId)?.groupId } as never);
+    await env.fire('tabs.onCreated', { ...env.tabs.get(refusedChild as number), openerTabId: parentId });
+    await env.emit(refusedChild as number, 'Page.frameNavigated', { frame: { id: 'm', url: 'about:blank' } });
+    await env.emit(refusedChild as number, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: `REFUSED_BLANK_${SECRET}` }] });
+    await env.emit(refusedChild as number, 'Network.requestWillBeSent', {
+      requestId: 'blank-req-1',
+      frameId: 'm',
+      type: 'XHR',
+      documentURL: 'about:blank',
+      request: { url: `${NEW}api/blank`, method: 'GET', headers: {} },
+    });
+    await env.call('navigate', { tabId: refusedChild, url: A });
+    const refusedCon = JSON.stringify(await env.call('read_console_messages', { tabId: refusedChild, preserveLog: true }));
+    const refusedNet = JSON.stringify(await env.call('read_network_requests', { tabId: refusedChild, preserveLog: true }));
+    assert.ok(!refusedCon.includes(SECRET), `P2-E leaked blank console after navigate: ${refusedCon}`);
+    assert.ok(!refusedNet.includes('api/blank'), `P2-E leaked blank network after navigate: ${refusedNet}`);
+    await assert.rejects(env.call('read_network_body', { tabId: refusedChild, requestId: 'blank-req-1' }), /SecurityBlockedError/);
+
+    // Allowed opener -> blank child log stays readable on blank page, and clears when leaving blank page unless preserveLog=true.
+    const allowedParent = await env.openTab(A);
+    const { id: allowedChild } = await env.fake.tabs.create({ url: 'about:blank', groupId: env.tabs.get(allowedParent)?.groupId } as never);
+    await env.fire('tabs.onCreated', { ...env.tabs.get(allowedChild as number), openerTabId: allowedParent });
+    await env.emit(allowedChild as number, 'Page.frameNavigated', { frame: { id: 'm', url: 'about:blank' } });
+    await env.emit(allowedChild as number, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'ALLOWED_BLANK_OK' }] });
+    const onBlank = JSON.stringify(await env.call('read_console_messages', { tabId: allowedChild }));
+    assert.ok(onBlank.includes('ALLOWED_BLANK_OK'), `allowed blank log should be readable: ${onBlank}`);
+    await env.call('navigate', { tabId: allowedChild, url: A });
+    const afterLeave = JSON.stringify(await env.call('read_console_messages', { tabId: allowedChild }));
+    assert.ok(!afterLeave.includes('ALLOWED_BLANK_OK'), `leaving blank page without preserveLog must clear log: ${afterLeave}`);
+  }
 });
 
 test('downloads are shown only for the tab page or allowed sites of this agent, never for closed sites or other tabs', async () => {

@@ -308,9 +308,15 @@ export class PageLog {
     return { url: frameUrl || mainUrl };
   }
 
+  private resolveSource(tabId: number, source: EntrySource): EntrySource {
+    const url = !source.hostPageUrl && source.url ? this.session.resolveUrl(tabId, source.url) : source.url;
+    const hostPageUrl = source.hostPageUrl ? this.session.resolveUrl(tabId, source.hostPageUrl) : undefined;
+    return { ...source, url, ...(hostPageUrl ? { hostPageUrl } : {}) };
+  }
+
   private pushConsole(tabId: number, entry: ConsoleEntry, source: EntrySource) {
     if (holdsSecret(tabId)) Object.assign(entry, { text: REDACTED, url: '' });
-    this.entrySource.set(entry, source);
+    this.entrySource.set(entry, this.resolveSource(tabId, source));
     const buf = this.consoleBuffers.get(tabId) || [];
     const extra = entry.text.length - MAX_MESSAGE_CHARS;
     entry.text = redactSecrets(entry.text.slice(0, MAX_MESSAGE_CHARS)) + (extra > 0 ? ` [${extra} more characters]` : '');
@@ -339,8 +345,8 @@ export class PageLog {
   }
 
   private onMainFrameDocument(tabId: number, nextUrl: string) {
-    this.rememberMainSite(tabId, nextUrl);
-    const newDomain = domainOf(nextUrl);
+    this.rememberMainSite(tabId, this.session.resolveUrl(tabId, nextUrl));
+    const newDomain = /^about:blank(?:[?#]|$)/i.test(nextUrl) ? 'about:blank' : domainOf(nextUrl);
     const prevDomain = this.lastMainDomain.get(tabId);
     if (prevDomain && prevDomain !== newDomain && !this.preserveLogTabs.has(tabId)) {
       this.consoleBuffers.set(tabId, []);
@@ -488,7 +494,7 @@ export class PageLog {
         addCappedSet(ids, requestId, MAX_REQUEST_SOURCES);
         Object.assign(entry, { url: addressForLog(tabId, entry.url), requestHeaders: {}, postData: undefined, postDataTruncated: undefined });
       }
-      const source = this.requestSourceOf(tabId, method, params as RequestEvent & { url?: string });
+      const source = this.resolveSource(tabId, this.requestSourceOf(tabId, method, params as RequestEvent & { url?: string }));
       this.entrySource.set(entry, source);
       let reqSources = this.requestSource.get(tabId);
       if (!reqSources) {

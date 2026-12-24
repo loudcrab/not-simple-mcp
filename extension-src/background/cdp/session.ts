@@ -17,6 +17,8 @@ export class CdpSession {
   closedSite: (tab: chrome.tabs.Tab) => string | null = () => null;
   /** Synchronous check of a URL in `tabId` (no chrome.tabs.get). */
   closedUrl: (tabId: number, url: string) => string | null = () => null;
+  /** Resolves `about:blank` in `tabId` to its opener URL synchronously (for log attribution at arrival). */
+  resolveUrl: (tabId: number, url: string) => string = (_tabId, url) => url;
   /** Whether a session may read a console/network log entry from `url` (optionally hosted in `hostPageUrl`). */
   canReadLog: (sessionId: string, tabId: number, url: string, hostPageUrl?: string) => boolean = () => true;
   /** The person is asked before a dangerous button is pressed. */

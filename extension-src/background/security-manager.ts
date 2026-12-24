@@ -224,6 +224,13 @@ export class SecurityManager {
     return session && this.isNewSite(session.sessionId, tabId, actual) ? `The user has not allowed '${hostOf(actual)}' yet.` : null;
   }
 
+  /** Resolves `about:blank` in `tabId` to its opener URL synchronously at arrival time. */
+  resolveTabUrl(tabId: number, url: string): string {
+    if (!url) return '';
+    const session = this.tabGroupManager?.findSessionByTabId(tabId);
+    return session ? this.effectiveUrl(session.sessionId, tabId, url) : url;
+  }
+
   /**
    * Whether `sessionId` may read a console or network log entry attributed to `url` in `tabId`.
    * Entries without a known site stay hidden. A subframe of another site inside an allowed page is hidden only when

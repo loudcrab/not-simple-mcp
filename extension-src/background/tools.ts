@@ -77,6 +77,7 @@ export class BrowserToolExecutor {
     const ensureOffscreen = deps.ensureOffscreenDocument || (async () => {});
     cdpManager.closedSite = (tab) => permissionManager.closedInTab(tab);
     cdpManager.closedUrl = (tabId, url) => permissionManager.closedInTabUrl?.(tabId, url) ?? null;
+    cdpManager.resolveUrl = (tabId, url) => permissionManager.resolveTabUrl?.(tabId, url) ?? url;
     cdpManager.canReadLog = (sessionId, tabId, url, hostPageUrl) => permissionManager.canReadLog?.(sessionId, tabId, url, hostPageUrl) ?? true;
     cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
     cdpManager.waitUntilReady?.(() => Promise.all([tabGroupManager.init?.(), permissionManager.loadSettings?.(), loadPageMarks()]));
