@@ -34,6 +34,7 @@ interface TrackedDownload {
   ext: string;
   mime: string;
   url: string;
+  finalUrl: string;
   referrer: string;
   state: string;
   bytesReceived: number;
@@ -66,7 +67,8 @@ export class DownloadTracker {
         fullPath: dl.filename || '',
         ext: extMatch ? extMatch[1].toLowerCase() : '',
         mime: dl.mime || '',
-        url: dl.finalUrl || dl.url || '',
+        url: dl.url || dl.finalUrl || '',
+        finalUrl: dl.finalUrl || '',
         referrer: dl.referrer || '',
         state: dl.state || 'in_progress',
         bytesReceived: dl.bytesReceived || 0,
@@ -120,12 +122,16 @@ export class DownloadTracker {
     }
   }
 
-  getRecentForTab(tabId: number, sinceTs = 0) {
+  getRecentForTab(
+    tabId: number,
+    sinceTs = 0,
+    allow?: (dl: { url: string; finalUrl: string; referrer: string }) => boolean
+  ) {
     this.prune();
     const minTs = sinceTs > 0 ? sinceTs - 500 : Date.now() - TRACKED_DOWNLOAD_WINDOW_MS;
     const out: object[] = [];
     for (const v of this.items.values()) {
-      if ((v.tabId === tabId || v.tabId === null) && v.updatedAt >= minTs) {
+      if (v.tabId === tabId && v.updatedAt >= minTs && (!allow || allow(v))) {
         out.push({
           id: v.id,
           filename: v.filename,

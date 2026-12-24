@@ -87,7 +87,9 @@ export class NavigationTools {
           if (blocked) return blocked;
           if (isDownload || /ERR_ABORTED|DOWNLOAD/i.test(errorText)) {
             await new Promise((r) => setTimeout(r, 400));
-            const dls = this.ctx.downloads.getRecentForTab(tabId, Date.now() - 3000);
+            const dls = this.ctx.downloads.getRecentForTab(tabId, Date.now() - 3000, (dl) =>
+              this.ctx.permissions.canSeeDownload(session.sessionId, tabId, target, dl)
+            );
             if (isDownload || dls.length > 0) {
               return {
                 status: 'download_started',

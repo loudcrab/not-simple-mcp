@@ -243,11 +243,26 @@ export class SecurityManager {
     return Boolean(site && allowed?.includes(site));
   }
 
+  /** Whether `sessionId` may see a download reported on `tabId`. */
+  canSeeDownload(sessionId: string, tabId: number, tabUrl: string, dl: { url: string; finalUrl?: string; referrer?: string }): boolean {
+    const clean = (raw?: string) => (raw || '').replace(/^blob:/i, '');
+    const urls = [clean(dl.finalUrl), clean(dl.url), clean(dl.referrer)].filter(Boolean);
+    if (urls.length === 0 || urls.some((u) => this.isUrlBlocked(u))) return false;
+    if (this.closedInTabUrl(tabId, tabUrl, sessionId)) return false;
+    const tabSite = siteOf(this.effectiveUrl(sessionId, tabId, tabUrl));
+    const refSite = siteOf(clean(dl.referrer));
+    if (refSite && tabSite && refSite !== tabSite) return false;
+    const dlUrl = clean(dl.finalUrl) || clean(dl.url);
+    const dlSite = siteOf(dlUrl);
+    if ((refSite && refSite === tabSite) || (dlSite && dlSite === tabSite)) return true;
+    return Boolean(dlUrl && !this.isNewSite(sessionId, tabId, dlUrl));
+  }
+
   /** The tab may stay on this site without another question. Not in Autopilot, where nobody was asked, and an answer for an hour ends. */
   settleSite(sessionId: string, tabId: number, url: string, { leaving = false, keepBlank = false } = {}) {
     const session = this.tabGroupManager?.sessions.get(sessionId);
     if (!session) return;
-    if (leaving || (!keepBlank && !/^about:blank(?:[?#]|$)/i.test(url))) delete session.blankOpenerUrl?.[tabId];
+    if (!leaving && !keepBlank && !/^about:blank(?:[?#]|$)/i.test(url)) delete session.blankOpenerUrl?.[tabId];
     if (this.settings.preset === 'autopilot') return;
     // Until the page has come, the tab stands where it was.
     const before = leaving ? (session.answeredSites?.[tabId] ?? []) : [];

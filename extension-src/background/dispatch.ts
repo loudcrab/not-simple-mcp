@@ -154,13 +154,14 @@ export interface DispatcherDeps {
     closedFor(toolName: string, url: string): string | null;
     closedInTab(tab: chrome.tabs.Tab): string | null;
     closedInTabUrl?(tabId: number, url: string, sessionId?: string): string | null;
+    canSeeDownload?(sessionId: string, tabId: number, tabUrl: string, dl: { url: string; finalUrl?: string; referrer?: string }): boolean;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
   };
   traceManager: { recordSpan(span: TraceSpan): unknown };
   downloadTracker: {
     noteTabAction(tabId: number): void;
-    getRecentForTab(tabId: number, sinceTs: number): object[];
+    getRecentForTab(tabId: number, sinceTs: number, allow?: (dl: { url: string; finalUrl: string; referrer: string }) => boolean): object[];
   };
   aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
@@ -462,7 +463,11 @@ export class ToolDispatcher {
       if (aim.error) throw aim.error;
       let out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
-        const downloads = downloadTracker.getRecentForTab(tabId, startTs);
+        const currentTabUrl = (await addressIn(tabId)) ?? target;
+        const allow = permissions.canSeeDownload
+          ? (dl: { url: string; finalUrl: string; referrer: string }) => permissions.canSeeDownload!(sessionId, tabId, currentTabUrl, dl)
+          : undefined;
+        const downloads = downloadTracker.getRecentForTab(tabId, startTs, allow);
         if (downloads.length > 0) out.downloads = downloads;
       }
       if (name !== 'browser_batch') {

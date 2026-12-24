@@ -529,8 +529,7 @@ test('a blank window opened by a refused or closed site asks or is blocked until
   assert.match(click, /^ERR DomainTransitionPausedError/);
   assert.equal(env.questions.length, 2);
 
-  // Leaving to a fresh about:blank clears the opener association.
-  await env.call('navigate', { tabId: id, url: 'about:blank' });
+  // Leaving to an allowed real page clears the opener association without asking again.
   await env.call('navigate', { tabId: id, url: A });
   assert.equal(env.questions.length, 2);
 });
@@ -964,4 +963,172 @@ test('dialogs keep their opening site, hide text on refused or closed sites, and
     await env.call('navigate', { tabId: env.tabId, url: 'https://other.example/' }).catch(() => {});
     assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), [], 'P5-2 cancelled dialog of allowed site A');
   }
+});
+
+test('blankOpenerUrl survives about:blank#hash and failed navigation, inherits across blank children, and blocks blocked openers', async () => {
+  const SECRET = 'BLANK_SECRET_7733';
+  const BANK = 'https://www.chase.com/';
+
+  // P6-1: Blank tab opened by ALLOWED page works without extra questions
+  {
+    const env = openBrowser({
+      answer: () => 'deny',
+      sites: (url): Site | undefined =>
+        /^http|^about:blank/.test(url) ? { html: '<title>ok</title><main><p>allowed blank</p></main>', url } : undefined,
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    env.tabGroups.registerListeners();
+    const { id } = await env.fake.tabs.create({ url: 'about:blank', groupId: env.tabs.get(tabId)?.groupId } as never);
+    await env.fire('tabs.onCreated', { ...env.tabs.get(id as number), openerTabId: tabId });
+    env.questions.length = 0;
+    assert.match(JSON.stringify(await env.call('get_page_text', { tabId: id })), /allowed blank/);
+    assert.equal(env.questions.length, 0);
+  }
+
+  // P6-2 & P6-3: about:blank#noop and failed navigate do NOT clear blankOpenerUrl; chained blank child inherits opener
+  {
+    const env = openBrowser({
+      answer: () => 'deny',
+      sites: (url): Site | undefined =>
+        /^http|^about:blank/.test(url)
+          ? { html: `<title>s</title><main><p>${SECRET}</p></main>`, url: url === TO_NEW ? NEW : url }
+          : undefined,
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') {
+          if (String(params.url).includes('fail')) return { errorText: 'net::ERR_ABORTED' };
+          void env.fake.tabs.update(tabId, { url: String(params.url) });
+        }
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    env.tabGroups.registerListeners();
+    await env.call('navigate', { tabId, url: TO_NEW }).catch(() => {});
+
+    const { id } = await env.fake.tabs.create({ url: 'about:blank', groupId: env.tabs.get(tabId)?.groupId } as never);
+    await env.fire('tabs.onCreated', { ...env.tabs.get(id as number), openerTabId: tabId });
+
+    // P6-2: about:blank#noop stays bound to refused opener
+    await env.call('navigate', { tabId: id, url: 'about:blank#noop' }).catch(() => {});
+    const readHash = await env.call('get_page_text', { tabId: id }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+    assert.ok(!readHash.includes(SECRET), `P6-2 bypassed via about:blank#noop: ${readHash}`);
+
+    // P6-3: failed navigate to allowed site keeps blankOpenerUrl
+    await env.call('navigate', { tabId: id, url: `${A}fail` }).catch(() => {});
+    const readFail = await env.call('get_page_text', { tabId: id }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+    assert.ok(!readFail.includes(SECRET), `P6-3 bypassed via failed navigate: ${readFail}`);
+
+    // Chained blank child opened from blank child still inherits refused opener
+    const { id: grandId } = await env.fake.tabs.create({ url: 'about:blank', groupId: env.tabs.get(tabId)?.groupId } as never);
+    await env.fire('tabs.onCreated', { ...env.tabs.get(grandId as number), openerTabId: id });
+    const readGrand = await env.call('get_page_text', { tabId: grandId }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+    assert.ok(!readGrand.includes(SECRET), `chained blank child bypassed opener: ${readGrand}`);
+  }
+
+  // Blocked opener (chase.com) causes blank child tab to be SecurityBlockedError without asking
+  {
+    const env = openBrowser({
+      answer: () => 'allow_once',
+      sites: (url): Site | undefined => (/^http|^about:blank/.test(url) ? { html: `<title>s</title><main><p>${SECRET}</p></main>`, url } : undefined),
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    env.tabGroups.registerListeners();
+    await env.fake.tabs.update(tabId, { url: BANK });
+    const { id } = await env.fake.tabs.create({ url: 'about:blank', groupId: env.tabs.get(tabId)?.groupId } as never);
+    await env.fire('tabs.onCreated', { ...env.tabs.get(id as number), openerTabId: tabId });
+    env.questions.length = 0;
+    const readBlocked = await env.call('get_page_text', { tabId: id }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+    assert.match(readBlocked, /^ERR DomainTransitionBlockedError/, `blocked opener blank tab not blocked: ${readBlocked}`);
+    assert.equal(env.questions.length, 0);
+  }
+});
+
+test('downloads are shown only for the tab page or allowed sites of this agent, never for closed sites or other tabs', async () => {
+  const SECRET = 'SECRET_DL_9981';
+  const BANK = 'https://www.chase.com/';
+  const env = await browser();
+  const downloads = (env.executor as unknown as { ctx: { downloads: { registerListeners(): void } } }).ctx.downloads;
+  downloads.registerListeners();
+
+  // A download started before any agent action (user's own tab, tabId=null) never appears.
+  await env.fire('downloads.onCreated', {
+    id: 700,
+    url: `${A}personal.pdf`,
+    finalUrl: `${A}personal.pdf`,
+    referrer: `${A}personal`,
+    filename: `C:\\Users\\alice\\Downloads\\personal_${SECRET}.pdf`,
+    mime: 'application/pdf',
+    state: 'in_progress',
+    bytesReceived: 100,
+    totalBytes: 200,
+  });
+
+  const origNav = env.fake.debugger.sendCommand;
+  let fireDownloads: (() => Promise<void>) | null = null;
+  env.fake.debugger.sendCommand = (async (target: { tabId: number }, method: string, params?: Record<string, unknown>) => {
+    if (method === 'Page.navigate' && fireDownloads) await fireDownloads();
+    return origNav(target, method, params);
+  }) as typeof origNav;
+
+  // P2-11: download from blocked chase.com, unapproved new.example, and user's other tab (referrer on other.example) are hidden,
+  // while download belonging to allowed a.example IS shown.
+  fireDownloads = async () => {
+    await env.fire('downloads.onCreated', {
+      id: 777,
+      url: `${BANK}statements/${SECRET}.pdf`,
+      finalUrl: `${BANK}statements/${SECRET}.pdf`,
+      referrer: BANK,
+      filename: `C:\\Users\\alice\\Downloads\\bank_${SECRET}.pdf`,
+      mime: 'application/pdf',
+      state: 'in_progress',
+      bytesReceived: 1024,
+      totalBytes: 2048,
+    });
+    await env.fire('downloads.onCreated', {
+      id: 778,
+      url: `${NEW}private/${SECRET}.pdf`,
+      finalUrl: `${NEW}private/${SECRET}.pdf`,
+      referrer: NEW,
+      filename: `C:\\Users\\alice\\Downloads\\new_${SECRET}.pdf`,
+      mime: 'application/pdf',
+      state: 'in_progress',
+      bytesReceived: 100,
+      totalBytes: 200,
+    });
+    await env.fire('downloads.onCreated', {
+      id: 779,
+      url: 'https://other.example/user-file.pdf',
+      finalUrl: 'https://other.example/user-file.pdf',
+      referrer: 'https://other.example/docs',
+      filename: `C:\\Users\\alice\\Downloads\\other_${SECRET}.pdf`,
+      mime: 'application/pdf',
+      state: 'in_progress',
+      bytesReceived: 100,
+      totalBytes: 200,
+    });
+    await env.fire('downloads.onCreated', {
+      id: 780,
+      url: `${A}files/report.pdf`,
+      finalUrl: `${A}files/report.pdf`,
+      referrer: `${A}page`,
+      filename: 'C:\\Users\\alice\\Downloads\\report.pdf',
+      mime: 'application/pdf',
+      state: 'in_progress',
+      bytesReceived: 100,
+      totalBytes: 200,
+    });
+  };
+  await env.permissions.saveSettings({ allowedDomains: ['a.example', 'other.example'] });
+  // Open a separate non-agent user tab on other.example to verify user's own tab downloads never appear in agent tab.
+  await env.fake.tabs.create({ url: 'https://other.example/docs', groupId: -1 } as never);
+  const out = JSON.stringify(await env.call('navigate', { tabId: env.tabId, url: `${A}ok` }));
+  assert.ok(!out.includes(SECRET), `P2-11 leaked blocked/refused/other-tab download: ${out}`);
+  assert.ok(out.includes('report.pdf'), `allowed tab download should still be reported: ${out}`);
 });
