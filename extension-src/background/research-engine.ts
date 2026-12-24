@@ -7,7 +7,7 @@ import type { TabGroupManager } from './tab-group-manager.ts';
 import type { SecurityManager } from './security-manager.ts';
 import type { Lifecycle } from '../shared/messages.ts';
 import { fullAddress, hostOf } from './security/address.ts';
-import { runInPage, tabWithoutSecret } from './in-page.ts';
+import { hasOpenDialog, QUICK_CHECK_MS, runInPage, tabWithoutSecret } from './in-page.ts';
 import { ensureAccessibilityScript, NO_TEXT } from './tools/page-scripts.ts';
 import { extractSerp, extractStructured, previewForSearch } from '../page/research.ts';
 import type { ExtractMode, PageMetadata, StructuredPage } from '../page/research.ts';
@@ -563,11 +563,15 @@ export async function handleSemanticTabSearch(
       notAllowed.push(tabId);
       continue;
     }
-    const { title, url } = await tabWithoutSecret(tabId, { title: t.title || '', url: address });
+    let tabAnswered = true;
+    const { title, url } = await tabWithoutSecret(tabId, { title: t.title || '', url: address }, QUICK_CHECK_MS, () => {
+      tabAnswered = false;
+    });
 
     // One tab that does not answer must not cost the search the others.
-    const read = ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens));
-    const page = await withTimeout('Reading the tab', 3000, read).catch(() => undefined);
+    const canRead = tabAnswered && !hasOpenDialog(tabId);
+    const read = canRead ? ensureAccessibilityScript(tabId).then(() => runInPage(tabId, previewForSearch, tokens)) : undefined;
+    const page = read ? await withTimeout('Reading the tab', 1000, read).catch(() => undefined) : undefined;
     const snippetData = page || { title, headings: '', excerpt: '' };
     // The tab may have moved on since the list was made.
     if (securityManager.blockedBy(page?.url || address) || isNew(page?.url || address)) continue;

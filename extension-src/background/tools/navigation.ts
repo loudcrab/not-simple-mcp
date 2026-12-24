@@ -3,7 +3,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { httpStatus, listFrames, meetsCondition } from '../../page/read.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
 import type { SessionInfo } from '../dispatch.ts';
-import { runInPage, tabWithoutSecret, withoutSecret } from '../in-page.ts';
+import { QUICK_CHECK_MS, runInPage, tabWithoutSecret, withoutSecret } from '../in-page.ts';
 import { assertNoSecret } from '../page-marks.ts';
 import { holderOf } from '../running-call.ts';
 import { siteInTab } from '../cdp/on-site.ts';
@@ -199,7 +199,8 @@ export class NavigationTools {
 
       if (urlPattern) {
         const t = await chrome.tabs.get(tabId).catch(() => null);
-        const { url } = await tabWithoutSecret(tabId, { title: '', url: t?.url || '' });
+        const remaining = Math.max(100, timeoutMs - (Date.now() - startedAt));
+        const { url } = await tabWithoutSecret(tabId, { title: '', url: t?.url || '' }, Math.min(QUICK_CHECK_MS, remaining));
         if (!containsPattern(url, urlPattern)) ok = false;
       }
 
@@ -227,6 +228,7 @@ export class NavigationTools {
         return { matched: true, elapsedMs: Date.now() - startedAt };
       }
 
+      if (Date.now() - startedAt >= timeoutMs) break;
       await new Promise((r) => setTimeout(r, 150));
     }
 

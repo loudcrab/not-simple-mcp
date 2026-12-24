@@ -215,12 +215,12 @@ test('what Chrome and DevTools say about its tab is checked as well', async () =
       assertNoLeak(out, tool);
     }
   }
-  // A page that does not answer costs the list its title and address, and nothing else.
+  // A page that does not answer leaves only its site in the list, and nothing else.
   const { executeScript } = fake.scripting;
   fake.scripting.executeScript = (async () => { throw new Error('The page hangs'); }) as never;
   const { tabs: unread } = (await call(me, 'tabs_context_mcp')) as { tabs: { tabId: number; title: string; url: string }[] };
   fake.scripting.executeScript = executeScript;
-  assert.deepEqual(unread.map(({ tabId: id, title, url }) => [id, title, url]), [[tabId, '[REDACTED]', '']]);
+  assert.deepEqual(unread.map(({ tabId: id, title, url }) => [id, title, url]), [[tabId, '[REDACTED]', `${SITE}/[REDACTED]`]]);
 });
 
 /** The page shows the value in its title and its address, as a greeting or a search does. */
