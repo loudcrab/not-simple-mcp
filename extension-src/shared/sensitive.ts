@@ -19,17 +19,32 @@ const ORDINARY_AUTOCOMPLETE_RE = /^(?:email|tel|username|nickname|name|(?:given|
 /** Accents stand in order after NFKD, and that takes the square of their number: like Unicode itself advises, 30 of them count. */
 const inParts = (text: string) => text.replace(/([\p{M}\uff9e\uff9f]{30})[\p{M}\uff9e\uff9f]+/gu, '$1').normalize('NFKD');
 
+/** A table repeats its labels in every row, and a page is looked through many times. */
+function remembered<Result>(read: (text: string) => Result) {
+  const known = new Map<string, Result>();
+  return (text: string): Result => {
+    if (known.has(text)) return known.get(text) as Result;
+    const result = read(text);
+    if (known.size >= 1000) known.clear();
+    if (text.length < 300) known.set(text, result);
+    return result;
+  };
+}
+
+/** PINを入力, OTP번호: the Latin word is a word of its own. */
+const ASIAN = '[\\u0900-\\u097f\\u3040-\\u30ff\\u4e00-\\u9fff\\uac00-\\ud7a3]';
+const BESIDE_LATIN_RE = new RegExp(`(?<=[a-z])(?=${ASIAN})|(?<=${ASIAN})(?=[a-z])`, 'g');
 /**
  * Every name and label is compared as words in small letters without accents, digits and signs, with a space around each:
  * accessToken2, access-token and "Access token *" are all " access token ". A pattern that does not begin with a space also
  * fits the end of a longer word: csrfmiddlewaretoken, Kreditkartennummer.
  */
-function wordsOf(text: string): string {
+const wordsOf = remembered((text: string): string => {
   const plain = inParts(text).replace(/[\u0300-\u036f]/g, '').normalize('NFKC');
   const parted = plain.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2');
   const named = parted.toLowerCase().replace(/(?<!\d)2 ?fa(?![a-z\d])/g, ' two factor ');
-  return ` ${named.replace(/[^\p{L}\p{M}]+/gu, ' ').trim()} `;
-}
+  return ` ${named.replace(BESIDE_LATIN_RE, ' ').replace(/[^\p{L}\p{M}]+/gu, ' ').trim()} `;
+});
 const oneOf = (...patterns: string[]) => new RegExp(patterns.join('|'));
 
 /** A secret in a name in code and in a text for people. The languages are those of the interface. */
@@ -39,13 +54,13 @@ const SECRET_RE = oneOf(
   ' social sec(?:urity)? |^ pass $| pass (?:word|phrase|code)s? | (?:seed|recovery) ?(?:phrase|words?) | mnemonic | security answer | connection ?string | code verifier | two factor $',
   '(?:api|access|private|secret|auth|client|encryption|decryption|signing|session|master|shared|subscription|consumer|app|application|account|licen[cs]e|recovery|functions|webhook|security|activation|network|wep|wpa|wi ?fi) ?keys? ',
   '(?:security|verification|verify|confirmation|auth|authentication|authorization|access|login|sms|otp|mfa|two factor|one ?time|backup|recovery|unlock|activation|pairing|secret|card) ?codes? | code (?:from|by|in|via) (?:the |an? |your )?(?:sms|text|e ?mail|message|app|authenticator) ',
-  ' (?:credit|debit) ?cards? |(?: |credit|debit|bank|gift)card ?(?:num|number|no|nr) | cc ?(?:num|number|no) ',
+  ' (?:credit|debit) ?cards? |(?: |credit|debit|bank|gift)card ?(?:num|number|no|nr) | cc ?(?:num|number|no) | stream ?keys? ',
   // ru
   ' парол| parol | токен| секрет[аы]? | пин ?(?:кода?)? | кодов[а-я]* слов| код[а-я]* (?:подтверждения|безопасности|доступа|проверки|авторизации|активации|восстановления|(?:для )?входа|из (?:sms|смс|письма|почты|e ?mail|приложения)) ',
-  ' (?:смс|sms) ?код| (?:одноразов|проверочн|секретн)[а-я]* код| номер[а-я]* (?:банковскои |кредитнои |вашеи )?карты | кредитн[а-я]* карт',
+  ' (?:смс|sms) ?код| (?:одноразов|проверочн|секретн)[а-я]* код| номер[а-я]* (?:\\S+ )?карты | кредитн[а-я]* карт',
   ' (?:api|апи) ?ключ| (?:секретн|закрыт|приватн)[а-я]* ключ| ключ[а-я]* (?:api|апи|доступа|шифрования|активации|восстановления) ',
   // de
-  '(?:pass|kenn)w(?:ort|orter) | geheimnis | kreditkarte |karten(?:pruf)?(?:nummer|ziffer) ',
+  '(?:pass|kenn)w(?:ort|orter) | geheimnis | kreditkarte |karten ?(?:nummer|nr) |kartenpruf(?:nummer|ziffer) ',
   '(?:sicherheits|bestatigungs|verifizierungs|zugangs|zugriffs|einmal|pruf|aktivierungs|wiederherstellungs|anmelde)codes? ',
   '(?:api|zugriffs|zugangs|sicherheits|verschlusselungs|geheim|geheimer|privater) ?schlussel ',
   // es, pt, it, fr
@@ -56,11 +71,11 @@ const SECRET_RE = oneOf(
   // id
   ' sandi | kode (?:verifikasi|keamanan|konfirmasi|akses|otp|autentikasi|otentikasi|aktivasi|pemulihan|rahasia|sms) | (?:nomor|no) kartu | kartu kredit | kunci (?:api|akses|rahasia|privat|pribadi|keamanan) ',
   // hi
-  'पासवर्ड|पासकोड|ओटीपी|टोकन| पिन (?!कोड )|(?:सत्यापन|सुरक्षा|पुष्टि|एक्सेस|प्रमाणीकरण) कोड|कार्ड (?:नंबर|नम्बर|संख्या)|(?:api|एपीआई|एक्सेस|गुप्त|निजी|सुरक्षा) कुंजी',
+  'पासवर्ड|पासकोड|ओटीपी|टोकन| पिन (?!कोड )|(?:सत्यापन|सुरक्षा|पुष्टि|एक्सेस|प्रमाणीकरण|वेरिफ\u093c?िकेशन|सिक्योरिटी) कोड|कार्ड (?:नंबर|नम्बर|संख्या)|(?:api|एपीआई|एक्सेस|गुप्त|निजी|सुरक्षा) कुंजी',
   // ja
   'パスワード|パスコード|パスフレーズ|暗証番号|認証番号|トークン|シークレット|クレジットカード|カード ?番号|(?:認証|確認|検証|セキュリティ|アクセス|ワンタイム|バックアップ) ?コード|(?:api|アクセス|秘密|プライベート) ?(?:キー(?!ワード)|鍵)',
   // ko
-  '비밀 ?번호|패스워드|암호(?!화)|토큰|시크릿|신용 ?카드|카드 ?번호|인증 ?(?:번호|코드)|(?:확인|보안) ?코드|(?:api|액세스|비밀|보안|개인) ?키(?!워드)'
+  '비밀 ?번호|패스워드|패스코드|암호(?!화)|토큰|시크릿|신용 ?카드|카드 ?번호|인증 ?(?:번호|코드)|(?:확인|보안) ?코드|(?:api|액세스|비밀|보안|개인|비공개|접근|스트림) ?키(?!워드)'
 );
 /** What people are asked for in words that are no names in code. */
 const SECRET_LABEL_RE = oneOf(
@@ -71,11 +86,11 @@ const SECRET_LABEL_RE = oneOf(
   ' секретн[а-я]* (?:слов|фраз)| (?:сид|seed|кодов[а-я]*|мнемонич[а-я]*) фраз| фраз[а-я]* (?:для )?восстановления | ответ[а-я]* на (?:секретн|контрольн)[а-я]* вопрос',
   ' код[а-я]* (?:из (?:\\S+ )?цифр|(?:с|на) (?:обратнои|оборотнои) сторон|отправленн|которыи (?:мы |вам ))| \\S*значн[а-я]* код(?! (?:страны|региона|города) )',
   ' (?:резервн|запасн|временн|авариин)[а-я]* код| код[а-я]* (?:\\S+ )?(?:аутентификации|идентификации) | код[а-я]* из (?:\\S+ ){0,2}(?:уведомлени|сообщени|приложени)| (?:отправили|выслали|прислали) (?:вам )?(?:\\S+ )?код| цифр[а-я]* (?:на|с) (?:оборот|обратн)| цифр[а-я]* входящего ',
-  ' (?:контрольн|проверочн)[а-я]* слов| секретн[а-я]* ответ| мнемоник| лицензионн[а-я]* ключ| ключ[а-я]* (?:подписи|лицензии|сети|от (?:\\S+ )?сети|wi ?fi) ',
+  ' (?:контрольн|проверочн)[а-я]* слов| секретн[а-я]* ответ| мнемоник| лицензионн[а-я]* ключ| ключ[а-я]* (?:подписи|лицензии|сети|трансляции|потока|стрима|от (?:\\S+ )?сети|wi ?fi) ',
   // de; a "tan" is an adverb in Spanish and a colour in English
   'geheim(?:zahl|wort|code) |^ (?:(?:ihre|deine|die|bitte|sms|push|photo|chip|i|m) ?)*tan (?:eingeben |nummer )?$|prufziffer | stelliger? code | code (?:ein )?den wir | code (?:aus|per) (?:der |dem |ihrer |ihrem )?(?:sms|e ?mail|app|nachricht) |antwort auf (?:die |ihre |deine )?(?:sicherheits|geheim)frage |wiederherstellungs ?phrase ',
-  '^ (?:mobile |chip |app |push )?tan (?:aus|per|von) | mobile tan | transaktionsnummer |(?:freischalt|freigabe|entsperr|authentifizierungs|sicherungs|ersatz|notfall|faktor) ?codes? | code aus (?:\\S+ ){0,3}app |(?: |karten)prufnummer |(?: |kredit|debit|bank|giro|ec)karten nr |(?:sicherheits|geheim)antwort ',
-  '(?:lizenz|wlan|netzwerk|wiederherstellungs|signatur|aktivierungs|client) ?schlussel | ziffern auf der ruckseite ',
+  '^ (?:mobile |chip |app |push )?tan (?:aus|per|von) | mobile tan | transaktionsnummer |(?:freischalt|freigabe|entsperr|authentifizierungs|sicherungs|ersatz|notfall|faktor) ?codes? | code aus (?:\\S+ ){0,3}app |(?: |karten)prufnummer |(?:sicherheits|geheim)antwort ',
+  '(?:lizenz|wlan|netzwerk|wiederherstellungs|signatur|aktivierungs|client|stream) ?schlussel | ziffern auf der ruckseite ',
   // es, pt, it, fr: "clave" is also the key of a product, so it stands alone, is typed, or has a word of a bank beside it
   '^ (?:(?:ingres|introdu|escrib|digit|tecle|cre|confirm|repit|cambi|elij|eleg|pon)\\S* )?(?:de nuevo )?(?:(?:la|tu|su|mi|una|nueva|otra) )*clave (?:(?:de nuevo|otra vez|nuevamente|actual|nueva|anterior|de siempre|personal|temporal|unica) )?$| nip ',
   ' clave (?:(?:de|del|la|tu|su) )*(?:internet|web|dinamica|cajero|banc|banca|bancaria|sms|tarjeta|app|operaciones|virtual|\\S* ?digitos) ',
@@ -84,17 +99,17 @@ const SECRET_LABEL_RE = oneOf(
   ' (?:respuesta|resposta|risposta|reponse) (?:(?:a|a la|alla|a sua|a tu|a votre) (?:pregunta|pergunta|domanda|question) (?:de |di )?(?:secret|segret|segur|sicur|securite)|secret|segret|(?:de |di )(?:segur|sicur|securite))',
   ' (?:codigos?|codici|codice|codes?) (?:(?:de|del|di|d|do|da|dell|l|la|della) )*(?:respaldo|backup|copia|secours|recuper|sblocco|desbloque|deblocage|emergenc|urgence|tempora|app |autenticador|doble factor|dos factores|valida|convalida|personnel )',
   ' (?:codigo|codice|code) (?:que|che) (?:\\S+ ){0,3}(?:recib|receb|ricev|rec)| (?:digitos|cifre|chiffres) (?:\\S+ ){1,3}(?:reverso|dorso|verso|dos|retro) |(?:^ no| (?:n|n o|nr)| no (?:de|do|della)) (?:(?:de|da|do|della|di|la) )*(?:tarjeta|cartao|carta|carte) ',
-  ' (?:clave|chave|chiave|cle) (?:(?:de|da|di|d|del|la) )*(?:firma|assinatura|signature|licen|recuper|ripristin|crittograf|cripto|activation|activacion|ativacao|attivazione|wi ?fi|wpa|wep|red |rede |rete |reseau )',
+  ' (?:clave|chave|chiave|cle) (?:(?:de|da|di|d|del|la|dello) )*(?:stream|transmi|emision|diffusion|flux|firma|assinatura|signature|licen|recuper|ripristin|crittograf|cripto|activation|activacion|ativacao|attivazione|wi ?fi|wpa|wep|red |rede |rete |reseau )',
   ' (?:secreto|segredo|segreto) (?:(?:de|del|do|di) )?(?:client|api|compart|condivis)|^ (?:secreto|segredo|segreto|rahasia) $| jetons? (?:(?:d|de) )?(?:acces|api|authent|secur|session|personnel|connexion)|^ (?:\\S+ )?(?:votre |le )?jeton $',
   ' parola d ordine | phrase de passe | frase (?:de|di) (?:contrasena|segur|sicur)',
   // id
-  ' kode (?:\\S+ )?digit | kode yang (?:kami |di ?)?kirim| frasa (?:pemulihan|rahasia|benih) | kata rahasia | jawaban (?:rahasia|keamanan|pertanyaan (?:keamanan|rahasia)) | kode (?:dari (?:aplikasi|sms|e ?mail)|cadangan|sementara|darurat) | digit (?:\\S+ )?(?:di )?(?:belakang|balik) | kunci (?:lisensi|enkripsi|pemulihan|aktivasi|jaringan|wi ?fi|tanda tangan) | rahasia (?:klien|bersama) ',
+  ' kode (?:\\S+ )?digit | kode yang (?:kami |di ?)?kirim| frasa (?:pemulihan|rahasia|benih) | kata rahasia | jawaban (?:rahasia|keamanan|pertanyaan (?:keamanan|rahasia)) | kode (?:dari (?:aplikasi|sms|e ?mail)|cadangan|sementara|darurat) | digit (?:\\S+ )?(?:di )?(?:belakang|balik) | kunci (?:stream(?:ing)?|siaran|lisensi|enkripsi|pemulihan|aktivasi|jaringan|wi ?fi|tanda tangan) | rahasia (?:klien|bersama) ',
   // hi
   'सीवीवी|सीवीसी|गुप्त (?:कोड|शब्द|उत्तर)|अंकों (?:का|वाला) कोड|भेजा गया कोड|कार्ड सत्यापन|(?:रिकवरी|सीड) (?:वाक्यांश|फ\u093c?्रेज\u093c?)|(?:सुरक्षा|गुप्त) प्रश्न का (?:उत्तर|जवाब)',
-  '(?:बैकअप|रिकवरी|एसएमएस|अस्थायी) कोड|कार्ड के पीछे|एमपिन|सुरक्षा (?:उत्तर|जवाब)|(?:एन्क्रिप्शन|लाइसेंस|रिकवरी|सक्रियण|हस्ताक्षर) कुंजी|पासफ\u093c?्रेज\u093c?|सीक्रेट',
+  '(?:बैकअप|रिकवरी|एसएमएस|अस्थायी) कोड|कार्ड के पीछे|एमपिन|सुरक्षा (?:उत्तर|जवाब)|(?:एन्क्रिप्शन|स्ट्रीम|लाइसेंस|रिकवरी|सक्रियण|हस्ताक्षर) कुंजी|पासफ\u093c?्रेज\u093c?|सीक्रेट',
   // ja
   '合言葉|セキュリティ ?番号|秘密の質問の(?:答|回答)|桁の ?コード|(?:送信された|届いた) ?コード|(?:リカバリー?|シード|復元) ?フレーズ',
-  '認証アプリ|暗証|(?:リカバリー?|復旧|復元|回復|予備|一時) ?コード|カード(?:の)?裏|(?:pin|ピン) ?(?:コード|番号)|秘密の(?:答え|言葉)|合い言葉|桁の(?:番号|数字)|(?:暗号化?|ライセンス|リカバリー?|復旧|復元|回復|事前共有|署名|アクティベーション) ?(?:キー(?!ワード)|鍵)',
+  '認証アプリ|暗証|(?:リカバリー?|復旧|復元|回復|予備|一時) ?コード|カード(?:の)?裏|(?:pin|ピン) ?(?:コード|番号)|秘密の(?:答え|言葉)|合い言葉|桁の(?:番号|数字)|(?:暗号化?|ライセンス|リカバリー?|復旧|復元|回復|事前共有|署名|アクティベーション|ネットワーク|ストリーム) ?(?:キー(?!ワード)|鍵)',
   // ko
   '자리 ?코드|(?:전송된|받은) ?코드|(?:복구|시드) ?(?:구문|문구)|니모닉|(?:보안|비밀) ?질문의? ?(?:답변|정답|답)',
   '(?:백업|복구|복원|임시|앱의?) ?코드|카드 ?뒷면|핀 ?번호|(?:암호화|라이선스|라이센스|복구|복원|서명|활성화|네트워크) ?키(?!워드)|패스프레이즈'
@@ -114,7 +129,7 @@ const SECRET_OUTSIDE_FORM_RE = oneOf(' (?:cookies?|session|sid|sig) $', '^ (?:se
 /** Named like a secret, and something else: the limit of a language model, the card of a library, the code of a booking. */
 const ORDINARY_RE = oneOf(
   ' (?:max|maximum|min|minimum|total|prompt|completion|input|output|cached|reasoning|context|design|theme|colou?r|n|num|avg|average|stop|special|budget|remaining) (?:\\S+ ){0,2}tokens | tokens (?:per|used|remaining) | tokens? ids? $',
-  ' (?:loyalty|member|membership|library|bonus|club|rewards?|discount|id|identity|student|employee|staff|health|medical|medicare|insurance|sim|ration|residence|green|access) card (?:num|number|no|nr) | (?:booking|reservation|order|flight) confirmation (?:code|number) '
+  ' (?:booking|reservation|order|flight) confirmation (?:code|number) '
 );
 /** What is said about a secret is not one: token_type, passwordRequired. */
 const ABOUT_IN_CODE_RE =
@@ -132,23 +147,22 @@ const ABOUT_LABEL_RE = oneOf(
   ' (?:token|contract) address $| (?:expiration|expiry|expires after|lifetime|lifespan|ttl|age|duration|validity)(?: (?:period|time|date))?(?: (?:in )?(?:days|hours|minutes|seconds))? $| per token | (?:number|amount|length|type) of (?:\\S+ )?(?:tokens?|passwords?|codes|keys) |^ pin code $| (?:postal|area|city|delivery) pin code ',
   // ru
   ' (?:длин[ауы]|срок[а-я]*|дат[аы]|подсказк[а-я]*|количеств[а-я]*|число|лимит[а-я]*|максим[а-я]*|макс|типа?|сложность|надежность|требования|политика|правила|описание|символ|истори[яю]|тема|ссылка) (?:\\S+ ){0,3}(?:парол|токен|ключ|код|пин)| (?:адрес|баланс|цена|стандарт) токен| истекает ',
-  ' подтверждения (?:брон|заказ)| номер[а-я]* карты (?:лояльности|постоянного)',
+  ' подтверждения (?:брон|заказ)',
   // de
   ' (?:maximal\\S*|max|anzahl|lange|dauer|gultigkeit\\S*) (?:\\S+ ){0,2}(?:token|passw|kennw|schlussel)|(?: |passwort|kennwort|token)(?:lange|hinweis|dauer|typ|anzahl|richtlinien?|gultigkeit|ablauf|adresse|starke|limit|preis|regeln?|verlauf|beschreibung) $| lauft (?:\\S+ )*ab | (?:ablauf|laufzeit|betreff|beschreibung|name|lange|anzahl)\\S* (?:der|des) | limit pro ',
-  '(?:buchungs|reservierungs|bestell)\\S*code |(?:kunden|bonus|treue|mitglieds|bibliotheks) ?kartennummer ',
+  '(?:buchungs|reservierungs|bestell)\\S*code ',
   // es, pt, it, fr
   '^ (?:\\S+ )?(?:longitud|duracion|validez|caducidad|pista|politica|cantidad|maximo|fortaleza|direccion|saldo|precio|comprimento|tamanho|duracao|validade|dica|quantidade|forca|endereco|preco|lunghezza|durata|validita|scadenza|suggerimento|quantita|robustezza|indirizzo|prezzo|longueur|taille|duree|validite|indice|regles?|force|adresse|solde|prix|tipo|type|vencimiento|expiracion|vencimento|expiracao|expiration|anciennete|simbolo|symbole|limite|presupuesto|orcamento|intentos|tentativas|tentatives|tentativi|regras|reglas|regole|requisit[oi]s?|asunto|assunto|objet|oggetto|descripcion|descricao|descrizione|description|historial|url|dias|giorni|jours) (?:\\S+ )?(?:de|del|du|des|d|da|do|dos|das|di|della|dei|dell|per|para|pour) ',
   ' (?:caduca|expira|vence|scade|expire) |^ (?:lunghezza|scadenza|tentativi|requisiti|regole|storico) (?:minima |massima )?(?:password|token|pin) | (?:longitud|longueur|comprimento|lunghezza) (?:minim|maxim|massim)',
   ' (?:numero|nombre) (?:\\S+ )?(?:de|di) (?:tokens?|codigos|codici|codes) | (?:confirmacion|confirmacao|confirmation|conferma) (?:(?:de|da|do|della|di|du|la|dell) )*(?:reserva|pedido|commande|prenotazione|ordine)',
-  ' (?:numero|num) (?:(?:de|da|do|della|di|la) )*(?:tarjeta|cartao|carta|carte) (?:(?:de|di|da|d) )?(?:f[ie]d|lealtad|socio|membr|identi|puntos|pontos|punti|biblio)',
   // id
-  ' (?:panjang|masa berlaku|petunjuk|kebijakan|jumlah|jenis|tipe|kekuatan|batas|maksimum|maksimal|maks|percobaan|aturan|persyaratan|subjek|simbol|deskripsi|riwayat|url|tautan|kedaluwarsa) (?:\\S+ )?(?:kata sandi|sandi|token|kode|kunci|kartu) | (?:alamat|saldo|harga) token | konfirmasi (?:pemesanan|pesanan|reservasi|booking) | (?:kedaluwarsa|kadaluarsa) (?:dalam |pada )?$| nomor kartu (?:anggota|member|identitas) ',
+  ' (?:panjang|masa berlaku|petunjuk|kebijakan|jumlah|jenis|tipe|kekuatan|batas|maksimum|maksimal|maks|percobaan|aturan|persyaratan|subjek|simbol|deskripsi|riwayat|url|tautan|kedaluwarsa) (?:\\S+ )?(?:kata sandi|sandi|token|kode|kunci|kartu) | (?:alamat|saldo|harga) token | konfirmasi (?:pemesanan|pesanan|reservasi|booking) | (?:kedaluwarsa|kadaluarsa) (?:dalam |pada )?$',
   // hi
-  '(?:लंबाई|लम्बाई|संकेत|सीमा|अवधि|प्रकार|नाम|मजबूती|समाप्ति|वैधता|कीमत|मूल्य|नियम|विवरण) $|(?:इनपुट|आउटपुट|प्रति \\S+) टोकन|टोकन (?:की )?संख्या|अधिकतम टोकन|टोकन पता|(?:बुकिंग|ऑर्डर|आरक्षण) (?:की )?पुष्टि|(?:सदस्यता|लॉयल्टी|पहचान) कार्ड (?:नंबर|संख्या)',
+  '(?:लंबाई|लम्बाई|संकेत|सीमा|अवधि|प्रकार|नाम|मजबूती|समाप्ति|वैधता|कीमत|मूल्य|नियम|विवरण) $|(?:इनपुट|आउटपुट|प्रति \\S+) टोकन|टोकन (?:की )?संख्या|अधिकतम टोकन|टोकन पता|(?:बुकिंग|ऑर्डर|आरक्षण) (?:की )?पुष्टि',
   // ja
-  '(?:長さ|文字数|ヒント|期限|期間|上限|トークン数|種類|タイプ|名|名前|トークンアドレス|強度|ポリシー|説明|価格|単価|シンボル|回数|条件|規則|ルール|間隔|履歴|送信先|件名) $|(?:入力|出力|最大|合計) ?トークン|(?:予約|注文)の?確認|(?:会員|ポイント|メンバーズ) ?カード ?番号',
+  '(?:長さ|文字数|ヒント|期限|期間|上限|トークン数|種類|タイプ|名|名前|トークンアドレス|強度|ポリシー|説明|価格|単価|シンボル|回数|条件|規則|ルール|間隔|履歴|送信先|件名) $|(?:入力|出力|最大|合計) ?トークン|(?:予約|注文)の?確認',
   // ko
-  '(?:길이|힌트|기간|시간|만료일?|개수|토큰 ?수|유형|종류|이름|토큰 ?주소|한도|강도|정책|설명|가격|단가|심볼|주기|횟수|규칙|조건|예산|기록|제목) $|(?:입력|출력|최대) ?토큰|(?:예약|주문) ?확인|(?:멤버십|회원|포인트) ?카드 ?번호'
+  '(?:길이|힌트|기간|시간|만료일?|개수|토큰 ?수|유형|종류|이름|토큰 ?주소|한도|강도|정책|설명|가격|단가|심볼|주기|횟수|규칙|조건|예산|기록|제목) $|(?:입력|출력|최대) ?토큰|(?:예약|주문) ?확인'
 );
 /** The field asks for a mail address, a phone or a login, and says what it is good for: "Email to reset your password". */
 const CONTACT_LABEL_RE = oneOf(
@@ -164,7 +178,7 @@ const OTHER_LABEL_RE = oneOf(
   '^ (?:search|find|filter|look ?up|поиск|искать|наити|фильтр|suche|suchen|finden|filtern?|buscar?|busqueda|filtrar|recherche|rechercher|chercher|filtrer|cerca|cercare|ricerca|trova|filtra|pesquisar?|procurar|cari|pencarian|saring) ',
   ' (?:suchen|finden|filtern) $|खोज|検索|絞り込|검색',
   '^ (?:send|how|which|why|when|do|does|did|как|сколько|почему|когда|wie (?:viele?|oft|lang)|warum|wann|como|cuant[oa]s?|cuando|comment|combien|pourquoi|quand|quant[aio]s?|perche|quando|bagaimana|mengapa|kapan) ',
-  '^ what (?:\\S+ )+for $| link $|^ (?:name (?:of|for|des|der|vom)|имя|название|nom (?:d|de|du|des)|nombre (?:de|del)|nome (?:d|de|da|do|di|del|della|dell)|nama) '
+  '^ what (?:\\S+ )+for $| link $|^ (?:name (?:of|for|this|des|der|vom)|имя|название|nom (?:d|de|du|des)|nombre (?:de|del)|nome (?:d|de|da|do|no|di|del|della|dell)|nama) '
 );
 /** The words after one of these say what not to do: "Password (not your name)" asks for a password, "Never enter your password" does not. */
 const NOT_RE = / (?:not|never|don t|не|никому|никогда|nicht|nie|niemals|nunca|jamais|jangan) /;
@@ -173,17 +187,18 @@ const ONLY_CONTACT_RE = oneOf(
   ' (?:e ?mail|courriel|correo(?: electronico)?|почт[ауы]|(?:mobile |tele|cell ?)?phone|mobile|telefono?|telefone|telephone|celular|cellulare|movil|portable|телефона?|telepon|ponsel|hp|telefonnummer|handynummer)(?: (?:address|adresse|number|no|id))? $',
   '(?:ईमेल|(?:मोबाइल|फ\u093c?ोन) नंबर|メールアドレス|(?:電話|携帯)番号|이메일(?: ?주소)?|(?:전화|휴대폰|핸드폰) ?번호) $'
 );
-/** The number of a card is a secret when it is a card for paying, and there are many others. */
-const PAYING = '(?:credit|debit|bank|gift|payment|pay|prepaid|virtual|visa|mastercard|master|maestro|amex|american express|business|corporate|digit|new|your|the|full|valid|enter|type|card|and|or|by|of|my|this|a)';
+/** The number of a card is a secret, unless a word beside it says that nobody pays with this card: the one of a shop, a library, a phone. */
 const OTHER_CARD_RE = oneOf(
-  ` (?!${PAYING} )\\S+ card (?:num|number|no|nr) `,
-  ' номер[а-я]* карты (?!(?:для|или|и|с|на|клиента|получателя|отправителя|плательщика|visa|мир|mastercard|банка|списания|зачисления|оплаты) )\\S',
-  '(?<! |kredit|debit|bank|giro|ec|geschenk)karten ?nummer | (?!(?:ihre|deine|die|der|neue|ec|visa|mastercard|maestro|stellige|bitte|und|oder|giro|bank) )\\S+ kartennummer ',
-  ' (?:numero|num|n|no|nr) (?:(?:de|da|do|della|di|la|votre|tu|su) )*(?:tarjeta|cartao|carta|carte) (?!(?:(?:de|del|di|da|do|d|la|l) )*(?:credit|debit|banc|bleu|pag|paiement|regal|present|cadeau|visa|master|prepa|virtual|valid|y |e |et |o |ou |sin |sem |para |tu |su |\\S* ?digit))\\S',
-  ' (?:nomor|no) kartu (?!(?:kredit|debit|atm|bank|anda|visa|mastercard|pembayaran|hadiah|prabayar) )\\S',
-  ' (?!(?:क्रेडिट|डेबिट|बैंक|एटीएम|गिफ्ट|भुगतान|अपना|आपका|वीज़ा|का) )\\S+ कार्ड (?:नंबर|नम्बर|संख्या)',
-  '(?<! |クレジット|デビット|キャッシュ|銀行|ギフト|プリペイド|決済|支払い|お|の)カード ?番号',
-  '(?<! |신용|체크|직불|은행|결제|선불|기프트|보안)카드 ?번호| (?!(?:신용|체크|직불|은행|결제|선불|기프트|보안|내|새) )\\S+ 카드 ?번호'
+  ' (?:loyalty|member|membership|library|bonus|club|rewards?|points?|discount|store|shop|id|identity|student|employee|staff|voter|health|medical|medicare|insurance|sim|ration|residence|green|access|transport|transit|bus|metro|rail) card (?:num|number|no|nr) ',
+  ' номер[а-я]* (?:бонусн|скидочн|дисконтн|накопительн|клубн|библиотечн|читательск|студенческ|медицинск|амбулаторн|страхов|транспортн|проездн|миграционн|идентификационн|id |sim |сим )[а-я]* ?карты ',
+  ' номер[а-я]* карты (?:лояльности|постоянного|покупателя|участника|член|магазина|клуба|читателя|студента|сотрудника|доступа|пациента|болельщика|москвича)',
+  '(?:kunden|bonus|treue|punkte|vorteils|rabatt|mitglieds|club|payback|bibliotheks|studenten|studierenden|mitarbeiter|ausweis|identitats|versicherten|versicherungs|gesundheits|krankenkassen|patienten|sim|fahr|zugangs) ?karten ?(?:nummer|nr) ',
+  ' (?:numero|num|n|no|nr) (?:(?:de|da|do|della|di|la|votre|tu|su) )*(?:tarjeta|cartao|carta|carte) (?:(?:de|del|di|da|do|d|la|l) )*(?:f[ie]d|lealtad|soci|membr|miembro|adherent|abon|abbon|clube? |punt|pont|bonus|descuento|desconto|sconto|reduc|tienda|loja|negozio|magasin|biblio|identi|estudiant|estudant|etudiant|student|emplead|funcionari|employe|dipendent|sanitari|salud|saude|sante|sus |vitale|medic|segur|assicur|assurance|sim |transport|trasport|navigo|liberte|circula|grise|sejour|soggiorno|residen|acces)',
+  ' (?:numero|num|n|no|nr) (?:(?:de|da|do|della|di|la) )*(?:tarjeta|cartao|carta|carte) (?:(?:de|di) )?client',
+  ' (?:nomor|no) kartu (?:anggota|member|keanggotaan|loyalitas|poin|bonus|diskon|klub|toko|perpustakaan|identitas|keluarga|pelajar|mahasiswa|siswa|karyawan|pegawai|kesehatan|bpjs|asuransi|sim|akses|transportasi) ',
+  '(?:सदस्यता|मेंबरशिप|लॉयल्टी|बोनस|रिवॉर्ड|डिस्काउंट|क्लब|स्टोर|लाइब्रेरी|पहचान|आधार|पैन|वोटर|राशन|छात्र|स्टूडेंट|कर्मचारी|हेल्थ|स्वास्थ्य|बीमा|सिम|मेट्रो) कार्ड (?:नंबर|नम्बर|संख्या)',
+  '(?:会員|メンバーズ?|ポイント|ボーナス|割引|クラブ|ストア|ショップ|図書館?|学生|社員|職員|在留|マイナンバー|保険|診察|sim|交通|アクセス) ?カード ?番号',
+  '(?:멤버십|회원|포인트|적립|보너스|할인|클럽|매장|도서관|학생|사원|직원|신분증?|보험|유심|sim|교통|출입) ?카드 ?번호'
 );
 /** Beside these a field for numbers asks how many or how long. A label with a digit says how the secret looks: "PIN, 4 digits, valid for 10 minutes". */
 const MEASURE_RE = oneOf(
@@ -193,10 +208,8 @@ const MEASURE_RE = oneOf(
 );
 /** A label about a size, so that the one word in brackets behind it is its unit: "Context size (tokens)". */
 const SIZE_RE = /size|length|limit|budget|context|contest|dimens|lungh|ukuran|panjang|batas|jumlah|サイズ|長|上限|コンテキスト|크기|길이|한도|컨텍스트|आकार|सीमा|लंबाई/;
-/** Two things in one label: "Login / Card number", "Card number, 16 digits". */
-const PHRASES_RE = /[/:,\n•、，：]|(?<=\p{L}{4})\. /u;
-/** What stands in brackets or after a dash is a part of its own. */
-const PARTS_RE = /[()（）[\]［］【】;；|–—]| - /;
+/** What stands in brackets or after a dash is a part of its own, and so is how long a code is good for. */
+const PARTS_RE = /[()（）[\]［］【】;；|–—]| - |[,.] (?=(?:expir|caduca|vence|scade|истека|действ|läuft|gültig|valid))/i;
 /** A longer label is a sentence that only mentions a secret. */
 const MAX_LABEL = 60;
 /** Longer, and still a question: "Enter the 6-digit code we sent to your phone". */
@@ -213,7 +226,7 @@ export const isSecretFieldName = (name: string): boolean => isSecretInCode(name,
 
 function isSecretInCode(name: string, ...secrets: RegExp[]): boolean {
   const words = wordsOf(name);
-  return secrets.some((secret) => secret.test(words)) && ![ORDINARY_RE, ABOUT_IN_CODE_RE, BESIDE_SECRET_RE].some((other) => other.test(words));
+  return secrets.some((secret) => secret.test(words)) && ![OTHER_CARD_RE, ORDINARY_RE, ABOUT_IN_CODE_RE, BESIDE_SECRET_RE].some((other) => other.test(words));
 }
 
 /** What tells what a member holds: its own name, or a secret one beside it. {"name": "password", "value": "…"} says the same as {"password": "…"}. */
@@ -264,29 +277,34 @@ const namesSecret = (words: string) => SECRET_RE.test(words) || SECRET_LABEL_RE.
 /** The words of a label up to the first "not". */
 const saidIn = (label: string) => wordsOf(label).replace(/ (?:required|optional|obligatori[oa]|obbligatori[oa]|opcional) $/, ' ').split(NOT_RE)[0].trimEnd() + ' ';
 
-function isSecretLabel(label: string): boolean {
+/** What a person reads as the name of a field asks for a password, a code, a card, a token or a key. */
+export const isSecretLabel = remembered((label: string): boolean => {
   if (label.length > MAX_QUESTION * 2) return false;
   const parts = label.split(PARTS_RE);
   const said = parts.map(saidIn);
+  // "Code (sent to your phone)" says it only as a whole.
+  if (parts.length > 1 && !SIZE_RE.test(said[0])) said.push(saidIn(parts.join(' ')));
   // "Chunk size (tokens)": a unit asks for nothing.
-  const at = said.findIndex((part, i) => namesSecret(part) && !(i && /^ \S+ $/.test(part) && SIZE_RE.test(said[0])));
-  const asked = said[at];
+  const asked = said.find((part, i) => namesSecret(part) && !(i && /^ \S+ $/.test(part) && SIZE_RE.test(said[0])));
   if (!asked || asked.length > (TYPE_RE.test(asked) ? MAX_QUESTION : MAX_LABEL)) return false;
-  if (OTHER_CARD_RE.test(asked) && !parts[at].split(PHRASES_RE).map(saidIn).some((phrase) => namesSecret(phrase) && !OTHER_CARD_RE.test(phrase))) return false;
   const first = saidIn(parts[0].split(/[,、，]/)[0]);
   if (ONLY_CONTACT_RE.test(first) && !namesSecret(first)) return false;
-  return ![ORDINARY_RE, ABOUT_LABEL_RE, CONTACT_LABEL_RE, OTHER_LABEL_RE].some((other) => other.test(asked));
-}
+  return ![OTHER_CARD_RE, ORDINARY_RE, ABOUT_LABEL_RE, CONTACT_LABEL_RE, OTHER_LABEL_RE].some((other) => other.test(asked));
+});
 
 /** The placeholder and the title of a field that has a label are often an example, "My API key" for "Name of the key", so they have to ask themselves. */
-const HINT_RE = /^ (?:(?:please |bitte )?(?:enter|type|paste|your|the|confirm|repeat|введите|вставьте|ваш\S*|geben|ihr\S*|introdu\S*|ingres\S*|digit\S*|insir\S*|inser\S*|saisi\S*|entrez|votre|tu|su|masukkan) |(?:\S+ ){1,2}$|(?:credit|debit|bank) card number )/;
+const HINT_RE = /入力|입력|दर्ज|^ (?:(?:please |bitte )?(?:enter|type|paste|your|the|confirm|repeat|введите|вставьте|ваш\S*|geben|ihr\S*|introdu\S*|ingres\S*|digit\S*|insir\S*|inser\S*|saisi\S*|entrez|votre|tu|su|masukkan) |(?:\S+ ){1,2}$|(?:credit|debit|bank) card number )/;
+
+const ONLY_CODE_RE = /^(?:code|код|codigo|codice|kode|कोड|コード|코드)$/;
 
 /** One of the labels asks for a secret. */
 function asksForSecret(el: Element, type: string): boolean {
   const texts = labelsOf(el);
   const hints = texts.splice(-2);
-  const hasLabel = texts.some((text) => wordsOf(text).trim());
-  const asking = [...texts, ...hints.filter((hint) => !hasLabel || HINT_RE.test(wordsOf(hint)))].filter(isSecretLabel);
+  // "Code" alone does not say which one. "SMS code" and "Your SMS code here": the hint says the same.
+  const names = texts.map((text) => wordsOf(text).trim()).filter((name) => name && !ONLY_CODE_RE.test(name));
+  const asks = (hint: string) => HINT_RE.test(hint) || names.length === 0 || names.some((name) => hint.includes(name));
+  const asking = [...texts, ...hints.filter((hint) => asks(wordsOf(hint)))].filter(isSecretLabel);
   return asking.some((text) => type !== 'number' || /\d/.test(text) || !MEASURE_RE.test(wordsOf(text)));
 }
 
@@ -317,7 +335,9 @@ export function isSecretField(el: Element): boolean {
   if (type === 'hidden' || isPasswordField(el)) return true;
   const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
   if (autocomplete.some((word) => SENSITIVE_AUTOCOMPLETE.has(word))) return true;
-  if (!autocomplete.includes('postal-code') && ['name', 'id'].some((name) => isSecretFieldName(el.getAttribute(name) || ''))) return true;
+  // "Pincode" in one word is the postal code in India, also in a field the page calls pinCode.
+  const isPostalCode = (name: string) => wordsOf(name) === ' pin code ' && labelsOf(el).some((label) => wordsOf(label) === ' pincode ');
+  if (!autocomplete.includes('postal-code') && [el.getAttribute('name') || '', el.id].some((name) => isSecretFieldName(name) && !isPostalCode(name))) return true;
   const isOrdinary = /^(?:search|email|date|datetime-local|month|week|time)$/.test(type) || autocomplete.some((word) => ORDINARY_AUTOCOMPLETE_RE.test(word));
   return (!isOrdinary && (asksForSecret(el, type) || isBoxOfSecret(el))) || isMaskedByStyle(el);
 }
