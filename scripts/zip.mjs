@@ -71,7 +71,7 @@ writeZip(
   extension.map((rel) => [rel.slice('extension/'.length), rel])
 );
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'extension-src', 'extension', '.stitch']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'extension-src', 'extension', 'live-test', '.stitch']);
 const isSkippedFile = (name) => name.endsWith('.zip') || name.endsWith('.log') || name.startsWith('.env') || name === '.DS_Store' || name === 'Thumbs.db';
 
 function workspaceFiles(dir = root, prefix = '') {
@@ -92,7 +92,7 @@ let tracked;
 try {
   tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     .split('\0')
-    .filter((rel) => rel && !rel.startsWith('extension-src/'));
+    .filter((rel) => rel && !rel.startsWith('extension-src/') && !rel.startsWith('live-test/'));
 } catch {
   tracked = workspaceFiles();
 }

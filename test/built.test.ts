@@ -46,8 +46,9 @@ test('the licences of the code of others go along, and no script names a map tha
   assert.deepEqual(files.filter((f) => f.endsWith('.js') && read(f).includes('sourceMappingURL=')), []);
 });
 
-test('the bundle has the built program and the built extension, and no sources of the extension', () => {
+test('the bundle has the built program and the built extension, and no sources of the extension or live-test files', () => {
   const names = namesIn('not-simple-mcp-bundle.zip');
   for (const file of ['extension/manifest.json', 'mcp-server/dist/index.js', 'install.cmd', 'install.ps1']) assert.ok(names.includes(file), file);
-  assert.deepEqual(names.filter((n) => n.startsWith('extension-src/')), []);
+  assert.deepEqual(names.filter((n) => n.startsWith('extension-src/') || n.startsWith('live-test/')), []);
+  assert.deepEqual(namesIn('not-simple-mcp-cws-extension.zip').filter((n) => n.startsWith('live-test/')), []);
 });
