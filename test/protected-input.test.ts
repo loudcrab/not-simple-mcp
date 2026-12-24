@@ -706,3 +706,14 @@ test('the window warns about a site without encryption, and no tool lists it', a
     assert.equal(shown.document.getElementById('site')?.textContent, origin);
   }
 });
+
+test('starting a recording from the context menu does not keep a typed value from tab.title as the workflow name', async () => {
+  await fillIn();
+  const tab = Object.assign(tabs.get(tabId)!, { title: `Hello ${VALUE}`, url: `${SITE}/login` });
+  await fire('contextMenus.onClicked', { menuItemId: 'nsm-record-workflow' }, tab);
+  await settle();
+  const state = (await ask({ type: 'UI_GET_STATE' })) as { activeRecordings: { name: string }[] };
+  assert.equal(state.activeRecordings.length, 1);
+  assertNoLeak(state.activeRecordings, 'context menu recording name');
+  await ask({ type: 'UI_WORKFLOW_ACTION', payload: { action: 'stop', tabId, save: false } });
+});
