@@ -571,7 +571,7 @@ textarea {
 .nsm-approval-preview {
   margin: 12px 0;
   padding: 12px;
-  max-height: 96px;
+  max-height: 40vh;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);

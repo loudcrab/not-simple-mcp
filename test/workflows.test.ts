@@ -365,6 +365,8 @@ test('a recording of an earlier version is loaded without the names that are val
     { ...recorded, type: 'input', selector: '#city', label: 'City', value: 'Riga' },
     // Put in by an agent in place of what was left out.
     { ...recorded, type: 'input', selector: '#token', label: 'Token', value: '{{token}}' },
+    // The name of a cookie, and in a form that of a meeting.
+    { ...recorded, type: 'input', selector: '#session', label: 'Session', value: 'Morning' },
   ];
   areas.local.nsmWorkflows = [{ id: 'old', name: 'Old', startUrl: SITE, steps }];
   const tabId = await env.openTab(SITE);
@@ -375,9 +377,9 @@ test('a recording of an earlier version is loaded without the names that are val
   const kept = workflows.workflows.get('old')?.steps ?? [];
   assert.deepEqual(kept.map((s) => [s.leftOut, s.label]).slice(1), [
     [undefined, undefined], [true, undefined], [undefined, undefined], [true, undefined], [true, undefined],
-    [undefined, 'Reset password'], [undefined, 'on'], [undefined, 'City'], [undefined, undefined],
+    [undefined, 'Reset password'], [undefined, 'on'], [undefined, 'City'], [undefined, undefined], [undefined, 'Session'],
   ]);
-  assert.deepEqual([kept[7].value, kept[9].value], [true, '{{token}}']);
+  assert.deepEqual([kept[7].value, kept[9].value, kept[10].value], [true, '{{token}}', 'Morning']);
 
   // The service worker starts again.
   const own = [{ type: 'input', selector: '#password', label: 'Password', value: 'of-the-agent' }, { type: 'input', selector: '#password', label: 'Password', leftOut: true, ts: 1 }];

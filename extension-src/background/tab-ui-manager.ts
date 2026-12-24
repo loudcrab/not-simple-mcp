@@ -5,6 +5,7 @@
 // 3. 'mock_switcher' (floating QA network_intercept preset dock)
 // 4. 'progress' (step tracker + Pause / Skip / Cancel controls)
 
+import { tabWithoutSecret } from './in-page.ts';
 import { holderOf } from './running-call.ts';
 import type { ToolArgs } from '../../protocol/tools/index.ts';
 import type {
@@ -378,8 +379,7 @@ export class TabUiOverlayManager {
       tabId,
       action: 'handoff',
       status: result?.status === 'submitted' || result?.status === 'continued' ? 'continued' : result?.status || 'cancelled',
-      url: tab?.url || '',
-      title: tab?.title || '',
+      ...(await tabWithoutSecret(tabId, { url: tab?.url || '', title: tab?.title || '' })),
     };
   }
 

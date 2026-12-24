@@ -4,6 +4,8 @@ import test from 'node:test';
 import type { Approval } from '../extension-src/background/security/approvals.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import { type BrowserOptions, openBrowser } from './browser.ts';
+import { openPage } from './page.ts';
+import * as tables from './secret-tables.ts';
 import { openBrowser as openSites } from './sites.ts';
 
 const LABELS: Record<string, { secret: string[]; ordinary: string[] }> = {
@@ -116,7 +118,9 @@ async function hiddenLabels(labels: string[], attributes = '') {
   return labels.filter((_, i) => !pageContent.includes(`vv${i}vv`));
 }
 
-for (const [language, { secret, ordinary }] of Object.entries(LABELS)) {
+const NONE = { secret: [], ordinary: [] };
+for (const language of Object.keys(tables.LABELS)) {
+  const [secret, ordinary] = (['secret', 'ordinary'] as const).map((kind) => [...new Set([...(LABELS[language] ?? NONE)[kind], ...tables.LABELS[language][kind]])]);
   test(`${language}: a label that asks for a secret hides the value, a label that speaks of one does not`, async () => {
     const hidden = await hiddenLabels([...secret, ...ordinary]);
     assert.deepEqual({ secretShown: secret.filter((label) => !hidden.includes(label)), ordinaryHidden: ordinary.filter((label) => hidden.includes(label)) }, { secretShown: [], ordinaryHidden: [] });
@@ -124,16 +128,51 @@ for (const [language, { secret, ordinary }] of Object.entries(LABELS)) {
 }
 
 test('names in code: a secret is hidden, what is said about one is not', async () => {
-  const names = [...NAMES.secret, ...NAMES.ordinary];
+  const [secret, ordinary] = (['secret', 'ordinary'] as const).map((kind) => [...new Set([...NAMES[kind], ...tables.NAMES[kind]])]);
+  const names = [...secret, ...ordinary];
   const value = Object.fromEntries(names.map((name, i) => [name, `vv${i}vv`]));
   const env = openSites({ sites: () => '', debug: (method) => (method === 'Runtime.evaluate' ? { result: { type: 'object', value } } : {}) });
   const { result } = await env.call<{ result: Record<string, string> }>('javascript_tool', { tabId: await env.openTab('https://shop.example/'), text: 'x' });
   const isHidden = (name: string) => result[name] === '[REDACTED]';
-  assert.deepEqual({ secretShown: NAMES.secret.filter((name) => !isHidden(name)), ordinaryHidden: NAMES.ordinary.filter(isHidden) }, { secretShown: [], ordinaryHidden: [] });
+  assert.deepEqual({ secretShown: secret.filter((name) => !isHidden(name)), ordinaryHidden: ordinary.filter(isHidden) }, { secretShown: [], ordinaryHidden: [] });
+});
+
+const isHidden = (html: string) => openPage(html).run(() => [...document.querySelectorAll('input, textarea')].map((el) => window.__nsmIsSensitive!(el)).join()).split(',').map((word) => word === 'true');
+
+test('whole forms: every secret is hidden and no ordinary field is', () => {
+  for (const [form, html] of Object.entries(tables.FORMS)) {
+    const kinds = [...html.matchAll(/ data-k="(\w)"/g)].map(([, kind]) => kind);
+    const hidden = isHidden(html);
+    assert.equal(hidden.length, kinds.length, form);
+    assert.deepEqual(kinds.map((kind, i) => (kind === 'x' ? 'x' : hidden[i] ? 's' : 'o')), kinds, form);
+  }
+});
+
+const FIELDS = {
+  secret: [
+    ...['<input type="number" aria-label="PIN (min. 4 digits)">', '<input type="number" aria-label="Enter the 6-digit code, expires in 10 minutes">', '<input type="number" aria-label="Token">', '<input type="number" aria-label="ПИН-код (4 цифры)">'],
+    // A label that says nothing, or a placeholder that asks.
+    ...['<input placeholder="My API key">', '<label>* <input placeholder="My API key"></label>', '<label>Code <input placeholder="6-digit code"></label>', '<label>Sign in <input placeholder="Enter your password"></label>', '<label>Payment <input placeholder="Credit card number"></label>'],
+    ...['<label>Login / Card number <input></label>', '<label>Token (never share it) <input></label>', '<input name="session_token">', '<input name="PHPSESSID">'],
+  ],
+  ordinary: [
+    ...['<input type="number" aria-label="Token rotation (days)">', '<input type="number" aria-label="Менять пароль, дней">', '<input type="date" aria-label="Token valid until">', '<input type="time" aria-label="Send the password at">', '<input type="month" aria-label="Card number expiry">'],
+    ...['<label>Key name <input placeholder="My API key"></label>', '<label>Subject <input placeholder="Cannot reset password"></label>', '<label>Pincode <input placeholder="6 digits [0-9] PIN code"></label>'],
+    ...['<input name="ssid">', '<input name="session">', '<input name="sid">', '<input name="sig">', '<input name="cookies">', '<label>Never enter your password here <input></label>'],
+  ],
+};
+test('the kind of a field, its placeholder and its name count together with the label', () => {
+  assert.deepEqual({ secretShown: FIELDS.secret.filter((html) => !isHidden(html)[0]), ordinaryHidden: FIELDS.ordinary.filter((html) => isHidden(html)[0]) }, { secretShown: [], ordinaryHidden: [] });
+});
+
+test('six boxes for one code are secret when the first one is', () => {
+  const boxes = (first: string) => isHidden(`<form><input name="city" maxlength="20">${first}${'<input maxlength="1" type="tel">'.repeat(5)}</form><input maxlength="1">`);
+  assert.deepEqual(boxes('<input maxlength="1" aria-label="Verification code, digit 1">'), [false, ...Array(6).fill(true), false]);
+  assert.deepEqual(boxes('<input maxlength="1" aria-label="Middle initial">'), Array(8).fill(false));
 });
 
 test('a field for a mail, a name or an address holds no secret, whatever its label says', async () => {
-  const labels = ['Password', 'Token', 'Enter your email and we send you a new password', 'पिन', 'Card number'];
+  const labels = ['Password', 'Token', 'Password for your email', 'पिन', 'Card number'];
   assert.deepEqual(await hiddenLabels(labels), labels);
   assert.deepEqual(await hiddenLabels(labels, 'type="email"'), []);
   for (const words of ['email', 'username', 'name', 'cc-name', 'family-name', 'street-address', 'address-line2', 'address-level1', 'section-a shipping postal-code', 'country-name', 'tel-national', 'home tel', 'organization-title', 'username webauthn']) {
@@ -143,6 +182,9 @@ test('a field for a mail, a name or an address holds no secret, whatever its lab
   for (const words of ['one-time-code', 'cc-number', 'off', 'on', 'nope']) assert.deepEqual(await hiddenLabels(labels, `autocomplete="${words}"`), labels, words);
   assert.deepEqual(await hiddenLabels(['City'], 'type="email" autocomplete="current-password"'), ['City']);
   assert.deepEqual(await hiddenLabels(['City'], 'autocomplete="email" name="access_token"'), ['City']);
+  // In India the PIN code is a postal code.
+  assert.deepEqual(await hiddenLabels(['City'], 'autocomplete="shipping postal-code" name="pin_code"'), []);
+  assert.deepEqual(await hiddenLabels(['City'], 'name="pin_code"'), ['City']);
 });
 
 const FILLED: Record<string, string> = {
@@ -157,7 +199,8 @@ test('an agent fills ordinary fields on an allowed site without a question and r
     const permissions: BrowserOptions['permissions'] = {
       loadSettings: policy.loadSettings.bind(policy),
       checkToolPermission: policy.checkToolPermission.bind(policy),
-      checkUnexpectedDomainTransition: policy.checkUnexpectedDomainTransition.bind(policy),
+      checkSiteInTab: policy.checkSiteInTab.bind(policy),
+      closedFor: policy.closedFor.bind(policy),
     };
     const { call } = openBrowser(html, { permissions });
     policy.own.allowedDomains = ['a.example'];

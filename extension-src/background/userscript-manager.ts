@@ -799,6 +799,12 @@ export class UserscriptManager {
     return null;
   }
 
+  /** The person was asked about this script as it was then. */
+  assertUnchanged(script: Userscript) {
+    if (this.scripts.get(script.id) === script) return;
+    throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: Userscript '${script.name}' was changed or deleted while the user was asked about it. Nothing was done. Look at action="get" and repeat the call.`);
+  }
+
   validateScriptTargets(matches: string[] = []) {
     if (!matches.length) {
       throw new NsmError('INVALID_ARGS', 'matches is required: name the sites, as ["https://example.com/*"], or ["<all_urls>"] for every site');
@@ -834,6 +840,10 @@ export class UserscriptManager {
       throw wanted
         ? new Error(`Userscript '${wanted}' not found. Pass the scriptId that action="list" shows.`)
         : new NsmError('INVALID_ARGS', 'scriptId is required for update');
+    }
+    // The question about a new script would not say that an old one goes.
+    if (payload.action === 'create' && existing) {
+      throw new NsmError('INVALID_ARGS', `Userscript '${wanted}' exists already, and nothing was saved. To change it use action="update"; to add another one leave out scriptId.`);
     }
     const id =
       existing?.id ||

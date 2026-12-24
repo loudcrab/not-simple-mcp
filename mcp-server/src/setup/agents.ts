@@ -20,6 +20,8 @@ export interface Agent {
   read(): Servers;
   /** All of them or none: when it throws, the entries are as before. */
   write(changed: Servers, before: Servers): void;
+  /** Only for an agent that goes by such a word in an entry. The others start the server all the same. */
+  isOff?(server: Server): boolean;
 }
 
 const windows = process.platform === 'win32';
@@ -36,7 +38,12 @@ const readText = (file: string) => (isThere(file) ? fs.readFileSync(file, 'utf8'
 
 function readJson(file: string): { all: Record<string, unknown>; servers: Servers } {
   const text = readText(file).replace(BOM, '');
-  const all: unknown = text.trim() ? JSON.parse(text) : {};
+  let all: unknown;
+  try {
+    all = text.trim() ? JSON.parse(text) : {};
+  } catch (err) {
+    throw new Error(`it is not plain JSON (${messageOf(err)}). Take out the comments and spare commas and run setup again, or add the entry that setup prints yourself`);
+  }
   if (!isObject(all)) throw new Error('it is not a JSON object');
   const servers = all.mcpServers ?? {};
   if (!isObject(servers)) throw new Error('mcpServers is not an object');
@@ -74,7 +81,11 @@ function run(command: string, args: string[]): string {
   const { status, stdout, stderr, error } = windows
     ? spawnSync([command, ...args].map((part) => `"${part}"`).join(' '), { ...options, shell: true })
     : spawnSync(command, args, options);
-  if (status !== 0) throw new Error(`"${[path.basename(command), ...args].join(' ')}" failed: ${error?.message ?? (stderr.trim() || stdout.trim())}`);
+  if (status !== 0) {
+    // Codex puts long warnings before the reason.
+    const said = (stderr.trim() || stdout.trim()).replace(/^([^]+?)\r?\n(error\b[^]*)$/i, '$2\n$1');
+    throw new Error(`"${[path.basename(command), ...args].join(' ')}" failed: ${error?.message ?? said}`);
+  }
   return stdout;
 }
 
@@ -114,9 +125,10 @@ const codex = (command: string, config = path.join(process.env.CODEX_HOME || hom
   config,
   skills: home('.agents', 'skills'),
   read() {
-    const list = JSON.parse(run(command, ['mcp', 'list', '--json'])) as { name: string; transport: Server }[];
-    return Object.fromEntries(list.map(({ name, transport: { command, args, env } }) => [name, { command, args, env: env ?? {} }]));
+    const list = JSON.parse(run(command, ['mcp', 'list', '--json'])) as { name: string; enabled?: boolean; transport: Server }[];
+    return Object.fromEntries(list.map(({ name, enabled, transport: { command, args, env } }) => [name, { command, args, env: env ?? {}, ...(enabled === false ? { enabled } : {}) }]));
   },
+  isOff: ({ enabled }) => enabled === false,
   write(changed, before) {
     const old = readText(config);
     const has = (name: string, server: Server) => {
@@ -148,7 +160,7 @@ const codex = (command: string, config = path.join(process.env.CODEX_HOME || hom
 });
 
 const byHand = ({ command, args, env }: Program) =>
-  `Change it yourself: command = ${JSON.stringify(command)}, args = ${JSON.stringify(args)}, and in env NSM_PORT = ${JSON.stringify(env.NSM_PORT)}. An entry with a url loses the url and its headers.`;
+  `Change it yourself: command = ${JSON.stringify(command)}, args = ${JSON.stringify(args)}, and in env NSM_PORT = ${JSON.stringify(env.NSM_PORT)}. An entry with a url loses the url and its headers`;
 
 /** Cursor reads the skills of ~/.agents too. */
 export function findAgents(): Agent[] {
@@ -158,7 +170,7 @@ export function findAgents(): Agent[] {
     ...(claude ? [claudeCode(claude)] : []),
     ...(codexCommand ? [codex(codexCommand)] : []),
     ...(fs.existsSync(home('.cursor')) ? [jsonAgent('Cursor', home('.cursor', 'mcp.json'), home('.agents', 'skills'))] : []),
-    ...(fs.existsSync(home('.gemini')) ? [jsonAgent('Gemini', home('.gemini', 'config', 'mcp_config.json'), home('.gemini', 'config', 'skills'))] : []),
+    ...(fs.existsSync(home('.gemini')) ? [{ ...jsonAgent('Gemini', home('.gemini', 'config', 'mcp_config.json'), home('.gemini', 'config', 'skills')), isOff: ({ disabled }: Server) => disabled === true }] : []),
   ];
 }
 
@@ -191,6 +203,8 @@ export const programMissing = (server: Server) => {
   return program !== undefined && !fs.existsSync(program);
 };
 
+export const offIn = (agent: Agent, servers: [string, Server][]) => servers.filter(([, server]) => agent.isOff?.(server)).map(([name]) => name);
+
 export function serverEntry(entry: string, old: Server = {}): Server {
   // An address, under the name each agent has for it, does not know the hub key. The other settings stay.
   const { type, url, httpUrl, serverUrl, ...rest } = old;
@@ -210,6 +224,8 @@ function backup(file: string): string | null {
 export interface Change {
   changed: boolean;
   copy: string | null;
+  /** Entries of ours that a person has switched off. They stay so. */
+  off: string[];
 }
 
 /** Throws, and has not written anything, when the config cannot be read. */
@@ -223,15 +239,16 @@ export function register(agent: Agent, entry: string): Change {
   const names = ourServers(before).map(([name]) => name);
   const wanted = Object.fromEntries((names.length ? names : [NAME]).map((name) => [name, serverEntry(entry, before[name])]));
   const changed = Object.fromEntries(Object.entries(wanted).filter(([name, server]) => !isDeepStrictEqual(before[name], server)));
+  const off = offIn(agent, Object.entries(wanted));
   // A BOM left by an older installer is worth a rewrite: many clients cannot parse it.
-  if (Object.keys(changed).length === 0 && !hasBom(agent.config)) return { changed: false, copy: null };
+  if (Object.keys(changed).length === 0 && !hasBom(agent.config)) return { changed: false, copy: null, off };
   const copy = backup(agent.config);
   try {
     agent.write(changed, before);
-    return { changed: true, copy };
+    return { changed: true, copy, off };
   } catch (err) {
     const state = isAsBefore(agent, before) ? 'is not changed' : 'is changed and has no entry that works';
-    throw new Error(`${agent.config} ${state}: ${messageOf(err)}${copy ? `. The file as it was: ${copy}` : ''}`);
+    throw new Error(`${agent.config} ${state}: ${messageOf(err).replace(/\.$/, '')}${copy ? `. The file as it was: ${copy}` : ''}`);
   }
 }
 

@@ -216,19 +216,22 @@ export async function fillControl(
   });
 }
 
-/** What a click or a fill is about to touch, for the dangerous-action guard. */
-/** One of the ways a call points at an element. */
+/** One of the ways a call points at an element. With both, `ref` is what was named and `point` is where the click lands. */
 export interface TargetPointer {
   ref?: string;
   selector?: string;
   point?: number[];
   focused?: true;
+  /** The call writes into it. */
+  typed?: true;
 }
 export type PressKey = 'Enter' | 'Space' | null;
 
 /**
  * What the page calls the elements a call acts on, and whether one of them holds a secret. `key` is pressed on the last
- * of them, or on the focused one: on a button it is a click, and Enter in a field sends its form.
+ * of them, or on the focused one: on a button it is a click, and Enter in a field sends its form. An answer of the person
+ * holds for the names in `pressed` and `fields`, so they are whole there, and `at` tells several under one name apart. Each
+ * field that is written into has its place in `fields`: null when it is not there, and a box that is ticked is pressed.
  */
 export function labelTargets(targets: TargetPointer[], key: PressKey) {
   const BUTTONS = 'button, a[href], summary, input[type="submit"], input[type="button"], input[type="reset"], input[type="image"], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
@@ -240,6 +243,18 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     const src = (el as HTMLIFrameElement | null)?.src || '';
     unseenIn = (/^https?:/.test(src) ? src : location.href).split(/[?#]/)[0];
     return null;
+  };
+  /** What kind of thing it is, and the parts of the page it stands in. */
+  const at = (el: Element) => {
+    const parts = {
+      dialog: 'dialog, [role="dialog"], [role="alertdialog"]',
+      menu: 'nav, [role="navigation"], [role="menu"], [role="menubar"]',
+      form: 'form, [role="form"], [role="search"]',
+      header: 'header, [role="banner"]',
+      footer: 'footer, [role="contentinfo"]',
+    };
+    const kind = el.getAttribute('role') || (el.matches('a[href]') ? 'link' : el.matches(BUTTONS) ? 'button' : el.tagName.toLowerCase());
+    return [kind, ...Object.entries(parts).flatMap(([part, selector]) => (el.closest(selector) ? [part] : []))].join(', ');
   };
   const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
@@ -254,23 +269,50 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
   };
 
   // An icon says nothing, the button around it does.
-  const found = targets.map(find).filter((el) => el != null).map((el) => el.closest(BUTTONS) ?? el);
-  const at = key && ((found.at(-1) ?? focused()) as HTMLInputElement | null);
-  if (at?.matches(BUTTONS)) found.push(at);
-  else if (at?.tagName === 'INPUT' && key === 'Enter' && at.form) {
-    const submit = [...at.form.elements, ...at.form.querySelectorAll('input[type="image"]')].find((el) => el.matches(SUBMITS));
-    if (submit) found.push(submit);
+  let cover: Element | null | undefined;
+  const taker = (target: TargetPointer) => {
+    const el = find(target);
+    const button = el?.closest(BUTTONS) ?? el;
+    const { ref, point } = target;
+    const onTop = ref && point && elementAt(point[0], point[1])?.closest(BUTTONS);
+    if (!onTop || onTop === button) return button;
+    return (cover = onTop);
+  };
+  const pressed: Element[] = [];
+  const fields: ({ name: string; at: string; isSecret: boolean; isTicked?: true } | null)[] = [];
+  const found = targets.flatMap((target) => {
+    const el = target.typed ? find(target) : taker(target);
+    if (!target.typed) pressed.push(...(el ? [el] : []));
+    else if (!el) fields.push(null);
+    else {
+      const inner = (el as HTMLLabelElement).control ?? el;
+      const field = inner.closest('input, textarea, select, [contenteditable]') ?? inner;
+      const isTicked = field.matches('input[type="checkbox"], input[type="radio"], [aria-checked]');
+      if (isTicked) pressed.push(field);
+      fields.push({ name: window.__nsmFieldName?.(field) ?? '', at: at(field), isSecret: Boolean(window.__nsmIsSensitive?.(field)), ...(isTicked && { isTicked }) });
+    }
+    return el ? [el] : [];
+  });
+  const last = key && ((found.at(-1) ?? focused()) as HTMLInputElement | null);
+  const sent = last?.matches(BUTTONS)
+    ? last
+    : last?.tagName === 'INPUT' && key === 'Enter' && last.form
+      ? [...last.form.elements, ...last.form.querySelectorAll('input[type="image"]')].find((el) => el.matches(SUBMITS))
+      : null;
+  if (sent) {
+    found.push(sent);
+    pressed.push(sent);
   }
 
   let isSensitiveField = false;
-  const nameOf = (el: HTMLInputElement): string => {
+  const nameOf = (el: HTMLInputElement, tidy = (text: string) => text.slice(0, 100)): string => {
     const isSecret = Boolean(window.__nsmIsSensitive?.(el));
     isSensitiveField ||= isSecret;
     const attr = (name: string, from: Element | null = el) => from?.getAttribute(name);
     const icon = el.querySelector('[alt], [aria-label], svg title');
     const shown = window.__nsmRedactText?.(el, el.innerText || '') ?? el.innerText;
     const said = [!isSecret && (shown || (el.matches(BUTTONS) && el.value)), attr('aria-label'), attr('title'), attr('alt'), attr('alt', icon) || attr('aria-label', icon) || icon?.textContent];
-    const words = said.map((text) => String(text || '').trim().slice(0, 100)).filter(Boolean);
+    const words = said.map((text) => tidy(String(text || '').trim())).filter(Boolean);
     if (words.length) return [...new Set(words)].join(', ');
     // The text of a web component is in its host.
     const { host } = el.getRootNode() as ShadowRoot;
@@ -278,7 +320,20 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
-  return { targetLabel: labels.join(' | ').slice(0, 240), isSensitiveField, ...(unseenIn && { unseenIn }) };
+  // How many there are now, as in "Reply (3)", is no part of a name. Any other number is.
+  const withoutCount = (text: string) => text.replace(/\s+/g, ' ').replace(/ ?\(\d+\+?\)$/, '');
+  const wholeName = (el: Element) => {
+    if (el.matches(BUTTONS)) return nameOf(el as HTMLInputElement, withoutCount);
+    return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || withoutCount(nameOf(el as HTMLInputElement));
+  };
+  return {
+    targetLabel: labels.join(' | ').slice(0, 240),
+    isSensitiveField,
+    pressed: [...new Set(pressed)].map((el) => ({ name: wholeName(el), at: at(el) })),
+    fields,
+    ...(unseenIn && { unseenIn }),
+    ...(cover && { coveredBy: wholeName(cover) }),
+  };
 }
 
 export function resolveRef(ref: string, scroll: boolean) {

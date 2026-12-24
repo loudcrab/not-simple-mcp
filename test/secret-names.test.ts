@@ -1,6 +1,7 @@
 // "Is this the name of a secret" is asked in eight places. One table goes through the real way of every one of them.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { WorkflowManager } from '../extension-src/background/workflow-manager.ts';
 import { startWorkflowRecorder } from '../extension-src/page/workflow-recorder.ts';
 import { openPage } from './page.ts';
 import { openBrowser, type Options } from './sites.ts';
@@ -20,6 +21,9 @@ const ORDINARY = [
   ...['possession', 'tokenExpiresAt', 'password_hint', 'cardholder', 'zip_code', 'country_code', 'promo-code', 'pinned', 'wifi_ssid', 'address2', 'description', 'pin_id', 'forgot-password-email', 'tokenAmount'],
 ];
 const NAMES = [...SECRET, ...ORDINARY];
+/** Secrets as a cookie, a header or a member. A field of a form with such a name asks for a meeting, a network or a consent. */
+const NOT_IN_FORMS = ['cookie', 'connect.sid', 'connect.sid.sig', 'session', '_session', 'laravel_session', 'user_session', '.AspNetCore.Session', 'SID', 'HSID', 'SSID', 'SAPISID', '__Secure-1PSID', '__Secure-1PSIDTS'];
+const FORM_WAYS = ['fields', 'form guard', 'recording'];
 const valueOf = (name: string) => `value-${1000 + NAMES.indexOf(name)}`;
 const MEMBERS = Object.fromEntries(NAMES.map((name) => [name, valueOf(name)]));
 const SITE = 'https://shop.example/';
@@ -107,7 +111,8 @@ for (const [way, read] of Object.entries(WAYS)) {
   test(`${way}: values of secret names are hidden, values of ordinary names are not`, async () => {
     const seen = JSON.stringify(await read());
     const shown = NAMES.filter((name) => seen.includes(valueOf(name)));
-    assert.deepEqual({ secretShown: SECRET.filter((name) => shown.includes(name)), ordinaryHidden: ORDINARY.filter((name) => !shown.includes(name)) }, { secretShown: [], ordinaryHidden: [] });
+    const ordinary = [...ORDINARY, ...(FORM_WAYS.includes(way) ? NOT_IN_FORMS : [])];
+    assert.deepEqual({ secretShown: shown.filter((name) => !ordinary.includes(name)), ordinaryHidden: ordinary.filter((name) => !shown.includes(name)) }, { secretShown: [], ordinaryHidden: [] });
   });
 }
 
@@ -237,6 +242,23 @@ test('several words in autocomplete are read one by one: in a read, by the form 
   assert.deepEqual(forms.map((form) => form.dispatchEvent(new env.page.window.Event('submit', { bubbles: true, cancelable: true }))), words.map((_, i) => i === 6));
 });
 
+test('the form guard knows a password that the page shows, and an element that is no password any more', async () => {
+  /** Whether a form with this field goes to `action` after the page has changed it and a person has typed into it. */
+  const goes = async (action: string, change: (field: HTMLInputElement) => void, value: string) => {
+    const { page } = await site(`<form action="${action}"><input name="field1" type="password"></form>`);
+    page.inject('content/form-send-guard.js');
+    const field = page.document.querySelector('input')!;
+    change(field);
+    field.value = value;
+    field.dispatchEvent(new page.window.Event('change', { bubbles: true }));
+    return field.form!.dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
+  };
+  assert.equal(await goes('/sign-in', () => {}, 'made-up-1'), false);
+  assert.equal(await goes('/sign-in', (field) => { field.type = 'text'; }, 'made-up-1'), false);
+  assert.equal(await goes('https://maps.example/', (field) => { Object.assign(field, { type: 'text', name: 'city' }); }, 'Trondheim'), true);
+  assert.equal(await goes('https://search.example/', (field) => { field.type = 'search'; }, 'flights to Riga'), true);
+});
+
 const LOGIN = '<label>Email <input id="mail"></label><label>Password <input id="pw" type="password"></label><button>Sign in</button>';
 test('a recording says which secret it has left out: to the person, in the workflow and in every use of it', async () => {
   const env = await site(LOGIN);
@@ -263,6 +285,20 @@ test('a recording says which secret it has left out: to the person, in the workf
   assert.equal(batch.steps.length, 3);
   assert.match(batch.note ?? '', /step 3 /);
   assert.match((await use<{ specCode: string }>('export_playwright')).specCode, /\/\/ .*pw.*left out/);
+});
+
+test('a recording is after a restart what it was before: an ordinary field keeps its text also beside a word like password', async () => {
+  const env = await site([
+    '<form id="password-reset"><div><input type="email" placeholder="E-mail"></div></form>',
+    '<div id="api-keys"><div><input placeholder="Name"></div></div>',
+    '<section id="secrets-manager"><input type="search" placeholder="Search"></section>',
+    '<form id="login"><input type="password" name="password"></form>',
+  ].join(''));
+  const { id, steps } = await record(env, (person) => env.page.document.querySelectorAll('input').forEach((field, i) => { field.value = `typed-${i}`; person('change', field); }));
+  assert.deepEqual(steps.slice(1).map((s) => [s.value, s.leftOut]), [['typed-0', undefined], ['typed-1', undefined], ['typed-2', undefined], [undefined, true]]);
+  const again = new WorkflowManager();
+  await again.init();
+  assert.deepEqual(again.workflows.get(id)?.steps, steps);
 });
 
 test('a scheduled run writes down which secret it did not fill', async () => {

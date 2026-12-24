@@ -1,6 +1,6 @@
 import { removeForeignExtensionFrames } from '../../page/foreign-frames.ts';
 import { assertNoQuestion } from '../page-questions.ts';
-import { holderOf, inTab, putBack, withTimeout } from '../running-call.ts';
+import { assertPage, holderOf, inTab, putBack, withTimeout } from '../running-call.ts';
 import { HeldState } from './held-state.ts';
 
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
@@ -14,7 +14,9 @@ type TabListener = (tabId: number) => void;
 export class CdpSession {
   readonly attachedTabs = new Set<number>();
   /** Why a page may not be shown to an agent, or null. */
-  closedSite: (url?: string) => string | null = () => null;
+  closedSite: (tab: chrome.tabs.Tab) => string | null = () => null;
+  /** The person is asked before a dangerous button is pressed. */
+  asksBeforeRisk = () => true;
   readonly held = new HeldState();
   private readonly usedAt = new Map<number, number>();
   private readonly attachPromises = new Map<number, Promise<void>>();
@@ -183,7 +185,11 @@ export class CdpSession {
 
   /** Fails when the call that holds the tab stops, a dialog opens or `timeoutMs` passes. */
   async sendCommand<T = unknown>(tabId: number, method: string, params: CdpParams = {}, timeoutMs?: number): Promise<T> {
-    if (method.startsWith('Input.')) assertNoQuestion(tabId);
+    // A key that is down has to come up again, wherever the page has gone.
+    if (method.startsWith('Input.') && params.type !== 'keyUp') {
+      await assertPage(tabId);
+      assertNoQuestion(tabId);
+    }
     return inTab(tabId, method, () => this.sendRaw<T>(tabId, method, params), timeoutMs);
   }
 

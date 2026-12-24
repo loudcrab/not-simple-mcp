@@ -1,0 +1,308 @@
+// A tab may stand on a site nobody has answered for: it is asked about before anything is done or read there.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
+import { TabGroupManager } from '../extension-src/background/tab-group-manager.ts';
+import { openBrowser, type Site } from './sites.ts';
+
+const A = 'https://a.example/';
+const NEW = 'https://new.example/';
+/** The server sends the visitor on. */
+const TO_NEW = `${A}to-new`;
+const TEXT = 'text of the new site';
+const page = (url: string) =>
+  url.startsWith(NEW) ? `<title>new</title><main><p>${TEXT}</p><button>Go on</button></main>`
+  : url.includes('bing.com') ? '<title>x</title><ol><li class="b_algo"><h2><a href="https://found.example/">A result</a></h2><p>about x</p></li></ol>'
+  : '<title>a</title><main><p>text of a</p></main>';
+/** Where the servers send the visitor. */
+const landing = (url: string) =>
+  url.startsWith(TO_NEW) || url.startsWith('https://www.google.com/') ? NEW : url.replace('https://www.bing.com/', 'https://cn.bing.com/');
+
+async function browser(decision: ApprovalDecision = 'deny', settings: object = {}) {
+  /** `first` goes before the answer that is always the same. */
+  const person = { answers: decision, first: [] as ApprovalDecision[] };
+  const env = openBrowser({
+    answer: () => person.first.shift() ?? person.answers,
+    sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
+    debug: (method, params, tabId) => {
+      if (method === 'Page.navigate') void env.fake.tabs.update(tabId, { url: String(params.url) });
+      return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+    },
+  });
+  await env.permissions.saveSettings({ allowedDomains: ['a.example'], ...settings });
+  const tabId = await env.openTab(A);
+  env.questions.length = 0;
+  const outcome = (tool: string, args: object = {}) => env.call(tool, { tabId, ...args }).then((out) => JSON.stringify(out), (err: Error) => err.message);
+  const click = () => outcome('computer', { action: 'left_click', coordinate: [1, 1] });
+  return { ...env, tabId, person, outcome, click };
+}
+
+for (const tool of ['read_page', 'get_page_text', 'extract_markdown']) {
+  test(`${tool}: a site the person has just refused is asked about again, and not read`, async () => {
+    const { outcome, questions } = await browser();
+    assert.match(await outcome('navigate', { url: TO_NEW }), /DomainTransitionPausedError/);
+    for (const asked of [2, 3]) {
+      const out = await outcome(tool);
+      assert.ok(!out.includes(TEXT), out);
+      assert.equal(questions.length, asked);
+      assert.match(questions[asked - 1].summary, /a\.example → new\.example/);
+    }
+  });
+}
+
+test('the agent can leave a refused site without a question', async () => {
+  const { outcome, questions } = await browser();
+  await outcome('navigate', { url: TO_NEW });
+  assert.match(await outcome('navigate', { url: A }), /navigated/);
+  assert.match(await outcome('get_page_text'), /text of a/);
+  assert.equal(questions.length, 1);
+});
+
+test('a step in the history to another page of the refused site does not open it', async () => {
+  const { outcome, tabId, fake } = await browser();
+  await outcome('navigate', { url: TO_NEW });
+  Object.assign(fake.tabs, { goBack: () => fake.tabs.update(tabId, { url: `${NEW}earlier` }) });
+  Object.assign(fake.debugger, { attach: async () => { throw new Error('Another debugger is attached.'); } });
+  await outcome('navigate', { url: 'back' });
+  assert.ok(!(await outcome('get_page_text')).includes(TEXT));
+});
+
+test('tabs_create_mcp: the page a refused redirect has opened is not read', async () => {
+  const { call, tabs } = await browser();
+  await assert.rejects(call('tabs_create_mcp', { url: TO_NEW }), /DomainTransitionPausedError/);
+  const tabId = [...tabs.values()].find((tab) => tab.url === NEW)?.id as number;
+  await assert.rejects(call('get_page_text', { tabId }), /DomainTransitionPausedError/);
+});
+
+test('a page that comes after the click has ended is asked about before it is read', async () => {
+  const { click, outcome, tabId, questions, fake, person } = await browser();
+  await click();
+  await fake.tabs.update(tabId, { url: NEW });
+  assert.ok(!(await outcome('get_page_text')).includes(TEXT));
+  person.answers = 'allow_once';
+  assert.match(await outcome('get_page_text'), new RegExp(TEXT));
+  assert.match(await outcome('get_page_text'), new RegExp(TEXT));
+  assert.equal(questions.length, 2, 'one refusal and one answer that holds while the tab stays there');
+});
+
+test('one answer is enough for a call on a page that has come meanwhile', async () => {
+  const { click, tabId, questions, fake } = await browser('allow_once');
+  await fake.tabs.update(tabId, { url: NEW });
+  await click();
+  assert.deepEqual(questions.map((q) => q.summary), ['Domain transition: a.example → new.example']);
+});
+
+test('a tab that a page has opened comes with the answers of that page', async () => {
+  const { call, tabId, questions, fake, tabs, fire, tabGroups } = await browser();
+  tabGroups.registerListeners();
+  const open = async (url: string, event: string) => {
+    const { id } = await fake.tabs.create({ url, groupId: tabs.get(tabId)?.groupId } as never);
+    if (event === 'tabs.onCreated') await fire(event, { ...tabs.get(id as number), openerTabId: tabId });
+    else await fire(event, { sourceTabId: tabId, tabId: id });
+    return id;
+  };
+  for (const event of ['tabs.onCreated', 'webNavigation.onCreatedNavigationTarget']) {
+    questions.length = 0;
+    await assert.rejects(call('get_page_text', { tabId: await open(NEW, event) }), /DomainTransitionPausedError/);
+    assert.equal(questions.length, 1, event);
+    assert.match(questions[0].summary, /a\.example → new\.example/);
+    await call('get_page_text', { tabId: await open(`${A}other`, event) });
+    assert.equal(questions.length, 1, event);
+  }
+});
+
+test('a tab the person gives comes with its page, and is asked about when it goes on', async () => {
+  const { call, questions, fake, tabs } = await browser('allow_once');
+  const { id: tabId } = await fake.tabs.create({ url: NEW });
+  await call('tabs_manage_mcp', { action: 'adopt_tab', tabId });
+  assert.match(JSON.stringify(await call('get_page_text', { tabId })), new RegExp(TEXT));
+  assert.equal(questions.length, 1);
+  await fake.tabs.update(tabId as number, { url: 'https://other.example/' });
+  await call('get_page_text', { tabId });
+  assert.equal(questions.length, 2);
+
+  // To name a tab of its own is no way around the question.
+  await fake.tabs.update(tabId as number, { url: NEW });
+  assert.equal(tabs.get(tabId as number)?.url, NEW);
+  await call('tabs_manage_mcp', { action: 'adopt_tab', tabId });
+  await call('get_page_text', { tabId });
+  assert.equal(questions.length, 3);
+});
+
+test('no picture shows a refused site: neither a frame of a recording nor the last look of a batch', async () => {
+  const env = await browser();
+  const { sendCommand } = env.fake.debugger as unknown as { sendCommand: (target: { tabId: number }, method: string, params?: object) => Promise<unknown> };
+  const pictured: (string | undefined)[] = [];
+  Object.assign(env.fake.debugger, {
+    sendCommand: async (target: { tabId: number }, method: string, params?: object) => {
+      if (method !== 'Page.captureScreenshot') return sendCommand(target, method, params);
+      pictured.push(env.tabs.get(target.tabId)?.url);
+      return { data: 'UE5H' };
+    },
+  });
+  await env.outcome('gif_creator', { action: 'start_recording' });
+  assert.deepEqual(pictured, [A]);
+  await env.outcome('navigate', { url: TO_NEW });
+  assert.match(await env.outcome('browser_batch', { steps: [{ tool: 'navigate', arguments: { url: TO_NEW } }] }), /No picture was taken: The user has not allowed 'new\.example' yet/);
+  assert.ok(!pictured.includes(NEW), String(pictured));
+  assert.equal(env.questions.length, 2, 'the batch asks once, for its step');
+});
+
+test('a search over the tabs of the session leaves out what the person has not allowed', async () => {
+  const { call, outcome, tabId } = await browser();
+  await outcome('navigate', { url: TO_NEW });
+  const out = await call<{ matchCount: number; notAllowed: { tabIds: number[] } }>('semantic_tab_search', { query: 'text' });
+  assert.deepEqual([out.matchCount, out.notAllowed.tabIds], [0, [tabId]]);
+  await outcome('navigate', { url: A });
+  assert.equal((await call<{ matchCount: number }>('semantic_tab_search', { query: 'text' })).matchCount, 1);
+});
+
+test('"Allow once" for a redirect is one visit, as for an address the agent opens', async () => {
+  const counts = [];
+  for (const url of [TO_NEW, NEW]) {
+    const { outcome, click, questions } = await browser('allow_once');
+    await outcome('navigate', { url });
+    await outcome('get_page_text');
+    await click();
+    await outcome('navigate', { url: A });
+    await outcome('navigate', { url: NEW });
+    counts.push(questions.map((q) => q.toolName));
+  }
+  assert.deepEqual(counts[0], ['navigate', 'computer', 'navigate']);
+  assert.deepEqual(counts[1], counts[0]);
+});
+
+test('an answer for an hour ends also for a tab that has stayed there', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { outcome, questions, person } = await browser('allow_hour');
+  await outcome('navigate', { url: TO_NEW });
+  person.answers = 'deny';
+  assert.match(await outcome('get_page_text'), new RegExp(TEXT));
+  assert.equal(questions.length, 1);
+  t.mock.timers.tick(61 * 60_000);
+  assert.ok(!(await outcome('get_page_text')).includes(TEXT));
+});
+
+test('a site that was only visited in Autopilot is asked about once it is off', async () => {
+  const { outcome, questions, permissions } = await browser('deny', { preset: 'autopilot' });
+  await outcome('navigate', { url: NEW });
+  assert.match(await outcome('get_page_text'), new RegExp(TEXT));
+  assert.equal(questions.length, 0);
+  await permissions.setPreset('smart_guard');
+  assert.ok(!(await outcome('get_page_text')).includes(TEXT));
+  await outcome('navigate', { url: A });
+  await outcome('navigate', { url: NEW });
+  assert.equal(questions.length, 2);
+});
+
+test('with the question about other sites switched off, a tab may go where it wants', async () => {
+  const { outcome, questions } = await browser('deny', { confirmDomainTransition: false });
+  await outcome('navigate', { url: TO_NEW });
+  assert.match(await outcome('get_page_text'), new RegExp(TEXT));
+  assert.equal(questions.length, 0);
+});
+
+test('the answers of a tab survive a restart of the service worker', async () => {
+  const { outcome, tabId, tabGroups } = await browser('allow_once');
+  await outcome('navigate', { url: TO_NEW });
+  await tabGroups.persistToStorage();
+  const after = new TabGroupManager();
+  await after.init();
+  assert.deepEqual(after.sessions.get('s')?.answeredSites?.[tabId], ['new.example']);
+});
+
+/** The agent has its plan answered, visits the new site and comes back to it later. */
+async function planned(decision: ApprovalDecision) {
+  const env = await browser(decision);
+  await env.call('update_plan', { domains: ['new.example'], approach: 'read' });
+  env.person.answers = 'deny';
+  assert.match(await env.outcome('navigate', { url: NEW }), /navigated/);
+  assert.equal(env.questions.length, 1);
+  const comeBack = async () => {
+    await env.outcome('navigate', { url: A });
+    return /navigated/.test(await env.outcome('navigate', { url: `${NEW}later` }));
+  };
+  return { ...env, comeBack };
+}
+
+test('"Allow once" for a plan is one visit, which lasts until the tab leaves the site', async () => {
+  const { comeBack, outcome } = await planned('allow_once');
+  assert.match(await outcome('get_page_text'), new RegExp(TEXT));
+  assert.equal(await comeBack(), false);
+});
+
+test('a plan allowed for an hour ends after an hour, also for a tab that stays there', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { comeBack, outcome, questions } = await planned('allow_hour');
+  assert.equal(await comeBack(), true);
+  assert.equal(questions.length, 1);
+  t.mock.timers.tick(61 * 60_000);
+  assert.match(await outcome('get_page_text'), /DomainTransitionPausedError/);
+  assert.equal(await comeBack(), false);
+});
+
+test('tabs_create_mcp: an answer for an hour is not an answer for where the address leads', async () => {
+  const { call, person, questions } = await browser('deny', { allowedDomains: [] });
+  person.first = ['allow_hour'];
+  await assert.rejects(call('tabs_create_mcp', { url: TO_NEW }), /DomainTransitionPausedError/);
+  assert.match(questions[1].summary, /a\.example → new\.example/);
+});
+
+test('parallel_extract gives nothing of a new site an address has led to, and all of the others', async () => {
+  const { call, questions, person, permissions } = await browser();
+  const read = async (args: object = {}) => (await call<{ pages: { status: string; error?: string; tabId?: number }[] }>('parallel_extract', { urls: [TO_NEW, A], ...args })).pages;
+  const pages = await read();
+  assert.deepEqual(pages.map((p) => p.status), ['blocked', 'ok']);
+  assert.match(pages[0].error ?? '', /led to 'new\.example'.*has not allowed.*navigate/);
+  assert.ok(!JSON.stringify(pages).includes(TEXT));
+  assert.deepEqual(questions, []);
+
+  // Whoever answered for the site once may also look at the tab that stays open.
+  person.answers = 'allow_once';
+  const [open] = await read({ urls: [NEW], closeAfter: false });
+  person.answers = 'deny';
+  assert.ok(JSON.stringify(await call('get_page_text', { tabId: open.tabId })).includes(TEXT));
+
+  await permissions.setPreset('autopilot');
+  assert.deepEqual((await read()).map((p) => p.status), ['ok', 'ok']);
+});
+
+test('web_search: nor of one that its address has led to, while the engines may move within their own name', async () => {
+  const { call, outcome, tabId, questions } = await browser();
+  const search = (args: object) => call<{ results: unknown[] }>('web_search', { query: 'x', ...args });
+  await assert.rejects(search({ engine: 'custom', customUrlTemplate: `${TO_NEW}?q={query}` }), /led to 'new\.example'/);
+  await assert.rejects(search({ engine: 'google' }), /led to 'new\.example'/);
+  assert.equal((await search({ engine: 'bing', tabId })).results.length, 1);
+  // The tab stays there, and the results are known already.
+  assert.match(await outcome('get_page_text'), /A result/);
+  assert.deepEqual(questions, []);
+});
+
+test('web_search in a tab waits for its turn there, and keeps to the tabs of the session', async () => {
+  const { call, tabId, tabs, fake } = await browser();
+  const waiting = call('computer', { tabId, action: 'wait', duration: 0.3 }).then(() => tabs.get(tabId)?.url);
+  const searching = call('web_search', { query: 'x', engine: 'bing', tabId });
+  assert.equal(await waiting, A);
+  await searching;
+  const mine = await fake.tabs.create({ url: A } as never);
+  await assert.rejects(call('web_search', { query: 'x', engine: 'bing', tabId: mine.id }), /TabConfinement/);
+});
+
+test('a plan that was allowed once opens each of its sites one time', async () => {
+  const { call, person, questions } = await browser('allow_once');
+  const plan = await call<{ note?: string }>('update_plan', { domains: ['new.example', 'www.other.example'], approach: 'read' });
+  assert.match(plan.note ?? '', /once/);
+  person.answers = 'deny';
+  const statuses = async (...urls: string[]) => (await call<{ pages: { status: string }[] }>('parallel_extract', { urls })).pages.map((p) => p.status);
+  assert.ok(!(await statuses(NEW, 'https://other.example/')).includes('blocked'));
+  assert.equal(questions.length, 1);
+  assert.deepEqual(await statuses(NEW, 'https://other.example/'), ['blocked', 'blocked']);
+});
+
+test('a plan in Autopilot opens nothing for later', async () => {
+  const { call, permissions, outcome, questions } = await browser('deny', { preset: 'autopilot' });
+  await call('update_plan', { domains: ['new.example'], approach: 'read' });
+  await permissions.setPreset('smart_guard');
+  await outcome('navigate', { url: NEW });
+  assert.equal(questions.length, 1);
+});

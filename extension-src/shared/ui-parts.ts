@@ -212,7 +212,12 @@ function createUiParts() {
         el('div', 'nsm-row-sub', app.domain || ''),
         el('div', '', app.summary || '')
       );
-      if (app.detailPreview) box.append(el('pre', 'nsm-approval-preview', app.detailPreview));
+      if (app.detailPreview) {
+        const detail = el('pre', 'nsm-approval-preview', app.detailPreview);
+        // It may be long, and the keys scroll what has the focus.
+        Object.assign(detail, { tabIndex: 0, role: 'region', ariaLabel: app.summary || title });
+        box.append(detail);
+      }
       const btns = el('div', 'nsm-approval-btns');
       for (const [decision, cls, key] of ANSWERS) {
         btns.append(textButton(t(key), () => guard.counts() && onResolve(app.requestId, decision), cls));

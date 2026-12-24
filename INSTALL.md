@@ -38,7 +38,7 @@ This bundle includes everything needed to control your real Google Chrome browse
 
 ## What `setup` does
 
-- Finds Claude Code, Codex, Cursor (`~/.cursor/mcp.json`) and Gemini (`~/.gemini/config/mcp_config.json`) and adds one server entry to each. Other servers stay. A changed file gets a `.bak` copy next to it, and a file that cannot be parsed is left as it is. An entry you made earlier under another name is updated, not doubled. It keeps its other settings, such as time limits and tools that ask first. When Codex has an entry in a form that would lose them, it is left as it is and `setup` says what to change.
+- Finds Claude Code, Codex, Cursor (`~/.cursor/mcp.json`) and Gemini (`~/.gemini/config/mcp_config.json`) and adds one server entry to each. Other servers stay. A changed file gets a `.bak` copy next to it, and a file that cannot be parsed is left as it is. An entry you made earlier under another name is updated, not doubled. It keeps its other settings, such as time limits and tools that ask first. An entry that you have switched off in Codex or Gemini stays off, and `setup` and `doctor` say so. When Codex has an entry in a form that would lose them, it is left as it is and `setup` says what to change.
 - Installs the `not-simple-mcp` skill for these agents.
 - With `--pair <code>`, pairs the browser. The code comes from the extension, works once and lives 15 minutes.
 - Checks every part, as `doctor` does.

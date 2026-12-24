@@ -25,7 +25,7 @@ export const bridge = {
 type Rows<K extends 'schedules' | 'pendingApprovals' | 'sessions' | 'workflows' | 'userscripts' | 'auditLog'> = Partial<UiState[K][number]>[];
 
 export const stateOf = (change: Partial<typeof bridge>) => ({
-  version: '9.8.7', bridge: { ...bridge, ...change }, securitySettings: DEFAULT_SECURITY_SETTINGS, ownBlockedDomains: [], lockedSettings: lockedBy({}),
+  version: '9.8.7', bridge: { ...bridge, ...change }, securitySettings: DEFAULT_SECURITY_SETTINGS, ownAllowedDomains: DEFAULT_SECURITY_SETTINGS.allowedDomains, ownBlockedDomains: [], lockedSettings: lockedBy({}),
   soundSettings: { enabled: true, volume: 0.65, tone: 'chime' },
   permissionMode: 'smart_guard', lifecycleSettings: DEFAULT_LIFECYCLE_SETTINGS, pendingApprovals: [] as Rows<'pendingApprovals'>, sessions: [] as Rows<'sessions'>, workflows: [] as Rows<'workflows'>, activeRecordings: [],
   schedules: [] as Rows<'schedules'>, userscripts: [] as Rows<'userscripts'>, userScriptsApiAvailable: true, managementPermissionGranted: false, tracePillEnabled: false, auditLog: [] as Rows<'auditLog'>,

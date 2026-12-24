@@ -12,6 +12,7 @@ import type { AgentName, AgentState } from './notifications.ts';
 import { runInPage } from './in-page.ts';
 import { askedInPage } from './page-questions.ts';
 import { hasRunningCall } from './running-call.ts';
+import { siteOf } from './security/address.ts';
 
 export type SessionStatus = 'idle' | 'running' | 'waiting' | 'completed';
 export type GroupColor = 'blue' | 'cyan' | 'purple' | 'green' | 'orange' | 'red' | 'pink' | 'grey';
@@ -38,6 +39,8 @@ export interface AgentSession {
   blankTabId?: number;
   /** What is set on its tabs and goes with the debugger, see HeldState.record. */
   heldState?: Record<number, string[]>;
+  /** The sites an answer of the person holds for in each tab, see `SecurityManager.isNewSite`. */
+  answeredSites?: Record<number, string[]>;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -237,6 +240,7 @@ export class TabGroupManager {
   }
 
   private async forgetAgentOpenedTab(tabId: number) {
+    for (const session of this.sessions.values()) delete session.answeredSites?.[tabId];
     await sessionStore.remove(`sessionOpenedTab.${tabId}`).catch(() => {});
   }
 
@@ -253,6 +257,7 @@ export class TabGroupManager {
         const session = this.findSessionByGroupId(opener.groupId);
         if (!session) return;
 
+        this.answerAsIn(session, tab.id, tab.openerTabId);
         await this.markAgentOpenedTab(tab.id);
         await chrome.tabs.group({
           tabIds: [tab.id],
@@ -277,6 +282,7 @@ export class TabGroupManager {
         const session = this.findSessionByGroupId(srcTab.groupId);
         if (!session) return;
 
+        this.answerAsIn(session, tabId, sourceTabId);
         await this.markAgentOpenedTab(tabId);
         const newTab = await chrome.tabs.get(tabId).catch(() => null);
         if (newTab && newTab.windowId !== session.windowId) {
@@ -326,6 +332,16 @@ export class TabGroupManager {
     });
   }
 
+  /** A tab that a page has opened comes with the answers of that page, not with one for its own site. */
+  answerAsIn(session: AgentSession, tabId: number, openerTabId: number) {
+    session.answeredSites = { ...session.answeredSites, [tabId]: session.answeredSites?.[openerTabId] ?? [] };
+  }
+
+  /** The person gives their tab together with the page in it. A tab the session has already is no gift. */
+  private takeWithPage(session: AgentSession, tab: chrome.tabs.Tab) {
+    if (this.findSessionByTab(tab) !== session) session.answeredSites = { ...session.answeredSites, [tab.id as number]: [siteOf(tab.url)] };
+  }
+
   findSessionByGroupId(groupId: number) {
     for (const session of this.sessions.values()) {
       if (session.groupId === groupId) return session;
@@ -365,6 +381,7 @@ export class TabGroupManager {
       session = this.sessions.get(sessionId) as AgentSession;
     }
     if (!Array.isArray(session.sharedTabIds)) session.sharedTabIds = [];
+    this.takeWithPage(session, tab);
     if (!session.sharedTabIds.includes(tabId)) {
       session.sharedTabIds.push(tabId);
     }
@@ -688,6 +705,9 @@ export class TabGroupManager {
       throw confinementError(tabId, session.sessionId, session.groupId);
     }
 
+    session.answeredSites ??= {};
+    // A tab the person moved into the group comes with the page in it, one that a page has just opened does not.
+    session.answeredSites[tabId] ??= session.answeredSites[tab.openerTabId ?? -1] ?? ((await this.isAgentOpenedTab(tabId)) ? [] : [siteOf(tab.url)]);
     this.noteCall(session);
     session.lastTabId = tabId;
     return { tab, session, isShared };
@@ -1014,6 +1034,7 @@ export class TabGroupManager {
         lifecycle,
       });
       const targetTab = await chrome.tabs.get(tabId).catch(() => null);
+      if (targetTab) this.takeWithPage(this.sessions.get(sessionId) as AgentSession, targetTab);
       if (targetTab && targetTab.windowId !== ctx.windowId) {
         await chrome.tabs.move(tabId, { windowId: ctx.windowId, index: -1 });
       }

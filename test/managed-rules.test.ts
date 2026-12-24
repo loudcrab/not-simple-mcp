@@ -102,6 +102,35 @@ test('a blocked site stays blocked whatever the person allowed, and the own list
   assert.deepEqual((await state()).securitySettings.blockedDomains, ['own.example', 'other.example'], 'the rule leaves nothing behind');
 });
 
+test('a star in the allowed sites opens nothing that is locked, a site that is named stays open', async () => {
+  const own = ['*', '*.com', 'mail.*', '*.binance.com', '*.known.example', 'named.example'];
+  await administratorSets({});
+  await personSets({ preset: 'smart_guard', allowedDomains: own });
+  const visits = async (url: string) => {
+    const going = call('me', 'tabs_create_mcp', { url }).then(() => 'open', (err: Error) => (/SecurityBlockedError/.test(err.message) ? 'closed' : 'refused'));
+    await settle();
+    if (questions().length) await answer('deny');
+    return going;
+  };
+  const MAIL = 'https://mail.google.com/';
+  const NEW = 'https://new.com/';
+  assert.deepEqual([await visits(MAIL), await visits(NEW)], ['open', 'open'], 'without a lock the star counts');
+
+  await administratorSets({ protectSensitiveSites: true });
+  assert.deepEqual([await visits(MAIL), await visits('https://www.binance.com/'), await visits(NEW)], ['closed', 'open', 'open']);
+  await administratorSets({ confirmNewDomains: true });
+  assert.deepEqual([await visits(MAIL), await visits(NEW), await visits('https://sub.known.example/'), await visits('https://named.example/')], ['refused', 'refused', 'open', 'open']);
+
+  // The list of the person stays as it is, also when a question adds to it.
+  assert.deepEqual((await state()).ownAllowedDomains, own);
+  const going = call('me', 'tabs_create_mcp', { url: NEW });
+  await answer('allow_domain');
+  await going;
+  assert.deepEqual((areas.local.nsmSecuritySettings as SecuritySettings).allowedDomains, [...own, 'new.com']);
+  await administratorSets({});
+  await personSets({ preset: 'autopilot', allowedDomains: ['work.example'] });
+});
+
 test('a form an agent shows on a page goes away when the rules switch such forms off', async () => {
   await administratorSets({});
   await personSets({ preset: 'autopilot', enableInteractiveTabUi: true });

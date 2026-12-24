@@ -296,6 +296,8 @@ export interface SecuritySettings {
   confirmDomainTransition: boolean;
   enableInteractiveTabUi: boolean;
   allowedDomains: string[];
+  /** The allowed sites that open a bank or a mailbox, when an administrator has locked their protection. */
+  allowedProtected?: string[];
   blockedDomains: string[];
 }
 

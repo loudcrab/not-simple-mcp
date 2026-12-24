@@ -20,18 +20,19 @@ import {
   watchDrag,
 } from '../../page/input.ts';
 import '../../shared/i18n.ts';
+import { REDACTED } from '../../shared/sensitive.ts';
 import { forAgent, timesTooLarge } from '../cdp/image.ts';
 import type { SessionInfo } from '../dispatch.ts';
 import { runInPage } from '../in-page.ts';
 import { assertNoQuestion } from '../page-questions.ts';
-import { holderOf, inTab, type RunningCall } from '../running-call.ts';
+import { assertPage, holderOf, inTab, type RunningCall } from '../running-call.ts';
 import { hostOf } from '../security/address.ts';
 import { tellPage } from '../to-page.ts';
 import type { Userscript } from '../userscript-manager.ts';
 import { onlyForFile, screenshotForAgent, type ToolContext } from './context.ts';
 import { pickElement, TARGETS } from './find.ts';
 import { type Instruction, parseInstruction, type Verb, verbOf } from './instruction.ts';
-import { isCtrlShortcut, isKeyName, type KeyPress, macCommand, parseKeys, parseModifiers } from './keys.ts';
+import { isCtrlShortcut, isKeyName, type KeyPress, keysBeforePress, macCommand, parseKeys, parseModifiers } from './keys.ts';
 import { ensureAccessibilityScript, messageOf } from './page-scripts.ts';
 import type { ReadTools } from './read.ts';
 
@@ -52,6 +53,11 @@ export interface Aim {
   /** What the page calls them. */
   targetLabel?: string;
   isSensitiveField?: boolean;
+  /** The whole names of what is pressed and of the fields that are written into, see `labelTargets`. */
+  pressed?: ReturnType<typeof labelTargets>['pressed'];
+  fields?: ReturnType<typeof labelTargets>['fields'];
+  /** The button or link that lies on the one to be clicked and takes the click: `targetLabel` names it instead. */
+  coveredBy?: string;
   /** The page or frame of a field the extension cannot see. */
   unseenIn?: string;
   smartAct?: SmartAct;
@@ -98,8 +104,9 @@ const notNamed = (err: unknown) => {
 };
 
 /** smart_act has chosen the element by itself, so it does not press when the click would get to something else. */
-function assertReached(chosen: string, check: NsmHitTest | null | undefined) {
+function assertReached({ role, name, ref }: { role: string; name: string; ref: string }, check: NsmHitTest | null | undefined) {
   if (check && !check.occluded) return;
+  const chosen = `${role} "${name}" [${ref}]`;
   const over = check?.occludedBy;
   const why = over
     ? `<${over.tagName}${over.id && `#${over.id}`}>${over.text && ` "${over.text}"`} [${over.ref}] lies on top of ${chosen} and would get the click. Close it or scroll first.`
@@ -169,24 +176,41 @@ export class InputTools {
       if (name === 'smart_act') {
         const smartAct = await this.understand(tabId, args as ToolArgs<'smart_act'>);
         const { keys } = smartAct;
-        return { args, smartAct, ...(await this.labelOf(tabId, keys === undefined ? [{ ref: smartAct.match.ref }] : [], pressKey(keys))) };
+        if (keys !== undefined) return { args, smartAct, ...(await this.labelOf(tabId, [], pressKey(keys))) };
+        const { act, match: { ref } } = smartAct;
+        if (act === 'hover') return { args, smartAct, ...(await this.labelOf(tabId, [{ ref }])), pressed: undefined };
+        return { args, smartAct, ...(await this.labelOf(tabId, [rolesFor(act) ? { ref, typed: true } : await this.landing(tabId, { ref }, true)])) };
+      }
+      if (name === 'handle_dialog') {
+        const dialog = args.action === 'respond' && args.accept !== false ? this.ctx.cdp.getOpenDialog(tabId) : null;
+        // The words may be hidden because the page holds a secret.
+        return { args, ...(dialog && dialog.type !== 'alert' && { targetLabel: dialog.message, isSensitiveField: dialog.isRisky && dialog.message === REDACTED }) };
       }
       if (name === 'form_input') {
         const form = args as FormArgs;
         const fields = form.fields?.length ? await this.findFields(tabId, form.fields) : undefined;
-        const targets: TargetPointer[] = (fields ?? [form]).map(({ ref, selector }) => ({ ref, selector }));
-        if (form.submitRef) targets.push({ ref: form.submitRef });
+        const targets: TargetPointer[] = (fields ?? [form]).map(({ ref, selector }) => ({ ref, selector, typed: true }));
+        if (form.submitRef) targets.push(await this.landing(tabId, { ref: form.submitRef }));
+        else if (form.submitKey) await this.assertFocusStays(tabId, parseKeys(form.submitKey), true);
         return { args: fields ? { ...args, fields } : args, ...(await this.labelOf(tabId, targets, form.submitRef ? null : pressKey(form.submitKey))) };
       }
       if (name === 'computer') {
-        const { action, ref, coordinate, start_ref, start_coordinate, text } = args as ComputerArgs;
-        if (POINTS_AT.has(action)) return { args, ...(await this.labelOf(tabId, [{ ref, point: coordinate }, { ref: start_ref, point: start_coordinate }])) };
+        const { action, ref, coordinate, start_ref, start_coordinate, text, modifiers, repeat } = args as ComputerArgs;
+        if (action === 'left_click_drag') {
+          const ends = [{ ref, coordinate }, { ref: start_ref, coordinate: start_coordinate }];
+          return { args, ...(await this.labelOf(tabId, ends.map((end) => (end.ref ? { ref: end.ref } : { point: end.coordinate })))) };
+        }
+        if (POINTS_AT.has(action)) return { args, ...(await this.labelOf(tabId, [ref ? await this.landing(tabId, args as ComputerArgs) : { point: coordinate }])) };
         if (action === 'type') {
           // The words on a field say nothing about typing in it, a password does.
-          const label = await this.labelOf(tabId, [{ focused: true }]);
-          return label.isSensitiveField ? { args, ...label } : { args };
+          const label = await this.labelOf(tabId, [{ focused: true, typed: true }]);
+          return label.isSensitiveField ? { args, ...label } : { args, fields: label.fields };
         }
-        if (action === 'key') return { args, ...(await this.labelOf(tabId, [], pressKey(text))) };
+        if (action === 'key') {
+          const keys = parseKeys(text ?? '', modifiers);
+          await this.assertFocusStays(tabId, Number(repeat) > 1 ? [...keys, ...keys] : keys);
+          return { args, ...(await this.labelOf(tabId, [], pressKey(text))) };
+        }
       }
       return { args };
     } catch (error) {
@@ -195,9 +219,20 @@ export class InputTools {
     }
   }
 
+  /** Enter and Space press what has the focus, and the permission is for what has it before the first key. */
+  private async assertFocusStays(tabId: number, keys: KeyPress[], isField = false) {
+    const before = keysBeforePress(keys);
+    if (before.length === 0) return;
+    await ensureAccessibilityScript(tabId);
+    const isText = isField || (await runInPage(tabId, describeFocus).catch(() => null))?.hasEditableFocus !== false;
+    // Typing and moving in a text field leave the focus there.
+    if (isText && !before.some(({ code }) => code === 'Tab' || code === 'Escape')) return;
+    throw new NsmError('INVALID_ARGS', 'InvalidArgsError: Enter and Space press what has the focus, and a key before them may move it. Nothing was pressed. Send the keys before in one call, look where the focus is, and send Enter or Space in a call of its own.');
+  }
+
   /** A page that cannot be asked has no labels, and that alone does not stop the call. */
-  private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField' | 'unseenIn'>> {
-    const named = targets.filter(({ ref, selector, point, focused }) => ref || selector || point || focused);
+  private async labelOf(tabId: number, targets: TargetPointer[], key: PressKey = null): Promise<Pick<Aim, 'targetLabel' | 'isSensitiveField' | 'pressed' | 'fields' | 'unseenIn' | 'coveredBy'>> {
+    const named = targets.filter(({ ref, selector, point, focused, typed }) => ref || selector || point || focused || typed);
     if (named.length === 0 && !key) return {};
     await ensureAccessibilityScript(tabId);
     const label = await runInPage(tabId, labelTargets, named, key).catch(notNamed);
@@ -242,7 +277,8 @@ export class InputTools {
     return { act, value, ...picked };
   }
 
-  async handleSmartAct(session: SessionInfo, tabId: number, args: ToolArgs<'smart_act'>, { smartAct, error }: Aim) {
+  async handleSmartAct(session: SessionInfo, tabId: number, args: ToolArgs<'smart_act'>, aim: Aim) {
+    const { smartAct, error } = aim;
     if (!smartAct) throw error;
     const { includeSnapshot } = args;
     const instruction = args.instruction.trim();
@@ -254,10 +290,10 @@ export class InputTools {
     const { act, value, match } = smartAct;
     const out = { instruction, matched: match };
     if (rolesFor(act)) {
-      return { ...out, action: 'form_input', result: await this.handleFormInput(session, tabId, { ref: match.ref, value, includeSnapshot }) };
+      return { ...out, action: 'form_input', result: await this.handleFormInput(session, tabId, { ref: match.ref, value, includeSnapshot }, aim) };
     }
     const action = act === 'press' || act === 'click' ? 'left_click' : (act as Exclude<Instruction['act'], 'press' | 'click' | 'fill' | 'check' | 'select'>);
-    return { ...out, action, result: await this.handleComputer(session, tabId, { action, ref: match.ref, includeSnapshot }, `${match.role} "${match.name}" [${match.ref}]`) };
+    return { ...out, action, result: await this.handleComputer(session, tabId, { action, ref: match.ref, includeSnapshot }, aim) };
   }
 
   /** "press Escape" means the key, "press Save" the button; "press Delete" can be both when there is such a button. */
@@ -276,6 +312,7 @@ export class InputTools {
 
   private async fillSingleFormControl(session: SessionInfo, tabId: number, { ref, selector, value }: { ref?: string | null; selector?: string | null; value: unknown }) {
     if (value === undefined || value === null) throw new Error('value is required for form_input');
+    await assertPage(tabId);
     const res = await runInPage(tabId, fillControl, ref || null, selector || null, value);
     if (!res || res.error !== undefined) throw new Error(res?.error || 'form_input failed');
 
@@ -297,7 +334,7 @@ export class InputTools {
     return res;
   }
 
-  async handleFormInput(session: SessionInfo, tabId: number, args: Omit<ToolArgs<'form_input'>, 'tabId'>) {
+  async handleFormInput(session: SessionInfo, tabId: number, args: Omit<ToolArgs<'form_input'>, 'tabId'>, aim: Partial<Aim> = {}) {
     if (args.fields?.length && (args.ref || args.selector || (args.value ?? '') !== '')) {
       throw new NsmError('INVALID_ARGS', 'form_input takes fields, or ref / selector with value, not both. Nothing was filled: put every field into fields.');
     }
@@ -306,11 +343,12 @@ export class InputTools {
     /** Says what is done already, so that the agent does not fill the form again. */
     const submit = async () => {
       try {
-        if (args.submitRef) await this.handleComputer(session, tabId, { action: 'left_click', ref: args.submitRef });
+        if (args.submitRef) await this.handleComputer(session, tabId, { action: 'left_click', ref: args.submitRef }, aim);
         else if (args.submitKey) await this.pressKeys(tabId, submitKeys);
       } catch (err) {
-        if (err instanceof NsmError) throw err;
-        throw new Error(`The value is filled in, but the form was not submitted: ${messageOf(err)}`);
+        const told = `The value is filled in, but the form was not submitted: ${messageOf(err)}`;
+        if (err instanceof NsmError) throw err.code === 'ELEMENT_OCCLUDED' ? new NsmError(err.code, told) : err;
+        throw new Error(told);
       }
     };
     const submitted = Boolean(args.submitRef || args.submitKey);
@@ -331,6 +369,8 @@ export class InputTools {
           filled.push(await this.fillSingleFormControl(session, tabId, { ref, selector: item.selector, value: item.value }));
         } catch (err) {
           if (err instanceof NsmError) throw err;
+          // The error may name what is on the page now.
+          await assertPage(tabId);
           throw new Error(`Field ${filled.length + 1} of ${fields.length} (${item.ref || item.selector || query || 'no target'}): ${messageOf(err)} Fields filled before it: ${filled.length}. Nothing was submitted.`);
         }
       }
@@ -393,8 +433,14 @@ export class InputTools {
     return check;
   }
 
-  /** `chosen`: what smart_act has chosen by itself. Then a click that would get to something else is not made. */
-  async handleComputer(session: SessionInfo, tabId: number, args: ComputerArgs, chosen?: string) {
+  /** Where a click on an element will land, scrolled there as the click does it. */
+  private async landing(tabId: number, args: Pick<ComputerArgs, 'ref' | 'coordinate' | 'skipHitTest' | 'checkOcclusion'>, isStrict = false) {
+    const [x, y, label] = await this.resolveActionCoordinates(tabId, args);
+    const hit = args.ref && args.skipHitTest !== true && args.checkOcclusion !== false ? await this.verifyHitTestForRef(tabId, args.ref, x, y, isStrict) : null;
+    return { ref: args.ref, point: hit?.recenteredPoint ?? [x, y], label, hit, occludedBy: hit?.occluded ? hit.occludedBy : undefined };
+  }
+
+  async handleComputer(session: SessionInfo, tabId: number, args: ComputerArgs, aim: Partial<Aim> = {}) {
     const action = args.action;
     if (!action) throw new Error('action is required for computer tool');
 
@@ -465,29 +511,25 @@ export class InputTools {
         'hover',
       ].includes(action)
     ) {
-      let [x, y, label] = await this.resolveActionCoordinates(tabId, args);
-      let occlusionInfo: NsmHitTest['occludedBy'];
-      let hitCheck: Awaited<ReturnType<InputTools['verifyHitTestForRef']>>;
-
-      if (args.ref && action !== 'hover' && args.skipHitTest !== true && args.checkOcclusion !== false) {
-        hitCheck = await this.verifyHitTestForRef(tabId, args.ref, x, y, Boolean(chosen));
-        if (hitCheck?.recenteredPoint) {
-          [x, y] = hitCheck.recenteredPoint;
-        }
-        if (hitCheck?.occluded && hitCheck.occludedBy) {
-          const ob = hitCheck.occludedBy;
-          occlusionInfo = ob;
-          if (args.failOnOccluded) {
-            throw new NsmError('ELEMENT_OCCLUDED',
-              `ElementOccludedError: Target [${args.ref}] at (${x},${y}) is covered by <${ob.tagName}${ob.id ? '#' + ob.id : ''}> [${ob.ref || '?'}] (z-index=${ob.zIndex}). Dismiss the overlay/modal first or pass skipHitTest=true.`
-            );
-          }
+      // What smart_act has chosen by itself is pressed only when the click gets to it.
+      const chosen = action !== 'hover' && aim.smartAct && 'match' in aim.smartAct ? aim.smartAct.match : null;
+      const landing = await this.landing(tabId, action === 'hover' ? { ...args, skipHitTest: true } : args, Boolean(chosen));
+      const { point: [x, y], label, occludedBy: occlusionInfo } = landing;
+      if (occlusionInfo && args.failOnOccluded) {
+        throw new NsmError('ELEMENT_OCCLUDED',
+          `ElementOccludedError: Target [${args.ref}] at (${x},${y}) is covered by <${occlusionInfo.tagName}${occlusionInfo.id ? '#' + occlusionInfo.id : ''}> [${occlusionInfo.ref || '?'}] (z-index=${occlusionInfo.zIndex}). Dismiss the overlay/modal first or pass skipHitTest=true.`
+        );
+      }
+      if (args.ref && action !== 'hover') {
+        const { coveredBy } = await this.labelOf(tabId, [landing]);
+        if (coveredBy !== aim.coveredBy) {
+          throw new NsmError('ELEMENT_OCCLUDED', `ElementOccludedError: The page has changed: a click on [${args.ref}] would press "${coveredBy ?? label}" now, and the permission was for "${aim.coveredBy ?? label}". Nothing was clicked. Look at the page and repeat the call.`);
         }
       }
 
       // A switched off button can let the click through: that it is off says more than what lies behind it.
       const warning = await this.assertUsable(tabId, x, y, args.ref, action !== 'hover');
-      if (chosen && action !== 'hover') assertReached(chosen, hitCheck);
+      if (chosen) assertReached(chosen, landing.hit);
       const modifiers = parseModifiers(args.modifiers);
       const holdSec = action === 'long_press' ? Math.min(10, Math.max(0.1, Number(args.duration || 1))) : 0;
 
@@ -511,7 +553,7 @@ export class InputTools {
         });
 
         // The page had time to change, and may answer to the pointer.
-        if (chosen && args.ref && action !== 'hover') assertReached(chosen, await runInPage(tabId, hitTest, args.ref, x, y, true).catch(() => null));
+        if (chosen) assertReached(chosen, await runInPage(tabId, hitTest, chosen.ref, x, y, true).catch(() => null));
 
         if (action !== 'hover') {
           const button =
@@ -534,6 +576,7 @@ export class InputTools {
         // Once the button went down the page may have acted on it: a second click would repeat the action.
         // The page-side fallback presses and releases at once, which is not a long press.
         if (pressed || holdSec || err instanceof NsmError) throw err;
+        await assertPage(tabId);
         if (!(await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action))) throw err;
       }
 
@@ -708,6 +751,7 @@ export class InputTools {
     const method = 'Input.dispatchKeyEvent';
     const onMac = await isMac();
     for (const { text, ...key } of keys) {
+      await assertPage(tabId);
       assertNoQuestion(tabId);
       const command = onMac && macCommand(key);
       try {
@@ -748,6 +792,7 @@ export class InputTools {
 
   private async injectFilesIntoPage(tabId: number, files: PageFile[], { ref, coordinate }: { ref?: string; coordinate?: number[] }) {
     await ensureAccessibilityScript(tabId);
+    await assertPage(tabId);
     const out = await runInPage(tabId, putFiles, files, ref || null, coordinate || null);
     if (!out || out.error !== undefined) throw new Error(out?.error || 'Failed to upload file');
     return out;

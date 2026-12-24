@@ -7,6 +7,8 @@ import type { AgentSession, TabGroupManager } from './tab-group-manager.ts';
 
 const { t } = globalThis.NsmI18n;
 const AGENT_PREFIX = 'nsm-agent:';
+/** The system shows only a few lines. */
+const MAX_MESSAGE = 300;
 
 export type AgentState = 'finished' | 'waiting' | 'running';
 export type AgentName = Pick<AgentSession, 'sessionId' | 'agentName'>;
@@ -50,9 +52,11 @@ export function clearNotification(id: string) {
 
 /** Shown whatever the settings say: without an answer the agent stands still. */
 export function notifyPermission({ requestId, agentName, summary, detailPreview }: Approval) {
+  const text = [summary, detailPreview].filter(Boolean).join('\n');
+  const more = text.length - MAX_MESSAGE;
   show(requestId, {
     title: t('notify_permission', { agent: agentName }),
-    message: [summary, detailPreview].filter(Boolean).join('\n'),
+    message: more > 0 ? `${text.slice(0, MAX_MESSAGE)}\n… ${t('ask_more', { n: more })}` : text,
     buttons: [{ title: t('allow_once') }, { title: t('deny_btn') }],
   });
 }

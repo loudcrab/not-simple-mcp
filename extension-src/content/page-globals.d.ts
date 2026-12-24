@@ -124,9 +124,11 @@ declare global {
     __nsmProtectedFields?: (HTMLInputElement | HTMLTextAreaElement)[];
     /** See shared/focus.ts. */
     __nsmFocused?: () => { el: Element | null; isHidden: boolean };
-    /** Fields that were of the type password when a script of the extension looked at them. */
-    __nsmPasswordFields?: WeakSet<Element>;
+    /** Fields that were of the type password when a script of the extension looked at them, with what the page called them then. */
+    __nsmPasswordFields?: WeakMap<Element, string>;
     __nsmIsSensitive?: (el: Element) => boolean;
+    /** What a person calls this field, never what is in it. */
+    __nsmFieldName?: (el: Element) => string;
     __nsmFrames?: () => string[];
     /** The shadow roots an agent may read, see `pageShadowRootOf`, each before those inside it. */
     __nsmShadowRoots: () => ShadowRoot[];

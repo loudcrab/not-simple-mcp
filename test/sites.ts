@@ -147,10 +147,11 @@ export function openBrowser({ sites = () => undefined, debug = metrics, answer =
     pageOf: (tabId: number) => pages.get(tabId) as Page,
     /** An event of the debugger, as Chrome sends it. */
     emit: (tabId: number, method: string, params: object) => env.fire('debugger.onEvent', { tabId }, method, params),
-    /** A tab of the session, opened the way an agent opens it. */
+    /** A tab of the session, opened the way an agent opens it after the person has allowed the address. */
     openTab: async (url: string, sessionId = 's') => {
-      await tabGroups.createTabInSession(sessionId, { url });
-      return [...env.tabs.values()].findLast((t) => t.url === url || pages.get(t.id as number)?.window.location.href === url)?.id as number;
+      const { createdTabId } = await tabGroups.createTabInSession(sessionId, { url });
+      permissions.settleSite(sessionId, createdTabId, url);
+      return createdTabId;
     },
   };
 }

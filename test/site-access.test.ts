@@ -172,6 +172,35 @@ test('a link of a page does not open a blocked site in the group of the agent', 
     assert.equal(await open('https://shop.example/next'), true);
   });
   assert.deepEqual(openUrls(), [...before, 'https://shop.example/next']);
+  // The agent looks for a text that never comes, and the page clicks a link of its own.
+  const looking = call(session, 'wait_for', { tabId, text: 'never there', timeoutMs: 500 }).catch(() => {});
+  await settle();
+  assert.equal(await open('https://shop.example/ad'), false);
+  await looking;
+});
+
+test('a tab that a link has opened for the agent is asked about when it is on a new site', async () => {
+  const url = 'https://partner.example/';
+  await holdTab(tabId, new RunningCall(session), () => ask({ type: 'OPEN_BG_TAB_FROM_GUARD', url }, { tab: tabs.get(tabId), url: 'https://shop.example/' }));
+  const opened = [...tabs.values()].find((tab) => tab.url === url)?.id;
+  const reading = assert.rejects(call(session, 'get_page_text', { tabId: opened }), /DomainTransitionPausedError/);
+  const { summary } = await answer('deny');
+  await reading;
+  assert.match(summary, /partner\.example$/);
+});
+
+test('a recording leaves out what is done on a site the agent may not see, and says so', async () => {
+  const step = (url: string) => ask({ type: 'WORKFLOW_RECORDER_STEP', step: { type: 'click', selector: '#send', label: 'Send', ts: 1 } }, { tab: { ...tabs.get(tabId), url }, url });
+  const going = call(session, 'navigate', { tabId, url: 'https://shop.example/' });
+  await answer('allow_once');
+  await going;
+  await call(session, 'workflow_recorder', { action: 'start', tabId, name: 'w' });
+  assert.equal((await step('https://shop.example/')).ok, true);
+  assert.equal((await step('https://partner.example/')).ok, false);
+  assert.equal((await step('https://mail.google.com/')).ok, false);
+  const { workflow, note } = await call(session, 'workflow_recorder', { action: 'stop', tabId });
+  assert.deepEqual((workflow as { steps: { type: string }[] }).steps.map((s) => s.type), ['navigate', 'click']);
+  assert.match(String(note), /partner\.example.*mail\.google\.com/);
 });
 
 test('"New group" of the popup opens a group and asks nobody: the person has just pressed it', async () => {

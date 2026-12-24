@@ -121,7 +121,8 @@ test('wait_for does not confirm a guess', async () => {
 });
 
 test('a question about a click or a fill names its target without the masked text', async () => {
-  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'strict_ask' } });
+  // The tab was opened in Autopilot, which is no answer about its site.
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'strict_ask', allowedDomains: ['a.example'] } });
   for (pointed of ['#code', '#line', '#go', '#note', '#secret', '#pick', '#free']) {
     const target = pointed;
     for (const [tool, args] of [

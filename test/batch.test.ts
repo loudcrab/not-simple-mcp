@@ -36,7 +36,9 @@ function setup() {
     permissions: {
       loadSettings: async () => {},
       checkToolPermission: async () => ({ allowed: true }),
-      checkUnexpectedDomainTransition: async () => ({ ok: true }),
+      checkSiteInTab: async () => ({ ok: true }),
+      settleSite: () => {},
+      closedFor: () => null,
       extractDomain: () => 'a.example',
       recordAudit: () => {},
     },

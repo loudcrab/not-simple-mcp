@@ -1,7 +1,7 @@
 import { inspectFramework } from '../page/framework.ts';
 import { hideInResult } from '../page/protected-field.ts';
 import { unmark } from '../page/read.ts';
-import { hideMembers } from '../shared/sensitive.ts';
+import { hideMembers, REDACTED } from '../shared/sensitive.ts';
 import { heldDocument, loadPageMarks } from './page-marks.ts';
 import { inTab, putBack } from './running-call.ts';
 
@@ -25,6 +25,10 @@ export async function withoutSecret<Result>(tabId: number, result: Result, held?
   if (!frames?.[0]?.result) throw new Error('The action ran, but the page changed before its answer could be checked for the value the person typed. Look at the page again.');
   return frames[0].result as Result;
 }
+
+/** For a tab in an answer: its title and address come from Chrome, so its page has not looked at them yet. */
+export const tabWithoutSecret = <Tab extends { title: string; url: string }>(tabId: number, tab: Tab): Promise<Tab> =>
+  withoutSecret(tabId, tab).catch(() => ({ ...tab, title: REDACTED, url: '' }));
 
 /** Runs a self-contained function from page/ in the tab and returns its result. Scripts of the page cannot change what it sees. */
 export const runInPage = <Args extends unknown[], Result>(tabId: number, func: (...args: Args) => Result, ...args: Args) => run('ISOLATED', tabId, func, args);

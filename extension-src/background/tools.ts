@@ -8,7 +8,7 @@ import {
 } from './audits-and-inspect.ts';
 import type { CDPDebuggerManager } from './cdp-manager.ts';
 import { ToolDispatcher, type ToolHandlers } from './dispatch.ts';
-import { guardForms } from './in-page.ts';
+import { guardForms, withoutSecret } from './in-page.ts';
 import { assertNoSecret } from './page-marks.ts';
 import { extractPageStructured } from './research-engine.ts';
 import type { SecurityManager } from './security-manager.ts';
@@ -75,7 +75,8 @@ export class BrowserToolExecutor {
   constructor(deps: ExecutorDeps) {
     const { tabGroupManager, cdpManager, permissionManager } = deps;
     const ensureOffscreen = deps.ensureOffscreenDocument || (async () => {});
-    cdpManager.closedSite = (url) => (permissionManager.isUrlBlocked(url) ? permissionManager.blockedBy(url || '') : null);
+    cdpManager.closedSite = (tab) => permissionManager.closedInTab(tab);
+    cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
     const ctx: ToolContext = {
       tabGroups: tabGroupManager,
       cdp: cdpManager,
@@ -121,9 +122,10 @@ export class BrowserToolExecutor {
     });
   }
 
-  setDevToolsSelection(tabId: number, selection: DevToolsSelection) {
+  /** Checked at once: it is still an answer when its page is gone. */
+  async setDevToolsSelection(tabId: number, selection: DevToolsSelection) {
     if (typeof tabId === 'number' && selection) {
-      this.devToolsSelections.set(tabId, selection);
+      this.devToolsSelections.set(tabId, await withoutSecret(tabId, selection));
     }
   }
 
@@ -189,8 +191,8 @@ export class BrowserToolExecutor {
         read_page: (args, { tabId }) => this.read.handleReadPage(tabId, args),
         find: (args, { tabId }) => this.read.handleFind(tabId, args),
         smart_act: (args, { tabId, session, aim }) => this.input.handleSmartAct(session, tabId, args, aim),
-        form_input: (args, { tabId, session }) => this.input.handleFormInput(session, tabId, args),
-        computer: (args, { tabId, session }) => this.input.handleComputer(session, tabId, args),
+        form_input: (args, { tabId, session, aim }) => this.input.handleFormInput(session, tabId, args, aim),
+        computer: (args, { tabId, session, aim }) => this.input.handleComputer(session, tabId, args, aim),
         javascript_tool: (args, { tabId }) => this.script.handleJavaScriptTool(tabId, args),
         get_page_text: (args, { tabId }) => this.read.handleGetPageText(tabId, args),
         extract_markdown: (args, { tabId }) => extractPageStructured(tabId, args),
@@ -239,7 +241,7 @@ export class BrowserToolExecutor {
         },
         pick_from_page: (args, { tabId, sessionId, call }) => this.picker.pick(tabId, args, sessionId, call),
         execute_page_tool: (args, { tabId }) => this.script.handleExecutePageTool(tabId, args),
-        userscript_manager: (args, { tab }) => this.userscripts.handleUserscriptManager(args, tab.url || null),
+        userscript_manager: (args, { tab, aim }) => this.userscripts.handleUserscriptManager(args, tab.url || null, aim.script),
       },
     };
   }

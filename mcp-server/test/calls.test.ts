@@ -307,6 +307,8 @@ describe('files', () => {
     fs.symlinkSync(target('.ssh'), target('photos'), 'junction');
     await assert.rejects(soon(call('file_upload', { tabId: 1, paths: [target('photos/config.txt')] })), /keys, credentials/);
     await assert.rejects(soon(call('computer', { tabId: 1, savePath: target('photos/a.png') })), /keys, credentials/);
+    fs.symlinkSync(target('later'), target('next'), 'junction');
+    await assert.rejects(soon(call('computer', { tabId: 1, savePath: target('next/a.png'), overwrite: true })), /is a link to something that does not exist/);
   });
 
   test('uploads have a size limit', async () => {

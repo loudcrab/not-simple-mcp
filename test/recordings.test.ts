@@ -210,7 +210,11 @@ test('a video that did not fit is kept through a pause and a refused recording, 
   });
   const tabId = await env.openTab('https://shop.example/');
   let made = 0;
-  env.fake.runtime.sendMessage = async ({ type }: { type: string }) => (type === 'SCREENCAST_STOP' ? { success: true, base64: `video ${++made}`, byteLength: 300 * 1024 } : { success: true });
+  const { sendMessage } = env.fake.runtime;
+  env.fake.runtime.sendMessage = async (message) => {
+    if (!message.type.startsWith('SCREENCAST_')) return sendMessage(message);
+    return message.type === 'SCREENCAST_STOP' ? { success: true, base64: `video ${++made}`, byteLength: 300 * 1024 } : { success: true };
+  };
   // As in service-worker.ts.
   Object.assign(env.tabGroups, { onTabsQuiet: (ids: number[], options: { ended: boolean }) => env.cdp.detachMany(ids, options) });
   const capture = (mode: string, args: object = {}) => env.call<{ base64: string }>('capture_page', { tabId, mode, ...args });

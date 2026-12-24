@@ -93,7 +93,7 @@ test('the text around an element is what the page shows, and a request finds by 
   for (const button of ['Pay', 'Refund', 'Track', 'Open', 'Reveal', 'Copy', 'More']) seen[button] = await around(button);
   assert.deepEqual(seen, {
     Pay: 'Total 1 42 EUR Pay', Refund: 'Amount 7 USD Refund', Track: 'Shipping 15KG Track', Open: 'Draft Open',
-    Reveal: 'Code [REDACTED] Reveal', Copy: 'Phrase[REDACTED]Copy',
+    Reveal: 'Code [REDACTED] Reveal', Copy: 'Phrase [REDACTED] Copy',
     // Too long for a row.
     More: undefined,
   });

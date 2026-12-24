@@ -1,0 +1,148 @@
+// How many questions ordinary work costs, and where an answer for the session ends: this field or this button on this site.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
+import { openBrowser } from './sites.ts';
+
+const HTML = `<title>Inbox</title><main>
+  <label>Message <textarea id="msg"></textarea></label><label>City <input id="city"></label><div id="note" contenteditable="true" aria-label="Note"></div>
+  <label>Password <input type="password" id="pw"></label><textarea></textarea><textarea></textarea>
+  <button id="send" type="button">Send</button><button id="post">Reply (3)</button><button id="pay">Pay $5</button><button id="open">Open</button>
+  <input type="checkbox" id="copy" aria-label="Send me a copy"></main>`;
+const NAMESAKES = '<button id="send">Send</button><a href="/sent" id="link">Send</a><textarea id="field" aria-label="Send"></textarea><nav inert><button id="closed">Send</button></nav>';
+interface Env {
+  document: Document;
+  at: (id: string) => HTMLElement;
+  refOf: (id: string) => string;
+}
+type Step = [tool: string, args: object | ((env: Env) => object)];
+
+async function browser(answers: ApprovalDecision[] = []) {
+  const env = openBrowser({ answer: () => answers.shift() ?? 'allow_session', sites: (url) => (url.endsWith('/namesakes') ? NAMESAKES : url.startsWith('http') ? HTML : undefined) });
+  await env.permissions.saveSettings({ allowedDomains: ['a.example', 'b.example'] });
+  const open = async (url: string) => {
+    const tabId = await env.openTab(url);
+    await env.call('read_page', { tabId, filter: 'all' });
+    const { document, refOf } = env.pageOf(tabId);
+    const at = (id: string) => document.getElementById(id) as HTMLElement;
+    const page: Env = { document, at, refOf: (id) => refOf(`#${id}`) };
+    const run = ([tool, args]: Step) =>
+      env.call(tool, { tabId, ...(typeof args === 'function' ? args(page) : args) }).then(() => '', (err: Error) => err.message);
+    return { ...env, ...page, tabId, run, open };
+  };
+  const first = await open('https://a.example/');
+  env.questions.length = 0;
+  return first;
+}
+
+const SENTENCES = ['Thanks, I will send the report tomorrow.', 'Could you reply before Friday?', 'The order arrived today.', 'We need to sign the form first.', 'Please approve the new layout.', 'Good morning, all is fine here.'];
+const type = (text: string, id = 'msg'): Step => ['computer', ({ at }) => (at(id).focus(), { action: 'type', text })];
+const fill = (value: string, id = 'msg'): Step => ['form_input', { selector: `#${id}`, value }];
+const click = (id: string, text?: string): Step => ['computer', ({ at, refOf }) => {
+  if (text) at(id).textContent = text;
+  return { action: 'left_click', ref: refOf(id) };
+}];
+const enter = (id: string): Step => ['computer', ({ at }) => (at(id).focus(), { action: 'key', text: 'Enter' })];
+
+const ONE: Record<string, Step[]> = {
+  'typing sentences into one field': SENTENCES.map((text) => type(text)),
+  'filling one field again and again': SENTENCES.map((text) => fill(text)),
+  'one field, typed into and filled': [type(SENTENCES[0]), fill(SENTENCES[1]), ['smart_act', { instruction: 'fill message with order it' }]],
+  'an editor that shows what was typed': SENTENCES.slice(0, 4).map((text): Step => ['form_input', ({ at }) => (at('note').textContent = text, { selector: '#note', value: text })]),
+  'messages that are sent': ['message 1', ...SENTENCES].map((value): Step => ['form_input', ({ refOf }) => ({ selector: '#msg', value, submitRef: refOf('send') })]),
+  'one button by three tools': [click('send'), ['smart_act', { instruction: 'click Send' }], ['smart_act', { instruction: 'click the Send button' }], enter('send'), ['form_input', ({ refOf }) => ({ selector: '#city', value: 'Riga', submitRef: refOf('send') })]],
+  'a box that is ticked and clicked': [['form_input', { selector: '#copy', value: true }], ['smart_act', { instruction: 'uncheck Send me a copy' }], click('copy')],
+  'a button with a counter': [3, 4, 5, 99].map((n) => click('post', `Reply (${n})`)).concat([click('post', 'Reply (99+)')]),
+};
+for (const [name, steps] of Object.entries(ONE)) {
+  test(`one answer for the session is enough for ${name}`, async () => {
+    const env = await browser();
+    for (const step of steps) assert.equal(await env.run(step), '', JSON.stringify(step));
+    assert.equal(env.questions.length, 1, env.questions.map((q) => q.summary).join('\n'));
+  });
+}
+
+const TWO: Record<string, [Step, Step]> = {
+  'another field': [type(SENTENCES[0]), type(SENTENCES[0], 'city')],
+  'another field without a name': [['computer', ({ document }) => (document.querySelectorAll('textarea')[1].focus(), { action: 'type', text: 'send it' })], ['computer', ({ document }) => (document.querySelectorAll('textarea')[2].focus(), { action: 'type', text: 'send it' })]],
+  'another button': [click('send'), click('post')],
+  'another sum on the button': [click('pay', 'Pay $5'), click('pay', 'Pay $500')],
+  'a number that is no counter': [click('pay', 'Pay (5) now'), click('pay', 'Pay (500) now')],
+  'the button, after typing': [type(SENTENCES[0]), click('send')],
+  'typing, after the button': [click('send'), type(SENTENCES[0])],
+  'the button, after the pointer was over it': [['smart_act', { instruction: 'hover Send' }], click('send')],
+  'the button, after something was dragged to it': [['computer', ({ refOf }) => ({ action: 'left_click_drag', start_ref: refOf('open'), ref: refOf('send') })], click('send')],
+  'a secret field of the same name': [type('send it'), ['computer', ({ at }) => (at('pw').setAttribute('aria-label', 'Message'), at('pw').focus(), { action: 'type', text: 'x' })]],
+  'a password, after the button': [click('send'), ['form_input', ({ refOf }) => ({ selector: '#pw', value: 'x', submitRef: refOf('send') })]],
+};
+for (const [name, steps] of Object.entries(TWO)) {
+  test(`an answer for the session does not hold for ${name}`, async () => {
+    const env = await browser();
+    for (const step of steps) assert.equal(await env.run(step), '', JSON.stringify(step));
+    assert.equal(env.questions.length, 2, env.questions.map((q) => q.summary).join('\n'));
+  });
+}
+
+test('nor for the same field and button on another site', async () => {
+  const env = await browser();
+  for (const step of [type(SENTENCES[0]), click('send')]) await env.run(step);
+  const other = await env.open('https://b.example/');
+  env.questions.length = 0;
+  for (const step of [type(SENTENCES[0]), click('send')]) assert.equal(await other.run(step), '');
+  assert.equal(env.questions.length, 2);
+});
+
+test('an answer for two fields holds for each of them', async () => {
+  const env = await browser();
+  await env.run(['form_input', { fields: [{ selector: '#msg', value: 'send it' }, { selector: '#city', value: 'order it' }] }]);
+  assert.match(env.questions[0].summary, /Message, City/);
+  for (const step of [type('send it'), fill('order it', 'city')]) await env.run(step);
+  assert.equal(env.questions.length, 1);
+});
+
+test('a field that is not there yet: which one it will be nobody knows, so the answer is for this value', async () => {
+  const env = await browser();
+  const later = (value: string): Step => ['form_input', { fields: [{ selector: '#city', value: 'Riga' }, { query: 'Later', value }] }];
+  for (const value of ['send it', 'send it', 'send all']) assert.match(await env.run(later(value)), /Field 2 of 2 \(Later\)/);
+  assert.equal(env.questions.length, 2);
+  assert.match(env.questions[1].detailPreview, /City: Riga\nLater: send all/);
+  // By its name a field may be one for a secret, and a cookie of the same name another thing.
+  await env.run(['form_input', { fields: [{ query: 'Session', value: 'send it at noon' }, { query: 'Access code', value: 'hunter2' }] }]);
+  assert.match(env.questions[2].detailPreview, /Session: send it at noon\nAccess code: \[REDACTED\]/);
+});
+
+test('of several under one name the question says which one it is, and a longer answer is for that one', async () => {
+  const meant: Step = ['smart_act', { instruction: 'click Send button' }];
+  const others: [Step, target: string][] = [
+    [click('link'), '"Send" (link)'],
+    [click('closed'), '"Send" (button, menu)'],
+    [click('field'), '"Send" (textarea)'],
+    [['smart_act', { instruction: 'type "send it" into Send' }], '"Send" (textarea)'],
+  ];
+  for (const [other, target] of others) {
+    const env = await (await browser()).open('https://a.example/namesakes');
+    env.questions.length = 0;
+    for (const step of [meant, click('send'), other]) assert.equal(await env.run(step), '', JSON.stringify(step));
+    assert.equal(env.questions.length, 2);
+    const shown = env.questions.map((q) => /target=(.*)/.exec(q.detailPreview)?.[1]);
+    assert.deepEqual(shown, ['"Send" (button)', target]);
+  }
+});
+
+test('the question about typing says how far a longer answer goes, and names the field instead of the text', async () => {
+  const env = await browser(['deny']);
+  await env.run(type(SENTENCES[0]));
+  const { summary, detailPreview } = env.questions[0];
+  assert.equal(summary, 'Sensitive action on a.example: typing in "Message". A longer permission is for any text in this field.');
+  assert.match(detailPreview, /text: Thanks, I will send the report tomorrow\./);
+});
+
+test('a counter that goes on while the person thinks changes nothing, another name does', async () => {
+  for (const [now, outcome] of [['Reply (4)', /^$/], ['Reply to all', /asked about "Reply \(3\)", and the page shows "Reply to all"/]] as const) {
+    let at: Env['at'] | undefined;
+    const env = await browser();
+    ({ at } = env);
+    env.permissions.approvals.addSurface({ show: () => { at!('post').textContent = now; }, hide: () => {} });
+    assert.match(await env.run(click('post')), outcome);
+  }
+});

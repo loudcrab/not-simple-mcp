@@ -370,6 +370,12 @@ test('nothing is pressed when the click would get to something else, and the err
   });
   await lines.done;
   assert.deepEqual(lines.clicks(), [[60, 30]]);
+  // What moves aside when the page is scrolled is in nobody's way.
+  const aside = press('<a id="save" href="/a">Anna <button id="over">Delete</button></a>', at, 'click Anna', ({ document }) => {
+    document.getElementById('save')!.scrollIntoView = () => document.getElementById('over')?.removeAttribute('id');
+  });
+  await aside.done;
+  assert.equal(aside.clicks().length, 1);
   // The pointer may rest on what lies on top.
   const { done, clicks } = press(`${save}<div id="over"></div>`, at, 'hover Save');
   await done;

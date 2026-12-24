@@ -5,7 +5,7 @@ import type { ToolArgs } from '../../protocol/tools/index.ts';
 import '../shared/i18n.ts';
 import { refOfSelector, startWorkflowRecorder, stopWorkflowRecorder } from '../page/workflow-recorder.ts';
 import type { Lifecycle, WorkflowStep } from '../shared/messages.ts';
-import { isSecretName, REDACTED } from '../shared/sensitive.ts';
+import { isSecretFieldName, REDACTED } from '../shared/sensitive.ts';
 import { redactSecrets } from './cdp/secrets.ts';
 import type { TraceSpan } from './dispatch.ts';
 import { runInPage } from './in-page.ts';
@@ -226,6 +226,8 @@ export interface Workflow {
   updatedAt?: number;
   stepCount?: number;
   steps: WorkflowStep[];
+  /** Recorded since the recorder itself leaves secrets out. */
+  withoutSecrets?: boolean;
 }
 
 export interface Schedule {
@@ -301,7 +303,7 @@ function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
   const redacted = new Set(steps.filter((s) => s?.value === REDACTED).map((s) => s.selector));
   return steps.map((s) => {
     const isField = s?.type === 'input' || (s?.type === 'click' && isFieldTag(s));
-    const isNamed = Boolean(s?.ts) && isSecretName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, ''));
+    const isNamed = Boolean(s?.ts) && isSecretFieldName(String(s.selector || '').replace(/:nth-of-type\(\d+\)/g, ''));
     if (!isField || s.leftOut || typeof s.value === 'boolean' || !(isNamed || redacted.has(s.selector))) return s;
     const isValue = s.value === REDACTED || (isNamed && s.type === 'input' && !/^\{\{\w+\}\}$/.test(String(s.value)));
     const step = { ...s, label: undefined, ...(isValue ? { value: undefined, leftOut: true } : {}) };
@@ -311,7 +313,7 @@ function withoutSecrets(steps: WorkflowStep[]): WorkflowStep[] {
 
 /** What a recording does not have. */
 const notRecordedNote = ({ notRecorded }: Recording): { note?: string } =>
-  notRecorded ? { note: `Not in this workflow, because the page did not let the recorder in: what is done on ${notRecorded.join(', ')}` } : {};
+  notRecorded ? { note: `Not in this workflow, because the page did not let the recorder in or is closed to the agent: what is done on ${notRecorded.join(', ')}` } : {};
 
 /** What a replay cannot do, because the recording has left a secret out. */
 export function leftOutNote({ steps }: Workflow): { note?: string } {
@@ -369,7 +371,7 @@ export class WorkflowManager {
     for (const rec of nsmRecordings) this.activeRecordings.set(rec.tabId, rec);
     if (Array.isArray(data.nsmWorkflows)) {
       for (const wf of data.nsmWorkflows) {
-        if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: withoutSecrets(wf.steps || []) });
+        if (wf && wf.id) this.workflows.set(wf.id, { ...wf, steps: wf.withoutSecrets ? wf.steps : withoutSecrets(wf.steps || []) });
       }
     }
     if (Array.isArray(data.nsmWorkflowSchedules)) {
@@ -462,8 +464,15 @@ export class WorkflowManager {
     await runInPage(tabId, startWorkflowRecorder, t('recording_badge'), t('recording_left_out'));
   }
 
-  async recordIncomingStep(tabId: number, step: WorkflowStep): Promise<boolean> {
+  /** `closed`: why the agent that gets the workflow may not see this page. */
+  async recordIncomingStep(tabId: number, step: WorkflowStep, closed: string | null = null): Promise<boolean> {
     await this.init();
+    const rec = this.activeRecordings.get(tabId);
+    if (closed && rec) {
+      rec.notRecorded = [...new Set([...(rec.notRecorded ?? []), closed])];
+      await this.keepRecordings();
+    }
+    if (closed) return false;
     const added = this.addStep(tabId, step);
     if (added) await this.keepRecordings();
     return added;
@@ -522,6 +531,7 @@ export class WorkflowManager {
       updatedAt: Date.now(),
       stepCount: rec.steps.length,
       steps: rec.steps,
+      withoutSecrets: true,
     };
 
     // Not saved: the recording stays, for another stop when there is room.

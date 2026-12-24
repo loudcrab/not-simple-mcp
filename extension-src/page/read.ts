@@ -1,6 +1,8 @@
 // Every export here runs inside the page through executeScript: it may use only its own arguments and page globals.
 
 export function hasAccessibilityTree() {
+  // The rule for secrets remembers them, for the time after a "show" button of the page.
+  document.querySelectorAll('input[type="password" i]').forEach((field) => window.__nsmIsSensitive?.(field));
   return typeof window.__generateAccessibilityTree === 'function';
 }
 

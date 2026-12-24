@@ -5,7 +5,7 @@ import type { HeldState } from './cdp/held-state.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import { loadPageMarks } from './page-marks.ts';
 import { dialogError, holdTab, type PageDialog, RunningCall } from './running-call.ts';
-import { fullAddress, isHistoryStep, navigationTarget } from './security/address.ts';
+import { fullAddress, hostOf, isHistoryStep, navigationTarget, siteOf } from './security/address.ts';
 import { tabsOfBatch } from './tools/batch.ts';
 import type { Aim } from './tools/input.ts';
 import type { Userscript } from './userscript-manager.ts';
@@ -118,8 +118,12 @@ export interface PermissionContext {
   agentName?: string;
   targetLabel?: string;
   isSensitiveField?: boolean;
+  pressed?: Aim['pressed'];
+  fields?: Aim['fields'];
   unseenIn?: string;
   script?: Userscript;
+  /** The person has just answered for this site, for this one call. */
+  answeredSite?: string;
   /** A question to the user ends with the call that asked it. */
   call?: RunningCall;
   note?: CallNote;
@@ -143,14 +147,9 @@ export interface DispatcherDeps {
       args: RawArgs,
       context?: PermissionContext
     ): Promise<PermissionResult>;
-    checkUnexpectedDomainTransition(
-      sessionId: string,
-      tabId: number,
-      fromUrl: string,
-      toUrl: string,
-      agentName?: string,
-      call?: RunningCall
-    ): Promise<TransitionResult>;
+    checkSiteInTab(sessionId: string, tabId: number, url: string, context?: { agentName?: string; call?: RunningCall; cameFrom?: string }): Promise<TransitionResult>;
+    settleSite(sessionId: string, tabId: number, url: string, options?: { leaving?: boolean }): void;
+    closedFor(toolName: string, url: string): string | null;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
   };
@@ -184,8 +183,15 @@ const actsOnPage = (name: ToolName, args: RawArgs) =>
 const runsUserscript = (name: string, args: RawArgs) =>
   name === 'userscript_manager' && args.action === 'run_now' && typeof args.tabId === 'number';
 
+/** What the person was asked about, whichever way the page draws it. */
+const askedAbout = ({ targetLabel, pressed, fields }: Aim) => (pressed || fields ? JSON.stringify([pressed, fields]) : targetLabel);
+const shownAs = ({ targetLabel, fields }: Aim) => targetLabel ?? fields?.map((field) => field?.name ?? '').join(', ') ?? '';
+
 /** Works while the page is stuck behind a dialog. */
 const WORKS_BEHIND_DIALOG = new Set<ToolName>(['handle_dialog', 'read_console_messages', 'read_network_requests']);
+
+/** Leaves the page, or has a check of its own for every step. */
+const ASKS_ELSEWHERE = new Set<ToolName>(['navigate', 'browser_batch']);
 
 const isObject = (value: unknown): value is RawArgs => Boolean(value) && typeof value === 'object';
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : String(err));
@@ -210,6 +216,8 @@ function withFullAddress(name: ToolName, args: RawArgs): RawArgs {
   if (name === 'storage_manager' && args.url) return { ...args, url: fullAddress(String(args.url)) };
   return args;
 }
+
+const addressIn = async (tabId: number) => (typeof chrome === 'undefined' ? null : await chrome.tabs?.get?.(tabId).catch(() => null))?.url;
 
 interface ExecuteOptions {
   skipLock?: boolean;
@@ -320,8 +328,13 @@ export class ToolDispatcher {
     const { sessionId, call, skipLock } = info;
     const { session, tab } = this.deps.handlers;
     if (needsNoTab(name, args)) {
-      if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
-      return (session as unknown as Record<string, SessionHandler>)[name](args, info);
+      const run = async () => {
+        if (typeof args.tabId === 'number' && !asksForTab(name, args)) await this.deps.tabGroupManager.assertTabConfinement(sessionId, args.tabId);
+        return (session as unknown as Record<string, SessionHandler>)[name](args, info);
+      };
+      // The one tool of the session that opens a page in the tab it is given.
+      if (name !== 'web_search' || typeof args.tabId !== 'number' || skipLock) return run();
+      return this.tabLock.run(args.tabId, run, (turn) => call.race(turn));
     }
 
     const { tabGroupManager } = this.deps;
@@ -356,48 +369,82 @@ export class ToolDispatcher {
     const openDialog = this.deps.openDialog(tabId);
     if (openDialog && !WORKS_BEHIND_DIALOG.has(name)) throw dialogError(openDialog);
 
-    let aim = await this.deps.aim(name, tabId, withFullAddress(name, rawArgs));
+    const wanted = withFullAddress(name, rawArgs);
+    const goesTo = name === 'navigate' && !isHistoryStep(String(wanted.url)) ? String(wanted.url) : undefined;
+    const staysHere = !ASKS_ELSEWHERE.has(name) || wanted.url === 'reload';
+    const led = staysHere && (await this.assertSite(call, tabId, tab.url || '', agentName));
+
+    const target = goesTo ?? (tab.url || '');
+    // A closed page that the permission check lets the tool stand on: the call is about another address.
+    const isElsewhere = permissions.closedFor(name, target) !== null;
+    const assertOpen = (url: string) => {
+      const reason = isElsewhere ? null : permissions.closedFor(name, url);
+      if (reason) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
+    };
+
+    let aim = await this.deps.aim(name, tabId, wanted);
     const { args } = aim;
-    const goesTo = name === 'navigate' && !isHistoryStep(String(args.url)) ? String(args.url) : undefined;
-    Object.assign(note, { url: goesTo ?? tab.url, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
+    Object.assign(note, { url: target, about: aim.targetLabel && `"${aim.targetLabel.slice(0, 60)}"` });
     const perm = await permissions.checkToolPermission(
       sessionId,
       tabId,
       name,
-      goesTo ?? (tab.url || ''),
+      target,
       args,
-      { agentName, call, note, targetLabel: aim.targetLabel, isSensitiveField: aim.isSensitiveField, unseenIn: aim.unseenIn, script: aim.script }
+      {
+        agentName,
+        call,
+        note,
+        targetLabel: aim.targetLabel,
+        isSensitiveField: aim.isSensitiveField,
+        pressed: aim.pressed,
+        fields: aim.fields,
+        unseenIn: aim.unseenIn,
+        script: aim.script,
+        answeredSite: led ? siteOf(tab.url) : undefined,
+      }
     );
     assertAllowed(perm);
+    if (goesTo) permissions.settleSite(sessionId, tabId, goesTo, { leaving: true });
     if (perm.decision && perm.decision !== 'auto') {
       // The person took their time: they may have taken the tab back, and the page may show something else by now.
       ({ tab, session } = await tabGroupManager.assertTabConfinement(sessionId, tabId));
-      const asked = aim.targetLabel;
-      aim = await this.deps.aim(name, tabId, withFullAddress(name, rawArgs));
-      if (!aim.error && aim.targetLabel !== asked) {
-        throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The user was asked about "${asked}", and the page shows "${aim.targetLabel ?? ''}" there now. Nothing was done. Look at the page and repeat the call.`);
+      const asked = aim;
+      aim = { ...(await this.deps.aim(name, tabId, wanted)), script: asked.script };
+      if (!aim.error && askedAbout(aim) !== askedAbout(asked)) {
+        throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The user was asked about "${shownAs(asked)}", and the page shows "${shownAs(aim)}" there now. Nothing was done. Look at the page and repeat the call.`);
       }
     }
     call.throwIfStopped();
 
     await tabGroupManager.markRunning(sessionId);
-    const urlBefore = tab.url || '';
     downloadTracker.noteTabAction(tabId);
     held.recall(tabId, session.heldState?.[tabId]);
-
+    const { onlyLooks, assertPage } = call;
+    const acts = actsOnPage(name, args);
+    call.onlyLooks = staysHere && !acts;
+    call.assertPage = async () => {
+      const url = goesTo ?? (await addressIn(tabId)) ?? target;
+      assertOpen(url);
+      const wasAsked = perm.decision !== undefined && perm.decision !== 'auto';
+      if ((!acts && !wasAsked) || siteOf(url) === siteOf(target)) return;
+      throw new NsmError('PERMISSION_DENIED', `PermissionDeniedError: The tab went from '${hostOf(target) || 'a blank page'}' to '${hostOf(url) || 'a blank page'}' during the call, and nothing was done there. Look at the page before you go on.`);
+    };
 
     try {
       // Refused where Chrome allows no debugger; the tool then says what it cannot do.
+      if (acts && !aim.error) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
+      await call.assertPage();
       if (aim.error) throw aim.error;
-      if (actsOnPage(name, args)) await call.race(Promise.allSettled([this.deps.attachDebugger(tabId), this.deps.guardForms(tabId)]));
       const out = await handler(aim.args, { ...info, tab, session, aim });
       if (MAY_START_DOWNLOAD.has(name) && isObject(out)) {
         const downloads = downloadTracker.getRecentForTab(tabId, startTs);
         if (downloads.length > 0) out.downloads = downloads;
       }
-      // A new address has had its question; where it leads may be another site.
-      if (actsOnPage(name, args) || name === 'navigate') await
- this.checkDomainTransition(call, tabId, goesTo ?? urlBefore, agentName, out);
+      if (name !== 'browser_batch') {
+        await this.checkDomainTransition(call, tabId, target, agentName, out);
+        assertOpen((await addressIn(tabId)) ?? target);
+      }
       if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
       if (isObject(out)) {
         const lost = held.takeLost(tabId);
@@ -412,31 +459,25 @@ export class ToolDispatcher {
       note.about = [note.about, '(a dialog opened)'].filter(Boolean).join(' ');
       return { status: 'dialog_open', dialog: shownDialog(call.dialog) };
     } finally {
+      Object.assign(call, { onlyLooks, assertPage });
       const kept = held.record(tabId);
       if (kept.length || session.heldState?.[tabId]) session.heldState = { ...session.heldState, [tabId]: kept };
       if (!info.skipLock) tabGroupManager.scheduleIdle(sessionId);
     }
   }
 
-  private async checkDomainTransition(
-    call: RunningCall,
-    tabId: number,
-    urlBefore: string,
-    agentName: string | undefined,
-    out: unknown
-  ): Promise<void> {
-    if (typeof chrome === 'undefined') return;
-    const after = await chrome.tabs?.get?.(tabId).catch(() => null);
-    if (!after?.url || !urlBefore || after.url === urlBefore) return;
-    const trans = await this.deps.permissions.checkUnexpectedDomainTransition(
-      call.sessionId,
-      tabId,
-      urlBefore,
-      after.url,
-      agentName,
-      call
-    );
-    if (!trans.ok) throw new NsmError(trans.code, trans.error);
-    if (trans.toDomain && isObject(out)) out.domainTransition = { from: trans.fromDomain, to: trans.toDomain };
+  /** True when the person was asked about the site and allowed it. */
+  private async assertSite(call: RunningCall, tabId: number, url: string, agentName?: string, cameFrom?: string): Promise<boolean> {
+    const led = await this.deps.permissions.checkSiteInTab(call.sessionId, tabId, url, { agentName, call, cameFrom });
+    if (!led.ok) throw new NsmError(led.code, led.error);
+    return Boolean(led.toDomain);
+  }
+
+  /** Where the page has gone meanwhile may be another site, and what was read may be from it. */
+  private async checkDomainTransition(call: RunningCall, tabId: number, urlBefore: string, agentName: string | undefined, out: unknown): Promise<void> {
+    const after = await addressIn(tabId);
+    if (!after) return;
+    await this.assertSite(call, tabId, after, agentName, urlBefore);
+    if (hostOf(after) && siteOf(after) !== siteOf(urlBefore) && isObject(out)) out.domainTransition = { from: hostOf(urlBefore), to: hostOf(after) };
   }
 }

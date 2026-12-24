@@ -18,6 +18,9 @@ export interface Grant {
   expiresAt: number | null;
 }
 
+/** The subject of a visit that is allowed in advance and used up by it: the sites of a plan that was allowed once. */
+const ONE_VISIT = 'one visit';
+
 export class Grants {
   private grants: Grant[] = [];
 
@@ -33,7 +36,26 @@ export class Grants {
 
   /** A tool allowed on a site includes the visit. */
   hasSite(sessionId: string, domain: string) {
-    return this.live().some((g) => g.sessionId === sessionId && g.domain === withoutWww(domain));
+    return this.live().some((g) => g.sessionId === sessionId && g.domain === withoutWww(domain) && g.subject !== ONE_VISIT);
+  }
+
+  /** What is allowed on this site ends some time. */
+  endsFor(sessionId: string, domain: string) {
+    const here = this.live().filter((g) => g.sessionId === sessionId && g.domain === withoutWww(domain) && g.subject !== ONE_VISIT);
+    return here.length > 0 && here.every((g) => g.expiresAt !== null);
+  }
+
+  allowVisits(sessionId: string, domains: string[]) {
+    return this.add({ sessionId, subject: ONE_VISIT, expiresAt: null }, domains);
+  }
+
+  /** False, and nothing is used up, unless every one of the sites may be visited. */
+  async takeVisits(sessionId: string, domains: string[]) {
+    const taken = this.grants.filter((g) => g.sessionId === sessionId && g.subject === ONE_VISIT && domains.map(withoutWww).includes(g.domain));
+    if (new Set(domains.map(withoutWww)).size > taken.length) return false;
+    this.grants = this.grants.filter((g) => !taken.includes(g));
+    await sessionStore.set({ nsmGrants: this.grants }).catch(() => {});
+    return true;
   }
 
   async add(grant: Omit<Grant, 'domain'>, domains: string[]) {

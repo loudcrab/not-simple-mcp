@@ -527,6 +527,7 @@ test('a secret is known in a list of names and values, in XML, in GraphQL and in
     'name, then value': '[{"name":"password","value":"made-up-1"},{"name":"city","value":"Riga"}]',
     'value, then name': '[{"value":"made-up-1","type":"text","name":"password"},{"value":"Riga","type":"text","name":"city"}]',
     'other members': '{"fields":[{"id":"f7","Name":"password","type":"text","Value":"made-up-1"},{"id":"f8","Name":"city","type":"text","Value":"Riga"}]}',
+    'an object between them': '[{"value":"made-up-1","rules":{"min":8},"name":"password"},{"name":"password","rules":{"min":{"a":1}},"value":"made-up-1"},{"value":"Riga"}]',
     'an object as the value': '[{"key":"password","value":{"text":"made-up-1"}},{"key":"city","value":{"text":"Riga"}}]',
     'cut': '[{"key":"city","value":"Riga"},{"key":"password","value":"made-up-1',
     'XML': '<Login><Name>Riga</Name><wsse:Password Type="Text">made-up-1</wsse:Password><token><![CDATA[made-up-1<]]></token></Login>',
@@ -542,6 +543,15 @@ test('a secret is known in a list of names and values, in XML, in GraphQL and in
       assert.match(shown, /Riga/, name);
     }
   }
+});
+
+test('a member called "value" is hidden for the name of its own object, not for one inside it or around it', async () => {
+  const body = JSON.stringify([
+    { value: 5, field: { name: 'password' } },
+    { field: { name: 'password' }, value: 'Riga' },
+    { name: 'password', options: { value: 'eight signs' } },
+  ]);
+  assert.deepEqual(new Set((await sentBody(body)).shown), new Set([body]));
 });
 
 test('a page on one long line and deep data are checked in time', () => {

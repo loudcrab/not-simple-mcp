@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Approval } from '../extension-src/background/security/approvals.ts';
+import { holdSecret, releaseSecret } from '../extension-src/background/page-marks.ts';
 import { isDangerous } from '../extension-src/background/security/risky-words.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import type { ApprovalDecision } from '../extension-src/shared/messages.ts';
@@ -8,7 +9,7 @@ import type { ToolName } from '../protocol/tools/index.ts';
 import { type BrowserOptions, openBrowser } from './browser.ts';
 
 const settle = async () => {
-  for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 120; i++) await new Promise((r) => setImmediate(r));
 };
 
 /** One page of a site the person has allowed, under the real policy. */
@@ -17,7 +18,9 @@ function openShop(html: string, options: BrowserOptions = {}) {
   const permissions: BrowserOptions['permissions'] = {
     loadSettings: policy.loadSettings.bind(policy),
     checkToolPermission: policy.checkToolPermission.bind(policy),
-    checkUnexpectedDomainTransition: policy.checkUnexpectedDomainTransition.bind(policy),
+    checkSiteInTab: policy.checkSiteInTab.bind(policy),
+    closedFor: policy.closedFor.bind(policy),
+    asksBeforeRisk: policy.asksBeforeRisk.bind(policy),
   };
   const browser = openBrowser(html, { permissions, ...options });
   policy.own.allowedDomains = ['a.example'];
@@ -211,4 +214,129 @@ test('dangerous words are whole words', () => {
   for (const text of ['dropdown', 'drop-down', 'dropDown', 'Drop zone', 'sender', 'reorder', 'Order by', 'Sort order', 'Payload', 'Deleted items', 'transferred', 'wireless', 'Emerge', 'Отправитель', 'Отправления', 'Удалённый доступ', 'Покупка', 'Неоплаченные']) {
     assert.equal(isDangerous(text), false, text);
   }
+});
+
+test('Enter and Space do not follow a key that may have moved the focus: they would press what nobody has named', async () => {
+  const { run, document, keys } = openShop('<input id="name"><textarea id="note"></textarea><button id="help">Help</button><button id="del">Delete account</button>');
+  const press = async (id: string, args: object) => {
+    document.getElementById(id)?.focus();
+    return run('computer', { action: 'key', ...args });
+  };
+  const refused = { outcome: /InvalidArgsError.*Nothing was pressed.*call of its own/, questions: [] };
+  for (const text of ['Tab Enter', 'x shift+Tab ctrl+Return', 'Escape space']) {
+    for (const id of ['name', 'help']) {
+      const { outcome, questions } = await press(id, { text });
+      assert.match(outcome, refused.outcome, `${text} in ${id}`);
+      assert.deepEqual(questions, refused.questions);
+    }
+  }
+  // A button passes the focus on, a list moves it with the arrows.
+  for (const args of [{ text: 'ArrowDown Enter' }, { text: 'Enter Space' }, { text: 'Enter', repeat: 2 }]) assert.match((await press('help', args)).outcome, refused.outcome);
+  assert.match((await run('form_input', { selector: '#name', value: 'x', submitKey: 'Tab Enter' })).outcome, refused.outcome);
+  assert.equal((document.getElementById('name') as HTMLInputElement).value, '');
+  assert.deepEqual(keys(), []);
+
+  for (const args of [{ text: 'ArrowDown Enter' }, { text: 'a Space b Enter' }, { text: 'Enter', repeat: 3 }]) assert.equal((await press('note', args)).outcome, 'done', args.text);
+  for (const text of ['Enter Tab', 'Tab Tab']) assert.equal((await press('help', { text })).outcome, 'done', text);
+  assert.equal((await run('form_input', { selector: '#name', value: 'x', submitKey: 'ArrowDown Enter' })).outcome, 'done');
+});
+
+/** Two buttons in the same place: the later one lies on top. */
+const COVERED = '<input id="name"><button id="open">Open</button><button id="top">Delete account</button>';
+const here = [0, 100, 100, 40];
+
+test('a click by ref on a covered button is asked about as the button that lies on top', async () => {
+  const layout: Record<string, number[]> = { '#name': [0, 0, 100, 20], '#open': here, '#top': here };
+  const { run, page, document, clicks } = openShop(COVERED, { layout: layout as never });
+  const ref = page.refOf('#open');
+  for (const [tool, args] of [
+    ['computer', { action: 'left_click', ref }],
+    ['computer', { action: 'left_click', ref, skipHitTest: true }],
+    ['smart_act', { instruction: 'click Open' }],
+    ['form_input', { selector: '#name', value: 'x', submitRef: ref }],
+  ] as const) {
+    const { questions } = await run(tool, args);
+    assert.equal(questions.length, 1, tool);
+    assert.match(questions[0], /^"Delete account/);
+  }
+  assert.deepEqual(clicks(), []);
+  assert.deepEqual(await run('computer', { action: 'left_click', ref }, 'allow_once'), { outcome: 'done', questions: ['"Delete account"'] });
+  assert.equal(clicks().length, 1);
+
+  // What lies on top may be harmless, or belong to the button itself.
+  document.getElementById('top')!.textContent = 'Next';
+  assert.deepEqual((await run('computer', { action: 'left_click', ref })).questions, []);
+  document.getElementById('open')!.innerHTML = '<b id="top">Delete</b> file';
+  document.querySelector('button#top')?.remove();
+  assert.deepEqual((await run('computer', { action: 'left_click', ref })).questions, ['"Delete file"']);
+});
+
+test('a button that comes to lie on top after the question is not pressed', async () => {
+  const layout: Record<string, number[]> = { '#name': [0, 0, 100, 20], '#open': here, '#top': [0, 300, 100, 40] };
+  const { run, page, document, clicks } = openShop(COVERED, { layout: layout as never });
+  document.getElementById('name')?.addEventListener('input', () => { layout['#top'] = here; });
+  const { outcome, questions } = await run('form_input', { selector: '#name', value: 'x', submitRef: page.refOf('#open') });
+  assert.deepEqual(questions, []);
+  assert.match(outcome, /filled in, but the form was not submitted: ElementOccludedError.*would press "Delete account" now/);
+  assert.deepEqual(clicks(), []);
+});
+
+test('"OK" in a dialog of the page is asked about by its text, as a button with these words would be', async () => {
+  const { run, emit, sent } = openShop('<button>Go</button>');
+  const answers = () => sent.filter((c) => c.method === 'Page.handleJavaScriptDialog').map((c) => c.params.accept);
+  const shows = async (type: string, message: string) => {
+    emit('Page.javascriptDialogOpening', { type, message, url: 'https://a.example/' });
+    await settle();
+    sent.length = 0;
+  };
+  const respond = (args: object = {}, decision: ApprovalDecision = 'deny') => run('handle_dialog', { action: 'respond', ...args }, decision);
+
+  await shows('confirm', 'Delete the account for good?');
+  const refused = await respond({ accept: true });
+  assert.equal(refused.questions.length, 1);
+  assert.match(refused.questions[0], /Delete the account for good\?/);
+  assert.equal((await respond()).questions.length, 1, 'without accept it is a yes');
+  assert.deepEqual(answers(), []);
+  assert.deepEqual(await respond({ accept: false }), { outcome: 'done', questions: [] });
+  assert.deepEqual(answers(), [false]);
+
+  await shows('confirm', 'Delete the account for good?');
+  assert.equal((await respond({}, 'allow_once')).outcome, 'done');
+  assert.deepEqual(answers(), [true]);
+  await shows('prompt', 'Type the name of the project');
+  assert.equal((await respond({ promptText: 'delete all' })).questions.length, 1);
+  assert.deepEqual((await respond({ promptText: 'my notes' })).questions, []);
+
+  // The person reads that the text is hidden, and is asked all the same.
+  const page = { tabId: 1, documentId: 'd1', origin: 'https://a.example' };
+  holdSecret(page);
+  await shows('confirm', 'Send hunter2 to ann@mail.example?');
+  assert.match((await respond()).questions[0], /REDACTED/);
+  await respond({ accept: false });
+  releaseSecret(page);
+
+  // Nothing is decided in an alert, and most questions are harmless.
+  for (const [type, message] of [['alert', 'The file was removed: delete the copy too'], ['confirm', 'Leave the page?']]) {
+    await shows(type, message);
+    assert.deepEqual(await respond(), { outcome: 'done', questions: [] });
+  }
+});
+
+test('a dialog that needs the answer of the person waits for it, also when the agent has set to accept all', async () => {
+  const { run, emit, sent } = openShop('<button>Go</button>');
+  const answers = () => sent.filter((c) => c.method === 'Page.handleJavaScriptDialog').map((c) => c.params.accept);
+  await run('handle_dialog', { action: 'set_policy', accept: true });
+  emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Leave the page?' });
+  emit('Page.javascriptDialogClosed');
+  emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete the account for good?' });
+  await settle();
+  assert.deepEqual(answers(), [true]);
+  assert.match((await run('read_page', {})).outcome, /DialogOpenError.*Delete the account/);
+  assert.equal((await run('handle_dialog', { action: 'respond', accept: true })).questions.length, 1);
+  await run('handle_dialog', { action: 'respond', accept: false });
+
+  await run('handle_dialog', { action: 'set_policy', accept: false });
+  emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete the account for good?' });
+  await settle();
+  assert.deepEqual(answers(), [true, false, false]);
 });

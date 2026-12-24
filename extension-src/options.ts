@@ -213,7 +213,7 @@ async function loadState() {
   for (const card of document.querySelectorAll<HTMLButtonElement>('#sec-preset-cards [data-preset]')) {
     lock(card, presets.includes(card.dataset.preset as SecurityPreset), card.querySelector('.preset-card-desc'));
   }
-  inputById('sec-allowlist').value = sec.allowedDomains.join('\n');
+  inputById('sec-allowlist').value = state.ownAllowedDomains.join('\n');
   inputById('sec-blocklist').value = state.ownBlockedDomains.join('\n');
   byId('sec-managed-blocklist').hidden = blockedDomains.length === 0;
   byId('sec-managed-sites').textContent = blockedDomains.join(', ');
@@ -305,7 +305,7 @@ inputById('btn-save-all').addEventListener('click', async () => {
   if (!state) return;
   const now = readForm();
   const own = changed(now.security, shown.security);
-  if (own.allowedDomains) own.allowedDomains = withOwnLines(state.securitySettings.allowedDomains, own.allowedDomains, shown.security.allowedDomains);
+  if (own.allowedDomains) own.allowedDomains = withOwnLines(state.ownAllowedDomains, own.allowedDomains, shown.security.allowedDomains);
   if (own.blockedDomains) own.blockedDomains = withOwnLines(state.ownBlockedDomains, own.blockedDomains, shown.security.blockedDomains);
   const security = await ask({ type: 'UI_UPDATE_SECURITY', settings: own });
   const sound = await ask({ type: 'UI_UPDATE_SOUND', settings: changed(now.sound, shown.sound) });

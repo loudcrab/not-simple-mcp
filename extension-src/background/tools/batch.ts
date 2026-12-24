@@ -1,5 +1,6 @@
 import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
+import { tabWithoutSecret } from '../in-page.ts';
 import type { RunningCall } from '../running-call.ts';
 import { tellPage } from '../to-page.ts';
 import { screenshotForAgent, type ToolContext } from './context.ts';
@@ -43,7 +44,10 @@ export class BatchTools {
     // An address, a picture or a message is only for a tab the session may use at that moment.
     const ownTab = (tabId: number) =>
       this.ctx.tabGroups.assertTabConfinement(sessionId, tabId).then(({ tab }) => tab, () => null);
-    const addressOf = (tab: chrome.tabs.Tab | null) => (this.ctx.permissions.isUrlBlocked(tab?.url) ? 'a closed site' : tab?.url || '');
+    const addressOf = async (tab: chrome.tabs.Tab | null) => {
+      if (this.ctx.permissions.isUrlBlocked(tab?.url)) return 'a closed site';
+      return tab?.url ? (await tabWithoutSecret(tab.id as number, { title: '', url: tab.url })).url : '';
+    };
     const told = new Set<number>();
     const results: object[] = [];
     let failureShot: { about: object; base64: string; mimeType: string } | null = null;
@@ -58,7 +62,7 @@ export class BatchTools {
         const stepArgs = { ...argsOf(step), tabId: namedTab(step) != null || isOnBatchTab(stepTool, step) ? tabId : undefined };
         const where = tabId === batchTabId ? {} : { tabId };
         const beforeTab = await ownTab(tabId);
-        const urlBefore = addressOf(beforeTab);
+        const urlBefore = await addressOf(beforeTab);
 
         if (beforeTab) {
           told.add(tabId);
@@ -79,7 +83,7 @@ export class BatchTools {
           if (call?.dialog) break;
           call?.throwIfStopped();
           const afterTab = await ownTab(tabId);
-          const urlAfter = addressOf(afterTab);
+          const urlAfter = await addressOf(afterTab);
 
           const redirected = Boolean(urlBefore && urlAfter && urlBefore !== urlAfter && stepTool !== 'navigate');
           const msg = messageOf(err);

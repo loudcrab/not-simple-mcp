@@ -7,12 +7,12 @@ import type { AuditEntry, PermissionContext, PermissionResult, TransitionResult 
 import { clearNotification, notifyPermission } from './notifications.ts';
 import { askedInPage } from './page-questions.ts';
 import type { RunningCall } from './running-call.ts';
-import { closedScheme, hostOf, siteOf } from './security/address.ts';
-import { type Answer, type ApprovalSurface, Approvals } from './security/approvals.ts';
+import { closedScheme, hostOf, siteOf, withoutWww } from './security/address.ts';
+import { type Answer, type ApprovalSurface, Approvals, withoutTurns } from './security/approvals.ts';
 import { type ActionArgs, type ActionContext, addressesOf, type Classification, classify, opensPages } from './security/classify.ts';
 import { Grants, printOf } from './security/grants.ts';
 import { lockedBy, tighten } from './security/managed.ts';
-import { blockedBy, blockedGlobs, blockedMatchPatterns, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
+import { blockedBy, blockedGlobs, blockedMatchPatterns, closedFor, DEFAULT_SECURITY_SETTINGS, isAllowedSite, siteRule } from './security/policy.ts';
 import { localStore, managedRules, once } from './storage.ts';
 import { tellPage } from './to-page.ts';
 import type { TabGroupManager } from './tab-group-manager.ts';
@@ -130,6 +130,10 @@ export class SecurityManager {
     return this.saveSettings({ preset: preset as SecurityPreset });
   }
 
+  asksBeforeRisk() {
+    return this.settings.confirmDangerousClicks && this.settings.preset !== 'autopilot';
+  }
+
   extractDomain(url?: string | null) {
     return hostOf(url);
   }
@@ -137,6 +141,10 @@ export class SecurityManager {
   /** Why no tool may touch this address, or null. Pass a full address: `fullAddress` makes one from what an agent typed. */
   blockedBy(url: string): string | null {
     return blockedBy(this.settings, url);
+  }
+
+  closedFor(toolName: string, url: string): string | null {
+    return closedFor(this.settings, toolName, url);
   }
 
   assertNotBlocked(url: string) {
@@ -170,8 +178,61 @@ export class SecurityManager {
     return !domain || isAllowedSite(this.settings, domain) || this.grants.hasSite(sessionId, domain);
   }
 
-  private async rememberSite(sessionId: string, domain: string) {
-    if (!this.isDomainAllowed(sessionId, domain)) await this.approvePlanDomains(sessionId, [domain]);
+  /** Without a session there is no tab of an agent. */
+  private answeredSites = (sessionId: string, tabId: number) => this.tabGroupManager?.sessions.get(sessionId)?.answeredSites?.[tabId];
+
+  /** The page in the tab is on a site that the person has not answered for, neither in this tab nor for longer. A closed one is refused and needs no answer. */
+  isNewSite(sessionId: string, tabId: number, url = '', answered = this.answeredSites(sessionId, tabId)): boolean {
+    const { preset, confirmDomainTransition } = this.settings;
+    if (!answered || preset === 'autopilot' || !confirmDomainTransition || this.blockedBy(url)) return false;
+    return !answered.includes(siteOf(url)) && !this.isDomainAllowed(sessionId, siteOf(url));
+  }
+
+  /** For a tool that opens an address by itself and asks nobody on the way: it may have led to a site that is closed or new. */
+  assertLed(sessionId: string, asked: string, url: string) {
+    this.assertNotBlocked(url);
+    if (!this.isNewSite(sessionId, -1, url, [siteOf(asked)])) return;
+    throw new NsmError('DOMAIN_TRANSITION_PAUSED', `DomainTransitionPausedError: The address led to '${hostOf(url)}', which the user has not allowed. Nothing from there was read. Open it with navigate, which asks the user.`);
+  }
+
+  /** Why an agent may not see the page in this tab, outside of a call that asks about it. */
+  closedInTab(tab: chrome.tabs.Tab): string | null {
+    if (this.isUrlBlocked(tab.url)) return this.blockedBy(tab.url || '');
+    const session = this.tabGroupManager?.findSessionByTab(tab);
+    return session && this.isNewSite(session.sessionId, tab.id as number, tab.url) ? `The user has not allowed '${hostOf(tab.url)}' yet.` : null;
+  }
+
+  /** The tab may stay on this site without another question. Not in Autopilot, where nobody was asked, and an answer for an hour ends. */
+  settleSite(sessionId: string, tabId: number, url: string, { leaving = false } = {}) {
+    const session = this.tabGroupManager?.sessions.get(sessionId);
+    if (!session || this.settings.preset === 'autopilot') return;
+    // Until the page has come, the tab stands where it was.
+    const before = leaving ? (session.answeredSites?.[tabId] ?? []) : [];
+    const stays = this.grants.endsFor(sessionId, siteOf(url)) ? [] : [siteOf(url)];
+    session.answeredSites = { ...session.answeredSites, [tabId]: [...before, ...stays] };
+  }
+
+  /**
+   * Before anything is done or read in a tab, and again before the result is given out: a link, a script or another tab may
+   * have led it to a new site. `cameFrom` is the address before the call. A refusal changes nothing: the next call asks again.
+   */
+  async checkSiteInTab(
+    sessionId: string,
+    tabId: number,
+    url: string,
+    { agentName, call, cameFrom = url }: { agentName?: string; call?: RunningCall; cameFrom?: string } = {}
+  ): Promise<TransitionResult> {
+    await this.loadSettings();
+    const isClosed = Boolean(this.blockedBy(url));
+    const isNew = this.isNewSite(sessionId, tabId, url);
+    const site = this.answeredSites(sessionId, tabId)?.at(-1);
+    const from = site ? `https://${site}/` : cameFrom === url ? '' : cameFrom;
+    const led: TransitionResult =
+      isNew || (isClosed && url !== cameFrom)
+        ? await this.checkUnexpectedDomainTransition(sessionId, tabId, from, url, agentName, call)
+        : { ok: true };
+    if (led.ok && !isClosed) this.settleSite(sessionId, tabId, url);
+    return led;
   }
 
   async endGrants() {
@@ -183,15 +244,14 @@ export class SecurityManager {
     return classify(this.settings, toolName, args, { ...context, urls: addressesOf(toolName, args, url) });
   }
 
-  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subject: string): 'allow' | 'ask' | 'block' {
+  private decide(sessionId: string, toolName: string, args: ActionArgs, tier: Classification['tier'], domains: string[], subjects: string[], known: boolean): 'allow' | 'ask' | 'block' {
     const { preset, confirmNewDomains } = this.settings;
     if (tier === 'blocked') return 'block';
     const sensitive = tier === 'sensitive';
     // A tab of the person is theirs to give in every mode.
     const takesTab = toolName === 'tabs_manage_mcp' && sensitive;
     if (preset === 'autopilot' && !takesTab) return 'allow';
-    if (domains.every((domain) => this.grants.has(sessionId, subject, domain))) return 'allow';
-    const known = domains.every((domain) => this.isDomainAllowed(sessionId, domain));
+    if (domains.every((domain) => subjects.every((subject) => this.grants.has(sessionId, subject, domain)))) return 'allow';
     if (preset === 'strict_ask') return tier === 'safe_read' && known ? 'allow' : 'ask';
     if (sensitive) return 'ask';
     const needsKnownSite = confirmNewDomains && (tier === 'interact' || opensPages(toolName, args));
@@ -213,7 +273,7 @@ export class SecurityManager {
     const urls = Array.isArray(target) ? target : addressesOf(toolName, args, target || (await inTab()));
     const domains = [...new Set(urls.map(hostOf))];
     const { tier, code, reason, summary, detailPreview, covers } = classify(this.settings, toolName, args, { ...context, urls });
-    const subject = covers === undefined ? toolName : await printOf(covers);
+    const subjects = covers === undefined ? [toolName] : await Promise.all(covers.map(printOf));
     const agentName = context.agentName || this.nameOf(sessionId);
     const { note } = context;
     const logRefusal = (asked: string[], decision: string, why: string) => {
@@ -229,17 +289,20 @@ export class SecurityManager {
       return { allowed: false, tier, code: errorCode, error };
     };
 
-    const verdict = this.decide(sessionId, toolName, args, tier, domains, subject);
+    const unknown = domains.filter((domain) => withoutWww(domain) !== context.answeredSite && !this.isDomainAllowed(sessionId, domain));
+    const verdict = this.decide(sessionId, toolName, args, tier, domains, subjects, unknown.length === 0);
     if (verdict === 'block') return refuse(domains, 'blocked_policy', reason, code || 'SECURITY_BLOCKED', `SecurityBlockedError: ${reason}`);
     if (verdict === 'allow') {
-      if (toolName === 'navigate') for (const domain of domains) await this.rememberSite(sessionId, domain);
+      // Whoever switched off the question about new sites has answered it. Autopilot is no answer.
+      if (toolName === 'navigate' && unknown.length > 0 && this.settings.preset !== 'autopilot') await this.approvePlanDomains(sessionId, unknown);
       return allow('auto');
     }
+    const onlyTheSiteIsNew = unknown.length > 0 && this.decide(sessionId, toolName, args, tier, domains, subjects, true) === 'allow';
+    if (onlyTheSiteIsNew && (await this.grants.takeVisits(sessionId, unknown))) return allow('allow_once');
 
     // Asked on every surface at once: the page, the popup, the side panel, a notification.
     await this.tabGroupManager?.markWaitingForAck(sessionId).catch(() => {});
     this.playOffscreenSound('action_required');
-    const unknown = domains.filter((domain) => !this.isDomainAllowed(sessionId, domain));
     const asked = tier === 'sensitive' || unknown.length === 0 ? domains : unknown;
     const site = asked.filter(Boolean).join(', ');
     const question = { sessionId, agentName, tabId, toolName, domain: site || '(browser)', riskTier: tier, summary, detailPreview };
@@ -250,12 +313,14 @@ export class SecurityManager {
       })
       .finally(() => this.tabGroupManager?.markAnswered(sessionId).catch(() => {}));
 
-    const grant = { sessionId, subject };
-    if (decision === 'allow_hour') await this.grants.add({ ...grant, expiresAt: Date.now() + HOUR_MS }, asked);
+    const keep = async (expiresAt: number | null) => {
+      for (const subject of subjects) await this.grants.add({ sessionId, subject, expiresAt }, asked);
+    };
+    if (decision === 'allow_hour') await keep(Date.now() + HOUR_MS);
     else if (decision === 'allow_session' || decision === 'allow_domain') {
-      await this.grants.add({ ...grant, expiresAt: null }, asked);
+      await keep(null);
       // The action is allowed all the same: only the next session has to ask again.
-      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.settings.allowedDomains, ...asked] }).catch(console.error);
+      if (decision === 'allow_domain') await this.saveSettings({ allowedDomains: [...this.own.allowedDomains, ...asked] }).catch(console.error);
     } else if (decision !== 'allow_once') {
       return refuse(asked, decision, summary, 'PERMISSION_DENIED', `PermissionDeniedError: User denied '${toolName}' on '${site || 'browser'}' (${decision}).`);
     }
@@ -331,7 +396,7 @@ export class SecurityManager {
       id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       ts: Date.now(),
       sessionId: entry.sessionId || 'default',
-      agentName: entry.agentName || this.nameOf(entry.sessionId) || 'Agent',
+      agentName: withoutTurns(entry.agentName || this.nameOf(entry.sessionId) || 'Agent'),
       tabId: entry.tabId ?? null,
       tool: entry.tool || '',
       domain: entry.domain || '',
@@ -339,7 +404,7 @@ export class SecurityManager {
       decision: entry.decision || 'auto',
       status: entry.status || 'ok',
       durationMs: entry.durationMs ?? 0,
-      summary: String(entry.summary || '').slice(0, 200),
+      summary: withoutTurns(String(entry.summary || '')).slice(0, 200),
     };
     this.auditLog.push(item);
     if (this.auditLog.length > MAX_AUDIT_ENTRIES) {
@@ -374,11 +439,15 @@ export class SecurityManager {
     await localStore.remove('nsmAuditLog');
   }
 
-  /** The sites of an approved plan need no answer of their own. */
+  /** The agent may open these sites until the browser closes. */
   async approvePlanDomains(sessionId: string, domains: string[]) {
     await this.grants.add({ sessionId, subject: '', expiresAt: null }, domains);
   }
 
+  /** An answer for longer opens the sites of a plan as long as it lasts. */
+  async approvePlanOnce(sessionId: string, domains: string[]) {
+    await this.grants.allowVisits(sessionId, domains);
+  }
 
   async checkUnexpectedDomainTransition(
     sessionId: string,
@@ -417,7 +486,6 @@ export class SecurityManager {
       !this.settings.confirmDomainTransition ||
       this.isDomainAllowed(sessionId, toDomain)
     ) {
-      await this.rememberSite(sessionId, toDomain);
       return { ok: true, fromDomain, toDomain };
     }
 
@@ -437,10 +505,9 @@ export class SecurityManager {
       return {
         ok: false,
         code: 'DOMAIN_TRANSITION_PAUSED',
-        error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain}' to unapproved domain '${toDomain}'.`,
+        error: `DomainTransitionPausedError: Agent paused due to navigation from '${fromDomain || 'a blank page'}' to unapproved domain '${toDomain}'. Every call on this tab asks the user again until navigate leaves that site.`,
       };
     }
-    await this.rememberSite(sessionId, toDomain);
     return { ok: true, fromDomain, toDomain };
   }
 }

@@ -2,15 +2,18 @@ import { NsmError } from '../../../protocol/errors.ts';
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
+import { tabWithoutSecret } from '../in-page.ts';
 import { activeTab } from '../own-windows.ts';
 import { fullAddress, hostOf } from '../security/address.ts';
+import { cut } from '../security/classify.ts';
 import type { ToolContext } from './context.ts';
 import { ensureVisualIndicator } from './page-scripts.ts';
 
 const { t } = globalThis.NsmI18n;
-const aboutTab = (question: 'ask_adopt' | 'ask_close_tab', { title, url = '' }: chrome.tabs.Tab) => t(question, { title: title || url, site: hostOf(url) || url });
+const aboutTab = (question: 'ask_adopt' | 'ask_close_tab', { title, url = '' }: chrome.tabs.Tab) => t(question, { title: cut(title || url), site: hostOf(url) || cut(url) });
 
 interface ListedTab {
+  tabId: number;
   title: string;
   url: string;
 }
@@ -19,9 +22,10 @@ export class TabTools {
   constructor(private readonly ctx: ToolContext) {}
 
   /** A page of a closed site stays in the list, but neither its title nor its address is for the agent. */
-  private withoutClosed<T extends object>(answer: T & { tab?: ListedTab; tabs?: ListedTab[] }): T {
-    const shown = (tab: ListedTab) => (this.ctx.permissions.isUrlBlocked(tab.url) ? { ...tab, title: '', url: '', closedSite: true } : tab);
-    return { ...answer, ...(answer.tab ? { tab: shown(answer.tab) } : {}), ...(answer.tabs ? { tabs: answer.tabs.map(shown) } : {}) };
+  private async forAgent<T extends object>(answer: T & { tab?: ListedTab; tabs?: ListedTab[] }): Promise<T> {
+    const shown = async (tab: ListedTab) =>
+      this.ctx.permissions.isUrlBlocked(tab.url) ? { ...tab, title: '', url: '', closedSite: true } : tabWithoutSecret(tab.tabId, tab);
+    return { ...answer, ...(answer.tab ? { tab: await shown(answer.tab) } : {}), ...(answer.tabs ? { tabs: await Promise.all(answer.tabs.map(shown)) } : {}) };
   }
 
   async runTabsContext(args: ToolArgs<'tabs_context_mcp'>, { sessionId }: SessionCall) {
@@ -33,7 +37,7 @@ export class TabTools {
       lifecycle: args.lifecycle || null,
       isolatedWindow: args.isolatedWindow !== undefined ? Boolean(args.isolatedWindow) : null,
     });
-    return this.withoutClosed(context);
+    return this.forAgent(context);
   }
 
   async runTabsCreate(args: ToolArgs<'tabs_create_mcp'>, { sessionId, call, note }: SessionCall) {
@@ -62,11 +66,12 @@ export class TabTools {
       });
       note.tabId = created.createdTabId;
       if (targetUrl !== 'about:blank') {
+        this.ctx.permissions.settleSite(sessionId, created.createdTabId, targetUrl);
         const { url = '' } = await chrome.tabs.get(created.createdTabId);
-        const led = await this.ctx.permissions.checkUnexpectedDomainTransition(sessionId, created.createdTabId, targetUrl, url, undefined, call);
+        const led = await this.ctx.permissions.checkSiteInTab(sessionId, created.createdTabId, url, { call, cameFrom: targetUrl });
         if (!led.ok) throw new NsmError(led.code, led.error);
       }
-      return this.withoutClosed(created);
+      return this.forAgent(created);
     } finally {
       this.ctx.tabGroups.scheduleIdle(sessionId);
     }
@@ -75,7 +80,7 @@ export class TabTools {
   async runTabsManage(args: ToolArgs<'tabs_manage_mcp'>, { sessionId, call, note }: SessionCall) {
     if (args.action === 'adopt_tab') {
       const tab = await this.userTab(sessionId, args.tabId);
-      if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.ctx.tabGroups.manageSessionGroup(sessionId, args);
+      if (this.ctx.tabGroups.findSessionByTab(tab)?.sessionId === sessionId) return this.forAgent(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
       const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId, 'tabs_manage_mcp', null, args, { call, note, summary: aboutTab('ask_adopt', tab) });
       assertAllowed(perm);
     }
@@ -86,7 +91,7 @@ export class TabTools {
         assertAllowed(await this.ctx.permissions.checkToolPermission(sessionId, tabId, 'tabs_manage_mcp', null, { ...args, tabId }, { call, note, summary }));
       }
     }
-    return this.withoutClosed(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
+    return this.forAgent(await this.ctx.tabGroups.manageSessionGroup(sessionId, args));
   }
 
   async runUpdatePlan(args: ToolArgs<'update_plan'>, { sessionId, startTs, call, note }: SessionCall) {
@@ -95,7 +100,8 @@ export class TabTools {
     const perm = await this.ctx.permissions.checkToolPermission(sessionId, args.tabId || null, 'update_plan', null, { ...args, domains }, { call, note });
     assertAllowed(perm);
     note.about = domains.join(', ');
-    await this.ctx.permissions.approvePlanDomains(sessionId, domains);
+    const isOnce = perm.decision === 'allow_once';
+    if (isOnce) await this.ctx.permissions.approvePlanOnce(sessionId, domains);
     this.ctx.traces.recordSpan({
       sessionId,
       tool: 'update_plan',
@@ -104,7 +110,7 @@ export class TabTools {
       status: 'ok',
     });
 
-    return { status: 'plan_approved', sessionId, domains, approach: args.approach || '', approvedAt: Date.now() };
+    return { status: 'plan_approved', sessionId, domains, approach: args.approach || '', approvedAt: Date.now(), ...(isOnce && { note: 'The user allowed it once: each of these sites opens one time without another question.' }) };
   }
 
   /** The tab the agent asks for, and no other instead of it. */
@@ -150,10 +156,9 @@ export class TabTools {
     return {
       status: 'shared',
       sharedTabId: tab.id,
-      title: tab.title || '',
-      url: tab.url || '',
+      ...(await tabWithoutSecret(tabId, { title: tab.title || '', url: tab.url || '' })),
       shared: true,
-      note: 'The user shared this tab. Do not close it or navigate away from it unless explicitly asked.',
+      note: `${perm.decision === 'auto' ? 'The user was not asked about this tab: a setting or an earlier answer allows it.' : 'The user shared this tab.'} Do not close it or navigate away from it unless explicitly asked.`,
     };
   }
 
