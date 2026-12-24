@@ -389,17 +389,16 @@ export function visibleSize() {
   return [Math.round(window.innerWidth / scale), Math.round(window.innerHeight / scale)];
 }
 
-export function hitTest(ref: string, x: number, y: number) {
-  return typeof window.__nsmCheckHitTest === 'function' ? window.__nsmCheckHitTest(ref, x, y) : null;
+export function hitTest(ref: string, x: number, y: number, isStrict: boolean) {
+  return typeof window.__nsmCheckHitTest === 'function' ? window.__nsmCheckHitTest(ref, x, y, isStrict) : null;
 }
 
 export function recenterRef(targetRef: string) {
   const el = window.__nsmElementMap?.[targetRef]?.deref();
   if (!el) return null;
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-  const r = el.getBoundingClientRect();
-  const seen = window.visualViewport;
-  return { x: Math.round(r.left + r.width / 2 - (seen?.offsetLeft ?? 0)), y: Math.round(r.top + r.height / 2 - (seen?.offsetTop ?? 0)) };
+  const { x, y } = window.__nsmResolveRef(targetRef, false) as NsmResolvedRef;
+  return { x, y };
 }
 
 /** Mouse events without the debugger, for pages where CDP input fails. */

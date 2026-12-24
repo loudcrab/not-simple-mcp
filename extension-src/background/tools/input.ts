@@ -103,6 +103,17 @@ const notNamed = (err: unknown) => {
   return null;
 };
 
+/** smart_act has chosen the element by itself, so it does not press when the click would get to something else. */
+function assertReached({ role, name, ref }: { role: string; name: string; ref: string }, check: NsmHitTest | null | undefined) {
+  if (check && !check.occluded) return;
+  const chosen = `${role} "${name}" [${ref}]`;
+  const over = check?.occludedBy;
+  const why = over
+    ? `<${over.tagName}${over.id && `#${over.id}`}>${over.text && ` "${over.text}"`} [${over.ref}] lies on top of ${chosen} and would get the click. Close it or scroll first.`
+    : `the page did not say whether a click gets to ${chosen}. Try again.`;
+  throw new NsmError('ELEMENT_OCCLUDED', `smart_act pressed nothing: ${why}`);
+}
+
 export class InputTools {
   constructor(
     private readonly ctx: ToolContext,
@@ -168,7 +179,7 @@ export class InputTools {
         if (keys !== undefined) return { args, smartAct, ...(await this.labelOf(tabId, [], pressKey(keys))) };
         const { act, match: { ref } } = smartAct;
         if (act === 'hover') return { args, smartAct, ...(await this.labelOf(tabId, [{ ref }])), pressed: undefined };
-        return { args, smartAct, ...(await this.labelOf(tabId, [rolesFor(act) ? { ref, typed: true } : await this.landing(tabId, { ref })])) };
+        return { args, smartAct, ...(await this.labelOf(tabId, [rolesFor(act) ? { ref, typed: true } : await this.landing(tabId, { ref }, true)])) };
       }
       if (name === 'handle_dialog') {
         const dialog = args.action === 'respond' && args.accept !== false ? this.ctx.cdp.getOpenDialog(tabId) : null;
@@ -405,9 +416,9 @@ export class InputTools {
     return found?.warning;
   }
 
-  private async verifyHitTestForRef(tabId: number, ref: string, x: number, y: number) {
+  private async verifyHitTestForRef(tabId: number, ref: string, x: number, y: number, isStrict: boolean) {
     if (typeof chrome === 'undefined' || !chrome.scripting) return null;
-    const runCheck = (cx: number, cy: number) => runInPage(tabId, hitTest, ref, cx, cy).catch(() => null);
+    const runCheck = (cx: number, cy: number) => runInPage(tabId, hitTest, ref, cx, cy, isStrict).catch(() => null);
 
     const check: (NsmHitTest & { recenteredPoint?: number[] }) | null | undefined = await runCheck(x, y);
     if (check?.occluded) {
@@ -423,10 +434,10 @@ export class InputTools {
   }
 
   /** Where a click on an element will land, scrolled there as the click does it. */
-  private async landing(tabId: number, args: Pick<ComputerArgs, 'ref' | 'coordinate' | 'skipHitTest' | 'checkOcclusion'>) {
+  private async landing(tabId: number, args: Pick<ComputerArgs, 'ref' | 'coordinate' | 'skipHitTest' | 'checkOcclusion'>, isStrict = false) {
     const [x, y, label] = await this.resolveActionCoordinates(tabId, args);
-    const hit = args.ref && args.skipHitTest !== true && args.checkOcclusion !== false ? await this.verifyHitTestForRef(tabId, args.ref, x, y) : null;
-    return { ref: args.ref, point: hit?.recenteredPoint ?? [x, y], label, occludedBy: hit?.occluded ? hit.occludedBy : undefined };
+    const hit = args.ref && args.skipHitTest !== true && args.checkOcclusion !== false ? await this.verifyHitTestForRef(tabId, args.ref, x, y, isStrict) : null;
+    return { ref: args.ref, point: hit?.recenteredPoint ?? [x, y], label, hit, occludedBy: hit?.occluded ? hit.occludedBy : undefined };
   }
 
   async handleComputer(session: SessionInfo, tabId: number, args: ComputerArgs, aim: Partial<Aim> = {}) {
@@ -500,7 +511,9 @@ export class InputTools {
         'hover',
       ].includes(action)
     ) {
-      const landing = await this.landing(tabId, action === 'hover' ? { ...args, skipHitTest: true } : args);
+      // What smart_act has chosen by itself is pressed only when the click gets to it.
+      const chosen = action !== 'hover' && aim.smartAct && 'match' in aim.smartAct ? aim.smartAct.match : null;
+      const landing = await this.landing(tabId, action === 'hover' ? { ...args, skipHitTest: true } : args, Boolean(chosen));
       const { point: [x, y], label, occludedBy: occlusionInfo } = landing;
       if (occlusionInfo && args.failOnOccluded) {
         throw new NsmError('ELEMENT_OCCLUDED',
@@ -514,7 +527,9 @@ export class InputTools {
         }
       }
 
+      // A switched off button can let the click through: that it is off says more than what lies behind it.
       const warning = await this.assertUsable(tabId, x, y, args.ref, action !== 'hover');
+      if (chosen) assertReached(chosen, landing.hit);
       const modifiers = parseModifiers(args.modifiers);
       const holdSec = action === 'long_press' ? Math.min(10, Math.max(0.1, Number(args.duration || 1))) : 0;
 
@@ -536,6 +551,9 @@ export class InputTools {
           y,
           modifiers,
         });
+
+        // The page had time to change, and may answer to the pointer.
+        if (chosen) assertReached(chosen, await runInPage(tabId, hitTest, chosen.ref, x, y, true).catch(() => null));
 
         if (action !== 'hover') {
           const button =

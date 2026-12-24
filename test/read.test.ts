@@ -285,8 +285,27 @@ test('of the main parts of a page the one that is shown is read', async () => {
     const { call } = openBrowser(html);
     const { text } = await call('get_page_text', {});
     // The innerText of jsdom has what is not shown too.
-    assert.match(text, html.endsWith('</p>') ? /Words/ : /^Words$/, html);
+    assert.match(text, /<\/p>$|^<article>/.test(html) ? /Words/ : /^Words$/, html);
   }
+});
+
+test('beside the one article that is shown the rest of the page is read', async () => {
+  const { call } = openBrowser('<main><h1>Invoice 12</h1><p>Total 90 EUR</p><article>Notes</article><article style="display:none">History</article></main>');
+  const { markdown } = await call('extract_markdown', { mode: 'markdown' });
+  assert.match(markdown, /Invoice 12[\s\S]*90 EUR[\s\S]*Notes/);
+  assert.doesNotMatch(markdown, /History/);
+});
+
+test('a body that is shown on a hidden page is read, and so is a document that is not HTML', async () => {
+  const { call } = openBrowser('<style>html{visibility:hidden}body{visibility:visible}</style><p>Words</p>');
+  assert.match((await call('extract_markdown', { mode: 'markdown' })).markdown, /Words/);
+
+  const { page } = openBrowser('<p>x</p>');
+  const note = page.document.createElementNS('http://www.w3.org/2005/Atom', 'title');
+  note.textContent = 'Feed words';
+  // As in Chrome, where only HTML has it.
+  Object.defineProperty(note, 'innerText', { value: undefined });
+  assert.equal(page.run((el) => window.__nsmTextOf(el as HTMLElement), note), 'Feed words');
 });
 
 test('a form with a field that is named like a property of it is read with the rest', async () => {

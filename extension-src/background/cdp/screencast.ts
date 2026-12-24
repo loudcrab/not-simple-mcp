@@ -16,7 +16,7 @@ export class Screencast {
   private readonly session: CdpSession;
   private readonly screencasts = new Map<number, { active: boolean; format: string }>();
   /** Stopped, and not given to the agent yet. */
-  private readonly finished = new Map<number, Awaited<ReturnType<Screencast['finish']>>>();
+  private readonly finished = new Map<number, ReturnType<Screencast['finish']>>();
 
   constructor(session: CdpSession) {
     this.session = session;
@@ -25,6 +25,14 @@ export class Screencast {
     });
     session.held.register('screen recording', this.screencasts, (tabId) => this.abort(tabId));
     session.onTabClosed((tabId) => this.forget(tabId));
+    // In another group it can be the tab of another agent. Out of all groups: see TabGroupManager.
+    globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, { groupId = -1 }) => {
+      if (groupId === -1) return;
+      this.forget(tabId);
+      if (!this.screencasts.has(tabId)) return;
+      this.abort(tabId);
+      session.sendCommand(tabId, 'Page.stopScreencast', {}).catch(() => {});
+    });
   }
 
   /** A finished video needs no debugger, so it outlives a pause. The next agent on this tab must not get it. */
@@ -99,8 +107,10 @@ export class Screencast {
 
   /** A video cannot be made again: when `check` refuses it, the next call gets the same one. */
   async stopScreencast(tabId: number, check: (video: { byteLength: number }) => void = () => {}) {
-    const video = this.finished.get(tabId) ?? (await this.finish(tabId));
-    this.finished.set(tabId, video);
+    // Kept from the first moment: what is forgotten while the video is made does not come back.
+    const making = this.finished.get(tabId) ?? this.finish(tabId);
+    this.finished.set(tabId, making);
+    const video = await making;
     check(video);
     this.finished.delete(tabId);
     return video;

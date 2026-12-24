@@ -201,16 +201,22 @@ test('a GIF shows what was typed into a plain field, never what went into a pass
 
 test('a video that did not fit is kept through a pause and a refused recording, and not for the next agent', async () => {
   let isRefusing = false;
+  let isFilmed = false;
   const env = openBrowser({
     sites: () => '<p>x</p>',
     debug: (method) => {
+      if (method.endsWith('Screencast')) isFilmed = method === 'Page.startScreencast';
       if (isRefusing && method === 'Page.startScreencast') throw new Error('Not allowed');
       return {};
     },
   });
   const tabId = await env.openTab('https://shop.example/');
   let made = 0;
-  env.fake.runtime.sendMessage = async ({ type }: { type: string }) => (type === 'SCREENCAST_STOP' ? { success: true, base64: `video ${++made}`, byteLength: 300 * 1024 } : { success: true });
+  const { sendMessage } = env.fake.runtime;
+  env.fake.runtime.sendMessage = async (message) => {
+    if (!message.type.startsWith('SCREENCAST_')) return sendMessage(message);
+    return message.type === 'SCREENCAST_STOP' ? { success: true, base64: `video ${++made}`, byteLength: 300 * 1024 } : { success: true };
+  };
   // As in service-worker.ts.
   Object.assign(env.tabGroups, { onTabsQuiet: (ids: number[], options: { ended: boolean }) => env.cdp.detachMany(ids, options) });
   const capture = (mode: string, args: object = {}) => env.call<{ base64: string }>('capture_page', { tabId, mode, ...args });
@@ -237,4 +243,33 @@ test('a video that did not fit is kept through a pause and a refused recording, 
   await new Promise((resolve) => setTimeout(resolve, 60));
   await env.cdp.detachMany([tabId], { ended: true });
   await assert.rejects(stop(), /No active screencast/);
+
+  // The person puts the tab into the group of another agent, with a video that is made or one that is still recorded.
+  for (const begin of [refuse, () => capture('screencast_start')]) {
+    await begin();
+    for (const next of ['other', 's']) {
+      const { groupId } = await env.tabGroups.getOrCreateSessionTabContext(next, { displayName: next });
+      await env.fake.tabs.group({ tabIds: [tabId], groupId });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await assert.rejects(env.call('capture_page', { tabId, mode: 'screencast_stop', includeBase64: true }, next), /No active screencast/, next);
+    }
+    assert.equal(isFilmed, false);
+  }
+});
+
+test('a video whose tab is closed, or whose agent is done, is not kept, also while it is being made', async () => {
+  for (const isBeingMade of [true, false]) for (const isClosed of [true, false]) {
+    const env = openBrowser({ sites: () => '<p>x</p>' });
+    const tabId = await env.openTab('https://shop.example/');
+    const leave = async () => { await (isClosed ? env.fire('tabs.onRemoved', tabId, {}) : env.cdp.detachMany([tabId], { ended: true })); };
+    env.fake.runtime.sendMessage = async ({ type }: { type: string }) => {
+      if (type === 'SCREENCAST_STOP' && isBeingMade) await leave();
+      return { success: true, base64: 'video', byteLength: 300 * 1024 };
+    };
+    const capture = (mode: 'screencast_start' | 'screencast_stop', args: object = {}) => env.call('capture_page', { tabId, mode, ...args });
+    await capture('screencast_start');
+    await assert.rejects(capture('screencast_stop'), /300 KB/);
+    if (!isBeingMade) await leave();
+    await assert.rejects(capture('screencast_stop', { includeBase64: true }), /No active screencast/, `${isBeingMade} ${isClosed}`);
+  }
 });
