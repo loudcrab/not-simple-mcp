@@ -336,7 +336,7 @@ export class InputTools {
     await this.ctx.gif.record(tabId, {
       coordinate: [res.x, res.y],
       label: `Fill ${res.label || ref || selector}: "${String(value).slice(0, 25)}"`,
-    });
+    }, session.sessionId);
 
     return res;
   }
@@ -504,7 +504,7 @@ export class InputTools {
       await this.ctx.gif.record(tabId, {
         coordinate: [x, y],
         label: `Scroll to ${label}`,
-      });
+      }, session.sessionId);
       return { action: 'scroll_to', ref: args.ref, x, y };
     }
 
@@ -593,7 +593,7 @@ export class InputTools {
       await this.ctx.gif.record(tabId, {
         coordinate: [x, y],
         label: `${action.replace('_', ' ')} (${label})`,
-      });
+      }, session.sessionId);
 
       const clickOut: {
         action: string;
@@ -659,7 +659,7 @@ export class InputTools {
         startCoordinate: [sx, sy],
         coordinate: [ex, ey],
         label: `Drag [${sx},${sy}] → [${ex},${ey}]`,
-      });
+      }, session.sessionId);
 
       return this.read.maybeAttachActionSnapshot(tabId, args.includeSnapshot, {
         action,
@@ -699,7 +699,7 @@ export class InputTools {
       await this.ctx.gif.record(tabId, {
         coordinate: [x, y],
         label: `Scroll ${dir} (${ticks})`,
-      });
+      }, session.sessionId);
 
       return { action: 'scroll', direction: dir, amount: ticks, x, y };
     }
@@ -715,7 +715,7 @@ export class InputTools {
       await this.ctx.cdp.sendCommand(tabId, 'Input.insertText', { text });
       // A field that cannot be seen may be a password.
       const shown = focusCheck?.hasEditableFocus && !focusCheck.isSecret;
-      await this.ctx.gif.record(tabId, { label: shown ? `Type "${text.slice(0, 28)}"` : `Type ${text.length} characters` });
+      await this.ctx.gif.record(tabId, { label: shown ? `Type "${text.slice(0, 28)}"` : `Type ${text.length} characters` }, session.sessionId);
 
       const out: { action: string; length: number; noFocusWarning?: string; note?: string; focusedElement?: string } = {
         action: 'type',
@@ -737,7 +737,7 @@ export class InputTools {
       const keys = parseKeys(rawText, args.modifiers);
       for (let r = 0; r < repeat; r++) await this.pressKeys(tabId, keys);
 
-      await this.ctx.gif.record(tabId, { label: `Key: ${rawText}` });
+      await this.ctx.gif.record(tabId, { label: `Key: ${rawText}` }, session.sessionId);
       const note = (await isMac()) && keys.some(isCtrlShortcut) ? 'This is macOS: select all, copy, cut, paste and undo are cmd+a, cmd+c, cmd+x, cmd+v and cmd+z here.' : undefined;
       return { action: 'key', keys: rawText, repeat, ...(note ? { note } : {}) };
     }

@@ -390,3 +390,66 @@ test('a GIF recording does not go with its tab to another agent', async () => {
     }
   }
 });
+
+test('a GIF recording belongs to the session that started it, also on a shared tab, on close, and across awaits', async () => {
+  const env = openBrowser({ answer: () => 'allow_once', sites: () => '<p>x</p>' });
+  await env.permissions.saveSettings({ allowedDomains: ['shop.example'] });
+  const { id: sharedTabId } = await env.fake.tabs.create({ url: 'https://shop.example/', groupId: -1 } as never);
+  await env.tabGroups.grantSharedTab('agent-1', sharedTabId as number, { adoptIntoGroup: false });
+
+  let pauseShot: (() => void) | null = null;
+  let delayNextShot = false;
+  Object.assign(env.cdp, {
+    captureScreenshot: async () => {
+      if (delayNextShot) {
+        delayNextShot = false;
+        await new Promise<void>((r) => (pauseShot = r));
+      }
+      return { base64: 'UE5H', dataUrl: 'data:image/png;base64,UE5H' };
+    },
+  });
+  let pauseEncode: (() => void) | null = null;
+  let delayNextEncode = false;
+  const { sendMessage } = env.fake.runtime;
+  env.fake.runtime.sendMessage = async (msg) => {
+    if (msg.type === 'GENERATE_GIF') {
+      if (delayNextEncode) {
+        delayNextEncode = false;
+        await new Promise<void>((r) => (pauseEncode = r));
+      }
+      return { success: true, base64: 'R0lG', frameCount: 1, width: 1, height: 1, byteLength: 3 };
+    }
+    return sendMessage(msg);
+  };
+
+  // P2-12: shared tab (groupId === -1) handed from agent-1 to agent-2 does NOT pass GIF frames.
+  await env.call('gif_creator', { tabId: sharedTabId, action: 'start_recording' }, 'agent-1');
+  await env.call('tabs_manage_mcp', { action: 'close_group' }, 'agent-1');
+  await env.tabGroups.grantSharedTab('agent-2', sharedTabId as number, { adoptIntoGroup: false });
+  await assert.rejects(
+    env.call('gif_creator', { tabId: sharedTabId, action: 'export', download: false, includeBase64: true }, 'agent-2'),
+    /No GIF frames/
+  );
+  const stoppedOther = await env.call<{ status: string; frameCount: number }>('gif_creator', { tabId: sharedTabId, action: 'stop_recording' }, 'agent-2');
+  assert.deepEqual([stoppedOther.status, stoppedOther.frameCount], ['not_recording', 0]);
+
+  // Post-await ownership checks (WARNING 1 parts 17-20): tab closed or forgotten mid-stop / mid-export / mid-record.
+  const tabId = await env.openTab('https://shop.example/');
+  await env.call('gif_creator', { tabId, action: 'start_recording' });
+  delayNextShot = true;
+  const stopP = env.call<{ status: string; frameCount: number }>('gif_creator', { tabId, action: 'stop_recording' });
+  while (!pauseShot) await new Promise((r) => setTimeout(r, 5));
+  await env.fake.tabs.remove(tabId);
+  pauseShot();
+  const stopRes = await stopP;
+  assert.deepEqual([stopRes.status, stopRes.frameCount], ['not_recording', 0]);
+
+  const tabId2 = await env.openTab('https://shop.example/');
+  await env.call('gif_creator', { tabId: tabId2, action: 'start_recording' });
+  delayNextEncode = true;
+  const expP = env.call('gif_creator', { tabId: tabId2, action: 'export', download: false });
+  while (!pauseEncode) await new Promise((r) => setTimeout(r, 5));
+  await env.fire('tabs.onRemoved', tabId2, {});
+  pauseEncode();
+  await assert.rejects(expP, /No GIF frames/);
+});

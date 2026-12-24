@@ -133,7 +133,7 @@ export class NavigationTools {
         agentName: session.agentName || session.baseTitle,
       });
 
-      await this.ctx.gif.record(tabId, { label: `Navigate → ${target.slice(0, 45)}` });
+      await this.ctx.gif.record(tabId, { label: `Navigate → ${target.slice(0, 45)}` }, session.sessionId);
 
       return {
         status: code && code >= 400 ? 'http_error' : target === 'reload' ? 'reloaded' : 'navigated',

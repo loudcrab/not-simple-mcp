@@ -17,6 +17,7 @@ const MAX_CHARS = 40 * 1024 * 1024;
 
 interface Recording {
   active: boolean;
+  sessionId: string;
   frames: GifFrame[];
   chars: number;
   missed: number;
@@ -55,13 +56,14 @@ export class GifRecorder {
     });
   }
 
-  /** Adds a frame when this tab is being recorded. */
+  /** Adds a frame when this tab is being recorded by this session. */
   async record(
     tabId: number,
-    { label, coordinate, startCoordinate }: { label: string; coordinate?: number[]; startCoordinate?: number[] }
+    { label, coordinate, startCoordinate }: { label: string; coordinate?: number[]; startCoordinate?: number[] },
+    sessionId?: string
   ) {
     const rec = this.gifRecorders.get(tabId);
-    if (!rec || !rec.active) return;
+    if (!rec || !rec.active || (sessionId && rec.sessionId !== sessionId)) return;
     if (rec.missed) {
       rec.missed++;
       return;
@@ -88,16 +90,19 @@ export class GifRecorder {
     return gif ?? null;
   }
 
-  forget(tabId: number) {
-    this.gifRecorders.delete(tabId);
+  forget(tabId: number, sessionId?: string) {
+    if (sessionId === undefined || this.gifRecorders.get(tabId)?.sessionId === sessionId) {
+      this.gifRecorders.delete(tabId);
+    }
   }
 
-  async handle(tabId: number, args: ToolArgs<'gif_creator'>) {
+  async handle(tabId: number, args: ToolArgs<'gif_creator'>, sessionId = 'default') {
     const action = args.action;
     if (action === 'start_recording') {
       const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' });
       this.gifRecorders.set(tabId, {
         active: true,
+        sessionId,
         frames: [frameOf(shot, 900, 'Start recording')],
         chars: shot.dataUrl.length,
         missed: 0,
@@ -108,7 +113,7 @@ export class GifRecorder {
 
     if (action === 'stop_recording') {
       const rec = this.gifRecorders.get(tabId);
-      if (!rec) return { status: 'not_recording', frameCount: 0 };
+      if (!rec || rec.sessionId !== sessionId) return { status: 'not_recording', frameCount: 0 };
       const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' }).catch((err) => void rec.notes.add(withoutFrame(err)));
       if (this.gifRecorders.get(tabId) !== rec) return { status: 'not_recording', frameCount: 0 };
       if (shot) {
@@ -120,13 +125,13 @@ export class GifRecorder {
     }
 
     if (action === 'clear') {
-      this.gifRecorders.delete(tabId);
+      this.forget(tabId, sessionId);
       return { status: 'cleared', tabId };
     }
 
     if (action === 'export') {
       const rec = this.gifRecorders.get(tabId);
-      if (!rec || rec.frames.length === 0) {
+      if (!rec || rec.sessionId !== sessionId || rec.frames.length === 0) {
         throw new Error('No GIF frames recorded for this tab. Call start_recording first.');
       }
       await this.ensureOffscreen();
