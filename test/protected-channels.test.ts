@@ -30,6 +30,8 @@ const HTML = `<main><h1>Sign in</h1>
 
 let page: ReturnType<typeof openPage>;
 let cssRuleValue = '';
+let onMouseMove: (() => void) | null = null;
+const execCalls: { funcName?: string; args?: unknown[] }[] = [];
 const screen = new Screen();
 installCanvas();
 
@@ -37,10 +39,12 @@ const worker = await startWorker(({ fake, addTab, documentOf, tabs }) => {
   fake.scripting.executeScript = (async ({ target, ...injection }: Injection) => {
     if (!tabs.has(target.tabId)) throw new Error(`No tab with id: ${target.tabId}`);
     if (target.documentIds && !target.documentIds.includes(documentOf(target.tabId))) throw new Error('No document with this id');
+    execCalls.push({ funcName: injection.func?.name, args: injection.args });
     return executeIn(page, injection);
   }) as never;
   fake.tabs.create = async (props) => ({ ...addTab({ ...props, url: props.url && props.url !== 'about:blank' ? props.url : `${SITE}/login` }) });
-  fake.debugger.sendCommand = (async (_target: { tabId: number }, method: string) => {
+  fake.debugger.sendCommand = (async (_target: { tabId: number }, method: string, params?: Record<string, unknown>) => {
+    if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseMoved') onMouseMove?.();
     if (method === 'Page.getLayoutMetrics') return screen.layoutMetrics();
     if (method === 'Page.captureScreenshot') return { data: Buffer.from(screen.capture({})).toString('base64') };
     if (method === 'DOM.performSearch') return { searchId: 's1', resultCount: 1 };
@@ -72,6 +76,8 @@ beforeEach(async () => {
   await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot', allowedDomains: ['bank.example'] } });
   page = openPage(HTML, `${SITE}/login`, undefined, { bare: true });
   cssRuleValue = '';
+  onMouseMove = null;
+  execCalls.length = 0;
   for (const list of [toPages, toExtension]) list.length = 0;
   notifications.clear();
   for (const id of [...tabs.keys()]) {
@@ -314,4 +320,238 @@ test('workflow_recorder omits element and ancestor ids that contain a typed valu
   const stopped = await call(me, 'workflow_recorder', { action: 'stop', tabId });
   page.document.addEventListener = add;
   assert.equal(JSON.stringify(stopped).includes('SecretToken742'), false, `workflow_recorder leaked id: ${JSON.stringify(stopped)}`);
+});
+
+test('slot names, image alt, main names, and smart_act changedTo refusals are checked before truncation', async () => {
+  page = openPage(
+    `<main>
+      <label for="f1">Memorable phrase</label><input id="f1" name="f1">
+      <my-slot-btn id="slotHost100">${'s'.repeat(92)}${VALUE}</my-slot-btn>
+      <my-slot-btn id="slotHost140">${'r'.repeat(132)}${VALUE}</my-slot-btn>
+      <input id="imgBtn" type="image" alt="${'m'.repeat(90)}${VALUE}">
+      <button id="ariaBtn" aria-label="${'n'.repeat(90)}${VALUE}">x</button>
+      <button id="morphBtn">Morph</button>
+      <input id="morphField" type="text" aria-label="AliasField">
+    </main>`,
+    `${SITE}/login`,
+    {
+      '#f1': [10, 10, 120, 20],
+      '#slotHost100': [10, 40, 120, 20],
+      '#slotHost140': [10, 70, 120, 20],
+      '#slotBtn': [10, 40, 120, 20],
+      '#imgBtn': [10, 100, 120, 20],
+      '#ariaBtn': [10, 130, 120, 20],
+      '#morphBtn': [10, 160, 120, 20],
+      '#morphField': [10, 190, 120, 20],
+    },
+    { bare: true }
+  );
+  for (const [hostId, btnId] of [['#slotHost100', 'slotBtn'], ['#slotHost140', 'slotBtn140']] as const) {
+    const host = page.document.querySelector(hostId)!;
+    const sr = host.attachShadow({ mode: 'open' });
+    sr.innerHTML = `<button id="${btnId}"><slot></slot></button>`;
+  }
+  await fillIn();
+
+  const readOut = await call(me, 'read_page', { tabId });
+  const findSlot100 = await call(me, 'find', { tabId, query: 'sssss' });
+  const findSlot140 = await call(me, 'find', { tabId, query: 'rrrrr' });
+  const findAlt = await call(me, 'find', { tabId, query: 'mmmmm' });
+  const findAria = await call(me, 'find', { tabId, query: 'nnnnn' });
+  assert.deepEqual(
+    {
+      read_page: formsIn(readOut),
+      findSlot100: formsIn(findSlot100),
+      findSlot140: formsIn(findSlot140),
+      findAlt: formsIn(findAlt),
+      findAria: formsIn(findAria),
+    },
+    { read_page: [], findSlot100: [], findSlot140: [], findAlt: [], findAria: [] },
+    JSON.stringify({ readOut, findSlot100, findSlot140, findAlt, findAria })
+  );
+
+  // Also check page/input.ts labelTargets truncation in permission questions (alt and slotted button).
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'strict_ask' } });
+  const imgRef = (findAlt as { matches: { ref: string }[] }).matches[0].ref;
+  const askImg = call(me, 'computer', { tabId, action: 'left_click', ref: imgRef }).catch((e: Error) => e.message);
+  await settle();
+  const imgQueue = toExtension.findLast((m) => m.type === 'APPROVAL_QUEUE_UPDATED');
+  await worker.answer('deny');
+  await askImg;
+  assert.deepEqual(formsIn(imgQueue), [], `alt permission question leaked: ${JSON.stringify(imgQueue)}`);
+
+  const slotRef = (findSlot100 as { matches: { ref: string; role: string }[] }).matches.find((m) => m.role === 'button')!.ref;
+  const askSlot = call(me, 'computer', { tabId, action: 'left_click', ref: slotRef }).catch((e: Error) => e.message);
+  await settle();
+  const slotQueue = toExtension.findLast((m) => m.type === 'APPROVAL_QUEUE_UPDATED');
+  await worker.answer('deny');
+  await askSlot;
+  assert.deepEqual(formsIn(slotQueue), [], `slotted button permission question leaked: ${JSON.stringify(slotQueue)}`);
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot' } });
+
+  // smart_act click refusal: name mutates into a long string containing the typed value across the 100-char cut.
+  onMouseMove = () => {
+    page.document.querySelector('#morphBtn')!.textContent = `${'c'.repeat(90)}${VALUE}`;
+  };
+  const clickChangedErr = await call(me, 'smart_act', { tabId, instruction: 'click Morph' }).then(
+    () => '',
+    (e: Error) => e.message
+  );
+  assert.match(clickChangedErr, /changed to/, clickChangedErr);
+  assert.deepEqual(formsIn(clickChangedErr), [], `changedTo click refusal leaked: ${clickChangedErr}`);
+
+  // smart_act fill refusal: field aria-label mutates into a long string containing the typed value before filling.
+  onMouseMove = null;
+  let mutated = false;
+  const origExec = fake.scripting.executeScript;
+  fake.scripting.executeScript = (async (injection: Injection) => {
+    if (!mutated && injection.func?.name === 'fillControl') {
+      mutated = true;
+      page.document.querySelector('#morphField')!.setAttribute('aria-label', `${'f'.repeat(90)}${VALUE}`);
+    }
+    return origExec(...([injection] as unknown as []));
+  }) as never;
+  try {
+    const fillChangedErr = await call(me, 'smart_act', { tabId, instruction: 'fill AliasField with hello' }).then(
+      () => '',
+      (e: Error) => e.message
+    );
+    assert.match(fillChangedErr, /changed to/, fillChangedErr);
+    assert.deepEqual(formsIn(fillChangedErr), [], `changedTo fill refusal leaked: ${fillChangedErr}`);
+  } finally {
+    fake.scripting.executeScript = origExec;
+  }
+});
+
+test('smart_act name recheck succeeds when the element name holds [REDACTED]', async () => {
+  page = openPage(
+    `<main>
+      <label for="f1">Memorable phrase</label><input id="f1" name="f1">
+      <button id="bText">Confirm ${VALUE}</button>
+      <button id="bMasked">Proceed <span style="-webkit-text-security: disc">secret99</span></button>
+      <input id="bImg" type="image" alt="Submit ${VALUE}">
+      <my-redacted-btn id="bHost">Deploy ${VALUE}</my-redacted-btn>
+      <button id="bCut">Longbtn ${'q'.repeat(85)} ${VALUE}</button>
+      <input id="fRemark" type="text" aria-label="Remark ${VALUE}">
+    </main>`,
+    `${SITE}/login`,
+    {
+      '#f1': [10, 10, 120, 20],
+      '#bText': [10, 40, 120, 20],
+      '#bMasked': [10, 70, 120, 20],
+      '#bImg': [10, 100, 120, 20],
+      '#bHost': [10, 130, 120, 20],
+      '#bSlot': [10, 130, 120, 20],
+      '#bCut': [10, 160, 120, 20],
+      '#fRemark': [10, 190, 120, 20],
+    },
+    { bare: true }
+  );
+  const bHost = page.document.querySelector('#bHost')!;
+  const sr = bHost.attachShadow({ mode: 'open' });
+  sr.innerHTML = '<button id="bSlot"><slot></slot></button>';
+  // ShadowRoot in jsdom needs elementFromPoint for deepElementFromPoint to pierce into #bSlot.
+  (sr as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => sr.querySelector('#bSlot');
+  await fillIn();
+
+  for (const word of ['Confirm', 'Proceed', 'Submit', 'Deploy', 'Longbtn']) {
+    const out = await call(me, 'smart_act', { tabId, instruction: `click ${word}` });
+    assert.deepEqual(formsIn(out), [], `smart_act ${word} leaked: ${JSON.stringify(out)}`);
+  }
+
+  // Also works when permission asks the user and re-checks aim afterwards.
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'strict_ask' } });
+  const pending = call(me, 'smart_act', { tabId, instruction: 'click Confirm' });
+  await settle();
+  await worker.answer('allow_once');
+  const strictOut = await pending;
+  assert.deepEqual(formsIn(strictOut), [], `strict_ask smart_act leaked: ${JSON.stringify(strictOut)}`);
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot' } });
+
+  // Also works for filling a field whose label holds [REDACTED].
+  const fillOut = await call(me, 'smart_act', { tabId, instruction: 'fill Remark with hello' });
+  assert.deepEqual(formsIn(fillOut), [], `smart_act fill leaked: ${JSON.stringify(fillOut)}`);
+  assert.equal(inPage('#fRemark').value, 'hello');
+});
+
+test('screencast_stop answer is checked at exit without copying the video base64 through the page', async () => {
+  await fillIn();
+  const BIG_VIDEO = 'VklERU9fQllURVM='.repeat(500);
+  const { sendMessage } = fake.runtime;
+  fake.runtime.sendMessage = async (message: { type?: string }) => {
+    if (message.type === 'SCREENCAST_START') return { success: true };
+    if (message.type === 'SCREENCAST_STOP') {
+      return { success: true, base64: BIG_VIDEO, byteLength: 6000, width: 640, height: 480, frameCount: 5, durationMs: 250 };
+    }
+    return sendMessage(message as never);
+  };
+  try {
+    await call(me, 'capture_page', { tabId, mode: 'screencast_start' });
+    execCalls.length = 0;
+    const out = (await call(me, 'capture_page', { tabId, mode: 'screencast_stop', includeBase64: true })) as {
+      status: string;
+      mimeType: string;
+      base64: string;
+    };
+    assert.equal(out.status, 'screencast_stopped');
+    assert.equal(out.mimeType, 'video/webm');
+    assert.equal(out.base64, BIG_VIDEO);
+    const hideCalls = execCalls.filter((c) => c.funcName === 'hideInResult');
+    assert.ok(hideCalls.length >= 1, 'screencast_stop answer went through hideInResult');
+    const videoCheck = hideCalls.find((c) => (c.args?.[0] as { status?: string } | undefined)?.status === 'screencast_stopped');
+    assert.ok(videoCheck, `expected screencast_stop payload in hideInResult: ${JSON.stringify(hideCalls)}`);
+    assert.equal((videoCheck.args?.[0] as { base64?: string }).base64, '', 'video base64 must be detached before sending to page');
+  } finally {
+    fake.runtime.sendMessage = sendMessage;
+  }
+});
+
+test('smart_act error text with candidate lists is checked like an answer', async () => {
+  page = openPage(
+    `<main>
+      <label for="f1">Memorable phrase</label><input id="f1" name="f1">
+      <ul>
+        <li>Account ${'a'.repeat(50)} ${VALUE} <button id="p1">Pay</button></li>
+        <li>Account Other <button id="p2">Pay</button></li>
+      </ul>
+      <input id="alt1" type="image" alt="Choose ${'b'.repeat(45)} ${VALUE}">
+      <input id="alt2" type="image" alt="Choose Other">
+    </main>`,
+    `${SITE}/login`,
+    {
+      '#f1': [10, 10, 120, 20],
+      '#p1': [10, 40, 120, 20],
+      '#p2': [10, 70, 120, 20],
+      '#alt1': [10, 100, 120, 20],
+      '#alt2': [10, 130, 120, 20],
+    },
+    { bare: true }
+  );
+  await fillIn();
+
+  // Ambiguous candidates error ("fits 2 elements")
+  execCalls.length = 0;
+  const dupErr = await call(me, 'smart_act', { tabId, instruction: 'click Pay' }).then(
+    () => '',
+    (e: Error) => e.message
+  );
+  assert.match(dupErr, /fits 2 elements/, dupErr);
+  assert.deepEqual(formsIn(dupErr), [], `ambiguous candidates error leaked: ${dupErr}`);
+  assert.ok(
+    execCalls.some((c) => c.funcName === 'hideInResult' && typeof c.args?.[0] === 'string' && c.args[0].includes('fits 2 elements')),
+    'candidate list error text was checked by hideInResult at dispatcher exit'
+  );
+
+  // Nearest candidates error ("could not find ... The nearest:")
+  execCalls.length = 0;
+  const nearErr = await call(me, 'smart_act', { tabId, instruction: 'click Choose missingword' }).then(
+    () => '',
+    (e: Error) => e.message
+  );
+  assert.match(nearErr, /could not find.*The nearest:/, nearErr);
+  assert.deepEqual(formsIn(nearErr), [], `nearest candidates error leaked: ${nearErr}`);
+  assert.ok(
+    execCalls.some((c) => c.funcName === 'hideInResult' && typeof c.args?.[0] === 'string' && c.args[0].includes('The nearest:')),
+    'nearest candidates error text was checked by hideInResult at dispatcher exit'
+  );
 });
