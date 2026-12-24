@@ -467,10 +467,10 @@ export class InputTools {
     ) {
       let [x, y, label] = await this.resolveActionCoordinates(tabId, args);
       let occlusionInfo: NsmHitTest['occludedBy'];
+      let hitCheck: Awaited<ReturnType<InputTools['verifyHitTestForRef']>>;
 
       if (args.ref && action !== 'hover' && args.skipHitTest !== true && args.checkOcclusion !== false) {
-        const hitCheck = await this.verifyHitTestForRef(tabId, args.ref, x, y, Boolean(chosen));
-        if (chosen) assertReached(chosen, hitCheck);
+        hitCheck = await this.verifyHitTestForRef(tabId, args.ref, x, y, Boolean(chosen));
         if (hitCheck?.recenteredPoint) {
           [x, y] = hitCheck.recenteredPoint;
         }
@@ -485,7 +485,9 @@ export class InputTools {
         }
       }
 
+      // A switched off button can let the click through: that it is off says more than what lies behind it.
       const warning = await this.assertUsable(tabId, x, y, args.ref, action !== 'hover');
+      if (chosen && action !== 'hover') assertReached(chosen, hitCheck);
       const modifiers = parseModifiers(args.modifiers);
       const holdSec = action === 'long_press' ? Math.min(10, Math.max(0.1, Number(args.duration || 1))) : 0;
 

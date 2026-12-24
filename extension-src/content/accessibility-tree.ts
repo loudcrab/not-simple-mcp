@@ -391,17 +391,19 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return offsetWidth > 1 && offsetHeight > 1 && pointerEvents !== 'none';
   }
 
+  const FIELDS = 'input:not([type="hidden"]), select, textarea';
+
   /** A transparent field over what the page draws for it. A click on the drawing is a click on the field. */
   function isDrawingOf(field: Element, drawn: Element): boolean {
-    if (!matches(field, 'input, select, textarea') || window.getComputedStyle(field).opacity !== '0') return false;
+    if (!matches(field, FIELDS) || window.getComputedStyle(field).opacity !== '0') return false;
     const label = field.closest('label');
     const [over, under] = [field.getBoundingClientRect(), middleOf(drawn)];
     const isOver = under.x >= over.left && under.x <= over.right && under.y >= over.top && under.y <= over.bottom;
     const box = label ?? field.parentElement;
     if (!box?.contains(drawn) || !(isOver || label)) return false;
+    if (getLabel(field) === getLabel(drawn)) return true;
     // Not one field over a whole form.
-    const others = [...box.querySelectorAll('a, button, input, select, textarea, [role], [tabindex]')].filter((el) => el !== field && !el.contains(drawn) && !drawn.contains(el));
-    return getLabel(field) === getLabel(drawn) || others.length === 0;
+    return ![...box.querySelectorAll(`a, button, ${FIELDS}, [role], [tabindex]`)].some((el) => el !== field && !el.contains(drawn) && !drawn.contains(el));
   }
 
   function isInteractive(el: Element) {
@@ -572,7 +574,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       if (el.tagName !== 'LABEL') continue;
       if ((el as HTMLLabelElement).control === target || (el.contains(target) && !matches(target, 'a, button, input, select, textarea'))) return true;
     }
-    return isDrawingOf(hit, target);
+    // Bare words between the tags of a component are drawn in a slot of its button.
+    const words = pageShadowRootOf(hit)?.querySelector('slot:not([name])');
+    return Boolean(words && reaches(target, words)) || isDrawingOf(hit, target);
   }
 
   function isRelatedInteractiveTarget(target: Element, hit: Element) {
@@ -742,6 +746,14 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         if (el.checkVisibility?.({ opacityProperty: true }) !== false) return false;
         // Faded out, or in a part that is not drawn.
         return isOnScreen || !el.checkVisibility() || (!transparent.has(el) && window.getComputedStyle(el).pointerEvents === 'none');
+      }
+
+      /** The page's own drawing of a field stands for both. */
+      function isRepeated(item: NsmFindItem, i: number): boolean {
+        if (!item.name || !transparent.has(elementOf(item))) return false;
+        // shortcut: a drawing is one of the four before or after its field, look further when a page has it elsewhere
+        const near = items.slice(Math.max(0, i - 4), i + 5);
+        return near.some((other) => other !== item && other.name === item.name && isInteractive(elementOf(other)) && isDrawingOf(elementOf(item), elementOf(other)));
       }
 
       const elementOf = ({ ref }: NsmFindItem) => window.__nsmElementMap[ref].deref() as Element;
@@ -940,9 +952,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         ...(truncated ? { truncated } : {}),
         scroll: [Math.round(window.scrollX), Math.round(window.scrollY)],
       };
-      // The page's own drawing of a field stands for both.
-      const isRepeated = (item: NsmFindItem) => item.name && transparent.has(elementOf(item)) && items.some((other) => other !== item && other.name === item.name && isInteractive(elementOf(other)) && isDrawingOf(elementOf(item), elementOf(other)));
-      if (findDataMode) result.items = transparent.size ? items.filter((item) => !isRepeated(item)) : items;
+      if (findDataMode) result.items = transparent.size ? items.filter((item, i) => !isRepeated(item, i)) : items;
       if (snapshotMapMode) result.refSignatures = refSignatures;
       return result;
     } catch (err) {

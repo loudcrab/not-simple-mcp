@@ -309,6 +309,9 @@ test('a control that is drawn by the page itself, or only when the pointer comes
     '<div><button id="drawn">City</button><select id="field" aria-label="City" style="opacity:0"></select></div>',
     '<label><input id="field" type="checkbox" style="opacity:0"><span id="drawn" role="checkbox" aria-label="City" aria-checked="false"></span>City</label>',
     '<div><button id="drawn">City</button><input id="field" type="file" style="opacity:0"></div>',
+    '<div><button id="drawn">City <img alt="open"></button><input id="field" type="checkbox" aria-label="City" style="opacity:0"><button id="next">Street</button><input type="checkbox" aria-label="Street" style="opacity:0"></div>',
+    // What the form sends for a box that is not ticked.
+    '<div><input type="hidden" name="c" value="0"><button id="drawn">City</button><input id="field" type="checkbox" aria-label="City" style="opacity:0"></div>',
   ]) assert.equal(await meant(html, 'click City', { layout: at }), 'drawn', html);
 });
 
@@ -328,6 +331,8 @@ test('nothing is pressed when the click would get to something else, and the err
     [`<div>${save}<input id="over" aria-label="Save"></div>`, /<input#over> "Save"/],
     // Another button in the middle of what is meant.
     ['<a id="save" href="/a">Anna <button id="over">Delete</button></a>', /<button#over> "Delete"/, 'click Anna'],
+    // A button that is off says so, also when a click goes through it.
+    [`<div id="over"><button id="save" disabled style="pointer-events:none">Save</button></div>`, /which is disabled/],
     ['<label id="over">I agree to the <a id="save" href="/t" style="pointer-events:none">terms</a><input type="checkbox"></label>', /<label#over>/, 'click terms'],
     [`${save}<div id="over"></div>`, /pressed nothing/, 'right-click Save'],
     [`${save}<div id="over"></div>`, /pressed nothing/, 'double-click Save'],
@@ -344,19 +349,20 @@ test('nothing is pressed when the click would get to something else, and the err
     ['<input id="save" type="checkbox" aria-label="Save"><label id="over" for="save">Save</label>'],
     ['<label id="over">Dark <span id="save" role="switch" aria-label="Save" style="pointer-events:none"></span><input type="checkbox"></label>'],
     [`<div>${save}<input id="over" type="file" style="opacity:0"></div>`],
+    [`<div>${save}<input type="hidden"><input id="over" type="file" style="opacity:0"></div>`],
   ]) {
     const { done, clicks } = press(html, at, instruction);
     await done;
     assert.equal(clicks().length, 1, html);
   }
   // In a component the text is handed over to the button, whether the page can look into it or not.
-  for (const mode of ['open', 'closed'] as const) {
-    const { done, clicks } = press('<x-button><span id="over">Save</span></x-button>', at, 'click Save', ({ document }) => {
-      document.querySelector('x-button')!.attachShadow({ mode }).innerHTML = '<button id="save" aria-label="Save"><slot></slot></button>';
+  for (const mode of ['open', 'closed'] as const) for (const inside of ['<span id="over">Save</span>', 'Save']) {
+    const { done, clicks } = press(`<x-button>${inside}</x-button>`, { ...at, 'x-button': [0, 0, 100, 20] }, 'click Save', ({ document }) => {
+      document.querySelector('x-button')!.attachShadow({ mode }).innerHTML = '<button aria-label="Close"><slot name="icon"></slot></button><button id="save" aria-label="Save"><slot></slot></button>';
       document.defaultView!.customElements.define('x-button', class extends document.defaultView!.HTMLElement {});
     });
     await done;
-    assert.equal(clicks().length, 1, mode);
+    assert.equal(clicks().length, 1, `${mode} ${inside}`);
   }
   // The middle of a link over two lines lies between its parts.
   const lines = press('<p id="text">Read <a id="save" href="/a">the whole story</a></p>', { '#save': [0, 0, 300, 40], '#text': [0, 0, 300, 40] }, 'click the whole story', (page) => {
