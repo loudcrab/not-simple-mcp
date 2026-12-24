@@ -82,7 +82,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   window.__nsmFrames = () =>
     [...document.querySelectorAll<HTMLIFrameElement>('iframe, frame')]
       .filter((frame) => isVisible(frame) && frame.offsetWidth > 1 && frame.offsetHeight > 1)
-      .map((frame) => (/^https?:/.test(frame.src) ? frame.src.replace(/[?#].*$/, '').slice(0, 100) : 'a frame without an address'));
+      .map((frame) => (/^https?:/.test(frame.src) ? hideProtected(frame.src.replace(/[?#].*$/, '')).slice(0, 100) : 'a frame without an address'));
 
   /** The box an element is drawn in, or null. innerText of what is not drawn is all of its text. */
   function boxOf(el: Element): Element | null {
@@ -636,7 +636,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
         ref: hitRef,
         tagName: hit.tagName ? hit.tagName.toLowerCase() : 'unknown',
         id: idOf(hit),
-        className: typeof hit.className === 'string' ? hit.className.trim().slice(0, 100) : '',
+        className: typeof hit.className === 'string' ? hideProtected(hit.className.trim()).slice(0, 100) : '',
         role: getRole(hit),
         text: hit === window.__nsmPanels ? 'a panel of this extension' : getLabel(hit).slice(0, 80),
         position: st.position,
@@ -835,10 +835,11 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
               line += ` value="[REDACTED]"`;
               itemValue = '[REDACTED]';
             } else {
-              const shown =
+              const shown = hideProtected(
                 el instanceof HTMLSelectElement
                   ? [...el.selectedOptions].map((option) => (option.textContent || '').replace(/\s+/g, ' ').trim()).join(', ')
-                  : String(el.value);
+                  : String(el.value)
+              );
               line += ` value="${shown.slice(0, 80).replace(/"/g, '\\"')}"`;
               itemValue = shown.slice(0, 100);
             }

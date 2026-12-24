@@ -140,13 +140,16 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
     findAll('a[href]').forEach((a) => {
       const href = toAbs(a.getAttribute('href'));
       if (!href || href.startsWith('javascript:') || href.startsWith('mailto:') || seen.has(href)) return;
-      if (lPat && !href.toLowerCase().includes(lPat) && !textOf(a).toLowerCase().includes(lPat)) {
+      const shownHref = window.__nsmHideProtected?.(href) ?? href;
+      const shownText = textOf(a);
+      if (lPat && !shownHref.toLowerCase().includes(lPat) && !shownText.toLowerCase().includes(lPat)) {
         return;
       }
       seen.add(href);
+      const rawLabel = shownText || (window.__nsmHideProtected?.(a.getAttribute('aria-label') || '') ?? (a.getAttribute('aria-label') || ''));
       links.push({
-        text: (textOf(a) || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 140),
-        url: href,
+        text: rawLabel.replace(/\s+/g, ' ').trim().slice(0, 140),
+        url: shownHref,
       });
     });
     links = first('links', links, 120);
@@ -305,6 +308,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         .trim();
     }
 
+    markdown = window.__nsmHideProtected?.(markdown) ?? markdown;
     if (markdown.length > limit) {
       markdown = `${markdown.slice(0, limit)}\n\n...[truncated, ${markdown.length} characters in all]`;
     }
@@ -434,7 +438,8 @@ export function extractSerp(eng: string, limit: number) {
 }
 
 export function previewForSearch(toks: string[]) {
-  const bodyText = window.__nsmTextOf(document.body).replace(/\s+/g, ' ');
+  const rawBody = window.__nsmTextOf(document.body).replace(/\s+/g, ' ');
+  const bodyText = window.__nsmHideProtected?.(rawBody) ?? rawBody;
   const headings = Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3'))
     .map((h) => window.__nsmRedactText?.(h, h.innerText) ?? h.innerText)
     .join(' | ');

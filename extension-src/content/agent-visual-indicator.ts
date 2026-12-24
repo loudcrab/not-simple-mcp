@@ -13,7 +13,7 @@ import type {
   StickerSessionResult,
 } from '../shared/messages.ts';
 import { ClickGuard } from '../shared/click-guard.ts';
-import { redactText } from '../shared/sensitive.ts';
+import { hideProtected, redactText } from '../shared/sensitive.ts';
 
 declare global {
   interface Window {
@@ -1484,7 +1484,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
         element: {
           tagName: elNode.tagName.toLowerCase(),
           id: idOf(elNode),
-          className: typeof elNode.className === 'string' ? elNode.className.slice(0, 160) : '',
+          className: typeof elNode.className === 'string' ? hideProtected(elNode.className).slice(0, 160) : '',
           selector: buildCssPath(elNode),
           text: redactText(elNode, elNode.innerText || elNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240),
           ariaLabel: elNode.getAttribute?.('aria-label') || '',
@@ -1713,7 +1713,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
           selector: buildCssPath(target),
           tagName: target.tagName.toLowerCase(),
           elementId: idOf(target),
-          className: typeof target.className === 'string' ? target.className.slice(0, 120) : '',
+          className: typeof target.className === 'string' ? hideProtected(target.className).slice(0, 120) : '',
           text: redactText(target, target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160),
           coordinate: [x, y],
           rect: {

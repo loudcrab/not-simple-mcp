@@ -156,3 +156,113 @@ test('typed values in URLs are hidden across canonical percent encoding, mixed-c
   );
   assert.ok(JSON.stringify(tabsOut5).includes('&keep=1#end'), 'keeps the surrounding URL intact');
 });
+
+test('visible iframe URLs are checked before truncation in read_page, find, get_page_text, wait_for, and session_trace', async () => {
+  await fillIn();
+  const iframe = page.document.createElement('iframe');
+  iframe.setAttribute('src', `${SITE}/${'a'.repeat(65)}/${encodeURIComponent(VALUE)}`);
+  Object.defineProperty(iframe, 'offsetWidth', { value: 200 });
+  Object.defineProperty(iframe, 'offsetHeight', { value: 100 });
+  page.document.body.append(iframe);
+
+  const readOut = await call(me, 'read_page', { tabId });
+  const findOut = await call(me, 'find', { tabId, query: 'Go' });
+  const textOut = await call(me, 'get_page_text', { tabId });
+  const waitErr = await call(me, 'wait_for', { tabId, selector: '#missing', timeoutMs: 500 }).catch((e: Error) => e.message);
+  const traceOut = await call(me, 'session_trace', { action: 'export_jsonl' });
+
+  const extra = ['Zo%C3%AB'];
+  const leaks = {
+    read_page: formsIn(readOut, extra),
+    find: formsIn(findOut, extra),
+    get_page_text: formsIn(textOut, extra),
+    wait_for: formsIn(waitErr, extra),
+    session_trace: formsIn(traceOut, extra),
+  };
+  assert.deepEqual(
+    leaks,
+    { read_page: [], find: [], get_page_text: [], wait_for: [], session_trace: [] },
+    JSON.stringify({ leaks, notShown: (readOut as { notShown?: string }).notShown, waitErr })
+  );
+});
+
+test('extract_markdown checks content before maxChars truncation', async () => {
+  await fillIn();
+  inPage('#echo').textContent = `ECHO_HERE_${VALUE}`;
+  const fullMd = ((await call(me, 'extract_markdown', { tabId, mode: 'markdown', maxChars: 500 })) as { markdown: string }).markdown;
+  const pos = fullMd.indexOf('ECHO_HERE_');
+  const mdOut = await call(me, 'extract_markdown', { tabId, mode: 'markdown', maxChars: pos + 'ECHO_HERE_'.length + 10 });
+  assert.deepEqual(formsIn(mdOut), [], `extract_markdown leaked: ${JSON.stringify(mdOut)}`);
+});
+
+test('extract_markdown linkPattern matches only checked link hrefs and checks aria-label before truncation', async () => {
+  await fillIn();
+  inPage('#link').setAttribute('href', `${SITE}/go?q=${encodeURIComponent(VALUE)}`);
+  const linksOracle = (await call(me, 'extract_markdown', { tabId, mode: 'links', linkPattern: 'lamp' })) as { links: unknown[] };
+  assert.equal(linksOracle.links.length, 0, `linkPattern matched hidden value: ${JSON.stringify(linksOracle)}`);
+
+  inPage('#link').textContent = '';
+  inPage('#link').setAttribute('href', `${SITE}/plain`);
+  inPage('#link').setAttribute('aria-label', `${'a'.repeat(130)}${VALUE}`);
+  const linksAria = await call(me, 'extract_markdown', { tabId, mode: 'links' });
+  assert.deepEqual(formsIn(linksAria), [], `link aria-label truncated mid-secret: ${JSON.stringify(linksAria)}`);
+});
+
+test('a11y_seo_audit checks image src before cutting it at 60 characters', async () => {
+  await fillIn();
+  inPage('#pic').setAttribute('src', `${SITE}/${'b'.repeat(20)}/${encodeURIComponent(VALUE)}`);
+  const a11yOut = await call(me, 'a11y_seo_audit', { tabId });
+  assert.deepEqual(formsIn(a11yOut, ['Zo%C3%AB']), [], `a11y_seo_audit leaked: ${JSON.stringify((a11yOut as { issues: unknown[] }).issues)}`);
+});
+
+test('read_page checks ordinary field values before cutting them at 80 characters', async () => {
+  await fillIn();
+  inPage('#note').value = `${'y'.repeat(70)}${VALUE}`;
+  const treeOut = await call(me, 'read_page', { tabId });
+  assert.deepEqual(formsIn(treeOut), [], `read_page ordinary textarea leaked: ${JSON.stringify(treeOut)}`);
+});
+
+test('inspect_element attributes, disabled button names, and split page text are checked before truncation', async () => {
+  await fillIn();
+  inPage('#echo').setAttribute('data-info', `${'z'.repeat(110)}${VALUE}`);
+  const inspected = await call(me, 'inspect_element', { tabId, selector: '#echo' });
+  assert.deepEqual(formsIn(inspected), [], `inspect_element attribute leaked: ${JSON.stringify(inspected)}`);
+
+  const disabledBtn = page.document.createElement('button');
+  disabledBtn.id = 'offbtn';
+  disabledBtn.disabled = true;
+  disabledBtn.setAttribute('aria-label', `${'w'.repeat(50)}${VALUE}`);
+  page.document.body.append(disabledBtn);
+  const readOff = await call(me, 'read_page', { tabId });
+  const refMatch = /\[(\w+)\]/.exec(String((readOff as { pageContent: string }).pageContent).split('\n').find((l) => l.includes('wwwww')) || '');
+  assert.ok(refMatch, 'found disabled button ref');
+  const clickErr = await call(me, 'computer', { tabId, action: 'left_click', ref: refMatch[1] }).catch((e: Error) => e.message);
+  assert.deepEqual(formsIn(clickErr), [], `disabled button error leaked: ${clickErr}`);
+
+  // Secret split across two inline elements read together and cut right through the value.
+  inPage('#echo').innerHTML = `<span>${'p'.repeat(40)}Zoë &amp; 77</span><span>/quiet lamp</span>`;
+  const textCut = await call(me, 'get_page_text', { tabId, max_chars: 65 });
+  assert.deepEqual(formsIn(textCut), [], `get_page_text truncated mid-secret: ${JSON.stringify(textCut)}`);
+});
+
+test('workflow_recorder omits element and ancestor ids that contain a typed value', async () => {
+  const listeners = new Map<string, (event: object) => void>();
+  page.chrome.runtime.sendMessage = async (m) => void (await ask(m as { type: string }, { url: `${SITE}/login`, tab: tabs.get(tabId) }));
+  const add = page.document.addEventListener;
+  page.document.addEventListener = (type: string, listener: never) => void listeners.set(type, listener);
+  await fillIn('SecretToken742');
+  inPage('#go').setAttribute('id', 'btn-SecretToken742');
+  const wrap = page.document.createElement('div');
+  wrap.setAttribute('id', 'box-SecretToken742');
+  const childBtn = page.document.createElement('button');
+  childBtn.textContent = 'Continue';
+  wrap.append(childBtn);
+  page.document.body.append(wrap);
+  await call(me, 'workflow_recorder', { action: 'start', tabId });
+  listeners.get('click')?.({ isTrusted: true, target: inPage('#go'), detail: 1 });
+  listeners.get('click')?.({ isTrusted: true, target: childBtn, detail: 1 });
+  await settle();
+  const stopped = await call(me, 'workflow_recorder', { action: 'stop', tabId });
+  page.document.addEventListener = add;
+  assert.equal(JSON.stringify(stopped).includes('SecretToken742'), false, `workflow_recorder leaked id: ${JSON.stringify(stopped)}`);
+});

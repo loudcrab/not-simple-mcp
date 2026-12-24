@@ -32,7 +32,8 @@ export function readVisibleText(limit: number) {
   const root = window.__nsmMainPart();
   const texts = window.__nsmTexts(root);
   const lengthOf = (parts: [Element, string][]) => parts.reduce((sum, [, part]) => sum + part.length, 0);
-  const text = window.__nsmTextOf(root, texts).replace(/\n{3,}/g, '\n\n').trim();
+  const raw = window.__nsmTextOf(root, texts).replace(/\n{3,}/g, '\n\n').trim();
+  const text = window.__nsmHideProtected?.(raw) ?? raw;
   return {
     title: document.title,
     url: location.href,
