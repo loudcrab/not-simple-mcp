@@ -286,7 +286,7 @@ export async function extractPageStructured(tabId: number, args: ExtractArgs = {
 
 /** Reads the results of a search page. A page nothing can be read from is an error: the agent must not take it for "nothing found". */
 /** The engines are not asked about, and some have an address for each country. */
-const nameOfEngine = (url: string) => hostOf(url).split('.').at(-2);
+const nameOfEngine = (url: string) => /([^.]+)\.(?:com?\.[a-z]{2}|[a-z]+)$/.exec(hostOf(url))?.[1];
 
 async function readSerp(assertLed: (url: string) => void, tabId: number, engine: string, searchUrl: string, maxResults: number) {
   let serp: ReturnType<typeof extractSerp> | undefined;

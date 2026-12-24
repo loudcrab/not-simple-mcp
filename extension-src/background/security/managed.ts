@@ -20,8 +20,21 @@ export function lockedBy(rules: ManagedRules): LockedSettings {
   };
 }
 
-/** `*.site.example` still names a site, `*` and `*.com` do not. */
-const namesSite = (pattern: string) => !pattern.includes('*') || /^\*\.[^*]*[^*.]\.[^*]+$/.test(pattern);
+/** Second-level public labels under two-letter country TLDs (co.uk, com.br, org.uk, etc.). */
+const PUBLIC_SECOND = new Set([
+  'ac', 'ad', 'asso', 'biz', 'co', 'com', 'ed', 'edu', 'firm', 'gen', 'go', 'gob', 'gouv', 'gov', 'gr',
+  'id', 'in', 'ind', 'inf', 'info', 'lg', 'ltd', 'me', 'mil', 'ne', 'net', 'nom', 'or', 'org', 'plc', 'pp', 'pro', 'res', 'sch', 'tm', 'web',
+]);
+
+/** `*.site.example` and `*.site.co.uk` still name a site; `*`, `*.com`, `*.co.uk` and `*.com.br` do not. */
+const namesSite = (pattern: string) => {
+  if (!pattern.includes('*')) return true;
+  const host = pattern.toLowerCase().replace(/^[^/]*:\/\//, '').split('/')[0].replace(/\.$/, '');
+  if (!host.startsWith('*.') || host.slice(2).includes('*')) return false;
+  const labels = host.slice(2).split('.');
+  if (labels.length < 2 || labels.some((label) => !label)) return false;
+  return !(labels.length === 2 && labels[1].length === 2 && PUBLIC_SECOND.has(labels[0]));
+};
 
 export function tighten(own: SecuritySettings, locked: LockedSettings): SecuritySettings {
   const allowed = (...switches: (keyof SecuritySettings)[]) =>
