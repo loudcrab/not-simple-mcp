@@ -501,3 +501,30 @@ test('a recorded click is found again by its label, however long the name', asyn
   await say(`click ${step.label}`);
   assert.equal(clicks().length, 1);
 });
+
+test('smart_act and computer click a button under the Stop pill instead of hitting the pill', async () => {
+  const layout: Record<string, [number, number, number, number]> = {
+    '#next': [450, 300, 100, 40],
+    '#nsm-agent-shadow-host': [400, 300, 300, 44],
+  };
+  const { call, clicks, document, page } = openBrowser('<button id="next">Next</button><div id="nsm-agent-shadow-host"></div>', { layout });
+  const host = document.getElementById('nsm-agent-shadow-host')!;
+  page.runIn('ISOLATED', () => {
+    const h = window.document.getElementById('nsm-agent-shadow-host')!;
+    window.__nsmPanels = h;
+    window.__nsmClearStopPill = (x: number, y: number) => {
+      const r = h.getBoundingClientRect();
+      if (r.width > 0 && x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) h.removeAttribute('id');
+    };
+  });
+
+  await call('smart_act', { instruction: 'click Next' });
+  assert.equal(host.id, '');
+  assert.equal(clicks().length, 1);
+
+  host.id = 'nsm-agent-shadow-host';
+  const out = (await call('computer', { action: 'left_click', ref: page.refOf('#next') })) as { occlusionWarning?: string };
+  assert.equal(host.id, '');
+  assert.equal(out.occlusionWarning, undefined);
+  assert.equal(clicks().length, 2);
+});

@@ -197,6 +197,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       #nsm-stop-container.dock-top.active {
         transform: translateX(-50%) translateY(0);
       }
+      #nsm-stop-container.nsm-passthrough {
+        pointer-events: none !important;
+      }
       #nsm-trace-pill {
         position: fixed;
         top: 12px;
@@ -610,12 +613,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const moveBtn = el('button', 'nsm-mini-icon-btn', '↑');
     moveBtn.id = 'nsm-stop-move-btn';
     nameIcon(moveBtn, tr('page_move_top'));
-    moveBtn.addEventListener('click', () => {
-      stopDockedTop = !stopDockedTop;
-      stopContainer.classList.toggle('dock-top', stopDockedTop);
-      moveBtn.textContent = stopDockedTop ? '↓' : '↑';
-      nameIcon(moveBtn, stopDockedTop ? tr('page_move_bottom') : tr('page_move_top'));
-    });
+    moveBtn.addEventListener('click', () => setStopDockedTop(!stopDockedTop));
     const stopBtn = el('button', 'nsm-stop-btn', tr('page_stop_btn'));
     stopBtn.id = 'nsm-stop-btn';
     stopBtn.addEventListener('click', () => {
@@ -1764,8 +1762,60 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     window.addEventListener('keydown', onKey, true);
   }
 
+  let passthroughTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearStopPassthrough = () => {
+    if (passthroughTimer) {
+      clearTimeout(passthroughTimer);
+      passthroughTimer = null;
+    }
+    stopContainer?.classList.remove('nsm-passthrough');
+  };
+
+  function setStopDockedTop(top: boolean, instant = false) {
+    stopDockedTop = top;
+    if (!stopContainer) return;
+    if (instant) stopContainer.style.transition = 'none';
+    stopContainer.classList.toggle('dock-top', stopDockedTop);
+    const moveBtn = stopContainer.querySelector<HTMLElement>('#nsm-stop-move-btn');
+    if (moveBtn) {
+      moveBtn.textContent = stopDockedTop ? '↓' : '↑';
+      nameIcon(moveBtn, stopDockedTop ? tr('page_move_bottom') : tr('page_move_top'));
+    }
+    if (instant) {
+      void stopContainer.offsetHeight;
+      requestAnimationFrame(() => {
+        stopContainer.style.transition = '';
+      });
+    }
+  }
+
+  /** Moves the Stop pill to the opposite edge if an agent action lands on it; falls back to brief passthrough in tiny viewports. */
+  function dodgeStopPill(points: [number, number][]) {
+    if (!stopContainer || !stopContainer.classList.contains('active') || points.length === 0) return;
+    const overlaps = () => {
+      const r = stopContainer.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && points.some(([px, py]) => px >= r.left - 8 && px <= r.right + 8 && py >= r.top - 8 && py <= r.bottom + 8);
+    };
+    if (!overlaps()) return;
+    setStopDockedTop(!stopDockedTop, true);
+    if (!overlaps()) {
+      clearStopPassthrough();
+      return;
+    }
+    // Tiny viewport or drag spanning both edges: let the click pass through until mouseup.
+    stopContainer.classList.add('nsm-passthrough');
+    if (passthroughTimer) clearTimeout(passthroughTimer);
+    window.addEventListener('mouseup', clearStopPassthrough, { capture: true, once: true });
+    passthroughTimer = setTimeout(() => {
+      window.removeEventListener('mouseup', clearStopPassthrough, true);
+      clearStopPassthrough();
+    }, 1000);
+  }
+  window.__nsmClearStopPill = (x: number, y: number) => dodgeStopPill([[x, y]]);
+
   function showIndicators(label?: string, accentColor?: string) {
     ensureShadowHost();
+    clearStopPassthrough();
     if (accentColor) applyAccentColor(accentColor);
     startAudioKeepalive();
     updateTabFavicon(currentAccent);
@@ -1784,6 +1834,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     stopAudioKeepalive();
     restoreTabFavicon();
     if (!glowBorder) return;
+    clearStopPassthrough();
     glowBorder.classList.remove('active');
     stopContainer.classList.remove('active');
     cursorEl.classList.remove('visible');
@@ -1886,6 +1937,10 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     if (msg.type === 'CURSOR_ACTION') {
       showIndicators(msg.statusText, msg.accentColor);
       const { action, x, y, startX, startY, label, agentName } = msg;
+      const targets: [number, number][] = [];
+      if (typeof x === 'number' && typeof y === 'number') targets.push([x, y]);
+      if (action === 'drag' && typeof startX === 'number' && typeof startY === 'number') targets.push([startX, startY]);
+      dodgeStopPill(targets);
       (async () => {
         if (action === 'drag' && typeof startX === 'number' && typeof startY === 'number') {
           await animateCursorTo(startX, startY, { label: label || 'Drag', agentName });
