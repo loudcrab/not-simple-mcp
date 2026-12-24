@@ -196,7 +196,7 @@ for (const shell of ['powershell', 'pwsh']) {
         assert.ok(!res.out.includes(DONE), res.out);
         assert.equal(res.npm.at(-1), step);
         assert.deepEqual(snapshot(s.home), before);
-        const flat = res.out.replace(/\r?\n\s*\|\s*/g, ' ');
+        const flat = res.out.replace(/\x1b\[[0-9;]*m/g, '').replace(/\r?\n\s*\|\s*/g, ' ');
         if (step === 'run zip' || step === 'test') {
           assert.match(flat, /extension\/ and mcp-server\/dist\/ already contain the new build/, `${step}: ${res.out}`);
         } else if (step === 'run build') {
