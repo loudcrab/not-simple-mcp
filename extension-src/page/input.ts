@@ -284,7 +284,7 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
         const found = el.closest(selector);
         if (!found) return [];
         if (part !== 'dialog') return [part];
-        const title = dialogTitle(found).slice(0, 80);
+        const title = dialogTitle(found);
         return [title ? `dialog "${title}"` : 'dialog'];
       }),
     ].join(', ');

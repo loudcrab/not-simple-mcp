@@ -174,13 +174,14 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   const { urls = [] } = context;
   const site = [...new Set(urls.map(hostOf).filter(Boolean))].join(', ');
   const place = site || t('ask_page');
-  const names = (context.pressed?.length ? context.pressed : (context.fields ?? [])).flatMap((one) => (one?.name ? [`"${one.name}" (${one.at})`] : []));
+  const shownAt = (at: string) => at.replace(/dialog "(.+)"$/, (_, title: string) => `dialog "${cut(title)}"`);
+  const names = (context.pressed?.length ? context.pressed : (context.fields ?? [])).flatMap((one) => (one?.name ? [`"${one.name}" (${shownAt(one.at)})`] : []));
   const target = names.length ? names.join(' | ') : context.targetLabel && `"${context.targetLabel}"`;
   /** The whole call, for a person to read. */
   const theCall = (shown = args) =>
     [`tool=${toolName}${args.action ? ` action=${args.action}` : ''}${target ? ` target=${target}` : ''}`, listed(shown, context)].filter(Boolean).join('\n');
   // An answer holds for exactly what was asked, unless the question itself speaks of more.
-  const ask = (reason: string, summary: string, detail: unknown, covers: string | string[] = `${summary}\n${detail}`): Classification => ({
+  const ask = (reason: string, summary: string, detail: unknown, covers: string | string[] = JSON.stringify(['ask', summary, String(detail ?? '')])): Classification => ({
     tier: 'sensitive',
     reason,
     summary,
@@ -267,7 +268,12 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     const { files: contents, paths } = args as { files?: { name?: string }[]; paths?: string[] };
     const picture = [args.filename, args.base64Data ? sizeOf(args.base64Data) : args.imageId].filter(Boolean).join(', ');
     const files = contents?.map((f) => f.name).join(', ') || paths?.join(', ') || picture || 'image';
-    return ask('Uploading file or image from host/memory to web page', t('ask_upload', { place, files: cut(files) }), listed(args), `${toolName}\n${args.base64Data ?? args.imageId ?? files}`);
+    return ask(
+      'Uploading file or image from host/memory to web page',
+      t('ask_upload', { place, files: cut(files) }),
+      listed(args),
+      JSON.stringify([toolName, args.base64Data ?? args.imageId ?? files])
+    );
   }
 
   if (toolName === 'read_network_body' && settings.confirmNetworkBody) {
@@ -285,8 +291,8 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     const isRead = /^(?:get|export)_/.test(String(act));
     const key = isRead ? undefined : /_cookie$/.test(String(act)) ? args.name : args.key;
     const summary = t('ask_storage', { act: `${act}${key ? `: ${cut(key)}` : ''}${args.includeSecrets ? `, ${t('ask_secrets')}` : ''}`, place });
-    const where = [act, args.storageType === 'session' ? 'session' : 'local', args.url, args.path, key].join('\n');
-    return ask('Accessing or modifying browser cookies / web storage', summary, listed(args), isRead ? summary : act === 'import_state' ? undefined : where);
+    const where = JSON.stringify(['storage', act, args.storageType === 'session' ? 'session' : 'local', args.url ?? null, args.path ?? null, key ?? null]);
+    return ask('Accessing or modifying browser cookies / web storage', summary, listed(args), isRead ? JSON.stringify(['storage_read', summary]) : act === 'import_state' ? undefined : where);
   }
 
   const isRead = /^(?:list|search)_/.test(act || 'list_all_tabs');
@@ -299,7 +305,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
   if (toolName === 'tabs_manage_mcp' && act === 'adopt_tab' && settings.confirmAdoptTab) {
     const [summary, tab] = [context.summary || toolName, `tabId=${args.tabId}`];
     // The answer is about the tab, whatever the agent says it wants it for.
-    return ask('Adopting an existing user tab into agent session group', summary, [context.detail, tab].filter(Boolean).join('\n'), `${summary}\n${tab}`);
+    return ask('Adopting an existing user tab into agent session group', summary, [context.detail, tab].filter(Boolean).join('\n'), JSON.stringify(['adopt_tab', summary, args.tabId]));
   }
 
   if (toolName === 'tabs_manage_mcp' && act === 'close_tabs') {
@@ -310,7 +316,7 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
     const fields = Array.isArray(args.fields) ? args.fields.map((f) => `${f?.selector || ''} ${f?.value ?? ''}`) : [];
     const words = [context.targetLabel, args.instruction, args.text, args.selector, args.value, args.promptText, ...fields].filter((w) => w !== undefined && w !== null).join(' ');
     if (context.isSensitiveField || isDangerous(words)) {
-      const { presses, typings, covers } = inQuestion(args, context, `${toolName} ${act}\n${context.targetLabel}\n${words}`);
+      const { presses, typings, covers } = inQuestion(args, context, JSON.stringify(['exact', toolName, act ?? null, context.targetLabel ?? '', words]));
       const what = presses.join(', ') || context.targetLabel || (context.isSensitiveField ? args.selector || args.ref || '' : words);
       const summary = context.unseenIn
         ? t('ask_risky', { place, what: context.targetLabel })
@@ -353,23 +359,33 @@ export function classify(settings: SecuritySettings, toolName: string, args: Act
  * whatever was typed before, or this field, whatever is typed into it. Another element of the same name is another one. `exactly` stands for a call that has neither.
  */
 function inQuestion(args: ActionArgs, { pressed = [], fields = [], unseenIn }: ActionContext, exactly: string): { presses: string[]; typings: string[]; covers: string[] } {
-  if (unseenIn) return { presses: [], typings: [], covers: [`typing in ${unseenIn}`] };
+  if (unseenIn) return { presses: [], typings: [], covers: [JSON.stringify(['unseen', unseenIn])] };
   const given: FieldArgs[] = Array.isArray(args.fields) ? args.fields : [args];
   const typed = fields.flatMap((field, i) => {
     if (field?.isTicked) return [];
     const { selector = '', value = args.text ?? args.instruction } = given[i] ?? {};
     const name = field ? field.name : asCalled(given[i] ?? {});
     // Which field it will be shows only when it is there: until then the answer is for this value.
-    const cover = field ? `${field.isSecret ? 'a secret' : 'typing'} in ${field.at} ${name}` : `typing in what the agent calls ${name}\n${value}`;
+    const cover = field
+      ? JSON.stringify([field.isSecret ? 'secret' : 'typing', field.at, name])
+      : JSON.stringify(['typing_unknown', name, value ?? null]);
     return [{ name, cover, isSecret: field?.isSecret, isRisky: field?.isSecret || isDangerous(`${name} ${selector} ${value}`) }];
   });
   const isDrag = args.action === 'left_click_drag';
-  const all = isDrag && pressed.length ? [{ name: pressed.map(({ name }) => name).join(' | '), at: pressed.map(({ at }) => at).join(' | '), coverName: pressed.map(({ name }) => withoutBadgeCount(name)).join(' | ') }] : pressed.map((one) => ({ ...one, coverName: withoutBadgeCount(one.name) }));
+  const all =
+    isDrag && pressed.length
+      ? [
+          {
+            name: pressed.map(({ name }) => name).join(' | '),
+            cover: JSON.stringify(['dragging', ...pressed.map(({ at, name }) => [at, withoutBadgeCount(name)])]),
+          },
+        ]
+      : pressed.map((one) => ({ name: one.name, cover: JSON.stringify(['pressing', one.at, withoutBadgeCount(one.name)]) }));
   const risky = all.filter(({ name }) => isDangerous(name));
   const risks = typed.filter(({ isRisky }) => isRisky);
   const typings = risky.length ? typed.filter(({ isSecret }) => isSecret) : risks.length ? risks : typed;
   const presses = risky.length ? risky : typings.length || !all.every(({ name }) => name) ? [] : all;
-  const covers = [...presses.map(({ coverName, at }) => `${isDrag ? 'dragging' : 'pressing'} ${at} ${coverName}`), ...typings.map(({ cover }) => cover)];
+  const covers = [...presses.map(({ cover }) => cover), ...typings.map(({ cover }) => cover)];
   return { presses: presses.map(({ name }) => name), typings: typings.map(({ name }) => name), covers: covers.length ? covers : [exactly] };
 }
 

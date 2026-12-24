@@ -228,3 +228,78 @@ test('two clickable divs with long names sharing the first 100 characters ask se
   for (const id of ['#a', '#b']) await call('computer', { tabId, action: 'left_click', ref: refOf(id) });
   assert.equal(questions.length, 2);
 });
+
+test('full dialog titles and structured answer keys prevent prefix truncation and delimiter collisions', async () => {
+  const PREFIX = 'Are you sure you want to permanently remove all selected records from workspace: ';
+  assert.ok(PREFIX.length >= 80);
+
+  // P4-3: Two dialogs with >80-char shared prefix ask separately while shown detail cuts the long title.
+  {
+    const T1 = `${PREFIX}${'A'.repeat(200)} (staging)`;
+    const T2 = `${PREFIX}${'B'.repeat(200)} (production)`;
+    const html = `<title>App</title><main>
+      <div role="dialog" id="dlg1" aria-label="${T1}"><button id="b1">Delete</button></div>
+      <div role="dialog" id="dlg2" aria-label="${T2}"><button id="b2">Delete</button></div>
+    </main>`;
+    const env = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? html : undefined) });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab('https://a.example/');
+    await env.call('read_page', { tabId, filter: 'all' });
+    const { refOf } = env.pageOf(tabId);
+    env.questions.length = 0;
+    await env.call('computer', { tabId, action: 'left_click', ref: refOf('#b1') });
+    await env.call('computer', { tabId, action: 'left_click', ref: refOf('#b2') });
+    assert.equal(env.questions.length, 2, 'dialogs with >80-char shared prefix must ask separately');
+    assert.ok((env.questions[0].detailPreview?.length ?? 0) < T1.length, 'shown detail cuts the very long dialog title');
+  }
+
+  // P4-4: Changing a dialog title after char 80 while the user decides stops the click.
+  {
+    const html = `<title>App</title><main><div role="dialog" id="dlg" aria-label="${PREFIX}drafts"><button id="b1">Delete</button></div></main>`;
+    const env = openBrowser({ answer: () => 'allow_once', sites: (url) => (url.startsWith('http') ? html : undefined) });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab('https://a.example/');
+    await env.call('read_page', { tabId, filter: 'all' });
+    const { document, refOf } = env.pageOf(tabId);
+    env.permissions.approvals.addSurface({
+      show: () => document.getElementById('dlg')!.setAttribute('aria-label', `${PREFIX}PRODUCTION DATABASE`),
+      hide: () => {},
+    });
+    await assert.rejects(env.call('computer', { tabId, action: 'left_click', ref: refOf('#b1') }), /PermissionDeniedError/);
+  }
+
+  // P4-5 & P4-6: Dialog titles with quotes or button names starting with quoted text cannot collide cover keys.
+  for (const html of [
+    `<title>App</title><main><div role="dialog"><button id="b1">"Delete project?" Delete</button></div><div role="dialog" aria-label="Delete project?"><button id="b2">Delete</button></div></main>`,
+    `<title>App</title><main><div role="dialog" aria-label='Safe'><button id="b1">Delete" Pay $500</button></div><div role="dialog" aria-label='Safe" Delete'><button id="b2">Pay $500</button></div></main>`,
+  ]) {
+    const env = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? html : undefined) });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab('https://a.example/');
+    await env.call('read_page', { tabId, filter: 'all' });
+    const { refOf } = env.pageOf(tabId);
+    env.questions.length = 0;
+    await env.call('computer', { tabId, action: 'left_click', ref: refOf('#b1') });
+    await env.call('computer', { tabId, action: 'left_click', ref: refOf('#b2') });
+    assert.equal(env.questions.length, 2, `key collision on ${html}`);
+  }
+
+  // Shadow-host button keeps full name past 100 chars (WARNING 1 part 16).
+  {
+    const LONG = 'Send the report of the week to everybody who is on the list of the department and to the head of it too: ';
+    const html = `<title>t</title><my-btn id="h1">${LONG}Anna</my-btn><my-btn id="h2">${LONG}Boris</my-btn>`;
+    const env = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? html : undefined) });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab('https://a.example/');
+    const { document } = env.pageOf(tabId);
+    const refs: string[] = [];
+    for (const id of ['h1', 'h2']) {
+      const sr = document.getElementById(id)!.attachShadow({ mode: 'open' });
+      sr.innerHTML = '<button></button>';
+      refs.push(env.pageOf(tabId).run((el) => window.__nsmGetOrAssignRef(el)!, sr.querySelector('button')!));
+    }
+    env.questions.length = 0;
+    for (const ref of refs) await env.call('computer', { tabId, action: 'left_click', ref });
+    assert.equal(env.questions.length, 2, 'shadow-host buttons with different endings past 100 chars must ask separately');
+  }
+});
