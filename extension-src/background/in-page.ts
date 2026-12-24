@@ -30,7 +30,7 @@ export async function withoutSecret<Result>(tabId: number, result: Result, held?
 export const tabWithoutSecret = <Tab extends { title: string; url: string }>(tabId: number, tab: Tab): Promise<Tab> =>
   withoutSecret(tabId, tab).catch(() => ({ ...tab, title: REDACTED, url: '' }));
 
-/** For what Chrome keeps of all pages, as its history: any page that holds a value may be in it. */
+/** For what Chrome keeps of all pages, as its history: those that hold a value now are among them. */
 export async function withoutAnySecret<Result>(result: Result): Promise<Result> {
   await loadPageMarks();
   for (const tabId of tabsWithSecret()) result = await withoutSecret(tabId, result);
