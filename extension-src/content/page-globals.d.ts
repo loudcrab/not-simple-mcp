@@ -46,6 +46,8 @@ declare global {
     within?: string[];
     /** Ref of the visible drawing that stands over or under this transparent field. */
     drawnBy?: string;
+    /** Has an inline onclick handler or non-negative tabindex. */
+    clickable?: true;
     /** Nobody can press it as the page stands now, for certain. */
     outOfReach?: true;
     /** The parts of the page around it: "footer > form". */

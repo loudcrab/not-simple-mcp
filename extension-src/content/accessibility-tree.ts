@@ -193,7 +193,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
       button: 'button',
       input: (() => {
         const t = (el.getAttribute('type') || 'text').toLowerCase();
-        if (t === 'submit' || t === 'button' || t === 'reset') return 'button';
+        if (t === 'submit' || t === 'button' || t === 'reset' || t === 'image') return 'button';
         if (t === 'checkbox') return 'checkbox';
         if (t === 'radio') return 'radio';
         if (t === 'range') return 'slider';
@@ -299,34 +299,56 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     return `<${el.tagName.toLowerCase()}> ${[...others].indexOf(el) + 1}`;
   };
 
+  function contentTextOf(el: Element): string {
+    if (!el.querySelector('slot')) return redactText(el, (el as HTMLElement).innerText || el.textContent || '');
+    const read = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent || '';
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      const child = node as Element;
+      if (child.tagName === 'SLOT') {
+        const assigned = (child as HTMLSlotElement).assignedNodes?.({ flatten: true }) ?? [];
+        return (assigned.length ? assigned : [...child.childNodes]).map(read).join('');
+      }
+      const st = window.getComputedStyle(child);
+      if (st.display === 'none' || st.visibility === 'hidden') return '';
+      return child.querySelector('slot')
+        ? [...child.childNodes].map(read).join('')
+        : redactText(child, (child as HTMLElement).innerText || child.textContent || '');
+    };
+    return redactText(el, [...childNodesOf(el)].map(read).join(''));
+  }
+
   function readLabel(el: Element): string {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';
-    const isButton = tag === 'button' || type === 'button' || type === 'submit' || type === 'reset';
+    const isButton = tag === 'button' || type === 'button' || type === 'submit' || type === 'reset' || type === 'image';
     const named = labelledByText(el) || el.getAttribute('aria-label')?.trim() || (!isButton && labelTextOf(el));
     if (named) return named;
-    for (const attr of ['placeholder', 'title', 'alt']) {
-      const text = el.getAttribute(attr)?.trim();
-      if (text) return text;
-    }
+    const alt = el.getAttribute('alt')?.trim();
+    if (alt) return alt;
     const drawn = tag === 'svg' && el.querySelector(':scope > title')?.textContent?.trim();
     if (drawn) return drawn;
     const caption = type && isButton && el.getAttribute('value')?.trim();
     if (caption) return caption;
-    // What is chosen in a list is its value, not its name.
-    if (tag === 'select') return '';
     if (tag === 'label') return ownText(el).slice(0, 140);
     if (NAMED_BY_CONTENT.includes(tag) || ROLES_NAMED_BY_CONTENT.includes(el.getAttribute('role') || '')) {
-      const txt = redactText(el, (el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+      const txt = contentTextOf(el).trim().replace(/\s+/g, ' ');
       if (txt) return txt.slice(0, 140);
     }
-    let directText = '';
-    for (const node of childNodesOf(el)) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        directText += node.textContent;
+    // What is chosen in a list or written in a textarea is its value, not its name.
+    if (tag !== 'select' && tag !== 'textarea') {
+      let directText = '';
+      for (const node of childNodesOf(el)) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          directText += node.textContent;
+        }
       }
+      if (directText.trim()) return isSensitiveField(el) ? REDACTED : hideProtected(directText.trim()).slice(0, 120);
     }
-    if (directText.trim()) return isSensitiveField(el) ? REDACTED : hideProtected(directText.trim()).slice(0, 120);
+    for (const attr of ['placeholder', 'title']) {
+      const text = el.getAttribute(attr)?.trim();
+      if (text) return text;
+    }
     return '';
   }
 
@@ -392,6 +414,9 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
     // Not one field over a whole form.
     return ![...box.querySelectorAll(`a, button, ${FIELDS}, [role], [tabindex]`)].some((el) => el !== field && !el.contains(drawn) && !drawn.contains(el));
   }
+
+  const isClickableAttr = (el: Element) =>
+    el.hasAttribute('onclick') || (el.hasAttribute('tabindex') && /^\+?\d+$/.test((el.getAttribute('tabindex') ?? '').trim()));
 
   function isInteractive(el: Element) {
     const tag = el.tagName.toLowerCase();
@@ -823,6 +848,7 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
               value: itemValue,
               ...(isNear(el) ? {} : { offscreen: true }),
               ...(within.length ? { within } : {}),
+              ...(isClickableAttr(el) ? { clickable: true } : {}),
               ...(isOutOfReach(el, isHit, isOnScreen) ? { outOfReach: true } : {}),
               ...(place ? { place } : {}),
               ...extractFindMetadata(el, containerTexts),

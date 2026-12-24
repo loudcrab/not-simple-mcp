@@ -599,6 +599,66 @@ test('names that differ are a doubt also when one fits a little better, and text
   assert.equal(await meant('<h2>Delete is permanent</h2><p>Delete it</p><button id="b">Delete account</button>', 'click Delete'), 'b');
 });
 
+test('image inputs, clickable elements, parents with two same-name children, slots, and title/placeholder exactness', async () => {
+  // F4: input[type="image"] is a button, so press verb does not drop it.
+  await assert.rejects(
+    meant('<form><input id="imgBtn" type="image" alt="Save" src="a.png"></form><form><button id="btn2">Save</button></form>', 'click Save'),
+    /fits 2 elements/
+  );
+
+  // F5: "fits exactly" goes by the main name only, not by title or placeholder.
+  assert.equal(
+    await meant('<button id="danger" title="Delete">Delete all data</button><a id="rowLink" href="/row/1">Delete</a>', 'click the Delete button'),
+    'rowLink'
+  );
+  await assert.rejects(
+    meant('<button id="danger" title="Delete">Delete all data</button><a id="rowLink" href="/row/1">Delete this row</a>', 'click the Delete button'),
+    /fits 2 elements/
+  );
+  assert.equal(
+    await meant('<form><input id="f1" aria-label="Delete"></form><form><button id="b2" title="Delete">Delete everything</button></form>', 'click Delete'),
+    'f1'
+  );
+  await assert.rejects(
+    meant('<input id="f1" placeholder="Delete" aria-label="Delete filter"><input id="f2" aria-label="Delete row">', 'fill Delete with x'),
+    /fits 2 elements/
+  );
+
+  // F8a: clickable non-button (onclick or tabindex >= 0) is a rival; tabindex="-1" is not.
+  await assert.rejects(meant('<div onclick="del(1)" tabindex="0">Delete</div><button id="all">Delete</button>', 'click Delete'), /fits 2 elements/);
+  await assert.rejects(meant('<div onclick="del(1)" tabindex="0">Delete row</div><button id="all">Delete all</button>', 'click Delete'), /fits 2 elements/);
+  await assert.rejects(meant('<div tabindex="0">Continue</div><input id="s1" type="submit" value="Continue">', 'click Continue'), /fits 2 elements/);
+  assert.equal(await meant('<h2 tabindex="-1">Delete</h2><button id="b">Delete</button>', 'click Delete'), 'b');
+
+  // F8b: a parent is not one press with two children of the same name.
+  await assert.rejects(
+    meant('<div id="lb" role="listbox" aria-label="Delete"><div id="o1" role="option">Delete</div><div id="o2" role="option">Delete</div></div>', 'click Delete'),
+    /fits 3 elements/
+  );
+  await assert.rejects(
+    meant('<x-panel id="xp" role="button" aria-label="Run" tabindex="0"></x-panel>', 'click Run', {
+      prepare: ({ document }) => {
+        document.defaultView!.customElements.define('x-panel', class extends document.defaultView!.HTMLElement {});
+        document.getElementById('xp')!.attachShadow({ mode: 'open' }).innerHTML = '<button id="r1">Run</button><button id="r2">Run</button>';
+      },
+    }),
+    /fits 3 elements/
+  );
+
+  // F8c: text projected into a <slot> names the shadow control (open and closed shadow roots).
+  for (const mode of ['open', 'closed'] as const) {
+    const pick = (instruction: string) =>
+      meant('<ui-button id="uib">Create project</ui-button>', instruction, {
+        prepare: ({ document }) => {
+          document.defaultView!.customElements.define('ui-button', class extends document.defaultView!.HTMLElement {});
+          document.getElementById('uib')!.attachShadow({ mode }).innerHTML = '<button id="innerBtn"><slot></slot></button>';
+        },
+      });
+    assert.equal(await pick('click Create project'), 'innerBtn', mode);
+    assert.equal(await pick('click the Create project button'), 'innerBtn', mode);
+  }
+});
+
 test('a recorded click is found again by its label, however long the name', async () => {
   const name = 'Yes, delete the invoice and everything that was ever attached to it, including the correspondence';
   const { act: say, clicks, page, document } = act(`<button>${name}</button>`);
