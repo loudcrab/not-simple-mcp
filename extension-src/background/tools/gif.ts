@@ -48,7 +48,7 @@ export class GifRecorder {
     private readonly cdp: CDPDebuggerManager,
     private readonly ensureOffscreen: () => Promise<unknown>
   ) {
-    cdp.onTabClosed((tabId) => this.forget(tabId));
+    cdp.onTabClosed?.((tabId) => this.forget(tabId));
     // Moving a tab into another group (or out of its group) ends the recording so the next agent cannot take it over.
     globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, { groupId }) => {
       if (groupId !== undefined) this.forget(tabId);
