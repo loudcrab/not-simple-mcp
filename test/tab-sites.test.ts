@@ -1074,7 +1074,7 @@ test('downloads are shown only for the tab page or allowed sites of this agent, 
   let fireDownloads: (() => Promise<void>) | null = null;
   env.fake.debugger.sendCommand = (async (target: { tabId: number }, method: string, params?: Record<string, unknown>) => {
     if (method === 'Page.navigate' && fireDownloads) await fireDownloads();
-    return origNav(target, method, params);
+    return (origNav as unknown as (t: unknown, m: string, p?: unknown) => Promise<unknown>)(target, method, params);
   }) as typeof origNav;
 
   // P2-11: download from blocked chase.com, unapproved new.example, and user's other tab (referrer on other.example) are hidden,

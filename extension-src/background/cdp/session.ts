@@ -69,9 +69,12 @@ export class CdpSession {
   /** Holds debugger events and attaches until sessions and settings have loaded after a service worker restart. */
   waitUntilReady(load: () => Promise<unknown>): void {
     this.isReady = false;
-    const p = Promise.resolve()
+    const p: Promise<void> = Promise.resolve()
       .then(load)
-      .catch(() => {})
+      .then(
+        () => undefined,
+        () => undefined
+      )
       .finally(() => {
         if (this.readyPromise !== p) return;
         this.isReady = true;

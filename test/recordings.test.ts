@@ -440,7 +440,7 @@ test('a GIF recording belongs to the session that started it, also on a shared t
   const stopP = env.call<{ status: string; frameCount: number }>('gif_creator', { tabId, action: 'stop_recording' });
   while (!pauseShot) await new Promise((r) => setTimeout(r, 5));
   await env.fake.tabs.remove(tabId);
-  pauseShot();
+  (pauseShot as () => void)();
   const stopRes = await stopP;
   assert.deepEqual([stopRes.status, stopRes.frameCount], ['not_recording', 0]);
 
@@ -450,6 +450,6 @@ test('a GIF recording belongs to the session that started it, also on a shared t
   const expP = env.call('gif_creator', { tabId: tabId2, action: 'export', download: false });
   while (!pauseEncode) await new Promise((r) => setTimeout(r, 5));
   await env.fire('tabs.onRemoved', tabId2, {});
-  pauseEncode();
+  (pauseEncode as () => void)();
   await assert.rejects(expP, /No GIF frames/);
 });

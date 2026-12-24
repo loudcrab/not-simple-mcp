@@ -296,7 +296,7 @@ test('full dialog titles and structured answer keys prevent prefix truncation an
     for (const id of ['h1', 'h2']) {
       const sr = document.getElementById(id)!.attachShadow({ mode: 'open' });
       sr.innerHTML = '<button></button>';
-      refs.push(env.pageOf(tabId).run((el) => window.__nsmGetOrAssignRef(el)!, sr.querySelector('button')!));
+      refs.push(env.pageOf(tabId).run((el) => window.__nsmGetOrAssignRef!(el)!, sr.querySelector('button')!));
     }
     env.questions.length = 0;
     for (const ref of refs) await env.call('computer', { tabId, action: 'left_click', ref });
