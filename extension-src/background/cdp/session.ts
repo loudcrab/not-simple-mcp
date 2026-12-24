@@ -27,7 +27,8 @@ export class CdpSession {
   private readonly autoMutedTabs = new Set<number>();
   private readonly mainUrls = new Map<number, string>();
   private readonly mainFrameIds = new Map<number, string>();
-  private readonly navigatingTabs = new Set<number>();
+  private readonly navigatingFrames = new Map<number, Set<string>>();
+  private readonly navigatingDocRequests = new Map<number, Map<string, string>>();
   private readyPromise: Promise<void> | null = null;
   private readyLoader: (() => Promise<unknown>) | null = null;
   private isReady = true;
@@ -110,29 +111,80 @@ export class CdpSession {
 
   /** True between the start of a main-frame navigation and the new document's frameNavigated. */
   isNavigating(tabId: number): boolean {
-    return this.navigatingTabs.has(tabId);
+    return (this.navigatingFrames.get(tabId)?.size ?? 0) > 0;
+  }
+
+  private markNavigating(tabId: number, frameId?: string, requestId?: string) {
+    const key = frameId || '';
+    let frames = this.navigatingFrames.get(tabId);
+    if (!frames) {
+      frames = new Set();
+      this.navigatingFrames.set(tabId, frames);
+    }
+    frames.add(key);
+    if (requestId) {
+      let reqs = this.navigatingDocRequests.get(tabId);
+      if (!reqs) {
+        reqs = new Map();
+        this.navigatingDocRequests.set(tabId, reqs);
+      }
+      if (reqs.size >= 64) reqs.delete(reqs.keys().next().value!);
+      reqs.set(requestId, key);
+    }
+  }
+
+  private clearNavigatingFrame(tabId: number, frameId?: string) {
+    if (!frameId) {
+      this.navigatingFrames.delete(tabId);
+      this.navigatingDocRequests.delete(tabId);
+      return;
+    }
+    const frames = this.navigatingFrames.get(tabId);
+    if (frames) {
+      frames.delete(frameId);
+      if (frames.size === 0) this.navigatingFrames.delete(tabId);
+    }
   }
 
   private trackNavigation(tabId: number, method: string, params: CdpParams) {
     const mainId = this.mainFrameIds.get(tabId);
     if (method === 'Page.frameStartedLoading' || method === 'Page.frameRequestedNavigation' || method === 'Page.frameStartedNavigating') {
       const frameId = params.frameId as string | undefined;
-      if (!frameId || !mainId || frameId === mainId) this.navigatingTabs.add(tabId);
+      if (!frameId || !mainId || frameId === mainId) this.markNavigating(tabId, frameId);
       return;
     }
     if (method === 'Network.requestWillBeSent') {
       const { type, requestId, loaderId, frameId } = params as { type?: string; requestId?: string; loaderId?: string; frameId?: string };
-      if (type === 'Document' && (loaderId === requestId || (frameId && frameId === mainId))) {
-        this.navigatingTabs.add(tabId);
+      if (type === 'Document' && (!frameId || !mainId || frameId === mainId) && (loaderId === requestId || (frameId && frameId === mainId))) {
+        this.markNavigating(tabId, frameId, requestId);
+      }
+      return;
+    }
+    if (method === 'Network.loadingFailed') {
+      const requestId = params.requestId as string | undefined;
+      const reqs = this.navigatingDocRequests.get(tabId);
+      if (requestId && reqs?.has(requestId)) {
+        const fid = reqs.get(requestId)!;
+        reqs.delete(requestId);
+        if (this.mainUrls.has(tabId)) this.clearNavigatingFrame(tabId, fid || undefined);
       }
       return;
     }
     if (method === 'Page.frameNavigated') {
       const { frame } = params as { frame?: { id?: string; url?: string; parentId?: string } };
-      if (!frame || frame.parentId) return;
+      if (!frame) return;
+      if (frame.parentId) {
+        if (frame.id) this.clearNavigatingFrame(tabId, frame.id);
+        return;
+      }
       if (frame.id) this.mainFrameIds.set(tabId, frame.id);
       if (typeof frame.url === 'string') this.mainUrls.set(tabId, frame.url);
-      this.navigatingTabs.delete(tabId);
+      this.clearNavigatingFrame(tabId);
+      return;
+    }
+    if (method === 'Page.frameDetached') {
+      const frameId = params.frameId as string | undefined;
+      if (frameId) this.clearNavigatingFrame(tabId, frameId);
       return;
     }
     if (method === 'Page.navigatedWithinDocument') {
@@ -142,11 +194,14 @@ export class CdpSession {
     }
     if (method === 'Page.frameStoppedLoading') {
       const frameId = params.frameId as string | undefined;
-      if (this.mainUrls.has(tabId) && (!frameId || !mainId || frameId === mainId)) this.navigatingTabs.delete(tabId);
+      if (this.mainUrls.has(tabId)) {
+        if (!frameId || (mainId && frameId === mainId)) this.clearNavigatingFrame(tabId);
+        else this.clearNavigatingFrame(tabId, frameId);
+      }
       return;
     }
     if ((method === 'Page.loadEventFired' || method === 'Page.domContentEventFired') && this.mainUrls.has(tabId)) {
-      this.navigatingTabs.delete(tabId);
+      this.clearNavigatingFrame(tabId);
     }
   }
 
@@ -179,7 +234,8 @@ export class CdpSession {
     this.usedAt.delete(tabId);
     this.mainUrls.delete(tabId);
     this.mainFrameIds.delete(tabId);
-    this.navigatingTabs.delete(tabId);
+    this.navigatingFrames.delete(tabId);
+    this.navigatingDocRequests.delete(tabId);
     for (const listener of this.detachedListeners) listener(tabId);
     this.held.drop(tabId);
   }

@@ -905,10 +905,55 @@ test('screencast decides synchronously from debugger address and skips frames du
   });
 
   await env.call('capture_page', { tabId, mode: 'screencast_start' });
+  // Before mainFrameId is known: an iframe loading and finishing (or failing) must not leave screencast stuck.
+  await env.emit(tabId, 'Page.frameStartedLoading', { frameId: 'early-iframe' });
+  await env.emit(tabId, 'Network.requestWillBeSent', {
+    requestId: 'early-sub-doc',
+    loaderId: 'early-sub-doc',
+    frameId: 'early-iframe',
+    type: 'Document',
+    documentURL: 'https://maps.example/embed',
+    request: { url: 'https://maps.example/embed', method: 'GET', headers: {} },
+  });
+  await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'early-iframe', parentId: 'main', url: 'https://maps.example/embed' } });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_AFTER_EARLY_IFRAME', sessionId: 38 });
+  assert.ok(frames.includes('FRAME_AFTER_EARLY_IFRAME'), `iframe before mainFrameId stuck video: ${JSON.stringify(frames)}`);
+
+  // B22 + B24: a main-frame Document request (without frameStartedLoading) skips frames until frameStoppedLoading/loadingFailed clears it.
   await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+  await env.emit(tabId, 'Network.requestWillBeSent', {
+    requestId: 'main-doc-abort',
+    loaderId: 'main-doc-abort',
+    frameId: 'main',
+    type: 'Document',
+    documentURL: NEW,
+    request: { url: NEW, method: 'GET', headers: {} },
+  });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_DURING_DOC_REQ', sessionId: 39 });
+  assert.ok(!frames.includes('FRAME_DURING_DOC_REQ'), `B22: Document request did not pause video: ${JSON.stringify(frames)}`);
+  await env.emit(tabId, 'Page.frameStoppedLoading', { frameId: 'main' });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_AFTER_STOP_LOAD', sessionId: 40 });
+  assert.ok(frames.includes('FRAME_AFTER_STOP_LOAD'), `B24: frameStoppedLoading did not resume video: ${JSON.stringify(frames)}`);
+
+  // P3-A: once mainFrameId is known, loading an iframe must NOT pause or break screencast.
+  await env.emit(tabId, 'Network.requestWillBeSent', {
+    requestId: 'sub-doc-1',
+    loaderId: 'sub-doc-1',
+    frameId: 'iframe-1',
+    type: 'Document',
+    documentURL: 'https://maps.example/embed',
+    request: { url: 'https://maps.example/embed', method: 'GET', headers: {} },
+  });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_DURING_IFRAME', sessionId: 41 });
+  await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'iframe-1', parentId: 'main', url: 'https://maps.example/embed' } });
+  await env.emit(tabId, 'Page.frameStoppedLoading', { frameId: 'iframe-1' });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_AFTER_IFRAME', sessionId: 42 });
+  assert.ok(frames.includes('FRAME_DURING_IFRAME'), `P3-A: iframe marked main tab navigating: ${JSON.stringify(frames)}`);
+  assert.ok(frames.includes('FRAME_AFTER_IFRAME'), `P3-A: iframe broke screencast permanently: ${JSON.stringify(frames)}`);
+
   // Frame during navigation (between frameStartedLoading and frameNavigated) is skipped.
   await env.emit(tabId, 'Page.frameStartedLoading', { frameId: 'main' });
-  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_DURING_NAV', sessionId: 40 });
+  await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_DURING_NAV', sessionId: 43 });
   assert.ok(!frames.includes('FRAME_DURING_NAV'), `took frame during navigation: ${JSON.stringify(frames)}`);
 
   // Move to refused site.
