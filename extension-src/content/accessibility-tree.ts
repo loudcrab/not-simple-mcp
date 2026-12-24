@@ -55,8 +55,10 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   }
 
   function ownText(label: Element): string {
-    const text = textWithout(label, 'input, select, textarea, button, a').trim() || textWithout(label, 'input, select, textarea, button');
-    return redactText(label, text).replace(/\s+/g, ' ').trim();
+    const plain = textWithout(label, 'input, select, textarea, button, a').replace(/\s+/g, ' ').trim();
+    const full = textWithout(label, 'input, select, textarea, button').replace(/\s+/g, ' ').trim();
+    const text = plain && full.toLowerCase() === `${plain} ${plain}`.toLowerCase() ? plain : full;
+    return redactText(label, text);
   }
 
   /** The text of the elements aria-labelledby names. */
