@@ -153,6 +153,7 @@ export interface DispatcherDeps {
     settleSite(sessionId: string, tabId: number, url: string, options?: { leaving?: boolean }): void;
     closedFor(toolName: string, url: string): string | null;
     closedInTab(tab: chrome.tabs.Tab): string | null;
+    closedInTabUrl?(tabId: number, url: string, sessionId?: string): string | null;
     extractDomain(url?: string): string;
     recordAudit(entry: AuditEntry): void;
   };
@@ -163,6 +164,7 @@ export interface DispatcherDeps {
   };
   aim(name: string, tabId: number, args: RawArgs): Promise<Aim>;
   openDialog(tabId: number): PageDialog | null;
+  dialogUrl?(tabId: number): string;
   cancelDialog(tabId: number): Promise<unknown>;
   attachDebugger(tabId: number): Promise<unknown>;
   guardForms(tabId: number): Promise<unknown>;
@@ -376,7 +378,11 @@ export class ToolDispatcher {
     const openDialog = this.deps.openDialog(tabId);
     // handle_dialog is closed on an unapproved or blocked site, so leaving it with navigate cancels its dialog.
     const leavingClosedDialog = Boolean(openDialog && name === 'navigate' && wanted.url !== 'reload' && permissions.closedInTab(tab));
-    if (openDialog && !WORKS_BEHIND_DIALOG.has(name) && !leavingClosedDialog) throw dialogError(openDialog);
+    if (openDialog && !WORKS_BEHIND_DIALOG.has(name) && !leavingClosedDialog) {
+      const openUrl = this.deps.dialogUrl ? this.deps.dialogUrl(tabId) : (openDialog.url ?? (tab.url || ''));
+      const hideText = Boolean(!openUrl || permissions.closedInTabUrl?.(tabId, openUrl, sessionId));
+      throw dialogError(openDialog, hideText);
+    }
 
     const goesTo = name === 'navigate' && !isHistoryStep(String(wanted.url)) ? String(wanted.url) : undefined;
     const staysHere = !ASKS_ELSEWHERE.has(name) || wanted.url === 'reload';
@@ -424,7 +430,11 @@ export class ToolDispatcher {
       }
     }
     call.throwIfStopped();
-    if (leavingClosedDialog && this.deps.openDialog(tabId)) {
+    const openNow = this.deps.openDialog(tabId);
+    if (leavingClosedDialog && openNow) {
+      const dUrl = this.deps.dialogUrl ? this.deps.dialogUrl(tabId) : openNow.url || '';
+      const stillClosed = permissions.closedInTab(tab) || (dUrl ? permissions.closedInTabUrl?.(tabId, dUrl, sessionId) : null);
+      if (!stillClosed) throw dialogError(openNow);
       await this.deps.cancelDialog(tabId).catch((err: unknown) => {
         if (!/no dialog/i.test(messageOf(err))) throw err;
       });
@@ -459,7 +469,11 @@ export class ToolDispatcher {
         await this.checkDomainTransition(call, tabId, target, agentName, out);
         assertOpen((await addressIn(tabId)) ?? target);
       }
-      if (call.dialog && isObject(out)) out.dialog = shownDialog(call.dialog);
+      if (call.dialog && isObject(out)) {
+        const dTab = call.dialog.tabId ?? tabId;
+        const dUrl = this.deps.dialogUrl ? this.deps.dialogUrl(dTab) : (call.dialog.url ?? target);
+        if (dUrl && !permissions.closedInTabUrl?.(dTab, dUrl, sessionId)) out.dialog = shownDialog(call.dialog);
+      }
       if (isObject(out)) {
         const lost = held.takeLost(tabId);
         const notices = [...(this.notices.get(tabId) ?? [])];
@@ -483,6 +497,14 @@ export class ToolDispatcher {
           }
         }
         throw err;
+      }
+      const dTab = call.dialog.tabId ?? tabId;
+      const dUrl = this.deps.dialogUrl ? this.deps.dialogUrl(dTab) : (call.dialog.url ?? target);
+      if (!dUrl) throw dialogError(call.dialog, true);
+      assertOpen(dUrl);
+      if (permissions.closedInTabUrl?.(dTab, dUrl, sessionId)) {
+        const led = await permissions.checkSiteInTab(sessionId, dTab, dUrl, { agentName, cameFrom: target });
+        if (!led.ok) throw new NsmError(led.code, led.error);
       }
       note.about = [note.about, '(a dialog opened)'].filter(Boolean).join(' ');
       return { status: 'dialog_open', dialog: shownDialog(call.dialog) };

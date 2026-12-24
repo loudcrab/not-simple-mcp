@@ -6,6 +6,7 @@ export interface PageDialog {
   message: string;
   defaultPrompt: string;
   url: string;
+  tabId?: number;
 }
 
 const running = new Set<RunningCall>();
@@ -54,9 +55,9 @@ export class RunningCall {
     this.stop(outOfTime());
   }
 
-  stopForDialog(dialog: PageDialog) {
+  stopForDialog(dialog: PageDialog, hideText = false) {
     this.dialog = dialog;
-    this.stop(dialogError(dialog));
+    this.stop(dialogError(dialog, hideText));
   }
 
   /** Runs `undo` if the call stops before the returned function is called. */
@@ -92,10 +93,12 @@ export class RunningCall {
   }
 }
 
-export const dialogError = (dialog: PageDialog) =>
+export const dialogError = (dialog: PageDialog, hideText = false) =>
   new NsmError(
     'DIALOG_OPEN',
-    `DialogOpenError: The page is showing a dialog (${dialog.type}): ${JSON.stringify(dialog.message)}. Answer it with handle_dialog, action "respond", then go on.`
+    hideText
+      ? `DialogOpenError: A dialog (${dialog.type}) is open on a site that is not allowed.`
+      : `DialogOpenError: The page is showing a dialog (${dialog.type}): ${JSON.stringify(dialog.message)}. Answer it with handle_dialog, action "respond", then go on.`
   );
 
 const outOfTime = () => new NsmError('TIMEOUT', 'TimeoutError: The call ran out of time.');

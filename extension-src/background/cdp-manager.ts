@@ -52,6 +52,7 @@ export class CDPDebuggerManager extends CdpSession {
   readonly setDialogPolicy = this.dialogs.setDialogPolicy.bind(this.dialogs);
   readonly respondToDialog = this.dialogs.respondToDialog.bind(this.dialogs);
   readonly getOpenDialog = this.dialogs.getOpenDialog.bind(this.dialogs);
+  readonly getDialogUrl = this.dialogs.getDialogUrl.bind(this.dialogs);
   readonly getLastDialog = this.dialogs.getLastDialog.bind(this.dialogs);
   readonly beforeUnloadState = this.dialogs.beforeUnloadState;
 

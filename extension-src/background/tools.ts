@@ -76,8 +76,8 @@ export class BrowserToolExecutor {
     const { tabGroupManager, cdpManager, permissionManager } = deps;
     const ensureOffscreen = deps.ensureOffscreenDocument || (async () => {});
     cdpManager.closedSite = (tab) => permissionManager.closedInTab(tab);
-    cdpManager.closedUrl = (tabId, url) => permissionManager.closedInTabUrl(tabId, url);
-    cdpManager.canReadLog = (sessionId, tabId, url, hostPageUrl) => permissionManager.canReadLog(sessionId, tabId, url, hostPageUrl);
+    cdpManager.closedUrl = (tabId, url) => permissionManager.closedInTabUrl?.(tabId, url) ?? null;
+    cdpManager.canReadLog = (sessionId, tabId, url, hostPageUrl) => permissionManager.canReadLog?.(sessionId, tabId, url, hostPageUrl) ?? true;
     cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
     setDialogCheck((tabId) => Boolean(cdpManager.getOpenDialog(tabId)));
     const ctx: ToolContext = {
@@ -118,6 +118,7 @@ export class BrowserToolExecutor {
       downloadTracker: ctx.downloads,
       aim: (name, tabId, args) => (name === 'userscript_manager' ? this.userscripts.aim(args) : this.input.aim(name, tabId, args)),
       openDialog: (tabId) => cdpManager.getOpenDialog(tabId),
+      dialogUrl: (tabId) => cdpManager.getDialogUrl(tabId),
       cancelDialog: (tabId) => cdpManager.respondToDialog(tabId, { accept: false }),
       attachDebugger: (tabId) => cdpManager.ensureAttached(tabId),
       guardForms,

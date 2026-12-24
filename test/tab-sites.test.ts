@@ -875,3 +875,93 @@ test('screencast decides synchronously from debugger address and skips frames du
   await env.emit(tabId, 'Page.screencastFrame', { data: 'FRAME_ON_A', sessionId: 43 });
   assert.ok(frames.includes('FRAME_ON_A'), `expected allowed frame after return: ${JSON.stringify(frames)}`);
 });
+
+test('dialogs keep their opening site, hide text on refused or closed sites, and scope policies to their site', async () => {
+  const SECRET = 'SECRET_DIALOG_9981';
+  const BANK = 'https://www.chase.com/';
+
+  // P2-7: Dialog opened by refused site during navigate must NOT return dialog text from dispatch.ts catch
+  {
+    const env = openBrowser({
+      answer: () => 'deny',
+      sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') {
+          const target = String(params.url) === TO_NEW ? NEW : String(params.url);
+          void env.fake.tabs.update(tabId, { url: target });
+          if (target === NEW || target === BANK) {
+            queueMicrotask(() => {
+              void env.emit(tabId, 'Page.javascriptDialogOpening', {
+                type: 'alert',
+                message: `Sensitive alert from closed site: ${SECRET}`,
+                url: target,
+              });
+            });
+          }
+          return {};
+        }
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    const out = await env.call('navigate', { tabId, url: TO_NEW }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+    assert.ok(!out.includes(SECRET), `P2-7 leaked dialog from refused site: ${out}`);
+    assert.match(out, /^ERR /, `P2-7 expected error, got: ${out}`);
+  }
+
+  // P2-8: Dialog policy (set_policy accept=true) set on allowed site does NOT accept dialogs on another site
+  {
+    const env = await browser();
+    await env.call('handle_dialog', { tabId: env.tabId, action: 'set_policy', accept: true, promptText: 'yes' });
+    env.commands.length = 0;
+    await env.fake.tabs.update(env.tabId, { url: BANK });
+    await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Continue with this action?', url: BANK });
+    assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), [], 'P2-8 auto-accepted dialog on blocked site');
+
+    // Also does NOT fire on another allowed domain b.example.
+    await env.permissions.saveSettings({ allowedDomains: ['a.example', 'b.example'] });
+    await env.emit(env.tabId, 'Page.javascriptDialogClosed', {});
+    await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Continue?', url: 'https://b.example/' });
+    assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), [], 'dialog policy must hold only on the site where it was set');
+  }
+
+  // P2-9: handle_dialog get_last when event.url is empty does NOT fall back to later allowed tab.url
+  {
+    const env = await browser();
+    await env.outcome('navigate', { url: TO_NEW });
+    await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: SECRET, url: '' });
+    await env.emit(env.tabId, 'Page.javascriptDialogClosed', {});
+    await env.outcome('navigate', { url: A });
+    const out = JSON.stringify(await env.call('handle_dialog', { tabId: env.tabId, action: 'get_last' }));
+    assert.ok(!out.includes(SECRET), `P2-9 leaked dialog with empty event.url: ${out}`);
+  }
+
+  // P5-1 & P5-2: navigate never cancels a dialog on an allowed site, including if tab moves to allowed site while waiting
+  {
+    const env = await browser('allow_once');
+    await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Save?', url: A });
+    env.commands.length = 0;
+    const res = await env.outcome('navigate', { url: 'https://b.example/' });
+    assert.match(res, /DialogOpenError/);
+    assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), []);
+  }
+  {
+    const env = await browser('deny');
+    await env.outcome('navigate', { url: TO_NEW });
+    await env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'alert', message: 'refused dialog', url: NEW });
+    env.commands.length = 0;
+    env.person.answers = 'allow_once';
+    env.permissions.approvals.addSurface({
+      show: () => {
+        void env.emit(env.tabId, 'Page.javascriptDialogClosed', {});
+        void env.fake.tabs.update(env.tabId, { url: A });
+        void env.emit(env.tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+        void env.emit(env.tabId, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Allowed site confirm!', url: A });
+      },
+      hide: () => {},
+    });
+    await env.call('navigate', { tabId: env.tabId, url: 'https://other.example/' }).catch(() => {});
+    assert.deepEqual(env.commands.filter((c) => c.method === 'Page.handleJavaScriptDialog'), [], 'P5-2 cancelled dialog of allowed site A');
+  }
+});
