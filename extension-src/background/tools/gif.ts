@@ -1,6 +1,7 @@
 import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import type { GifFrame } from '../../shared/messages.ts';
 import type { CDPDebuggerManager } from '../cdp-manager.ts';
+import type { TabGroupManager } from '../tab-group-manager.ts';
 import { askOffscreen } from '../to-page.ts';
 import { messageOf } from './page-scripts.ts';
 
@@ -47,7 +48,8 @@ export class GifRecorder {
 
   constructor(
     private readonly cdp: CDPDebuggerManager,
-    private readonly ensureOffscreen: () => Promise<unknown>
+    private readonly ensureOffscreen: () => Promise<unknown>,
+    private readonly tabGroups?: TabGroupManager
   ) {
     cdp.onTabClosed?.((tabId) => this.forget(tabId));
     // Moving a tab into another group (or out of its group) ends the recording so the next agent cannot take it over.
@@ -154,13 +156,22 @@ export class GifRecorder {
         const gifId = `gif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         this.exported.set(gifId, { base64: encoded.base64, filename });
         const tab = await chrome.tabs.get(tabId).catch(() => null);
-        const viewerTab = await chrome.tabs.create({
-          url: chrome.runtime.getURL(`gif_viewer.html?id=${encodeURIComponent(gifId)}`),
-          windowId: tab?.windowId,
-          active: false,
-        });
-        if (tab?.groupId && tab.groupId !== -1) {
-          await chrome.tabs.group({ tabIds: [viewerTab.id as number], groupId: tab.groupId }).catch(() => {});
+        const viewerUrl = chrome.runtime.getURL(`gif_viewer.html?id=${encodeURIComponent(gifId)}`);
+        if (this.tabGroups?.openOwnTab) {
+          await this.tabGroups.openOwnTab(sessionId, viewerUrl, {
+            windowId: tab?.windowId,
+            groupId: tab?.groupId,
+            active: false,
+          });
+        } else {
+          const viewerTab = await chrome.tabs.create({
+            url: viewerUrl,
+            windowId: tab?.windowId,
+            active: false,
+          });
+          if (tab?.groupId && tab.groupId !== -1) {
+            await chrome.tabs.group({ tabIds: [viewerTab.id as number], groupId: tab.groupId }).catch(() => {});
+          }
         }
       }
 

@@ -752,6 +752,31 @@ export class TabGroupManager {
     };
   }
 
+  /** Opens a tab created by the extension itself inside the session's group and marks it as agent-opened. */
+  async openOwnTab(
+    sessionId: string,
+    url: string,
+    { windowId, groupId, active = false }: { windowId?: number; groupId?: number; active?: boolean } = {}
+  ) {
+    await this.init();
+    const session = this.sessions.get(sessionId);
+    const hasExplicitGroup = Boolean(groupId && groupId !== -1);
+    const targetGroupId = hasExplicitGroup ? groupId : session?.groupId && session.groupId !== -1 ? session.groupId : undefined;
+    const targetWindowId = hasExplicitGroup ? (windowId ?? session?.windowId) : (session?.windowId ?? windowId);
+    const tab = await chrome.tabs.create({ url, windowId: targetWindowId, active });
+    if (typeof tab.id === 'number') {
+      await this.markAgentOpenedTab(tab.id);
+      if (targetGroupId) {
+        await this.groupForOwnSession(sessionId, tab.id, () =>
+          chrome.tabs.group({ tabIds: [tab.id as number], groupId: targetGroupId }).catch(() => {})
+        );
+      } else {
+        this.tabOwners.set(tab.id, sessionId);
+      }
+    }
+    return tab;
+  }
+
   /** The tab a call without tabId acts on: the only one the session opened itself, or a new one. Never a user's tab. */
   ownTabId(sessionId = 'default'): Promise<number> {
     // Two calls at once must not open two tabs.

@@ -98,7 +98,7 @@ export class BrowserToolExecutor {
       playSound: deps.playOffscreenSound || (() => {}),
       ensureOffscreen,
       images: new ImageCache(),
-      gif: new GifRecorder(cdpManager, ensureOffscreen),
+      gif: new GifRecorder(cdpManager, ensureOffscreen, tabGroupManager),
       execute: (sessionId, tool, args, options) => this.executeTool(sessionId, tool, args, options),
     };
     this.ctx = ctx;

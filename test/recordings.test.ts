@@ -473,3 +473,49 @@ test('a GIF recording belongs to the session that started it, also on a shared t
   await clickP;
   await assert.rejects(env.call('gif_creator', { tabId: tabId3, action: 'export', download: false }), /No GIF frames/);
 });
+
+test('exported gif_viewer tab counts as the agent own tab, while a user tab stays protected', async () => {
+  const { call, gif, fake, tabGroups, tabs } = await recording('A');
+  tabGroups.registerListeners();
+  const findViewer = () => [...tabs.values()].find((tab) => tab.url?.includes('gif_viewer.html'));
+
+  // 1. Exported gif_viewer.html can be closed with close_tabs without forceCloseShared.
+  await gif('start_recording');
+  await gif('export', { filename: 'one.gif' });
+  const viewer1 = findViewer();
+  assert.ok(viewer1?.id, 'gif_viewer.html tab should be opened');
+  await call('tabs_manage_mcp', { action: 'close_tabs', tabId: viewer1.id });
+  assert.equal(tabs.has(viewer1.id), false, 'gif_viewer.html tab must be closed by close_tabs');
+
+  // 2. A user-owned tab added to the group stays protected on close_tabs and close_group.
+  const userShared = await fake.tabs.create({ url: 'https://shop.example/personal', groupId: -1 } as never);
+  await tabGroups.grantSharedTab('s', userShared.id as number, { adoptIntoGroup: true });
+  const userAdopted = await fake.tabs.create({ url: 'https://shop.example/adopted', groupId: -1 } as never);
+  await call('tabs_manage_mcp', { action: 'adopt_tab', tabId: userAdopted.id });
+
+  await assert.rejects(
+    call('tabs_manage_mcp', { action: 'close_tabs', tabId: userShared.id }),
+    /shared by the user or taken over from them/
+  );
+  await assert.rejects(
+    call('tabs_manage_mcp', { action: 'close_tabs', tabId: userAdopted.id }),
+    /shared by the user or taken over from them/
+  );
+  assert.equal(tabs.has(userShared.id as number), true);
+  assert.equal(tabs.has(userAdopted.id as number), true);
+
+  // 3. On close_group, a freshly exported gif_viewer.html tab is closed while both user tabs are ungrouped and kept open.
+  await gif('start_recording');
+  await gif('export', { filename: 'two.gif' });
+  const viewer2 = findViewer();
+  assert.ok(viewer2?.id, 'second gif_viewer.html tab should be opened');
+
+  const closed = await call<{ closedTabs: number; ungroupedTabs: number }>('tabs_manage_mcp', { action: 'close_group' });
+  assert.equal(tabs.has(viewer2.id), false, 'gif_viewer.html tab must be closed by close_group');
+  assert.equal(tabs.has(userShared.id as number), true, 'shared user tab must remain open after close_group');
+  assert.equal(tabs.has(userAdopted.id as number), true, 'adopted user tab must remain open after close_group');
+  assert.equal(tabs.get(userShared.id as number)?.groupId, -1);
+  assert.equal(tabs.get(userAdopted.id as number)?.groupId, -1);
+  assert.equal(closed.ungroupedTabs, 2);
+  assert.equal(closed.closedTabs, 2);
+});
