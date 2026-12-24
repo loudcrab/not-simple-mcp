@@ -299,7 +299,7 @@ export function extractStructured({ mode: m, maxChars: limit, linkPattern: lPat,
         return inner();
       }
 
-      markdown = breakLines(isHidden(document.documentElement) ? '' : nodeToMd(root))
+      markdown = breakLines(isHidden(root) || window.getComputedStyle(document.documentElement).display === 'none' ? '' : nodeToMd(root))
         .replace(/[ \t]+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
         .trim();

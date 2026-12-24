@@ -128,10 +128,10 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
 
   window.__nsmMainPart = () => {
     // Articles inside an article are its comments. Several others are a list of them: the first one is not the page.
-    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article') && boxOf(el));
+    const articles = [...document.querySelectorAll('article')].filter((el) => !el.parentElement?.closest('article'));
     const shown = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].find(boxOf);
     return (
-      (articles.length === 1 && articles[0]) ||
+      (articles.length === 1 && boxOf(articles[0]) && articles[0]) ||
       shown('main') ||
       shown('[role="main"]') ||
       document.body ||
