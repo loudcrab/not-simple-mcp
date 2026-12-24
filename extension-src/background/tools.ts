@@ -76,6 +76,8 @@ export class BrowserToolExecutor {
     const { tabGroupManager, cdpManager, permissionManager } = deps;
     const ensureOffscreen = deps.ensureOffscreenDocument || (async () => {});
     cdpManager.closedSite = (tab) => permissionManager.closedInTab(tab);
+    cdpManager.closedUrl = (tabId, url) => permissionManager.closedInTabUrl(tabId, url);
+    cdpManager.canReadLog = (sessionId, tabId, url, hostPageUrl) => permissionManager.canReadLog(sessionId, tabId, url, hostPageUrl);
     cdpManager.asksBeforeRisk = () => permissionManager.asksBeforeRisk();
     setDialogCheck((tabId) => Boolean(cdpManager.getOpenDialog(tabId)));
     const ctx: ToolContext = {
@@ -199,9 +201,9 @@ export class BrowserToolExecutor {
         get_page_text: (args, { tabId }) => this.read.handleGetPageText(tabId, args),
         extract_markdown: (args, { tabId }) => extractPageStructured(tabId, args),
         wait_for: (args, { tabId }) => this.navigation.handleWaitFor(tabId, args),
-        read_console_messages: (args, { tabId }) => this.network.handleReadConsole(tabId, args),
-        read_network_requests: (args, { tabId }) => this.network.handleReadNetwork(tabId, args),
-        read_network_body: (args, { tabId }) => this.network.readNetworkBody(tabId, args),
+        read_console_messages: (args, { tabId, sessionId }) => this.network.handleReadConsole(tabId, args, sessionId),
+        read_network_requests: (args, { tabId, sessionId }) => this.network.handleReadNetwork(tabId, args, sessionId),
+        read_network_body: (args, { tabId, sessionId }) => this.network.readNetworkBody(tabId, args, sessionId),
         network_intercept: (args, { tabId }) => this.network.handleNetworkIntercept(tabId, args),
         emulate_environment: (args, { tabId }) => this.ctx.cdp.emulateEnvironment(tabId, args),
         resize_window: (args, { tab }) => this.tabs.handleResizeWindow(tab, args),

@@ -3,14 +3,44 @@ import { VERSION } from '../../../protocol/version.ts';
 import { NsmError } from '../../../protocol/errors.ts';
 import { REDACTED } from '../../shared/sensitive.ts';
 import { addressForLog, holdsSecret } from '../page-marks.ts';
+import { siteOf } from '../security/address.ts';
 import { containsPattern } from '../url-pattern.ts';
 import { showValue, type RemoteObject } from './remote-object.ts';
 import { redactHeaders, redactSecrets } from './secrets.ts';
 import type { CdpParams, CdpSession } from './session.ts';
 
 const MAX_BUFFER_SIZE = 1000;
+const MAX_REQUEST_SOURCES = MAX_BUFFER_SIZE * 2;
+const MAX_FRAMES_PER_TAB = 200;
+const MAX_CONTEXTS_PER_TAB = 500;
+const MAX_VISITED_SITES = 200;
 const MAX_MESSAGE_CHARS = 10_000;
 const MAX_POST_CHARS = 4096;
+
+function addCappedSet<T>(set: Set<T>, value: T, max: number) {
+  set.delete(value);
+  set.add(value);
+  if (set.size > max) {
+    const oldest = set.keys().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+}
+
+function setCappedMap<K, V>(map: Map<K, V>, key: K, value: V, max: number) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
+interface EntrySource {
+  /** Document URL that produced this entry (page URL for main frame, iframe URL for subframe). */
+  url: string;
+  /** Hosting main-frame URL when the entry came from a subframe. */
+  hostPageUrl?: string;
+}
 
 export interface ConsoleEntry {
   timestamp: number;
@@ -48,6 +78,7 @@ export interface NetworkEntry {
 interface ConsoleEvent {
   timestamp?: number;
   type?: string;
+  executionContextId?: number;
   args?: RemoteObject[];
   stackTrace?: { callFrames?: { url?: string; lineNumber?: number }[] };
 }
@@ -56,6 +87,7 @@ interface ExceptionEvent {
   exceptionDetails?: {
     text?: string;
     url?: string;
+    executionContextId?: number;
     lineNumber?: number;
     columnNumber?: number;
     exception?: RemoteObject;
@@ -63,6 +95,9 @@ interface ExceptionEvent {
 }
 interface RequestEvent {
   type?: string;
+  frameId?: string;
+  loaderId?: string;
+  documentURL?: string;
   request?: { url?: string; method?: string; headers?: Headers; postData?: string; hasPostData?: boolean };
   /** The answer to the request before this one: both have the same id. */
   redirectResponse?: ResponseInfo;
@@ -137,13 +172,11 @@ export class PageLog {
   private readonly preserveLogTabs = new Set<number>();
   /** Sent while the page held a secret, so it may be in them; known longer than the entries, which a tool can clear. */
   private readonly withheld = new Map<number, Set<string>>();
-  /** Requests sent on a site nobody has allowed or that is closed; outlives log clearing so read_network_body stays closed too. */
-  private readonly closedRequests = new Map<number, Set<string>>();
-  private readonly currentUrl = new Map<number, string>();
-  private readonly mainFrameId = new Map<number, string>();
-  private readonly entryPage = new WeakMap<ConsoleEntry | NetworkEntry, string>();
-  private readonly requestPage = new Map<number, Map<string, string>>();
-  private readonly pendingChecks = new Map<number, Promise<void>>();
+  private readonly entrySource = new WeakMap<ConsoleEntry | NetworkEntry, EntrySource>();
+  private readonly requestSource = new Map<number, Map<string, EntrySource>>();
+  private readonly frameUrls = new Map<number, Map<string, string>>();
+  private readonly contextInfo = new Map<number, Map<number, { frameId?: string; origin?: string }>>();
+  private readonly visitedMainSites = new Map<number, Set<string>>();
   private readonly recordingSince = new Map<number, number>();
 
   constructor(session: CdpSession) {
@@ -151,6 +184,8 @@ export class PageLog {
     session.onTabEvent((tabId, method, params) => this.handleEvent(tabId, method, params));
     session.onDetached((tabId) => {
       this.inFlightRequests.delete(tabId);
+      this.frameUrls.delete(tabId);
+      this.contextInfo.delete(tabId);
       this.recordingSince.delete(tabId);
     });
     session.onTabClosed((tabId) => {
@@ -161,11 +196,10 @@ export class PageLog {
       this.lastMainDomain.delete(tabId);
       this.preserveLogTabs.delete(tabId);
       this.withheld.delete(tabId);
-      this.closedRequests.delete(tabId);
-      this.currentUrl.delete(tabId);
-      this.mainFrameId.delete(tabId);
-      this.requestPage.delete(tabId);
-      this.pendingChecks.delete(tabId);
+      this.requestSource.delete(tabId);
+      this.frameUrls.delete(tabId);
+      this.contextInfo.delete(tabId);
+      this.visitedMainSites.delete(tabId);
       this.recordingSince.delete(tabId);
     });
   }
@@ -173,11 +207,6 @@ export class PageLog {
   /** Console and network are recorded only while the debugger is attached: an empty log must not look like a silent page. */
   async startRecording(tabId: number) {
     await this.session.ensureAttached(tabId);
-    await this.pendingChecks.get(tabId);
-    if (!this.currentUrl.has(tabId)) {
-      const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (tab?.url) this.currentUrl.set(tabId, tab.url);
-    }
     const since = this.recordingSince.get(tabId);
     if (since) return { recordingSince: new Date(since).toISOString() };
     const now = Date.now();
@@ -188,10 +217,100 @@ export class PageLog {
     };
   }
 
-  private pushConsole(tabId: number, entry: ConsoleEntry) {
+  private isVisible(sessionId: string, tabId: number, source: EntrySource | undefined): boolean {
+    return Boolean(source && this.session.canReadLog(sessionId, tabId, source.url, source.hostPageUrl));
+  }
+
+  private rememberFrame(tabId: number, frameId: string, url: string) {
+    let frames = this.frameUrls.get(tabId);
+    if (!frames) {
+      frames = new Map();
+      this.frameUrls.set(tabId, frames);
+    }
+    setCappedMap(frames, frameId, url, MAX_FRAMES_PER_TAB);
+  }
+
+  private rememberMainSite(tabId: number, url: string) {
+    const site = siteOf(url);
+    if (!site) return;
+    let visited = this.visitedMainSites.get(tabId);
+    if (!visited) {
+      visited = new Set();
+      this.visitedMainSites.set(tabId, visited);
+    }
+    addCappedSet(visited, site, MAX_VISITED_SITES);
+  }
+
+  private subframeUrlBySite(tabId: number, candidateUrl: string): string | undefined {
+    const site = siteOf(candidateUrl);
+    if (!site) return undefined;
+    const mainId = this.session.mainFrameIdOf(tabId);
+    const frames = this.frameUrls.get(tabId);
+    if (!frames) return undefined;
+    for (const [id, url] of frames) {
+      if (id !== mainId && siteOf(url) === site) return url;
+    }
+    return undefined;
+  }
+
+  private consoleSource(tabId: number, executionContextId: number | undefined, topUrl: string): EntrySource {
+    const mainUrl = this.session.mainUrl(tabId);
+    const mainId = this.session.mainFrameIdOf(tabId);
+    if (typeof executionContextId === 'number') {
+      const ctx = this.contextInfo.get(tabId)?.get(executionContextId);
+      if (ctx) {
+        const frameUrl = (ctx.frameId && this.frameUrls.get(tabId)?.get(ctx.frameId)) || '';
+        const ctxUrl = frameUrl || (ctx.origin && ctx.origin !== 'null' ? ctx.origin : '');
+        if (ctx.frameId && mainId && ctx.frameId !== mainId) {
+          return { url: ctxUrl || topUrl, hostPageUrl: mainUrl };
+        }
+        return { url: ctxUrl || mainUrl };
+      }
+    }
+    if (topUrl) {
+      const subUrl = this.subframeUrlBySite(tabId, topUrl);
+      if (subUrl) return { url: subUrl, hostPageUrl: mainUrl };
+      const topSite = siteOf(topUrl);
+      const mainSite = siteOf(mainUrl);
+      // Delayed console from a previously visited main-frame site (e.g. unload handler after navigating away).
+      if (topSite && topSite !== mainSite && this.visitedMainSites.get(tabId)?.has(topSite)) {
+        return { url: topUrl };
+      }
+      if (!mainUrl) return { url: topUrl };
+    }
+    return { url: mainUrl };
+  }
+
+  private requestSourceOf(tabId: number, method: string, params: RequestEvent & { url?: string }): EntrySource {
+    const { type, frameId, loaderId, documentURL, request } = params;
+    const { requestId } = params as { requestId: string };
+    const mainId = this.session.mainFrameIdOf(tabId);
+    const mainUrl = this.session.mainUrl(tabId);
+    const isSubframeById = Boolean(frameId && mainId && frameId !== mainId);
+
+    // Main-frame navigation Document request (including redirect hops): belongs to the requested document itself.
+    if (method === 'Network.requestWillBeSent' && type === 'Document' && !isSubframeById && (loaderId === requestId || !frameId || frameId === mainId)) {
+      return { url: request?.url || documentURL || '' };
+    }
+    if (isSubframeById) {
+      const frameUrl = (frameId && this.frameUrls.get(tabId)?.get(frameId)) || '';
+      return { url: documentURL || frameUrl || '', hostPageUrl: mainUrl };
+    }
+    if (documentURL) {
+      const docSite = siteOf(documentURL);
+      const mainSite = siteOf(mainUrl);
+      if (docSite && mainSite && docSite !== mainSite) {
+        return { url: documentURL, hostPageUrl: mainUrl };
+      }
+      return { url: documentURL };
+    }
+    const frameUrl = (frameId && this.frameUrls.get(tabId)?.get(frameId)) || '';
+    return { url: frameUrl || mainUrl };
+  }
+
+  private pushConsole(tabId: number, entry: ConsoleEntry, source: EntrySource) {
     if (holdsSecret(tabId)) Object.assign(entry, { text: REDACTED, url: '' });
-    const pageUrl = this.currentUrl.get(tabId);
-    if (pageUrl) this.entryPage.set(entry, pageUrl);
+    this.entrySource.set(entry, source);
     const buf = this.consoleBuffers.get(tabId) || [];
     const extra = entry.text.length - MAX_MESSAGE_CHARS;
     entry.text = redactSecrets(entry.text.slice(0, MAX_MESSAGE_CHARS)) + (extra > 0 ? ` [${extra} more characters]` : '');
@@ -219,43 +338,8 @@ export class PageLog {
     else this.preserveLogTabs.delete(tabId);
   }
 
-  /** Queues a check for the page the tab has just left, in order, so reads wait for it. */
-  private checkLeft(tabId: number, url: string) {
-    const prev = this.pendingChecks.get(tabId) ?? Promise.resolve();
-    const next = prev.then(() => this.forgetClosed(tabId, url)).catch(() => {});
-    this.pendingChecks.set(tabId, next);
-  }
-
-  /** Nobody has allowed the site the tab was on: what it said and sent is not for the agent, even with preserveLog. */
-  private async forgetClosed(tabId: number, url: string) {
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (!tab || !this.session.closedSite({ ...tab, url })) return;
-    const keep = <T extends ConsoleEntry | NetworkEntry>(entries: T[] | undefined) =>
-      (entries ?? []).filter((e) => this.entryPage.get(e) !== url);
-    this.consoleBuffers.set(tabId, keep(this.consoleBuffers.get(tabId)));
-    this.networkBuffers.set(tabId, keep(this.networkBuffers.get(tabId)));
-    const byId = this.networkById.get(tabId);
-    if (byId) {
-      for (const [id, e] of byId) if (this.entryPage.get(e) === url) byId.delete(id);
-    }
-    const reqPages = this.requestPage.get(tabId);
-    if (reqPages) {
-      const closed = this.closedRequests.get(tabId) ?? new Set<string>();
-      for (const [id, pageUrl] of reqPages) {
-        if (pageUrl === url) {
-          closed.add(id);
-          reqPages.delete(id);
-        }
-      }
-      if (closed.size) this.closedRequests.set(tabId, closed);
-    }
-  }
-
-  private onMainFrameUrl(tabId: number, nextUrl: string, documentChanged: boolean) {
-    const prevUrl = this.currentUrl.get(tabId);
-    this.currentUrl.set(tabId, nextUrl);
-    if (prevUrl && prevUrl !== nextUrl) this.checkLeft(tabId, prevUrl);
-    if (!documentChanged) return;
+  private onMainFrameDocument(tabId: number, nextUrl: string) {
+    this.rememberMainSite(tabId, nextUrl);
     const newDomain = domainOf(nextUrl);
     const prevDomain = this.lastMainDomain.get(tabId);
     if (prevDomain && prevDomain !== newDomain && !this.preserveLogTabs.has(tabId)) {
@@ -271,14 +355,40 @@ export class PageLog {
   private handleEvent(tabId: number, method: string, params: CdpParams) {
     if (method === 'Page.frameNavigated') {
       const { frame } = params as { frame?: { id?: string; url: string; parentId?: string } };
-      if (!frame || frame.parentId) return;
-      if (frame.id) this.mainFrameId.set(tabId, frame.id);
-      this.onMainFrameUrl(tabId, frame.url, true);
+      if (!frame) return;
+      if (frame.id) this.rememberFrame(tabId, frame.id, frame.url);
+      if (!frame.parentId) this.onMainFrameDocument(tabId, frame.url);
       return;
     }
     if (method === 'Page.navigatedWithinDocument') {
       const { frameId, url } = params as { frameId?: string; url?: string };
-      if (frameId && url && frameId === this.mainFrameId.get(tabId)) this.onMainFrameUrl(tabId, url, false);
+      if (frameId && url) this.rememberFrame(tabId, frameId, url);
+      return;
+    }
+    if (method === 'Page.frameDetached') {
+      const { frameId } = params as { frameId?: string };
+      if (frameId) this.frameUrls.get(tabId)?.delete(frameId);
+      return;
+    }
+    if (method === 'Runtime.executionContextCreated') {
+      const { context } = params as { context?: { id?: number; origin?: string; auxData?: { frameId?: string } } };
+      if (typeof context?.id === 'number') {
+        let map = this.contextInfo.get(tabId);
+        if (!map) {
+          map = new Map();
+          this.contextInfo.set(tabId, map);
+        }
+        setCappedMap(map, context.id, { frameId: context.auxData?.frameId, origin: context.origin }, MAX_CONTEXTS_PER_TAB);
+      }
+      return;
+    }
+    if (method === 'Runtime.executionContextDestroyed') {
+      const { executionContextId } = params as { executionContextId?: number };
+      if (typeof executionContextId === 'number') this.contextInfo.get(tabId)?.delete(executionContextId);
+      return;
+    }
+    if (method === 'Runtime.executionContextsCleared') {
+      this.contextInfo.delete(tabId);
       return;
     }
 
@@ -287,13 +397,14 @@ export class PageLog {
       const text = (event.args || []).map(showValue).join(' ');
 
       const topFrame = event.stackTrace?.callFrames?.[0];
+      const source = this.consoleSource(tabId, event.executionContextId, topFrame?.url || '');
       this.pushConsole(tabId, {
         timestamp: event.timestamp || Date.now(),
         level: event.type || 'log',
         text,
         url: topFrame?.url || '',
         lineNumber: topFrame?.lineNumber,
-      });
+      }, source);
       return;
     }
 
@@ -302,6 +413,7 @@ export class PageLog {
       const details = event.exceptionDetails || {};
       const thrown = details.exception;
       const text = thrown?.subtype === 'error' && thrown.description;
+      const source = this.consoleSource(tabId, details.executionContextId, details.url || '');
       this.pushConsole(tabId, {
         timestamp: event.timestamp || Date.now(),
         level: 'error',
@@ -309,7 +421,7 @@ export class PageLog {
         url: details.url || '',
         lineNumber: details.lineNumber,
         columnNumber: details.columnNumber,
-      });
+      }, source);
       return;
     }
 
@@ -340,7 +452,7 @@ export class PageLog {
       }
       const isSocket = method === 'Network.webSocketCreated';
       // A socket stays open for as long as the page lives: it does not keep the network busy.
-      if (!isSocket) inflight.add(requestId);
+      if (!isSocket) addCappedSet(inflight, requestId, MAX_BUFFER_SIZE);
 
       const sent = request?.postData ?? '';
       // A secret that is cut in two is recognised by its name, so the text is cut again after the check.
@@ -368,28 +480,22 @@ export class PageLog {
         ...(isSocket ? { webSocket: { open: true, sent: 0, received: 0 } } : {}),
       };
       if (holdsSecret(tabId)) {
-        const ids = this.withheld.get(tabId) || new Set();
-        this.withheld.set(tabId, ids.add(requestId));
+        let ids = this.withheld.get(tabId);
+        if (!ids) {
+          ids = new Set();
+          this.withheld.set(tabId, ids);
+        }
+        addCappedSet(ids, requestId, MAX_REQUEST_SOURCES);
         Object.assign(entry, { url: addressForLog(tabId, entry.url), requestHeaders: {}, postData: undefined, postDataTruncated: undefined });
       }
-      const pageUrl =
-        (method === 'Network.requestWillBeSent' && type === 'Document' && (params as { loaderId?: string }).loaderId === requestId && request?.url) ||
-        this.currentUrl.get(tabId) ||
-        (params as { documentURL?: string }).documentURL ||
-        '';
-      if (pageUrl) {
-        this.entryPage.set(entry, pageUrl);
-        let reqPages = this.requestPage.get(tabId);
-        if (!reqPages) {
-          reqPages = new Map();
-          this.requestPage.set(tabId, reqPages);
-        }
-        reqPages.set(requestId, pageUrl);
-        if (reqPages.size > MAX_BUFFER_SIZE * 2) {
-          const first = reqPages.keys().next().value;
-          if (first !== undefined) reqPages.delete(first);
-        }
+      const source = this.requestSourceOf(tabId, method, params as RequestEvent & { url?: string });
+      this.entrySource.set(entry, source);
+      let reqSources = this.requestSource.get(tabId);
+      if (!reqSources) {
+        reqSources = new Map();
+        this.requestSource.set(tabId, reqSources);
       }
+      setCappedMap(reqSources, requestId, source, MAX_REQUEST_SOURCES);
       buf.push(entry);
       map.set(requestId, entry);
       if (buf.length > MAX_BUFFER_SIZE) {
@@ -459,19 +565,16 @@ export class PageLog {
     }
   }
 
-  async getNetworkResponseBody(tabId: number, requestId: string, { maxChars = 25000 } = {}) {
-    await this.pendingChecks.get(tabId);
+  async getNetworkResponseBody(tabId: number, requestId: string, { maxChars = 25000 } = {}, sessionId = 'default') {
     if (this.withheld.get(tabId)?.has(requestId)) {
       throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent while the page held a value the person typed, so it stays closed.');
     }
-    if (this.closedRequests.get(tabId)?.has(requestId)) {
-      throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent on a site that is not allowed, so it stays closed.');
+    const source = this.requestSource.get(tabId)?.get(requestId);
+    if (!source) {
+      throw new Error('No data found for resource with given identifier');
     }
-    const pageUrl = this.requestPage.get(tabId)?.get(requestId);
-    if (pageUrl) {
-      const tab = await chrome.tabs.get(tabId).catch(() => null);
-      const closed = tab && this.session.closedSite({ ...tab, url: pageUrl });
-      if (closed) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: ${closed}`);
+    if (!this.isVisible(sessionId, tabId, source)) {
+      throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent on a site that is not allowed, so it stays closed.');
     }
     await this.session.ensureAttached(tabId);
     const map = this.networkById.get(tabId);
@@ -506,8 +609,8 @@ export class PageLog {
     };
   }
 
-  exportHar(tabId: number, args: Partial<ToolArgs<'read_network_requests'>> = {}) {
-    const { requests, ...about } = this.getNetworkRequests(tabId, { ...args, limit: args.limit || MAX_BUFFER_SIZE });
+  exportHar(tabId: number, args: Partial<ToolArgs<'read_network_requests'>> = {}, sessionId = 'default') {
+    const { requests, ...about } = this.getNetworkRequests(tabId, { ...args, limit: args.limit || MAX_BUFFER_SIZE }, sessionId);
     const entries = requests.map((r) => ({
       startedDateTime: r.startedDateTime || new Date(r.timestamp).toISOString(),
       time: r.durationMs ?? 0,
@@ -573,10 +676,10 @@ export class PageLog {
     };
   }
 
-  getConsoleMessages(tabId: number, { pattern, onlyErrors = false, clear = false, preserveLog, limit = 100 }: Partial<ToolArgs<'read_console_messages'>> = {}) {
+  getConsoleMessages(tabId: number, { pattern, onlyErrors = false, clear = false, preserveLog, limit = 100 }: Partial<ToolArgs<'read_console_messages'>> = {}, sessionId = 'default') {
     this.setPreserveLog(tabId, preserveLog);
     const buf = this.consoleBuffers.get(tabId) || [];
-    let filtered = buf;
+    let filtered = buf.filter((m) => this.isVisible(sessionId, tabId, this.entrySource.get(m)));
 
     if (onlyErrors) {
       filtered = filtered.filter((m) => m.level === 'error' || m.level === 'warning');
@@ -598,10 +701,10 @@ export class PageLog {
     return { ...about, messages };
   }
 
-  getNetworkRequests(tabId: number, { urlPattern, clear = false, preserveLog, limit = 100 }: Partial<ToolArgs<'read_network_requests'>> = {}) {
+  getNetworkRequests(tabId: number, { urlPattern, clear = false, preserveLog, limit = 100 }: Partial<ToolArgs<'read_network_requests'>> = {}, sessionId = 'default') {
     this.setPreserveLog(tabId, preserveLog);
     const buf = this.networkBuffers.get(tabId) || [];
-    let filtered = buf;
+    let filtered = buf.filter((r) => this.isVisible(sessionId, tabId, this.entrySource.get(r)));
 
     if (urlPattern) filtered = filtered.filter((r) => containsPattern(r.url, urlPattern));
 

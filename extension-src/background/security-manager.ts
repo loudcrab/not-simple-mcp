@@ -207,9 +207,40 @@ export class SecurityManager {
   /** Why an agent may not see the page in this tab, outside of a call that asks about it. */
   closedInTab(tab: chrome.tabs.Tab): string | null {
     const session = this.tabGroupManager?.findSessionByTab(tab);
-    const actual = session ? this.effectiveUrl(session.sessionId, tab.id as number, tab.url) : tab.url || '';
+    const check = (raw?: string) => {
+      const actual = session ? this.effectiveUrl(session.sessionId, tab.id as number, raw) : raw || '';
+      if (this.isUrlBlocked(actual)) return this.blockedBy(actual);
+      return session && this.isNewSite(session.sessionId, tab.id as number, actual) ? `The user has not allowed '${hostOf(actual)}' yet.` : null;
+    };
+    return check(tab.url) || (tab.pendingUrl && tab.pendingUrl !== tab.url ? check(tab.pendingUrl) : null);
+  }
+
+  /** Synchronous check of a URL in `tabId` without calling chrome.tabs.get (for CDP events). */
+  closedInTabUrl(tabId: number, url: string, sessionId?: string): string | null {
+    if (!url) return 'The site of this page is unknown.';
+    const session = sessionId ? this.tabGroupManager?.sessions.get(sessionId) ?? null : this.tabGroupManager?.findSessionByTabId(tabId) ?? null;
+    const actual = session ? this.effectiveUrl(session.sessionId, tabId, url) : url;
     if (this.isUrlBlocked(actual)) return this.blockedBy(actual);
-    return session && this.isNewSite(session.sessionId, tab.id as number, actual) ? `The user has not allowed '${hostOf(actual)}' yet.` : null;
+    return session && this.isNewSite(session.sessionId, tabId, actual) ? `The user has not allowed '${hostOf(actual)}' yet.` : null;
+  }
+
+  /**
+   * Whether `sessionId` may read a console or network log entry attributed to `url` in `tabId`.
+   * Entries without a known site stay hidden. A subframe of another site inside an allowed page is hidden only when
+   * that subframe's site is blocked, and shown when it is merely unknown so ordinary debugging keeps working.
+   */
+  canReadLog(sessionId: string, tabId: number, url: string, hostPageUrl?: string): boolean {
+    if (!url) return false;
+    const effective = this.effectiveUrl(sessionId, tabId, url);
+    if (hostPageUrl) {
+      if (this.isUrlBlocked(effective)) return false;
+      return this.canReadLog(sessionId, tabId, hostPageUrl);
+    }
+    if (this.isUrlBlocked(effective)) return false;
+    if (!this.isNewSite(sessionId, tabId, effective)) return true;
+    const allowed = this.tabGroupManager?.sessions.get(sessionId)?.logAllowedSites?.[tabId];
+    const site = siteOf(effective);
+    return Boolean(site && allowed?.includes(site));
   }
 
   /** The tab may stay on this site without another question. Not in Autopilot, where nobody was asked, and an answer for an hour ends. */
@@ -220,8 +251,15 @@ export class SecurityManager {
     if (this.settings.preset === 'autopilot') return;
     // Until the page has come, the tab stands where it was.
     const before = leaving ? (session.answeredSites?.[tabId] ?? []) : [];
-    const stays = this.grants.endsFor(sessionId, siteOf(url)) ? [] : [siteOf(url)];
+    const site = siteOf(url);
+    const stays = this.grants.endsFor(sessionId, site) ? [] : [site];
     session.answeredSites = { ...session.answeredSites, [tabId]: [...before, ...stays] };
+    if (site && !this.isUrlBlocked(url)) {
+      const seen = session.logAllowedSites?.[tabId] ?? [];
+      if (!seen.includes(site)) {
+        session.logAllowedSites = { ...session.logAllowedSites, [tabId]: [...seen.slice(-99), site] };
+      }
+    }
   }
 
   /**

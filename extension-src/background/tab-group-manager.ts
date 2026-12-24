@@ -41,6 +41,8 @@ export interface AgentSession {
   heldState?: Record<number, string[]>;
   /** The sites an answer of the person holds for in each tab, see `SecurityManager.isNewSite`. */
   answeredSites?: Record<number, string[]>;
+  /** Sites the person allowed for this agent in each tab (including allow_once), so existing logs stay readable. */
+  logAllowedSites?: Record<number, string[]>;
   /** For a blank child tab opened by a page: the opener's URL, whose origin the blank document inherits until left. */
   blankOpenerUrl?: Record<number, string>;
   createdAt: number;
@@ -127,6 +129,8 @@ const isLifecycle = (value: unknown): value is Lifecycle =>
 
 export class TabGroupManager {
   readonly sessions = new Map<string, AgentSession>();
+  /** Fast synchronous lookup of the session that currently owns a tab (for CDP event checks). */
+  private readonly tabOwners = new Map<number, string>();
   private readonly completionTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private colorCursor = 0;
@@ -242,8 +246,10 @@ export class TabGroupManager {
   }
 
   private async forgetAgentOpenedTab(tabId: number) {
+    this.tabOwners.delete(tabId);
     for (const session of this.sessions.values()) {
       delete session.answeredSites?.[tabId];
+      delete session.logAllowedSites?.[tabId];
       delete session.blankOpenerUrl?.[tabId];
     }
     await sessionStore.remove(`sessionOpenedTab.${tabId}`).catch(() => {});
@@ -339,6 +345,7 @@ export class TabGroupManager {
 
   /** A tab that a page has opened comes with the answers of that page, not with one for its own site. */
   answerAsIn(session: AgentSession, tabId: number, openerTabId: number, openerUrl?: string, childUrl?: string) {
+    this.tabOwners.set(tabId, session.sessionId);
     session.answeredSites = { ...session.answeredSites, [tabId]: session.answeredSites?.[openerTabId] ?? [] };
     const effectiveOpener = (openerUrl && siteOf(openerUrl) ? openerUrl : session.blankOpenerUrl?.[openerTabId]) || '';
     if (effectiveOpener && (!childUrl || /^about:blank(?:[?#]|$)/i.test(childUrl))) {
@@ -348,7 +355,24 @@ export class TabGroupManager {
 
   /** The person gives their tab together with the page in it. A tab the session has already is no gift. */
   private takeWithPage(session: AgentSession, tab: chrome.tabs.Tab) {
+    if (typeof tab.id === 'number') this.tabOwners.set(tab.id, session.sessionId);
     if (this.findSessionByTab(tab) !== session) session.answeredSites = { ...session.answeredSites, [tab.id as number]: [siteOf(tab.url)] };
+  }
+
+  /** Synchronous lookup of the session owning `tabId` (no chrome.tabs.get). */
+  findSessionByTabId(tabId: number): AgentSession | null {
+    const owned = this.tabOwners.get(tabId);
+    if (owned) {
+      const session = this.sessions.get(owned);
+      if (session) return session;
+      this.tabOwners.delete(tabId);
+    }
+    for (const session of this.sessions.values()) {
+      if (Array.isArray(session.sharedTabIds) && session.sharedTabIds.includes(tabId)) return session;
+      if (session.answeredSites && tabId in session.answeredSites) return session;
+      if (session.lastTabId === tabId) return session;
+    }
+    return null;
   }
 
   findSessionByGroupId(groupId: number) {
@@ -717,6 +741,7 @@ export class TabGroupManager {
     session.answeredSites ??= {};
     // A tab the person moved into the group comes with the page in it, one that a page has just opened does not.
     session.answeredSites[tabId] ??= session.answeredSites[tab.openerTabId ?? -1] ?? ((await this.isAgentOpenedTab(tabId)) ? [] : [siteOf(tab.url)]);
+    this.tabOwners.set(tabId, session.sessionId);
     this.noteCall(session);
     session.lastTabId = tabId;
     return { tab, session, isShared };

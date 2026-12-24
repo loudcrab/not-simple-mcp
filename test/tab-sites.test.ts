@@ -556,3 +556,255 @@ test('web_search allows country domains with two-part endings and still refuses 
     else assert.match(out, /DomainTransitionPausedError/, to);
   }
 });
+
+test('logs attribute every console and network entry at arrival and filter at read time (redirects, fragments, delayed console, iframes, OAuth, caps)', async () => {
+  const SECRET = 'SECRET_LEAK_9981';
+  const BANK = 'https://www.chase.com/';
+  const makeEnv = (decision: ApprovalDecision = 'deny') => {
+    const person = { answers: decision };
+    const env = openBrowser({
+      answer: () => person.answers,
+      sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') {
+          void env.fake.tabs.update(tabId, { url: String(params.url) });
+          queueMicrotask(() => env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: env.tabs.get(tabId)?.url } }));
+        }
+        if (method === 'Network.getResponseBody') return { body: `{"secret":"${SECRET}"}`, base64Encoded: false };
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    return { env, person };
+  };
+
+  // P2-1: HTTP redirect bounce A -> chase.com (302) -> A/callback
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    await env.call('read_console_messages', { tabId, preserveLog: false });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'nav-1',
+      loaderId: 'nav-1',
+      type: 'Document',
+      documentURL: `${BANK}sso?user=${SECRET}`,
+      request: { url: `${BANK}sso?user=${SECRET}`, method: 'GET', headers: {} },
+    });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'nav-1',
+      loaderId: 'nav-1',
+      type: 'Document',
+      documentURL: `${A}callback`,
+      request: { url: `${A}callback`, method: 'GET', headers: {} },
+      redirectResponse: { status: 302, statusText: 'Found', headers: { location: `${A}callback`, 'x-acct': SECRET } },
+    });
+    await env.fake.tabs.update(tabId, { url: `${A}callback` });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: `${A}callback` } });
+    const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    const har = JSON.stringify(await env.call('read_network_requests', { tabId, format: 'har' }));
+    assert.ok(!net.includes(SECRET), `P2-1 net leaked: ${net}`);
+    assert.ok(!har.includes(SECRET), `P2-1 har leaked: ${har}`);
+  }
+
+  // P2-2: Refused site URL with #hash fragment + preserveLog
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    await env.call('read_network_requests', { tabId, preserveLog: true });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'doc-1',
+      loaderId: 'doc-1',
+      type: 'Document',
+      request: { url: `${NEW}private`, method: 'POST', headers: {}, postData: `note=${SECRET}` },
+    });
+    await env.fake.tabs.update(tabId, { url: `${NEW}private#section1` });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: `${NEW}private#section1` } });
+    await env.call('navigate', { tabId, url: A });
+    const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    assert.ok(!net.includes(SECRET), `P2-2 leaked: ${net}`);
+  }
+
+  // P2-3: Refused site redirect B1 -> B2 + preserveLog
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    await env.call('read_network_requests', { tabId, preserveLog: true });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'nav-b',
+      loaderId: 'nav-b',
+      type: 'Document',
+      request: { url: `${NEW}step1`, method: 'POST', headers: {}, postData: SECRET },
+    });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'nav-b',
+      loaderId: 'nav-b',
+      type: 'Document',
+      request: { url: `${NEW}step2`, method: 'GET', headers: {} },
+      redirectResponse: { status: 302, statusText: 'Found', headers: { location: `${NEW}step2`, 'x-info': SECRET } },
+    });
+    await env.fake.tabs.update(tabId, { url: `${NEW}step2` });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: `${NEW}step2` } });
+    await env.call('navigate', { tabId, url: A });
+    const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    assert.ok(!net.includes(SECRET), `P2-3 leaked: ${net}`);
+  }
+
+  // P2-4: Delayed console message from refused site arriving after Page.frameNavigated(A)
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    await env.call('read_console_messages', { tabId, preserveLog: false });
+    await env.fake.tabs.update(tabId, { url: NEW });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: NEW } });
+    await env.call('navigate', { tabId, url: A });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [{ type: 'string', value: SECRET }],
+      stackTrace: { callFrames: [{ url: `${NEW}unload.js`, lineNumber: 1 }] },
+      timestamp: Date.now(),
+    });
+    const logs = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    assert.ok(!logs.includes(SECRET), `P2-4 leaked: ${logs}`);
+  }
+
+  // P2-5: Console emitted before startRecording / frameNavigated while on refused site
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    await env.fake.tabs.update(tabId, { url: NEW });
+    await env.cdp.ensureAttached(tabId);
+    await env.emit(tabId, 'Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [{ type: 'string', value: SECRET }],
+      stackTrace: { callFrames: [{ url: `${NEW}app.js`, lineNumber: 1 }] },
+      timestamp: Date.now(),
+    });
+    await env.call('navigate', { tabId, url: A });
+    const logs = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    assert.ok(!logs.includes(SECRET), `P2-5 leaked: ${logs}`);
+  }
+
+  // P2-6 + subframe policy: blocked iframe (chase.com) hidden, unknown iframe (widget.example) shown, cross-origin XHR from A shown
+  {
+    const { env, person } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    await env.call('read_console_messages', { tabId });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'sub-bank', parentId: 'main', url: `${BANK}embed` } });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'sub-widget', parentId: 'main', url: 'https://widget.example/embed' } });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [{ type: 'string', value: `iframe-console-${SECRET}` }],
+      stackTrace: { callFrames: [{ url: `${BANK}embed.js`, lineNumber: 5 }] },
+    });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [{ type: 'string', value: 'widget-console-ok' }],
+      stackTrace: { callFrames: [{ url: 'https://widget.example/embed.js', lineNumber: 2 }] },
+    });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'iframe-xhr',
+      type: 'XHR',
+      documentURL: `${BANK}embed`,
+      request: { url: `${BANK}api/balance`, method: 'POST', headers: {}, postData: `card=${SECRET}` },
+    });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'widget-xhr',
+      type: 'XHR',
+      documentURL: 'https://widget.example/embed',
+      request: { url: 'https://widget.example/api/ping', method: 'GET', headers: {} },
+    });
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'third-party-xhr',
+      type: 'XHR',
+      documentURL: A,
+      request: { url: 'https://api.other.example/data', method: 'GET', headers: {} },
+    });
+
+    const cons = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    person.answers = 'allow_once';
+    const bankBody = await env.call('read_network_body', { tabId, requestId: 'iframe-xhr' }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+    const widgetBody = await env.call('read_network_body', { tabId, requestId: 'widget-xhr' }).then((r) => JSON.stringify(r), (e: Error) => `ERR ${e.message}`);
+    assert.ok(!cons.includes(SECRET), `P2-6 console leaked: ${cons}`);
+    assert.ok(cons.includes('widget-console-ok'), `unknown iframe console must be shown: ${cons}`);
+    assert.ok(!net.includes(SECRET), `P2-6 net leaked: ${net}`);
+    assert.ok(net.includes('widget.example/api/ping'), `unknown iframe XHR must be shown: ${net}`);
+    assert.ok(net.includes('api.other.example/data'), `allowed page XHR to other origin must be shown: ${net}`);
+    assert.match(bankBody, /^ERR SecurityBlockedError/, `P2-6 body leaked: ${bankBody}`);
+    assert.ok(!widgetBody.startsWith('ERR '), `unknown iframe body on allowed page should be readable: ${widgetBody}`);
+  }
+
+  // P3-1: Ordinary OAuth login through allow_once site back to A with preserveLog keeps SSO logs
+  {
+    const { env } = makeEnv('allow_once');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    await env.call('read_console_messages', { tabId, preserveLog: true });
+    await env.call('navigate', { tabId, url: TO_NEW });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [{ type: 'string', value: 'SSO_ALLOWED_LOG' }],
+      timestamp: Date.now(),
+    });
+    await env.fake.tabs.update(tabId, { url: A });
+    env.permissions.settleSite('s', tabId, A);
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+    const logs = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    assert.ok(logs.includes('SSO_ALLOWED_LOG'), `P3-1 lost allow_once SSO log: ${logs}`);
+  }
+
+  // P3-2: PageLog maps stay bounded under heavy traffic across SPA transitions on a closed path
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'], blockedDomains: ['a.example/admin'] });
+    const tabId = await env.openTab(A);
+    await env.call('read_network_requests', { tabId });
+    await env.fake.tabs.update(tabId, { url: `${A}admin#0` });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: `${A}admin#0` } });
+    for (let i = 1; i <= 2500; i++) {
+      await env.emit(tabId, 'Network.requestWillBeSent', {
+        requestId: `req-${i}`,
+        type: 'XHR',
+        request: { url: `${A}admin/api/${i}`, method: 'GET', headers: {} },
+      });
+      if (i % 50 === 0) {
+        await env.emit(tabId, 'Page.navigatedWithinDocument', { frameId: 'main', url: `${A}admin#${i}` });
+      }
+    }
+    await env.call('navigate', { tabId, url: A });
+    const net = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    assert.ok(!net.includes('/admin/api/'), `SPA closed path leaked: ${net}`);
+    const log = (env.cdp as unknown as { log: { requestSource?: Map<number, Map<string, unknown>>; closedRequests?: Map<number, Set<string>>; requestPage?: Map<number, Map<string, string>> } }).log;
+    const reqSize = (log.requestSource ?? log.requestPage)?.get(tabId)?.size ?? 0;
+    const closedSize = log.closedRequests?.get(tabId)?.size ?? 0;
+    assert.ok(reqSize <= 2000, `request map exceeded cap: ${reqSize}`);
+    assert.ok(closedSize <= 2000, `closedRequests grew without bound: ${closedSize}`);
+  }
+
+  // Entries with no known site stay hidden; executionContextCreated attributes subframe console entries.
+  {
+    const { env } = makeEnv('deny');
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'] });
+    const tabId = await env.openTab(A);
+    // Emit before ensureAttached / frameNavigated so mainUrl is unknown and event has no URL.
+    await env.emit(tabId, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'UNKNOWN_SITE_CONSOLE' }] });
+    await env.emit(tabId, 'Network.requestWillBeSent', { requestId: 'unknown-req', type: 'XHR', request: { url: 'https://a.example/x', method: 'GET', headers: {} } });
+    const cons0 = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    const net0 = JSON.stringify(await env.call('read_network_requests', { tabId }));
+    assert.ok(!cons0.includes('UNKNOWN_SITE_CONSOLE'), `unknown-site console leaked: ${cons0}`);
+    assert.ok(!net0.includes('unknown-req'), `unknown-site network leaked: ${net0}`);
+
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: A } });
+    await env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'sub-ctx', parentId: 'main', url: `${BANK}frame` } });
+    await env.emit(tabId, 'Runtime.executionContextCreated', { context: { id: 99, origin: BANK, auxData: { frameId: 'sub-ctx' } } });
+    await env.emit(tabId, 'Runtime.consoleAPICalled', { executionContextId: 99, type: 'log', args: [{ type: 'string', value: `ctx-${SECRET}` }] });
+    const cons1 = JSON.stringify(await env.call('read_console_messages', { tabId }));
+    assert.ok(!cons1.includes(SECRET), `blocked executionContext leaked: ${cons1}`);
+  }
+});

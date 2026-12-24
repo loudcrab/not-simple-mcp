@@ -20,7 +20,7 @@ function brief(requests: NetworkEntry[]) {
 export class NetworkTools {
   constructor(private readonly ctx: ToolContext) {}
 
-  async handleReadConsole(tabId: number, args: ToolArgs<'read_console_messages'>) {
+  async handleReadConsole(tabId: number, args: ToolArgs<'read_console_messages'>, sessionId = 'default') {
     const recording = await this.ctx.cdp.startRecording(tabId);
     const { messages, ...about } = this.ctx.cdp.getConsoleMessages(tabId, {
       pattern: args.pattern,
@@ -28,28 +28,28 @@ export class NetworkTools {
       clear: Boolean(args.clear),
       preserveLog: args.preserveLog,
       limit: Number(args.limit || 100),
-    });
+    }, sessionId);
     return { tabId, ...about, ...recording, messages };
   }
 
-  async handleReadNetwork(tabId: number, args: ToolArgs<'read_network_requests'>) {
+  async handleReadNetwork(tabId: number, args: ToolArgs<'read_network_requests'>, sessionId = 'default') {
     const recording = await this.ctx.cdp.startRecording(tabId);
     if (args.format === 'har') {
-      return { tabId, format: 'har', ...recording, ...this.ctx.cdp.exportHar(tabId, args) };
+      return { tabId, format: 'har', ...recording, ...this.ctx.cdp.exportHar(tabId, args, sessionId) };
     }
     const { requests, ...about } = this.ctx.cdp.getNetworkRequests(tabId, {
       urlPattern: args.urlPattern,
       clear: Boolean(args.clear),
       preserveLog: args.preserveLog,
       limit: Number(args.limit || 100),
-    });
+    }, sessionId);
     return { tabId, ...about, ...recording, requests: brief(requests) };
   }
 
-  readNetworkBody(tabId: number, args: ToolArgs<'read_network_body'>) {
+  readNetworkBody(tabId: number, args: ToolArgs<'read_network_body'>, sessionId = 'default') {
     return this.ctx.cdp.getNetworkResponseBody(tabId, args.requestId, {
       maxChars: Number(args.maxChars || args.max_chars || 25000),
-    });
+    }, sessionId);
   }
 
   async handleNetworkIntercept(tabId: number, args: ToolArgs<'network_intercept'>) {

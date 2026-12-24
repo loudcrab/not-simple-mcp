@@ -15,12 +15,19 @@ export class CdpSession {
   readonly attachedTabs = new Set<number>();
   /** Why a page may not be shown to an agent, or null. */
   closedSite: (tab: chrome.tabs.Tab) => string | null = () => null;
+  /** Synchronous check of a URL in `tabId` (no chrome.tabs.get). */
+  closedUrl: (tabId: number, url: string) => string | null = () => null;
+  /** Whether a session may read a console/network log entry from `url` (optionally hosted in `hostPageUrl`). */
+  canReadLog: (sessionId: string, tabId: number, url: string, hostPageUrl?: string) => boolean = () => true;
   /** The person is asked before a dangerous button is pressed. */
   asksBeforeRisk = () => true;
   readonly held = new HeldState();
   private readonly usedAt = new Map<number, number>();
   private readonly attachPromises = new Map<number, Promise<void>>();
   private readonly autoMutedTabs = new Set<number>();
+  private readonly mainUrls = new Map<number, string>();
+  private readonly mainFrameIds = new Map<number, string>();
+  private readonly navigatingTabs = new Set<number>();
   private readonly eventListeners: EventListener[] = [];
   private readonly closedListeners: TabListener[] = [];
   private readonly detachedListeners: TabListener[] = [];
@@ -39,13 +46,72 @@ export class CdpSession {
       this.attachedTabs.delete(tabId);
       this.autoMutedTabs.delete(tabId);
       this.usedAt.delete(tabId);
+      this.mainUrls.delete(tabId);
+      this.mainFrameIds.delete(tabId);
+      this.navigatingTabs.delete(tabId);
       this.held.tabClosed(tabId);
       for (const listener of this.closedListeners) listener(tabId);
     });
 
     chrome.debugger.onEvent?.addListener((source, method, params) => {
-      for (const listener of this.eventListeners) listener(method, (params || {}) as CdpParams, source?.tabId);
+      this.dispatchEvent(method, (params || {}) as CdpParams, source?.tabId);
     });
+  }
+
+  /** Latest main-frame URL known from debugger events (or initial tab attach), synchronous. */
+  mainUrl(tabId: number): string {
+    return this.mainUrls.get(tabId) || '';
+  }
+
+  mainFrameIdOf(tabId: number): string | undefined {
+    return this.mainFrameIds.get(tabId);
+  }
+
+  /** True between the start of a main-frame navigation and the new document's frameNavigated. */
+  isNavigating(tabId: number): boolean {
+    return this.navigatingTabs.has(tabId);
+  }
+
+  private trackNavigation(tabId: number, method: string, params: CdpParams) {
+    const mainId = this.mainFrameIds.get(tabId);
+    if (method === 'Page.frameStartedLoading' || method === 'Page.frameRequestedNavigation' || method === 'Page.frameStartedNavigating') {
+      const frameId = params.frameId as string | undefined;
+      if (!frameId || !mainId || frameId === mainId) this.navigatingTabs.add(tabId);
+      return;
+    }
+    if (method === 'Network.requestWillBeSent') {
+      const { type, requestId, loaderId, frameId } = params as { type?: string; requestId?: string; loaderId?: string; frameId?: string };
+      if (type === 'Document' && (loaderId === requestId || (frameId && frameId === mainId))) {
+        this.navigatingTabs.add(tabId);
+      }
+      return;
+    }
+    if (method === 'Page.frameNavigated') {
+      const { frame } = params as { frame?: { id?: string; url?: string; parentId?: string } };
+      if (!frame || frame.parentId) return;
+      if (frame.id) this.mainFrameIds.set(tabId, frame.id);
+      if (typeof frame.url === 'string') this.mainUrls.set(tabId, frame.url);
+      this.navigatingTabs.delete(tabId);
+      return;
+    }
+    if (method === 'Page.navigatedWithinDocument') {
+      const { frameId, url } = params as { frameId?: string; url?: string };
+      if (url && (!mainId || !frameId || frameId === mainId)) this.mainUrls.set(tabId, url);
+      return;
+    }
+    if (method === 'Page.frameStoppedLoading') {
+      const frameId = params.frameId as string | undefined;
+      if (this.mainUrls.has(tabId) && (!frameId || !mainId || frameId === mainId)) this.navigatingTabs.delete(tabId);
+      return;
+    }
+    if ((method === 'Page.loadEventFired' || method === 'Page.domContentEventFired') && this.mainUrls.has(tabId)) {
+      this.navigatingTabs.delete(tabId);
+    }
+  }
+
+  private dispatchEvent(method: string, params: CdpParams, tabId: number | undefined) {
+    if (typeof tabId === 'number') this.trackNavigation(tabId, method, params);
+    for (const listener of this.eventListeners) listener(method, params, tabId);
   }
 
   onEvent(listener: EventListener): void {
@@ -70,6 +136,9 @@ export class CdpSession {
   private left(tabId: number) {
     this.attachedTabs.delete(tabId);
     this.usedAt.delete(tabId);
+    this.mainUrls.delete(tabId);
+    this.mainFrameIds.delete(tabId);
+    this.navigatingTabs.delete(tabId);
     for (const listener of this.detachedListeners) listener(tabId);
     this.held.drop(tabId);
   }
@@ -109,6 +178,7 @@ export class CdpSession {
       // Mute background tab before enabling focus emulation so video/audio doesn't autoplay audibly
       try {
         const tab = await chrome.tabs.get(tabId);
+        if (tab?.url && !this.mainUrls.has(tabId)) this.mainUrls.set(tabId, tab.url);
         if (tab && !tab.active && !tab.mutedInfo?.muted) {
           await chrome.tabs.update(tabId, { muted: true });
           this.autoMutedTabs.add(tabId);
