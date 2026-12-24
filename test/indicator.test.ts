@@ -53,3 +53,35 @@ test('the trace pill speaks the chosen language', async () => {
   await cards.show({ type: 'UPDATE_TRACE_PILL', visible: true, spanCount: 3, lastDurationMs: 12 } as PageMessage);
   assert.ok(cards.button('Вызовов: 3 · 12ms') ?? cards.all('*').find((el) => el.textContent === 'Вызовов: 3 · 12ms'));
 });
+
+test('the Stop pill steps aside before a click in its place, while the person can still press Stop', async () => {
+  const { window, tell, sent, buttons } = openTab();
+  await tell({ type: 'SHOW_AGENT_INDICATORS', label: 'Agent', accentColor: '#1d9bf0' });
+  const stopBtn = buttons().find((b) => b.id === 'nsm-stop-btn')!;
+  const pill = stopBtn.parentElement!;
+  let rectFor = (top: boolean) => ({ left: 400, right: 700, top: top ? 16 : 740, bottom: top ? 60 : 784, width: 300, height: 44, x: 400, y: top ? 16 : 740, toJSON() {} });
+  pill.getBoundingClientRect = () => rectFor(pill.classList.contains('dock-top')) as DOMRect;
+
+  // Click at bottom center moves the pill to the top; click at top center moves it back to the bottom.
+  await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 550, y: 760 });
+  assert.equal(pill.classList.contains('dock-top'), true);
+  assert.equal(pill.classList.contains('nsm-passthrough'), false);
+  await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 550, y: 38 });
+  assert.equal(pill.classList.contains('dock-top'), false);
+
+  // Clicking elsewhere leaves the pill where it is.
+  await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 100, y: 100 });
+  assert.equal(pill.classList.contains('dock-top'), false);
+
+  // The person can still press Stop.
+  stopBtn.click();
+  assert.ok(sent.some((m) => m.type === 'STOP_AGENT_FROM_PAGE'));
+
+  // Re-show indicators, then test a tiny viewport where both edges overlap the click: the pill lets the click through until mouseup.
+  await tell({ type: 'SHOW_AGENT_INDICATORS', label: 'Agent', accentColor: '#1d9bf0' });
+  rectFor = () => ({ left: 0, right: 300, top: 0, bottom: 60, width: 300, height: 60, x: 0, y: 0, toJSON() {} });
+  await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 150, y: 30 });
+  assert.equal(pill.classList.contains('nsm-passthrough'), true);
+  window.dispatchEvent(new window.MouseEvent('mouseup'));
+  assert.equal(pill.classList.contains('nsm-passthrough'), false);
+});

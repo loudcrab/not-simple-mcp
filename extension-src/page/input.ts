@@ -282,7 +282,10 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
       }),
     ].join(', ');
   };
-  const elementAt = (x: number, y: number) => (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
+  const elementAt = (x: number, y: number) => {
+    window.__nsmClearStopPill?.(x, y);
+    return (window.__nsmElementAt ?? document.elementFromPoint.bind(document))(x, y);
+  };
   const find = ({ ref, selector, point, focused: isFocused }: TargetPointer): Element | null | undefined => {
     if (ref) return window.__nsmElementMap?.[ref]?.deref();
     if (point) return elementAt(point[0], point[1]);
@@ -377,6 +380,7 @@ export function checkPoint(x: number, y: number, ref: string | null, isClick: bo
     return { error: `${what} is outside the visible page, which is ${width}x${height} CSS pixels. Scroll first.` };
   }
   if (!isClick) return {};
+  if (!ref) window.__nsmClearStopPill?.(x, y);
   const el = ref ? window.__nsmElementMap?.[ref]?.deref() : window.__nsmElementAt?.(x, y);
   const name = (found: Element) => {
     const raw = ((found as HTMLElement).innerText || found.getAttribute('aria-label') || '').trim();
@@ -396,6 +400,7 @@ export function visibleSize() {
 }
 
 export function hitTest(ref: string, x: number, y: number, isStrict: boolean) {
+  window.__nsmClearStopPill?.(x, y);
   return typeof window.__nsmCheckHitTest === 'function' ? window.__nsmCheckHitTest(ref, x, y, isStrict) : null;
 }
 
@@ -409,6 +414,7 @@ export function recenterRef(targetRef: string) {
 
 /** Mouse events without the debugger, for pages where CDP input fails. */
 export function dispatchMouse(x: number, y: number, targetRef: string | null, act: string) {
+  window.__nsmClearStopPill?.(x, y);
   const el = (window.__nsmElementMap?.[targetRef ?? '']?.deref() || window.__nsmElementAt?.(x, y)) as HTMLElement | null | undefined;
   if (!el) return false;
   const at = { clientX: x + (window.visualViewport?.offsetLeft ?? 0), clientY: y + (window.visualViewport?.offsetTop ?? 0) };
@@ -520,6 +526,7 @@ export function putFiles(items: PageFile[], targetRef: string | null, coord: num
     if (found.error !== undefined) return { error: found.error };
     target = window.__nsmElementMap[targetRef]?.deref();
   } else if (Array.isArray(coord) && coord.length >= 2) {
+    window.__nsmClearStopPill?.(coord[0], coord[1]);
     target = window.__nsmElementAt?.(coord[0], coord[1]);
     if (!target) return refuse(`(${coord[0]}, ${coord[1]}) is outside the visible page.`);
   } else {
