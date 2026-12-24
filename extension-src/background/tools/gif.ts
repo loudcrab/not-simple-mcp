@@ -47,7 +47,13 @@ export class GifRecorder {
   constructor(
     private readonly cdp: CDPDebuggerManager,
     private readonly ensureOffscreen: () => Promise<unknown>
-  ) {}
+  ) {
+    cdp.onTabClosed((tabId) => this.forget(tabId));
+    // Moving a tab into another group (or out of its group) ends the recording so the next agent cannot take it over.
+    globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, { groupId }) => {
+      if (groupId !== undefined) this.forget(tabId);
+    });
+  }
 
   /** Adds a frame when this tab is being recorded. */
   async record(
@@ -62,6 +68,7 @@ export class GifRecorder {
     }
     try {
       const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' });
+      if (this.gifRecorders.get(tabId) !== rec || !rec.active) return;
       if (rec.chars + shot.dataUrl.length > MAX_CHARS) {
         rec.missed++;
         return;
@@ -70,7 +77,7 @@ export class GifRecorder {
       rec.frames.push(frameOf(shot, 850, label, coordinate, startCoordinate));
       if (shot.note) rec.notes.add(shot.note);
     } catch (err) {
-      rec.notes.add(withoutFrame(err));
+      if (this.gifRecorders.get(tabId) === rec) rec.notes.add(withoutFrame(err));
     }
   }
 
@@ -103,6 +110,7 @@ export class GifRecorder {
       const rec = this.gifRecorders.get(tabId);
       if (!rec) return { status: 'not_recording', frameCount: 0 };
       const shot = await this.cdp.captureScreenshot(tabId, { format: 'png' }).catch((err) => void rec.notes.add(withoutFrame(err)));
+      if (this.gifRecorders.get(tabId) !== rec) return { status: 'not_recording', frameCount: 0 };
       if (shot) {
         rec.frames.push(frameOf(shot, 1100, 'Completed'));
         if (shot.note) rec.notes.add(shot.note);
@@ -132,6 +140,9 @@ export class GifRecorder {
 
       if (!encoded || !encoded.success) {
         throw new Error(encoded?.error || 'GIF encoding failed in offscreen document');
+      }
+      if (this.gifRecorders.get(tabId) !== rec) {
+        throw new Error('No GIF frames recorded for this tab. Call start_recording first.');
       }
 
       if (args.download !== false) {
