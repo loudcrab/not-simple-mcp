@@ -632,7 +632,11 @@ import { pageShadowRootOf } from '../shared/shadow-root.ts';
   /** The element at a point of the visible page, given in the coordinates of a screenshot. */
   window.__nsmElementAt = (x, y) => {
     const seen = visibleArea();
-    return deepElementFromPoint(x + seen.x, y + seen.y);
+    const hit = deepElementFromPoint(x + seen.x, y + seen.y);
+    if (hit && hit === window.__nsmPanels && window.__nsmIsStopPillAt?.(x, y)) {
+      return deepElementFromPoint(x + seen.x, y + seen.y, (root) => root.elementsFromPoint(x + seen.x, y + seen.y).find((el) => el !== hit) ?? null);
+    }
+    return hit;
   };
 
   window.__nsmCheckHitTest = function (ref, x, y, isStrict = false, expectedName) {

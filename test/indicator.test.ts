@@ -58,15 +58,26 @@ test('the Stop pill steps aside before a click in its place, while the person ca
   const { window, tell, sent, buttons } = openTab();
   await tell({ type: 'SHOW_AGENT_INDICATORS', label: 'Agent', accentColor: '#1d9bf0' });
   const stopBtn = buttons().find((b) => b.id === 'nsm-stop-btn')!;
+  const moveBtn = buttons().find((b) => b.id === 'nsm-stop-move-btn')!;
   const pill = stopBtn.parentElement!;
   let rectFor = (top: boolean) => ({ left: 400, right: 700, top: top ? 16 : 740, bottom: top ? 60 : 784, width: 300, height: 44, x: 400, y: top ? 16 : 740, toJSON() {} });
   pill.getBoundingClientRect = () => rectFor(pill.classList.contains('dock-top')) as DOMRect;
 
-  // Click at bottom center moves the pill to the top; click at top center moves it back to the bottom.
+  // Click at bottom center moves the pill to the top; RESTORE_STOP_PILL brings it right back to the bottom.
   await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 550, y: 760 });
   assert.equal(pill.classList.contains('dock-top'), true);
   assert.equal(pill.classList.contains('nsm-passthrough'), false);
+  await tell({ type: 'RESTORE_STOP_PILL' });
+  assert.equal(pill.classList.contains('dock-top'), false);
+
+  // User moves pill to top manually; click at top center dodges to bottom and returns to top on RESTORE_STOP_PILL.
+  moveBtn.click();
+  assert.equal(pill.classList.contains('dock-top'), true);
   await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 550, y: 38 });
+  assert.equal(pill.classList.contains('dock-top'), false);
+  await tell({ type: 'RESTORE_STOP_PILL' });
+  assert.equal(pill.classList.contains('dock-top'), true);
+  moveBtn.click();
   assert.equal(pill.classList.contains('dock-top'), false);
 
   // Clicking elsewhere leaves the pill where it is.
@@ -84,4 +95,35 @@ test('the Stop pill steps aside before a click in its place, while the person ca
   assert.equal(pill.classList.contains('nsm-passthrough'), true);
   window.dispatchEvent(new window.MouseEvent('mouseup'));
   assert.equal(pill.classList.contains('nsm-passthrough'), false);
+});
+
+test('the Stop pill moves only for a real click, returns right after, and stays clickable at every other moment', async () => {
+  const { window, tell, buttons } = openTab();
+  await tell({ type: 'SHOW_AGENT_INDICATORS', label: 'Agent', accentColor: '#1d9bf0' });
+  const stopBtn = buttons().find((b) => b.id === 'nsm-stop-btn')!;
+  const pill = stopBtn.parentElement!;
+  let rectFor = (top: boolean) => ({ left: 400, right: 700, top: top ? 16 : 740, bottom: top ? 60 : 784, width: 300, height: 44, x: 400, y: top ? 16 : 740, toJSON() {} });
+  pill.getBoundingClientRect = () => rectFor(pill.classList.contains('dock-top')) as DOMRect;
+
+  // Hover over the pill does NOT move it.
+  await tell({ type: 'CURSOR_ACTION', action: 'hover', x: 550, y: 760 });
+  assert.equal(pill.classList.contains('dock-top'), false, 'hover must not move Stop pill');
+
+  // Real click moves it aside, and mouseup / RESTORE_STOP_PILL brings it right back.
+  await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 550, y: 760 });
+  assert.equal(pill.classList.contains('dock-top'), true, 'real click dodges to top');
+  window.dispatchEvent(new window.MouseEvent('mouseup'));
+  assert.equal(pill.classList.contains('dock-top'), false, 'pill returns right after mouseup');
+
+  // P8-1: HIDE_AGENT_INDICATORS + SHOW_AGENT_INDICATORS also restores user dock position.
+  await tell({ type: 'CURSOR_ACTION', action: 'left_click', x: 550, y: 760 });
+  assert.equal(pill.classList.contains('dock-top'), true);
+  await tell({ type: 'HIDE_AGENT_INDICATORS' });
+  await tell({ type: 'SHOW_AGENT_INDICATORS', label: 'Agent', accentColor: '#1d9bf0' });
+  assert.equal(pill.classList.contains('dock-top'), false, 'P8-1: pill must return after HIDE + SHOW');
+
+  // P8-2: read-only __nsmClearStopPill in a tiny viewport never makes the pill unclickable.
+  rectFor = () => ({ left: 0, right: 300, top: 0, bottom: 60, width: 300, height: 60, x: 0, y: 0, toJSON() {} });
+  (window as unknown as { __nsmClearStopPill?: (x: number, y: number) => void }).__nsmClearStopPill?.(150, 30);
+  assert.equal(pill.classList.contains('nsm-passthrough'), false, 'P8-2: read-only call must not set nsm-passthrough');
 });

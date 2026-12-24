@@ -588,6 +588,8 @@ export class InputTools {
         if (pressed || holdSec || err instanceof NsmError) throw err;
         await assertPage(tabId);
         if (!(await runInPage(tabId, dispatchMouse, x, y, args.ref || null, action))) throw err;
+      } finally {
+        if (action !== 'hover') await tellPage(tabId, { type: 'RESTORE_STOP_PILL' });
       }
 
       await this.ctx.gif.record(tabId, {
@@ -637,21 +639,25 @@ export class InputTools {
       });
 
       await runInPage(tabId, watchDrag).catch(() => {});
-      await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy });
-      await this.holdButton(tabId, { x: sx, y: sy, button: 'left', clickCount: 1 }, async () => {
-        const steps = 10;
-        for (let i = 1; i <= steps; i++) {
-          const ix = Math.round(sx + ((ex - sx) * i) / steps);
-          const iy = Math.round(sy + ((ey - sy) * i) / steps);
-          await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
-            type: 'mouseMoved',
-            x: ix,
-            y: iy,
-            button: 'left',
-          });
-        }
-        return { x: ex, y: ey };
-      });
+      try {
+        await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy });
+        await this.holdButton(tabId, { x: sx, y: sy, button: 'left', clickCount: 1 }, async () => {
+          const steps = 10;
+          for (let i = 1; i <= steps; i++) {
+            const ix = Math.round(sx + ((ex - sx) * i) / steps);
+            const iy = Math.round(sy + ((ey - sy) * i) / steps);
+            await this.ctx.cdp.sendCommand(tabId, 'Input.dispatchMouseEvent', {
+              type: 'mouseMoved',
+              x: ix,
+              y: iy,
+              button: 'left',
+            });
+          }
+          return { x: ex, y: ey };
+        });
+      } finally {
+        await tellPage(tabId, { type: 'RESTORE_STOP_PILL' });
+      }
 
       const dropped = await this.finishDrag(tabId, args, [sx, sy, ex, ey]);
 

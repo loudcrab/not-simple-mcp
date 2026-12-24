@@ -56,7 +56,9 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
   let pickerOverlay!: HTMLElement;
   let stickerLayer!: HTMLElement;
   let animationsFrozen = false;
+  let userDockedTop = false;
   let stopDockedTop = false;
+  let dodgedForClick = false;
   let batchStepLabel = '';
 
   const faviconState = {
@@ -613,7 +615,11 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     const moveBtn = el('button', 'nsm-mini-icon-btn', '↑');
     moveBtn.id = 'nsm-stop-move-btn';
     nameIcon(moveBtn, tr('page_move_top'));
-    moveBtn.addEventListener('click', () => setStopDockedTop(!stopDockedTop));
+    moveBtn.addEventListener('click', () => {
+      userDockedTop = !userDockedTop;
+      dodgedForClick = false;
+      setStopDockedTop(userDockedTop);
+    });
     const stopBtn = el('button', 'nsm-stop-btn', tr('page_stop_btn'));
     stopBtn.id = 'nsm-stop-btn';
     stopBtn.addEventListener('click', () => {
@@ -1768,8 +1774,17 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       clearTimeout(passthroughTimer);
       passthroughTimer = null;
     }
+    window.removeEventListener('mouseup', restoreStopPill, true);
     stopContainer?.classList.remove('nsm-passthrough');
   };
+
+  function restoreStopPill() {
+    clearStopPassthrough();
+    if (dodgedForClick) {
+      dodgedForClick = false;
+      setStopDockedTop(userDockedTop, true);
+    }
+  }
 
   function setStopDockedTop(top: boolean, instant = false) {
     stopDockedTop = top;
@@ -1789,33 +1804,51 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     }
   }
 
-  /** Moves the Stop pill to the opposite edge if an agent action lands on it; falls back to brief passthrough in tiny viewports. */
+  const inBox = (el: HTMLElement | null | undefined, px: number, py: number, pad = 0) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && px >= r.left - pad && px <= r.right + pad && py >= r.top - pad && py <= r.bottom + pad;
+  };
+
+  /** Moves the Stop pill aside only for a real click; returns right after mouseup or RESTORE_STOP_PILL. */
   function dodgeStopPill(points: [number, number][]) {
     if (!stopContainer || !stopContainer.classList.contains('active') || points.length === 0) return;
-    const overlaps = () => {
-      const r = stopContainer.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && points.some(([px, py]) => px >= r.left - 8 && px <= r.right + 8 && py >= r.top - 8 && py <= r.bottom + 8);
-    };
-    if (!overlaps()) return;
-    setStopDockedTop(!stopDockedTop, true);
+    const overlaps = () => points.some(([px, py]) => inBox(stopContainer, px, py, 8));
     if (!overlaps()) {
-      clearStopPassthrough();
+      restoreStopPill();
       return;
     }
-    // Tiny viewport or drag spanning both edges: let the click pass through until mouseup.
+    dodgedForClick = true;
+    setStopDockedTop(!userDockedTop, true);
+    window.removeEventListener('mouseup', restoreStopPill, true);
+    window.addEventListener('mouseup', restoreStopPill, { capture: true, once: true });
+    if (!overlaps()) {
+      if (passthroughTimer) {
+        clearTimeout(passthroughTimer);
+        passthroughTimer = null;
+      }
+      stopContainer.classList.remove('nsm-passthrough');
+      return;
+    }
+    // Tiny viewport or drag spanning both edges: let only the click pass through until mouseup.
     stopContainer.classList.add('nsm-passthrough');
     if (passthroughTimer) clearTimeout(passthroughTimer);
-    window.addEventListener('mouseup', clearStopPassthrough, { capture: true, once: true });
-    passthroughTimer = setTimeout(() => {
-      window.removeEventListener('mouseup', clearStopPassthrough, true);
-      clearStopPassthrough();
-    }, 1000);
+    passthroughTimer = setTimeout(restoreStopPill, 1000);
   }
-  window.__nsmClearStopPill = (x: number, y: number) => dodgeStopPill([[x, y]]);
+  window.__nsmClearStopPill = (x: number, y: number, forClick = false) => {
+    if (forClick) dodgeStopPill([[x, y]]);
+  };
+  window.__nsmRestoreStopPill = () => restoreStopPill();
+  window.__nsmIsStopPillAt = (x: number, y: number) => {
+    if (!stopContainer?.classList.contains('active') || !inBox(stopContainer, x, y)) return false;
+    return ![permissionBanner, askCard, handoffBar, mockDock, progressCard, tracePill].some(
+      (panel) => panel?.classList.contains('visible') && inBox(panel, x, y)
+    );
+  };
 
   function showIndicators(label?: string, accentColor?: string) {
     ensureShadowHost();
-    clearStopPassthrough();
+    restoreStopPill();
     if (accentColor) applyAccentColor(accentColor);
     startAudioKeepalive();
     updateTabFavicon(currentAccent);
@@ -1834,7 +1867,7 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
     stopAudioKeepalive();
     restoreTabFavicon();
     if (!glowBorder) return;
-    clearStopPassthrough();
+    restoreStopPill();
     glowBorder.classList.remove('active');
     stopContainer.classList.remove('active');
     cursorEl.classList.remove('visible');
@@ -1934,13 +1967,21 @@ type MessageOf<T extends PageMessage['type']> = Extract<PageMessage, { type: T }
       return false;
     }
 
+    if (msg.type === 'RESTORE_STOP_PILL') {
+      restoreStopPill();
+      sendResponse({ success: true });
+      return false;
+    }
+
     if (msg.type === 'CURSOR_ACTION') {
       showIndicators(msg.statusText, msg.accentColor);
       const { action, x, y, startX, startY, label, agentName } = msg;
       const targets: [number, number][] = [];
       if (typeof x === 'number' && typeof y === 'number') targets.push([x, y]);
       if (action === 'drag' && typeof startX === 'number' && typeof startY === 'number') targets.push([startX, startY]);
-      dodgeStopPill(targets);
+      const isRealClick = ['left_click', 'right_click', 'double_click', 'triple_click', 'middle_click', 'long_press', 'drag'].includes(action);
+      if (isRealClick) dodgeStopPill(targets);
+      else restoreStopPill();
       (async () => {
         if (action === 'drag' && typeof startX === 'number' && typeof startY === 'number') {
           await animateCursorTo(startX, startY, { label: label || 'Drag', agentName });

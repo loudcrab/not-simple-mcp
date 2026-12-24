@@ -187,6 +187,7 @@ export type PageMessage =
       accentColor?: string;
       agentName?: string;
     }
+  | { type: 'RESTORE_STOP_PILL' }
   | PermissionPromptPayload
   | { type: 'HIDE_PERMISSION_PROMPT'; requestId: string }
   | AskPayload

@@ -759,24 +759,61 @@ test('smart_act and computer click a button under the Stop pill instead of hitti
     '#next': [450, 300, 100, 40],
     '#nsm-agent-shadow-host': [400, 300, 300, 44],
   };
-  const { call, clicks, document, page } = openBrowser('<button id="next">Next</button><div id="nsm-agent-shadow-host"></div>', { layout });
-  const host = document.getElementById('nsm-agent-shadow-host')!;
-  page.runIn('ISOLATED', () => {
-    const h = window.document.getElementById('nsm-agent-shadow-host')!;
-    window.__nsmPanels = h;
-    window.__nsmClearStopPill = (x: number, y: number) => {
-      const r = h.getBoundingClientRect();
-      if (r.width > 0 && x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) h.removeAttribute('id');
-    };
-  });
+  const tabMessages: { type?: string; action?: string }[] = [];
+  const { call, clicks, page } = openBrowser('<button id="next">Next</button><div id="nsm-agent-shadow-host"></div>', { layout });
+  const origSend = chrome.tabs.sendMessage;
+  chrome.tabs.sendMessage = (async (_tabId: number, msg: { type?: string; action?: string }) => {
+    tabMessages.push(msg);
+    return { ok: true };
+  }) as unknown as typeof chrome.tabs.sendMessage;
+  try {
+    page.runIn('ISOLATED', () => {
+      const h = window.document.getElementById('nsm-agent-shadow-host')!;
+      const log = { clear: [] as boolean[], restore: 0 };
+      (window as unknown as { __testStopLog: typeof log }).__testStopLog = log;
+      window.__nsmPanels = h;
+      window.__nsmIsStopPillAt = (x: number, y: number) => {
+        const r = h.getBoundingClientRect();
+        return r.width > 0 && x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8;
+      };
+      window.__nsmClearStopPill = (_x: number, _y: number, forClick?: boolean) => { log.clear.push(Boolean(forClick)); };
+      window.__nsmRestoreStopPill = () => { log.restore++; };
+    });
 
-  await call('smart_act', { instruction: 'click Next' });
-  assert.equal(host.id, '');
-  assert.equal(clicks().length, 1);
+    await call('smart_act', { instruction: 'click Next' });
+    assert.equal(clicks().length, 1);
+    assert.deepEqual([...page.runIn('ISOLATED', () => (window as unknown as { __testStopLog: { clear: boolean[] } }).__testStopLog.clear)], [], 'read-only smart_act checks must not move the Stop pill');
+    assert.equal(tabMessages.some((m) => m.type === 'CURSOR_ACTION' && m.action === 'left_click'), true);
+    assert.equal(tabMessages.some((m) => m.type === 'RESTORE_STOP_PILL'), true);
 
-  host.id = 'nsm-agent-shadow-host';
-  const out = (await call('computer', { action: 'left_click', ref: page.refOf('#next') })) as { occlusionWarning?: string };
-  assert.equal(host.id, '');
-  assert.equal(out.occlusionWarning, undefined);
-  assert.equal(clicks().length, 2);
+    tabMessages.length = 0;
+    const out = (await call('computer', { action: 'left_click', ref: page.refOf('#next') })) as { occlusionWarning?: string };
+    assert.equal(out.occlusionWarning, undefined);
+    assert.equal(clicks().length, 2);
+    assert.deepEqual([...page.runIn('ISOLATED', () => (window as unknown as { __testStopLog: { clear: boolean[] } }).__testStopLog.clear)], [], 'read-only checkPoint must peek through Stop pill without moving it');
+    assert.equal(tabMessages.some((m) => m.type === 'RESTORE_STOP_PILL'), true);
+
+    // Fallback DOM mouse dispatch moves the pill only with forClick=true and restores right after.
+    const fb = openBrowser('<button id="next">Next</button><div id="nsm-agent-shadow-host"></div>', {
+      layout,
+      reply: (method) => { if (method === 'Input.dispatchMouseEvent') throw new Error('no cdp'); return undefined; },
+    });
+    fb.page.runIn('ISOLATED', () => {
+      const h = window.document.getElementById('nsm-agent-shadow-host')!;
+      const log = { clear: [] as boolean[], restore: 0 };
+      (window as unknown as { __testStopLog: typeof log }).__testStopLog = log;
+      window.__nsmPanels = h;
+      window.__nsmIsStopPillAt = (x: number, y: number) => {
+        const r = h.getBoundingClientRect();
+        return r.width > 0 && x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8;
+      };
+      window.__nsmClearStopPill = (_x: number, _y: number, forClick?: boolean) => { log.clear.push(Boolean(forClick)); };
+      window.__nsmRestoreStopPill = () => { log.restore++; };
+    });
+    await fb.call('computer', { action: 'left_click', coordinate: [500, 320] });
+    const fbLog = fb.page.runIn('ISOLATED', () => JSON.stringify((window as unknown as { __testStopLog: { clear: boolean[]; restore: number } }).__testStopLog));
+    assert.deepEqual(JSON.parse(fbLog), { clear: [true], restore: 1 });
+  } finally {
+    chrome.tabs.sendMessage = origSend;
+  }
 });
