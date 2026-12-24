@@ -389,3 +389,39 @@ test('console, network logs and read_network_body give nothing from a refused or
   await allowed.outcome('navigate', { url: A });
   assert.ok((await allowed.outcome('read_console_messages')).includes('seen-when-allowed'));
 });
+
+test('video takes no frame of a refused or closed site, and keeps recording after returning', async () => {
+  const BANK = 'https://www.paypal.com/';
+  for (const [kind, target] of [['refused', TO_NEW], ['blocked', BANK]] as const) {
+    const env = await browser();
+    const offscreen: string[] = [];
+    const { sendMessage } = env.fake.runtime as unknown as { sendMessage: (m: { type: string }) => Promise<unknown> };
+    Object.assign(env.fake.runtime, {
+      sendMessage: async (message: { type: string; tabId?: number }) => {
+        if (/^SCREENCAST/.test(message.type)) {
+          offscreen.push(`${message.type} ${env.tabs.get(message.tabId ?? -1)?.url}`);
+          return { success: true, byteLength: 3, width: 1, height: 1, frameCount: offscreen.length, durationMs: 1, base64: 'QUJD' };
+        }
+        return sendMessage(message);
+      },
+    });
+    await env.outcome('capture_page', { mode: 'screencast_start' });
+    const frame = (sessionId: number) => env.emit(env.tabId, 'Page.screencastFrame', { data: 'x', sessionId });
+    await frame(1);
+    if (kind === 'blocked') await env.fake.tabs.update(env.tabId, { url: target });
+    else await env.outcome('navigate', { url: target });
+    await frame(2);
+    await env.outcome('navigate', { url: A });
+    await frame(3);
+    env.questions.length = 0;
+    await env.outcome('capture_page', { mode: 'screencast_stop' });
+    assert.deepEqual(
+      offscreen.filter((m) => /FRAME/.test(m)),
+      [`SCREENCAST_FRAME ${A}`, `SCREENCAST_FRAME ${A}`],
+      kind
+    );
+    // Chrome must receive ack for every frame, including the skipped one, so frames keep arriving after returning.
+    const acked = env.commands.filter((c) => c.method === 'Page.screencastFrameAck').map((c) => c.params.sessionId);
+    assert.deepEqual(acked, [1, 2, 3], kind);
+  }
+});
