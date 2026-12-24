@@ -343,13 +343,13 @@ export function labelTargets(targets: TargetPointer[], key: PressKey) {
     // The text of a web component is in its host.
     const { host } = el.getRootNode() as ShadowRoot;
     const label = isSecret && el.labels?.[0];
-    return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement) : '');
+    return (label && window.__nsmRedactText?.(label, label.textContent || '').trim()) || attr('name') || attr('placeholder') || (host ? nameOf(host as HTMLInputElement, tidy) : '');
   };
   const labels = [...new Set(found)].map((el) => nameOf(el as HTMLInputElement)).filter(Boolean);
   const flat = (text: string) => text.replace(/\s+/g, ' ');
   const wholeName = (el: Element) => {
     if (el.matches(BUTTONS)) return nameOf(el as HTMLInputElement, flat);
-    return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || flat(nameOf(el as HTMLInputElement));
+    return (el.matches('input, textarea, select') && window.__nsmFieldName?.(el)) || nameOf(el as HTMLInputElement, flat);
   };
   return {
     targetLabel: labels.join(' | ').slice(0, 240),

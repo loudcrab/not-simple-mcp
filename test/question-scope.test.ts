@@ -215,3 +215,16 @@ test('an answer for a field does not hold for a secret field of the same name an
   for (const selector of ['#word', '#pw']) await call('form_input', { tabId, selector, value: 'x' });
   assert.equal(questions.length, 2);
 });
+
+test('two clickable divs with long names sharing the first 100 characters ask separately', async () => {
+  const LONG = 'Send the report of the week to everybody who is on the list of the department and to the head of it too: ';
+  const html = `<title>t</title><div id="a" onclick="1">${LONG}Anna</div><div id="b" onclick="1">${LONG}Boris</div>`;
+  const { call, openTab, pageOf, permissions, questions } = openBrowser({ answer: () => 'allow_session', sites: (url) => (url.startsWith('http') ? html : undefined) });
+  await permissions.saveSettings({ allowedDomains: ['a.example'] });
+  const tabId = await openTab('https://a.example/');
+  await call('read_page', { tabId, filter: 'all' });
+  const { refOf } = pageOf(tabId);
+  questions.length = 0;
+  for (const id of ['#a', '#b']) await call('computer', { tabId, action: 'left_click', ref: refOf(id) });
+  assert.equal(questions.length, 2);
+});
