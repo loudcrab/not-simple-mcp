@@ -1,5 +1,5 @@
 import { REDACTED } from '../../shared/sensitive.ts';
-import { holdsSecret } from '../page-marks.ts';
+import { addressForLog, holdsSecret } from '../page-marks.ts';
 import { holderOf, type PageDialog, withTimeout } from '../running-call.ts';
 import { isDangerous } from '../security/risky-words.ts';
 import type { CdpSession } from './session.ts';
@@ -46,7 +46,7 @@ export class Dialogs {
       type: dialogType,
       message: shown(event.message),
       defaultPrompt: shown(event.defaultPrompt),
-      url: event.url || '',
+      url: addressForLog(tabId, event.url),
       isRisky: dialogType !== 'alert' && isDangerous(event.message || ''),
       timestamp: Date.now(),
       handled: false,

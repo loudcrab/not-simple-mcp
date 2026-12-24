@@ -2,7 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import { VERSION } from '../../../protocol/version.ts';
 import { NsmError } from '../../../protocol/errors.ts';
 import { REDACTED } from '../../shared/sensitive.ts';
-import { holdsSecret } from '../page-marks.ts';
+import { addressForLog, holdsSecret } from '../page-marks.ts';
 import { containsPattern } from '../url-pattern.ts';
 import { showValue, type RemoteObject } from './remote-object.ts';
 import { redactHeaders, redactSecrets } from './secrets.ts';
@@ -304,8 +304,7 @@ export class PageLog {
       if (holdsSecret(tabId)) {
         const ids = this.withheld.get(tabId) || new Set();
         this.withheld.set(tabId, ids.add(requestId));
-        const origin = URL.canParse(entry.url) ? new URL(entry.url).origin : '';
-        Object.assign(entry, { url: `${origin}/${REDACTED}`, requestHeaders: {}, postData: undefined, postDataTruncated: undefined });
+        Object.assign(entry, { url: addressForLog(tabId, entry.url), requestHeaders: {}, postData: undefined, postDataTruncated: undefined });
       }
       buf.push(entry);
       map.set(requestId, entry);

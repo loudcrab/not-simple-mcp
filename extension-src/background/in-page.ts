@@ -2,7 +2,7 @@ import { inspectFramework } from '../page/framework.ts';
 import { hideInResult } from '../page/protected-field.ts';
 import { unmark } from '../page/read.ts';
 import { hideMembers, REDACTED } from '../shared/sensitive.ts';
-import { heldDocument, loadPageMarks } from './page-marks.ts';
+import { heldDocument, loadPageMarks, tabsWithSecret } from './page-marks.ts';
 import { inTab, putBack } from './running-call.ts';
 
 async function run<Args extends unknown[], Result>(world: 'MAIN' | 'ISOLATED', tabId: number, func: (...args: Args) => Result, args: Args) {
@@ -29,6 +29,13 @@ export async function withoutSecret<Result>(tabId: number, result: Result, held?
 /** For a tab in an answer: its title and address come from Chrome, so its page has not looked at them yet. */
 export const tabWithoutSecret = <Tab extends { title: string; url: string }>(tabId: number, tab: Tab): Promise<Tab> =>
   withoutSecret(tabId, tab).catch(() => ({ ...tab, title: REDACTED, url: '' }));
+
+/** For what Chrome keeps of all pages, as its history: any page that holds a value may be in it. */
+export async function withoutAnySecret<Result>(result: Result): Promise<Result> {
+  await loadPageMarks();
+  for (const tabId of tabsWithSecret()) result = await withoutSecret(tabId, result);
+  return result;
+}
 
 /** Runs a self-contained function from page/ in the tab and returns its result. Scripts of the page cannot change what it sees. */
 export const runInPage = <Args extends unknown[], Result>(tabId: number, func: (...args: Args) => Result, ...args: Args) => run('ISOLATED', tabId, func, args);

@@ -2,6 +2,7 @@ import type { ToolArgs } from '../../../protocol/tools/index.ts';
 import '../../shared/i18n.ts';
 import { handleChromeContext } from '../audits-and-inspect.ts';
 import { assertAllowed, type SessionCall } from '../dispatch.ts';
+import { withoutAnySecret } from '../in-page.ts';
 import { handleParallelExtract, handleSemanticTabSearch, handleWebSearch, searchAddress } from '../research-engine.ts';
 import { cut } from '../security/classify.ts';
 import type { ToolContext } from './context.ts';
@@ -13,7 +14,7 @@ async function changeAsked({ action, title, url, bookmarkId = '', extensionId = 
   const named = (name = '', address = '') => [cut(name), address && `(${address})`].filter(Boolean).join(' ');
   if (action === 'add_bookmark') return t('ask_bookmark_add', { what: named(title, url) });
   if (action === 'delete_bookmark') {
-    const [mark] = await chrome.bookmarks.get(bookmarkId).catch(() => []);
+    const [mark] = await withoutAnySecret(await chrome.bookmarks.get(bookmarkId).catch(() => []));
     return t('ask_bookmark_delete', { what: named(mark?.title, mark?.url) || bookmarkId });
   }
   if (action !== 'reload_extension') return undefined;

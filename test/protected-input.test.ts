@@ -22,10 +22,11 @@ const FORMS = [
   encodeURIComponent(CAPITALS),
 ];
 /** In capitals or small letters: a person reads the same in both. */
-const assertNoLeak = (what: unknown, where: string) => {
+const formsIn = (what: unknown) => {
   const text = (JSON.stringify(what) ?? '').toUpperCase();
-  for (const form of FORMS) assert.ok(!text.includes(JSON.stringify(form).slice(1, -1).toUpperCase()), `${where} has the value: ${text.slice(0, 300)}`);
+  return FORMS.filter((form) => text.includes(JSON.stringify(form).slice(1, -1).toUpperCase()));
 };
+const assertNoLeak = (what: unknown, where: string) => assert.deepEqual(formsIn(what), [], `${where} has the value: ${JSON.stringify(what)?.slice(0, 300)}`);
 
 const SITE = 'https://bank.example';
 const HTML = `<main><h1>Sign in to the bank</h1>
@@ -220,6 +221,123 @@ test('what Chrome and DevTools say about its tab is checked as well', async () =
   const { tabs: unread } = (await call(me, 'tabs_context_mcp')) as { tabs: { tabId: number; title: string; url: string }[] };
   fake.scripting.executeScript = executeScript;
   assert.deepEqual(unread.map(({ tabId: id, title, url }) => [id, title, url]), [[tabId, '[REDACTED]', '']]);
+});
+
+/** The page shows the value in its title and its address, as a greeting or a search does. */
+function repeatInTab(shown: string) {
+  const url = `${SITE}/login/${encodeURIComponent(shown)}`;
+  page.window.history.pushState(null, '', url);
+  page.document.title = `Hello ${shown}`;
+  return Object.assign(tabs.get(tabId)!, { title: page.document.title, url });
+}
+
+test('no tool gives out the title or the address of the tab with the value, and nothing keeps them', async () => {
+  const listeners = new Map<string, (event: object) => void>();
+  page.chrome.runtime.sendMessage = async (m) => void (await ask(m as { type: string }, { url: `${SITE}/login`, tab: tabs.get(tabId) }));
+  const add = page.document.addEventListener;
+  page.document.addEventListener = (type: string, listener: never) => void listeners.set(type, listener);
+  /** What has the value, and what has lost more than the value. */
+  const wrong = new Set<string>();
+  const news = { id: '7', title: 'News', url: 'https://news.example/', filename: 'C:/news.pdf' };
+  for (const shown of [VALUE, CAPITALS]) {
+    await fillIn();
+    const { title, url } = repeatInTab(shown);
+    const filename = `C:/${encodeURIComponent(shown)}.pdf`;
+    const found = async () => [{ id: '8', title, url, filename }, news];
+    Object.assign(fake, { history: { search: found }, bookmarks: { search: found, getRecent: found, get: found }, downloads: { ...fake.downloads, search: found } });
+    const look = async (tool: string, args: object, sees?: RegExp) => {
+      const out = await call(me, tool, args).catch((err: Error) => err.message);
+      const step = [tool, (args as { action?: string }).action, (args as { query?: string }).query].filter(Boolean).join(' ');
+      if (formsIn(out).length) wrong.add(step);
+      if (sees && !sees.test(JSON.stringify(out))) wrong.add(`${step}: ${JSON.stringify(out)}`);
+    };
+    await look('workflow_recorder', { action: 'start', tabId }, /"startUrl":"https:\/\/bank\.example\/login\//);
+    for (const [type, selector] of [['click', '#go'], ['change', '#city'], ['keydown', '#city']]) listeners.get(type)?.({ isTrusted: true, target: inPage(selector), key: 'Enter' });
+    await settle();
+    await look('workflow_recorder', { action: 'list' });
+    await look('workflow_recorder', { action: 'pause', tabId });
+    page.window.history.pushState(null, '', `${url}/2`);
+    tabs.get(tabId)!.url = `${url}/2`;
+    await look('workflow_recorder', { action: 'resume', tabId });
+    await look('workflow_recorder', { action: 'stop', tabId }, /"stepCount":[56],/);
+    await look('workflow_recorder', { action: 'list' });
+    for (const action of ['search_history', 'search_bookmarks', 'search_downloads']) {
+      await look('chrome_context', { action }, /"count":2,.*(Hello|C:).*[Nn]ews/);
+      await look('chrome_context', { action, query: 'lamp' }, /"count":1,.*[Nn]ews/);
+    }
+    await look('chrome_context', { action: 'delete_bookmark', bookmarkId: '8' });
+    await look('wait_for', { tabId, urlPattern: '*bank.example/login/*', timeoutMs: 500 }, /"matched":true/);
+    await look('wait_for', { tabId, urlPattern: '*quiet*', timeoutMs: 500 }, /timed out/i);
+    await look('navigate', { tabId, url: `${SITE}/login#more` });
+    await fire('downloads.onCreated', { id: 5, filename, state: 'complete' });
+    await look('computer', { tabId, action: 'left_click', coordinate: [5, 5] }, /"downloads":\[.*\.pdf/);
+    await call(me, 'handle_dialog', { tabId, action: 'set_policy', accept: true });
+    await cdp('Page.javascriptDialogOpening', { type: 'alert', message: 'Hi', url });
+    await look('handle_dialog', { tabId, action: 'get_last' }, /bank\.example/);
+    await look('session_trace', { action: 'export_jsonl' }, /bank\.example/);
+    for (const [area, kept] of Object.entries(areas)) for (const [key, value] of Object.entries(kept)) if (formsIn(value).length) wrong.add(`${area}.${key}`);
+    for (const [where, sent] of Object.entries({ notifications: [...notifications.values()], toExtension, toPages })) if (formsIn(sent).length) wrong.add(where);
+  }
+  page.document.addEventListener = add;
+  assert.deepEqual([...wrong], []);
+});
+
+test('a recording of a page with the value in its address opens no wrong page: it says what it does not have', async () => {
+  await fillIn();
+  const { url } = repeatInTab(VALUE);
+  await call(me, 'workflow_recorder', { action: 'start', tabId, name: 'left out' });
+  tabs.get(tabId)!.url = `${url}/2`;
+  await call(me, 'workflow_recorder', { action: 'pause', tabId });
+  await call(me, 'workflow_recorder', { action: 'resume', tabId });
+  const { workflow } = (await call(me, 'workflow_recorder', { action: 'stop', tabId })) as { workflow: { steps: { url: string; leftOut?: boolean }[] } };
+  assert.deepEqual(workflow.steps.map((s) => [s.url, s.leftOut]), [[`${SITE}/login/[REDACTED]`, true], [`${SITE}/login/[REDACTED]/2`, true]]);
+
+  const use = (action: string, args: object = {}) => call(me, 'workflow_recorder', { action, name: 'left out', ...args });
+  await assert.rejects(use('run'), /address of the first page.*Pass startUrl/);
+  await assert.rejects(use('schedule', { intervalMinutes: 5 }), /address of the first page.*Pass startUrl/);
+  const run = await use('run', { tabId });
+  assert.deepEqual([run.status, (run.results as { status: string }[]).map((r) => r.status)], ['ok', ['skipped', 'skipped']]);
+  assert.match(String(run.note), /step 1 \(https:\/\/bank\.example\/login\/\[REDACTED\]\)/);
+  assert.deepEqual((await use('to_batch')).steps, []);
+  const { specCode } = await use('export_playwright');
+  assert.match(String(specCode), /\/\/ Open https:\/\/bank\.example/);
+  assert.doesNotMatch(String(specCode), /goto|toHaveURL/);
+});
+
+test('nor does a question about the tab, and an agent cannot ask for the tab by the value', async () => {
+  await fillIn();
+  await fake.tabs.ungroup(tabId);
+  await settle();
+  const { url } = repeatInTab(CAPITALS);
+  const byValue = call(me, 'request_user_tab', { hint: 'lamp' }).then(() => 'shared', (err: Error) => err.message);
+  await settle();
+  assert.match(await Promise.race([byValue, settle().then(() => 'the person is asked')]), /No tab of the user matches the hint/);
+  const asked = async (tool: string, args: object, answer: 'allow_once' | 'deny') => {
+    const answered = call(me, tool, args).then((out) => out, (err: Error) => err.message);
+    await settle();
+    assert.match(JSON.stringify(toExtension.filter(({ type }) => type !== 'PLAY_NOTIFICATION_SOUND').at(-1)), /bank\.example/, tool);
+    assertNoLeak([toExtension, toPages, notifications.size ? [...notifications.values()] : [], areas], `the question of ${tool}`);
+    await worker.answer(answer);
+    assertNoLeak(await answered, tool);
+  };
+  await asked('tabs_manage_mcp', { action: 'adopt_tab', tabId }, 'deny');
+  Object.assign(fake, { bookmarks: { get: async () => [{ id: '8', title: page.document.title, url }] } });
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'strict_ask' } });
+  await asked('chrome_context', { action: 'delete_bookmark', bookmarkId: '8' }, 'deny');
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { preset: 'autopilot' } });
+  await asked('request_user_tab', { hint: 'hello' }, 'allow_once');
+  await asked('tabs_manage_mcp', { action: 'close_tabs', tabId, forceCloseShared: true }, 'deny');
+  assert.equal(tabs.get(tabId)?.url, url);
+  assertNoLeak(areas, 'the history');
+
+  await ask({ type: 'UI_UPDATE_SECURITY', settings: { enableInteractiveTabUi: true } });
+  const handoff = call(me, 'tab_ui_overlay', { tabId, action: 'handoff', title: 'Sign in' });
+  await settle();
+  const { requestId } = toPages.findLast((m) => m.message.type === 'TAB_UI_SHOW_HANDOFF')?.message as { requestId: string };
+  await ask({ type: 'TAB_UI_RESPONSE', requestId, payload: { status: 'continued' } });
+  const continued = await handoff;
+  assert.match(JSON.stringify(continued), /bank\.example/);
+  assertNoLeak(continued, 'the answer after a step of the person');
 });
 
 test('what the person points at on the page is checked as well, and nothing comes from a page that is gone', async () => {

@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { Approval } from '../extension-src/background/security/approvals.ts';
 import { SecurityManager } from '../extension-src/background/security-manager.ts';
 import { type BrowserOptions, openBrowser } from './browser.ts';
-import { openPage } from './page.ts';
+import { type Injection, openPage } from './page.ts';
 import * as tables from './secret-tables.ts';
 import { openBrowser as openSites } from './sites.ts';
 
@@ -208,6 +208,35 @@ test('six boxes for one code are secret when the first one is', () => {
   const boxes = (first: string) => isHidden(`<form><input name="city" maxlength="20">${first}${'<input maxlength="1" type="tel">'.repeat(5)}</form><input maxlength="1">`);
   assert.deepEqual(boxes('<input maxlength="1" aria-label="Verification code, digit 1">'), [false, ...Array(6).fill(true), false]);
   assert.deepEqual(boxes('<input maxlength="1" aria-label="Middle initial">'), Array(8).fill(false));
+  assert.deepEqual(isHidden(`<form>${'<input maxlength="1" aria-label="Verification code">'.repeat(6)}</form><form><label>Middle initial <input maxlength="1"></label></form>`), [...Array(6).fill(true), false]);
+});
+
+/** Whether an agent sees this text in the page. */
+const seesIn = async (site: ReturnType<typeof openBrowser>, text: string) => JSON.stringify(await site.call('read_page', { filter: 'all' })).includes(text);
+
+test('a password field is remembered by its name and id: under another id it is another field', async () => {
+  const site = openBrowser('<input id="pw" type="password">');
+  await seesIn(site, '');
+  const field = site.document.querySelector('input') as HTMLInputElement;
+  Object.assign(field, { type: 'text', value: 'Riga' });
+  assert.equal(await seesIn(site, 'Riga'), false);
+  field.id = 'city';
+  assert.equal(await seesIn(site, 'Riga'), true);
+});
+
+test('on a page without our script the tool that brings it remembers the password fields too', async () => {
+  const site = openBrowser('<button id="go">Go</button><input id="a1" type="password">');
+  const { scripting } = site.chrome as unknown as { scripting: { executeScript: (injection: Partial<Injection>) => Promise<unknown> } };
+  const { executeScript } = scripting;
+  let isThere = false;
+  scripting.executeScript = async (injection) => {
+    isThere ||= Boolean(injection.files?.includes('content/accessibility-tree.js'));
+    return !isThere && injection.func?.name === 'hasAccessibilityTree' ? [{ result: false }] : executeScript(injection);
+  };
+  await site.call('wait_for', { selector: '#go', timeoutMs: 500 });
+  assert.ok(isThere);
+  Object.assign(site.document.querySelector('input') as HTMLInputElement, { type: 'text', value: 'made-up-1' });
+  assert.equal(await seesIn(site, 'made-up-1'), false);
 });
 
 test('a field for a mail, a name or an address holds no secret, whatever its label says', async () => {
