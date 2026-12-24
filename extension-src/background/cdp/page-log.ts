@@ -137,6 +137,13 @@ export class PageLog {
   private readonly preserveLogTabs = new Set<number>();
   /** Sent while the page held a secret, so it may be in them; known longer than the entries, which a tool can clear. */
   private readonly withheld = new Map<number, Set<string>>();
+  /** Requests sent on a site nobody has allowed or that is closed; outlives log clearing so read_network_body stays closed too. */
+  private readonly closedRequests = new Map<number, Set<string>>();
+  private readonly currentUrl = new Map<number, string>();
+  private readonly mainFrameId = new Map<number, string>();
+  private readonly entryPage = new WeakMap<ConsoleEntry | NetworkEntry, string>();
+  private readonly requestPage = new Map<number, Map<string, string>>();
+  private readonly pendingChecks = new Map<number, Promise<void>>();
   private readonly recordingSince = new Map<number, number>();
 
   constructor(session: CdpSession) {
@@ -154,6 +161,11 @@ export class PageLog {
       this.lastMainDomain.delete(tabId);
       this.preserveLogTabs.delete(tabId);
       this.withheld.delete(tabId);
+      this.closedRequests.delete(tabId);
+      this.currentUrl.delete(tabId);
+      this.mainFrameId.delete(tabId);
+      this.requestPage.delete(tabId);
+      this.pendingChecks.delete(tabId);
       this.recordingSince.delete(tabId);
     });
   }
@@ -161,6 +173,11 @@ export class PageLog {
   /** Console and network are recorded only while the debugger is attached: an empty log must not look like a silent page. */
   async startRecording(tabId: number) {
     await this.session.ensureAttached(tabId);
+    await this.pendingChecks.get(tabId);
+    if (!this.currentUrl.has(tabId)) {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (tab?.url) this.currentUrl.set(tabId, tab.url);
+    }
     const since = this.recordingSince.get(tabId);
     if (since) return { recordingSince: new Date(since).toISOString() };
     const now = Date.now();
@@ -173,6 +190,8 @@ export class PageLog {
 
   private pushConsole(tabId: number, entry: ConsoleEntry) {
     if (holdsSecret(tabId)) Object.assign(entry, { text: REDACTED, url: '' });
+    const pageUrl = this.currentUrl.get(tabId);
+    if (pageUrl) this.entryPage.set(entry, pageUrl);
     const buf = this.consoleBuffers.get(tabId) || [];
     const extra = entry.text.length - MAX_MESSAGE_CHARS;
     entry.text = redactSecrets(entry.text.slice(0, MAX_MESSAGE_CHARS)) + (extra > 0 ? ` [${extra} more characters]` : '');
@@ -200,19 +219,66 @@ export class PageLog {
     else this.preserveLogTabs.delete(tabId);
   }
 
+  /** Queues a check for the page the tab has just left, in order, so reads wait for it. */
+  private checkLeft(tabId: number, url: string) {
+    const prev = this.pendingChecks.get(tabId) ?? Promise.resolve();
+    const next = prev.then(() => this.forgetClosed(tabId, url)).catch(() => {});
+    this.pendingChecks.set(tabId, next);
+  }
+
+  /** Nobody has allowed the site the tab was on: what it said and sent is not for the agent, even with preserveLog. */
+  private async forgetClosed(tabId: number, url: string) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab || !this.session.closedSite({ ...tab, url })) return;
+    const keep = <T extends ConsoleEntry | NetworkEntry>(entries: T[] | undefined) =>
+      (entries ?? []).filter((e) => this.entryPage.get(e) !== url);
+    this.consoleBuffers.set(tabId, keep(this.consoleBuffers.get(tabId)));
+    this.networkBuffers.set(tabId, keep(this.networkBuffers.get(tabId)));
+    const byId = this.networkById.get(tabId);
+    if (byId) {
+      for (const [id, e] of byId) if (this.entryPage.get(e) === url) byId.delete(id);
+    }
+    const reqPages = this.requestPage.get(tabId);
+    if (reqPages) {
+      const closed = this.closedRequests.get(tabId) ?? new Set<string>();
+      for (const [id, pageUrl] of reqPages) {
+        if (pageUrl === url) {
+          closed.add(id);
+          reqPages.delete(id);
+        }
+      }
+      if (closed.size) this.closedRequests.set(tabId, closed);
+    }
+  }
+
+  private onMainFrameUrl(tabId: number, nextUrl: string, documentChanged: boolean) {
+    const prevUrl = this.currentUrl.get(tabId);
+    this.currentUrl.set(tabId, nextUrl);
+    if (prevUrl && prevUrl !== nextUrl) this.checkLeft(tabId, prevUrl);
+    if (!documentChanged) return;
+    const newDomain = domainOf(nextUrl);
+    const prevDomain = this.lastMainDomain.get(tabId);
+    if (prevDomain && prevDomain !== newDomain && !this.preserveLogTabs.has(tabId)) {
+      this.consoleBuffers.set(tabId, []);
+      this.networkBuffers.set(tabId, []);
+      this.networkById.set(tabId, new Map());
+      this.inFlightRequests.set(tabId, new Set());
+    }
+    if (newDomain) this.lastMainDomain.set(tabId, newDomain);
+    else this.lastMainDomain.delete(tabId);
+  }
+
   private handleEvent(tabId: number, method: string, params: CdpParams) {
     if (method === 'Page.frameNavigated') {
-      const { frame } = params as { frame?: { url: string; parentId?: string } };
+      const { frame } = params as { frame?: { id?: string; url: string; parentId?: string } };
       if (!frame || frame.parentId) return;
-      const newDomain = domainOf(frame.url);
-      const prevDomain = this.lastMainDomain.get(tabId);
-      if (prevDomain && newDomain && prevDomain !== newDomain && !this.preserveLogTabs.has(tabId)) {
-        this.consoleBuffers.set(tabId, []);
-        this.networkBuffers.set(tabId, []);
-        this.networkById.set(tabId, new Map());
-        this.inFlightRequests.set(tabId, new Set());
-      }
-      if (newDomain) this.lastMainDomain.set(tabId, newDomain);
+      if (frame.id) this.mainFrameId.set(tabId, frame.id);
+      this.onMainFrameUrl(tabId, frame.url, true);
+      return;
+    }
+    if (method === 'Page.navigatedWithinDocument') {
+      const { frameId, url } = params as { frameId?: string; url?: string };
+      if (frameId && url && frameId === this.mainFrameId.get(tabId)) this.onMainFrameUrl(tabId, url, false);
       return;
     }
 
@@ -307,6 +373,24 @@ export class PageLog {
         const origin = URL.canParse(entry.url) ? new URL(entry.url).origin : '';
         Object.assign(entry, { url: `${origin}/${REDACTED}`, requestHeaders: {}, postData: undefined, postDataTruncated: undefined });
       }
+      const pageUrl =
+        (method === 'Network.requestWillBeSent' && type === 'Document' && (params as { loaderId?: string }).loaderId === requestId && request?.url) ||
+        this.currentUrl.get(tabId) ||
+        (params as { documentURL?: string }).documentURL ||
+        '';
+      if (pageUrl) {
+        this.entryPage.set(entry, pageUrl);
+        let reqPages = this.requestPage.get(tabId);
+        if (!reqPages) {
+          reqPages = new Map();
+          this.requestPage.set(tabId, reqPages);
+        }
+        reqPages.set(requestId, pageUrl);
+        if (reqPages.size > MAX_BUFFER_SIZE * 2) {
+          const first = reqPages.keys().next().value;
+          if (first !== undefined) reqPages.delete(first);
+        }
+      }
       buf.push(entry);
       map.set(requestId, entry);
       if (buf.length > MAX_BUFFER_SIZE) {
@@ -377,8 +461,18 @@ export class PageLog {
   }
 
   async getNetworkResponseBody(tabId: number, requestId: string, { maxChars = 25000 } = {}) {
+    await this.pendingChecks.get(tabId);
     if (this.withheld.get(tabId)?.has(requestId)) {
       throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent while the page held a value the person typed, so it stays closed.');
+    }
+    if (this.closedRequests.get(tabId)?.has(requestId)) {
+      throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: This request was sent on a site that is not allowed, so it stays closed.');
+    }
+    const pageUrl = this.requestPage.get(tabId)?.get(requestId);
+    if (pageUrl) {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      const closed = tab && this.session.closedSite({ ...tab, url: pageUrl });
+      if (closed) throw new NsmError('SECURITY_BLOCKED', `SecurityBlockedError: ${closed}`);
     }
     await this.session.ensureAttached(tabId);
     const map = this.networkById.get(tabId);

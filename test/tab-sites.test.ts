@@ -306,3 +306,86 @@ test('a plan in Autopilot opens nothing for later', async () => {
   await outcome('navigate', { url: NEW });
   assert.equal(questions.length, 1);
 });
+
+test('console, network logs and read_network_body give nothing from a refused or closed site', async () => {
+  const SECRET = 'account4711';
+  const BANK = 'https://www.paypal.com/';
+  const setup = async (decision: ApprovalDecision = 'deny', blockedDomains: string[] = []) => {
+    const person = { answers: decision };
+    const env = openBrowser({
+      answer: () => person.answers,
+      sites: (url): Site | undefined => (url.startsWith('http') ? { html: page(landing(url)), url: landing(url) } : undefined),
+      debug: (method, params, tabId) => {
+        if (method === 'Page.navigate') {
+          void env.fake.tabs.update(tabId, { url: String(params.url) });
+          queueMicrotask(() => env.emit(tabId, 'Page.frameNavigated', { frame: { id: 'main', url: env.tabs.get(tabId)?.url } }));
+        }
+        if (method === 'Network.getResponseBody') return { body: SECRET, base64Encoded: false };
+        return method === 'Page.getLayoutMetrics' ? { cssVisualViewport: { zoom: 1 } } : {};
+      },
+    });
+    await env.permissions.saveSettings({ allowedDomains: ['a.example'], blockedDomains });
+    const tabId = await env.openTab(A);
+    await env.call('read_console_messages', { tabId });
+    env.questions.length = 0;
+    const outcome = (tool: string, args: object = {}) => env.call(tool, { tabId, ...args }).then((out) => JSON.stringify(out), (err: Error) => `ERR ${err.message}`);
+    const talk = (id: string, text: string, url: string) => {
+      void env.emit(tabId, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: text }], timestamp: Date.now() });
+      void env.emit(tabId, 'Network.requestWillBeSent', { requestId: id, type: 'XHR', request: { url, method: 'POST', headers: {}, postData: text } });
+    };
+    return { ...env, tabId, person, outcome, talk };
+  };
+
+  // Refused site with preserveLog: logs from A stay, logs and body from NEW are gone.
+  for (const preserveLog of [true, false]) {
+    const env = await setup();
+    await env.outcome('read_console_messages', { preserveLog });
+    env.talk('r0', 'kept-on-a', `${A}api/ok`);
+    await env.outcome('navigate', { url: TO_NEW });
+    env.talk('r1', SECRET, `${NEW}api/${SECRET}`);
+    await env.outcome('navigate', { url: A });
+    const logs = (await env.outcome('read_console_messages')) + (await env.outcome('read_network_requests'));
+    assert.ok(!logs.includes(SECRET), `preserveLog=${preserveLog}: ${logs}`);
+    if (preserveLog) assert.ok(logs.includes('kept-on-a'));
+    env.person.answers = 'allow_once';
+    const body = await env.outcome('read_network_body', { requestId: 'r1' });
+    assert.match(body, /^ERR SecurityBlockedError/, `body preserveLog=${preserveLog}: ${body}`);
+    assert.ok(!body.includes(SECRET));
+  }
+
+  // Refused site followed by about:blank (without and with preserveLog).
+  for (const preserveLog of [false, true]) {
+    const env = await setup();
+    await env.outcome('read_console_messages', { preserveLog });
+    await env.outcome('navigate', { url: TO_NEW });
+    env.talk('r1', SECRET, `${NEW}api/${SECRET}`);
+    await env.outcome('navigate', { url: 'about:blank' });
+    const logs = (await env.outcome('read_console_messages')) + (await env.outcome('read_network_requests'));
+    assert.ok(!logs.includes(SECRET), `about:blank preserveLog=${preserveLog}: ${logs}`);
+    env.person.answers = 'allow_once';
+    const body = await env.outcome('read_network_body', { requestId: 'r1' });
+    assert.match(body, /^ERR SecurityBlockedError/);
+  }
+
+  // Blocked site (paypal.com) and blocked path on an allowed domain (a.example/admin) with preserveLog.
+  for (const [closedUrl, blockedDomains] of [[BANK, []], [`${A}admin`, ['a.example/admin']]] as [string, string[]][]) {
+    const env = await setup('deny', blockedDomains);
+    await env.outcome('read_console_messages', { preserveLog: true });
+    await env.fake.tabs.update(env.tabId, { url: closedUrl });
+    await env.emit(env.tabId, 'Page.frameNavigated', { frame: { id: 'main', url: closedUrl } });
+    env.talk('r1', SECRET, `${closedUrl}api/${SECRET}`);
+    await env.outcome('navigate', { url: A });
+    const logs = (await env.outcome('read_console_messages')) + (await env.outcome('read_network_requests'));
+    assert.ok(!logs.includes(SECRET), `${closedUrl}: ${logs}`);
+    env.person.answers = 'allow_once';
+    assert.match(await env.outcome('read_network_body', { requestId: 'r1' }), /^ERR SecurityBlockedError/);
+  }
+
+  // An allowed visit with preserveLog keeps its logs.
+  const allowed = await setup('allow_once');
+  await allowed.outcome('read_console_messages', { preserveLog: true });
+  await allowed.outcome('navigate', { url: TO_NEW });
+  allowed.talk('r1', 'seen-when-allowed', `${NEW}api/seen`);
+  await allowed.outcome('navigate', { url: A });
+  assert.ok((await allowed.outcome('read_console_messages')).includes('seen-when-allowed'));
+});
