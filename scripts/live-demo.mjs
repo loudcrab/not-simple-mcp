@@ -1,10 +1,10 @@
-// Not Simple MCP v2.3 — Live Browser Showcase & E2E Verification Script
+// Not Simple MCP — Live Browser Showcase & E2E Verification Script. Run it with `npx tsx scripts/live-demo.mjs`.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NotSimpleMcpCoordinator } from '../mcp-server/dist/hub.js';
+import { NotSimpleMcpCoordinator } from '../mcp-server/src/hub.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -319,7 +319,7 @@ async function runLiveShowcase() {
   await coordinator.callExtensionTool(sessionA, 'form_input', {
     tabId,
     fields: [
-      { ref: taskInputRef, value: 'Оркестрация вкладок Chrome через Not Simple MCP v2.3' },
+      { ref: taskInputRef, value: 'Оркестрация вкладок Chrome через Not Simple MCP' },
       { ref: selectRef, value: 'gemini-2.5-flash' },
       { ref: checkRef, value: true },
     ],

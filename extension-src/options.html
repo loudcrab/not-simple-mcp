@@ -24,7 +24,8 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
+        flex-wrap: wrap;
+        gap: 8px 16px;
       }
       .studio-brand {
         display: flex;
@@ -180,6 +181,13 @@
         background: var(--accent);
         box-shadow: inset 0 0 0 4px var(--bg);
       }
+      .preset-card:disabled {
+        color: var(--ink-2);
+        cursor: default;
+      }
+      .preset-card:disabled::after {
+        opacity: 0.4;
+      }
       .preset-card-title {
         font-weight: 700;
       }
@@ -203,12 +211,9 @@
       .opt-banner.warn {
         border: 1px solid var(--warn);
       }
-      .opt-us-left {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        flex: 1;
-        min-width: 0;
+      #opt-schedules .nsm-row-sub {
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
       .sound-vol-row {
         display: flex;
@@ -242,7 +247,7 @@
         bottom: 24px;
         left: 50%;
         transform: translateX(-50%);
-        background: var(--accent);
+        background: var(--accent-solid);
         color: #ffffff;
         padding: 12px 16px;
         border-radius: 4px;
@@ -284,18 +289,16 @@
           </div>
         </div>
         <div class="studio-top-actions">
-          <div class="nsm-segmented" data-i18n-title="lang_toggle_title">
-            <button type="button" class="nsm-seg-item active" data-lang-opt="en">EN</button>
-            <button type="button" class="nsm-seg-item" data-lang-opt="ru">RU</button>
-          </div>
-          <button id="btn-save-all" type="button" class="nsm-btn primary" data-i18n="opt_save_all">Save Settings</button>
+          <select id="lang" class="nsm-select nsm-lang" data-lang-select data-i18n-title="lang_toggle_title" title="Interface language"></select>
+          <button id="btn-save-all" type="button" class="nsm-btn primary" data-i18n="opt_save_all" disabled>Save Settings</button>
         </div>
       </div>
     </header>
+    <div id="page-error" class="nsm-error" role="alert"></div>
 
     <div class="studio-shell">
       <aside class="studio-rail">
-        <button type="button" class="rail-item active" data-tab="security">
+        <button type="button" class="rail-item active" data-tab="security" aria-pressed="true">
           <svg class="nsm-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span data-i18n="opt_nav_security">Security</span>
         </button>
@@ -306,6 +309,10 @@
         <button type="button" class="rail-item" data-tab="userscripts">
           <svg class="nsm-ico" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           <span data-i18n="opt_nav_userscripts">Userscripts</span>
+        </button>
+        <button type="button" class="rail-item" data-tab="workflows">
+          <svg class="nsm-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span data-i18n="opt_nav_workflows">Recorded flows</span>
         </button>
         <button type="button" class="rail-item" data-tab="lifecycle">
           <svg class="nsm-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
@@ -321,7 +328,13 @@
         </button>
       </aside>
 
-      <main class="studio-main">
+      <!-- Hidden until the fields show what is stored. -->
+      <main id="studio-main" class="studio-main" hidden>
+        <div class="nsm-notice">
+          <span id="update-text" role="status"></span>
+          <button id="btn-update" type="button" class="nsm-btn accent sm" data-i18n="update_btn" hidden>Update now</button>
+        </div>
+
         <!-- 1. SECURITY -->
         <div id="tab-security" class="panel active">
           <section class="studio-card">
@@ -345,63 +358,66 @@
           <section class="studio-card">
             <h2 data-i18n="opt_granular_title">Granular Action Confirmations (Smart Guard)</h2>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_protect_sensitive">Protect sensitive sites</span></div>
-              <label class="nsm-switch"><input type="checkbox" id="chk-protectSensitiveSites" /><span class="nsm-switch-track"></span></label>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-protectSensitiveSites" data-i18n="opt_protect_sensitive">Protect sensitive sites</label><span id="sec-sensitive-note" class="nsm-switch-desc"></span></div>
+              <label class="nsm-switch"><input type="checkbox" id="chk-protectSensitiveSites" aria-describedby="sec-sensitive-note" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_dangerous">Confirm dangerous clicks</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmDangerousClicks" data-i18n="opt_confirm_dangerous">Confirm dangerous clicks</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmDangerousClicks" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_js">Confirm arbitrary JS execution</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmJsExecution" data-i18n="opt_confirm_js">Confirm arbitrary JS execution</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmJsExecution" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_upload">Confirm file uploads</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmFileUpload" data-i18n="opt_confirm_upload">Confirm file uploads</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmFileUpload" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_net_body">Confirm reading response bodies</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmNetworkBody" data-i18n="opt_confirm_net_body">Confirm reading response bodies</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmNetworkBody" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_net_mock">Confirm network mocking</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmNetworkMock" data-i18n="opt_confirm_net_mock">Confirm mocked responses, added headers and blocked requests</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmNetworkMock" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_storage">Confirm storage access</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmStorageAccess" data-i18n="opt_confirm_storage">Confirm storage access</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmStorageAccess" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_workspace">Confirm workspace reads</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmWorkspaceRead" data-i18n="opt_confirm_workspace">Confirm workspace reads</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmWorkspaceRead" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_adopt">Confirm adopting user tabs</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmAdoptTab" data-i18n="opt_confirm_adopt">Confirm adopting user tabs</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmAdoptTab" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_new_domain">Confirm new domains</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmNewDomains" data-i18n="opt_confirm_new_domain">Confirm new domains</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmNewDomains" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_confirm_domain_trans">Confirm unexpected cross-domain redirects during actions</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-confirmDomainTransition" data-i18n="opt_confirm_domain_trans">Confirm unexpected cross-domain redirects during actions</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-confirmDomainTransition" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_allow_file_urls">Allow local file:// URLs</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="chk-allowFileUrls" data-i18n="opt_allow_file_urls">Allow local file:// URLs</label></div>
               <label class="nsm-switch"><input type="checkbox" id="chk-allowFileUrls" /><span class="nsm-switch-track"></span></label>
             </div>
           </section>
 
           <div class="grid2">
             <section class="studio-card">
-              <h2 data-i18n="opt_allowlist_title">Allowed Domains</h2>
-              <textarea id="sec-allowlist" class="nsm-textarea" rows="6"></textarea>
+              <h2 id="sec-allowlist-title" data-i18n="opt_allowlist_title">Allowed Domains</h2>
+              <textarea id="sec-allowlist" aria-labelledby="sec-allowlist-title" aria-describedby="sec-allowlist-note" class="nsm-textarea" rows="6"></textarea>
+              <p id="sec-allowlist-note" class="nsm-switch-desc"></p>
             </section>
             <section class="studio-card">
-              <h2 data-i18n="opt_blocklist_title">Blocked Domains</h2>
-              <textarea id="sec-blocklist" class="nsm-textarea" rows="6"></textarea>
+              <h2 id="sec-blocklist-title" data-i18n="opt_blocklist_title">Blocked Domains</h2>
+              <textarea id="sec-blocklist" aria-labelledby="sec-blocklist-title" aria-describedby="sec-blocklist-note" class="nsm-textarea" rows="6"></textarea>
+              <p id="sec-blocklist-note" class="nsm-switch-desc" data-i18n="opt_blocklist_note">Ports are ignored: localhost:19402 blocks every port on localhost.</p>
+              <p id="sec-managed-blocklist" class="nsm-switch-desc" hidden><span data-i18n="managed_blocked">Also blocked by your administrator:</span> <span id="sec-managed-sites" class="nsm-mono"></span></p>
             </section>
           </div>
         </div>
@@ -412,7 +428,7 @@
             <h2 data-i18n="opt_tab_ui_card_title">Interactive In-Tab UI Overlays (Opt-In)</h2>
             <div class="nsm-switch-row">
               <div class="nsm-switch-label">
-                <span class="nsm-switch-title" data-i18n="opt_enable_tab_ui">Enable interactive UI cards inside pages</span>
+                <label class="nsm-switch-title" for="chk-enableInteractiveTabUi" data-i18n="opt_enable_tab_ui">Enable interactive UI cards inside pages</label>
                 <span class="nsm-switch-desc" data-i18n="opt_tab_ui_note">Off by default. Allowed on any non-blocklisted domain.</span>
               </div>
               <label class="nsm-switch"><input type="checkbox" id="chk-enableInteractiveTabUi" /><span class="nsm-switch-track"></span></label>
@@ -453,17 +469,28 @@
           </section>
 
           <section class="studio-card">
+            <h2 data-i18n="opt_notify_title">Notifications</h2>
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label">
+                <span class="nsm-switch-title" id="notify-title" data-i18n="opt_notify_enabled">Agent finished or is waiting for you</span>
+                <span class="nsm-switch-desc" id="notify-desc" data-i18n="opt_notify_desc">A click opens its tab. Permission requests are always shown.</span>
+              </div>
+              <label class="nsm-switch"><input type="checkbox" id="snd-systemNotifications" aria-labelledby="notify-title" aria-describedby="notify-desc" /><span class="nsm-switch-track"></span></label>
+            </div>
+          </section>
+
+          <section class="studio-card">
             <h2 data-i18n="opt_sound_studio_title">Sound Notifications</h2>
             <div class="nsm-switch-row">
               <div class="nsm-switch-label">
-                <span class="nsm-switch-title" data-i18n="opt_sound_enabled">Enable sound alerts</span>
+                <label class="nsm-switch-title" for="snd-enabled" data-i18n="opt_sound_enabled">Enable sound alerts</label>
               </div>
               <label class="nsm-switch"><input type="checkbox" id="snd-enabled" /><span class="nsm-switch-track"></span></label>
             </div>
 
             <div style="margin-top: 12px">
               <div style="display: flex; justify-content: space-between; font-size: 12px">
-                <span data-i18n="opt_sound_volume">Volume</span>
+                <label for="snd-volume" data-i18n="opt_sound_volume">Volume</label>
                 <span id="snd-volume-label" class="nsm-mono">65%</span>
               </div>
               <div class="sound-vol-row">
@@ -497,15 +524,15 @@
 
             <div class="nsm-eyebrow" style="margin: 10px 0 4px" data-i18n="opt_sound_events">Trigger Events</div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_sound_on_action">User action required</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="snd-onActionRequired" data-i18n="opt_sound_on_action">User action required</label></div>
               <label class="nsm-switch"><input type="checkbox" id="snd-onActionRequired" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_sound_on_complete">Task completed</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="snd-onComplete" data-i18n="opt_sound_on_complete">Task completed</label></div>
               <label class="nsm-switch"><input type="checkbox" id="snd-onComplete" /><span class="nsm-switch-track"></span></label>
             </div>
             <div class="nsm-switch-row">
-              <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_sound_on_error">Error or stop</span></div>
+              <div class="nsm-switch-label"><label class="nsm-switch-title" for="snd-onError" data-i18n="opt_sound_on_error">Error or stop</label></div>
               <label class="nsm-switch"><input type="checkbox" id="snd-onError" /><span class="nsm-switch-track"></span></label>
             </div>
 
@@ -525,7 +552,7 @@
               <div style="display: flex; gap: 6px">
                 <label class="nsm-btn sm" style="cursor: pointer">
                   <span data-i18n="opt_us_import_btn">Import .user.js</span>
-                  <input id="us-import-file" type="file" accept=".js,.txt" style="display: none" />
+                  <input id="us-import-file" type="file" accept=".js,.txt" />
                 </label>
                 <button id="us-new-btn" type="button" class="nsm-btn accent sm" data-i18n="opt_us_new_btn">+ New Script</button>
               </div>
@@ -539,17 +566,17 @@
             <input id="us-edit-id" type="hidden" value="" />
             <div class="grid2" style="margin-bottom: 10px">
               <div>
-                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_name_label">Script Name</label>
+                <label for="us-edit-name" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_name_label">Script Name</label>
                 <input id="us-edit-name" class="nsm-input" type="text" placeholder="Auto-dismiss cookie banner" style="margin-top: 5px" />
               </div>
               <div>
-                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_matches_label">URL Match Patterns</label>
+                <label for="us-edit-matches" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_matches_label">URL Match Patterns</label>
                 <input id="us-edit-matches" class="nsm-input nsm-mono" type="text" value="*://*.example.com/*" style="margin-top: 5px" />
               </div>
             </div>
             <div class="grid2" style="margin-bottom: 10px">
               <div>
-                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_runat_label">Run At</label>
+                <label for="us-edit-runat" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_runat_label">Run At</label>
                 <select id="us-edit-runat" class="nsm-select" style="margin-top: 5px">
                   <option value="document_idle">document-idle (default)</option>
                   <option value="document_start">document-start (early)</option>
@@ -557,7 +584,7 @@
                 </select>
               </div>
               <div>
-                <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_world_label">Execution World</label>
+                <label for="us-edit-world" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_world_label">Execution World</label>
                 <select id="us-edit-world" class="nsm-select" style="margin-top: 5px">
                   <option value="USER_SCRIPT">USER_SCRIPT (Isolated + full GM_* API)</option>
                   <option value="MAIN">MAIN (Direct page window access)</option>
@@ -565,11 +592,11 @@
               </div>
             </div>
             <div style="margin-bottom: 10px">
-              <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_js_label">JavaScript</label>
+              <label for="us-edit-js" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_js_label">JavaScript</label>
               <textarea id="us-edit-js" class="nsm-textarea nsm-mono" rows="10" style="margin-top: 5px"></textarea>
             </div>
             <div style="margin-bottom: 12px">
-              <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_css_label">Persistent Custom CSS</label>
+              <label for="us-edit-css" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_us_css_label">Persistent Custom CSS</label>
               <textarea id="us-edit-css" class="nsm-textarea nsm-mono" rows="4" placeholder="/* e.g. .cookie-banner { display: none !important; } */" style="margin-top: 5px"></textarea>
             </div>
             <div style="display: flex; gap: 8px">
@@ -582,23 +609,23 @@
         <!-- 3. LIFECYCLE -->
         <div id="tab-lifecycle" class="panel">
           <section class="studio-card">
-            <h2 data-i18n="opt_life_title">Default Tab Group Lifecycle Policy</h2>
-            <select id="life-default" class="nsm-select">
+            <h2 id="life-default-title" data-i18n="opt_life_title">Default Tab Group Lifecycle Policy</h2>
+            <select id="life-default" aria-labelledby="life-default-title" class="nsm-select">
               <option value="auto" data-i18n="life_auto">Auto</option>
               <option value="ephemeral" data-i18n="life_ephemeral">Ephemeral</option>
               <option value="keep" data-i18n="life_keep">Keep</option>
             </select>
             <div style="margin-top: 12px">
-              <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_life_timeout">Auto-cleanup idle timeout (minutes)</label>
+              <label for="life-timeout" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_life_timeout">After this many minutes without a call: close groups of agents that have finished, and stop debugging the tabs of silent ones. Tabs you use stay open.</label>
               <input id="life-timeout" class="nsm-input nsm-mono" type="number" min="1" max="120" value="10" style="margin-top: 6px" />
             </div>
             <div style="margin-top: 12px">
               <div class="nsm-switch-row">
-                <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_life_close_disc">Close auto groups on disconnect</span></div>
+                <div class="nsm-switch-label"><label class="nsm-switch-title" for="life-close-disconnect" data-i18n="opt_life_close_disc">Close auto groups on disconnect</label></div>
                 <label class="nsm-switch"><input type="checkbox" id="life-close-disconnect" /><span class="nsm-switch-track"></span></label>
               </div>
               <div class="nsm-switch-row">
-                <div class="nsm-switch-label"><span class="nsm-switch-title" data-i18n="opt_life_isolated">Default isolated windows</span></div>
+                <div class="nsm-switch-label"><label class="nsm-switch-title" for="life-isolated-win" data-i18n="opt_life_isolated">Default isolated windows</label></div>
                 <label class="nsm-switch"><input type="checkbox" id="life-isolated-win" /><span class="nsm-switch-track"></span></label>
               </div>
             </div>
@@ -609,13 +636,27 @@
         <div id="tab-bridge" class="panel">
           <section class="studio-card">
             <h2 data-i18n="opt_bridge_title">Local MCP Hub Connection</h2>
-            <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_bridge_url_label">WebSocket Endpoint</label>
+            <label for="opt-bridge-url" style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_bridge_url_label">WebSocket Endpoint</label>
             <input id="opt-bridge-url" class="nsm-input nsm-mono" type="text" value="ws://127.0.0.1:18991/extension" style="margin: 6px 0 12px" />
-            <label style="font-size: 12px; color: var(--ink-2)" data-i18n="opt_bridge_token_label">Local Pairing Token</label>
-            <input id="opt-bridge-token" class="nsm-input nsm-mono" type="text" data-i18n-placeholder="opt_bridge_token_placeholder" placeholder="Leave blank or click Auto-Pair Local Hub" style="margin-top: 6px" />
-            <div style="margin-top: 14px; display: flex; gap: 8px">
-              <button id="opt-pair-btn" type="button" class="nsm-btn accent" data-i18n="opt_pair_full">Auto-Pair with Local Hub (:18991)</button>
+            <div style="display: flex; gap: 12px; align-items: center">
               <button id="opt-reconnect-btn" type="button" class="nsm-btn" data-i18n="reconnect_btn">Reconnect</button>
+              <div id="opt-bridge-status" class="nsm-status-pill offline">
+                <span class="nsm-status-dot"></span>
+                <span id="opt-bridge-status-text"></span>
+              </div>
+            </div>
+            <section id="setup-card" class="nsm-setup" style="padding: 16px 0 0; border-bottom: 0" hidden></section>
+          </section>
+
+          <section class="studio-card">
+            <div class="nsm-switch-row">
+              <div class="nsm-switch-label">
+                <span id="native-title" class="nsm-switch-title" data-i18n="opt_native_title">Start the hub from Chrome</span>
+                <span id="native-desc" class="nsm-switch-desc" data-i18n="opt_native_desc">Then the hub is there before your agent starts. Pair this browser first and run this command once:</span>
+                <code class="nsm-mono" style="font-size: 12px; user-select: all">npx -y not-simple-mcp@latest setup --native-host</code>
+                <span id="native-status" class="nsm-switch-desc" role="status"></span>
+              </div>
+              <label class="nsm-switch"><input type="checkbox" id="opt-native-host" aria-labelledby="native-title" aria-describedby="native-desc" /><span class="nsm-switch-track"></span></label>
             </div>
           </section>
 
@@ -625,6 +666,18 @@
               Grant optional chrome.management access so agents can list &amp; reload local unpacked extensions.
             </p>
             <button id="opt-grant-mgmt-btn" type="button" class="nsm-btn" data-i18n="opt_mgmt_perm_btn">Enable Dev Extension Management</button>
+          </section>
+        </div>
+
+        <!-- RECORDED FLOWS AND SCHEDULES -->
+        <div id="tab-workflows" class="panel">
+          <section class="studio-card">
+            <h2 data-i18n="opt_nav_workflows">Recorded flows</h2>
+            <div id="opt-workflows"></div>
+          </section>
+          <section class="studio-card">
+            <h2 data-i18n="opt_schedules_title">Schedules</h2>
+            <div id="opt-schedules"></div>
           </section>
         </div>
 
@@ -658,6 +711,7 @@
 
     <div id="saved-toast" class="saved-toast"></div>
     <script src="shared/i18n.js"></script>
+    <script src="shared/ui-parts.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

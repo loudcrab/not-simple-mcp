@@ -1,4 +1,4 @@
-// Not Simple MCP v2.3 — Comprehensive End-to-End Self-Test Suite (15 Suites)
+// Comprehensive End-to-End Self-Test Suite (15 Suites)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,15 +7,19 @@ import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import os from 'node:os';
-import { NotSimpleMcpCoordinator, preprocessToolArguments, postprocessToolResult } from './hub.js';
-import { MCP_TOOLS } from './tool-schemas.js';
+import { finishCall, prepareCall, readUpload } from './files.ts';
+import { NotSimpleMcpCoordinator } from './hub.ts';
+import { loadHubKey } from './state.ts';
+import { MCP_TOOLS } from '../../protocol/json-schema.ts';
+import { freePort } from '../test/hub-helpers.ts';
+
+/** The hub returns real paths, and the one in TEMP may be a short 8.3 name. */
+const TEMP = fs.realpathSync.native(os.tmpdir());
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const EXT_SRC = path.join(REPO_ROOT, 'extension-src');
 const EXT_OUT = path.join(REPO_ROOT, 'extension');
-const TEST_PORT = 18999;
-
 async function testCursorMotionScript() {
   const code = fs.readFileSync(
     path.join(EXT_OUT, 'content', 'cursor-motion.js'),
@@ -45,7 +49,7 @@ async function testCursorMotionScript() {
 }
 
 async function testToolSchemas() {
-  assert.equal(MCP_TOOLS.length, 47, `Should expose all 47 MCP tools (got ${MCP_TOOLS.length})`);
+  assert.equal(MCP_TOOLS.length, 48, `Should expose all 48 MCP tools (got ${MCP_TOOLS.length})`);
   const names = new Set(MCP_TOOLS.map((t) => t.name));
   const expected = [
     'tabs_context_mcp', 'tabs_create_mcp', 'tabs_manage_mcp',
@@ -57,32 +61,28 @@ async function testToolSchemas() {
     'a11y_seo_audit', 'performance_audit', 'memory_diagnostics', 'inspect_element', 'page_annotate',
     'storage_manager', 'chrome_context', 'resize_window',
     'upload_image', 'file_upload', 'gif_creator', 'browser_batch', 'tab_ui_overlay',
-    'request_user_tab', 'pick_from_page', 'workflow_recorder', 'execute_page_tool',
+    'request_user_tab', 'pick_from_page', 'protected_input', 'workflow_recorder', 'execute_page_tool',
     'browser_targets', 'update_plan', 'session_trace',
     'set_logpoints', 'wipe_logs', 'configure_webauthn', 'userscript_manager',
   ];
   for (const name of expected) {
     assert.ok(names.has(name), `Missing MCP tool: ${name}`);
   }
-  console.log('✔ [2/15] All 47 MCP Tool Schemas verified');
+  console.log('✔ [2/15] All 48 MCP Tool Schemas verified');
 }
 
 async function testFileUploadPreprocessing() {
   const iconPath = path.join(EXT_OUT, 'icons', 'icon-16.png');
-  const processed = preprocessToolArguments('file_upload', {
-    tabId: 101,
-    ref: 'ref_4',
-    paths: [iconPath],
-  });
-  assert.ok(Array.isArray(processed.files), 'files array should be attached');
-  assert.equal(processed.files.length, 1);
-  assert.equal(processed.files[0].name, 'icon-16.png');
-  assert.equal(processed.files[0].mimeType, 'image/png');
-  assert.ok(processed.files[0].base64.length > 20);
+  const files = readUpload([iconPath]);
+  assert.equal(files.length, 1);
+  assert.equal(files[0].name, 'icon-16.png');
+  assert.equal(files[0].mimeType, 'image/png');
+  assert.ok(files[0].base64.length > 20);
   console.log('✔ [3/8] Local File Upload disk reader & MIME/base64 encoder verified');
 }
 
 async function testHubSecurityAndFailover() {
+  const TEST_PORT = await freePort();
   const primaryHub = new NotSimpleMcpCoordinator(TEST_PORT);
   const secondaryClient = new NotSimpleMcpCoordinator(TEST_PORT);
   secondaryClient.setClientIdentity('session_B', 'BetaAgent');
@@ -112,13 +112,12 @@ async function testHubSecurityAndFailover() {
   });
   assert.equal(wsRejected, true, 'WebSocket upgrade must reject web http/https Origins');
 
-  // Security check 3: Allow chrome-extension:// origin on /api/pair-info
-  const pairResp = await fetch(`http://127.0.0.1:${TEST_PORT}/api/pair-info`, {
-    headers: { Origin: 'chrome-extension://abcdefghijklmnop' },
-  });
-  assert.equal(pairResp.status, 200);
-  const pairData = (await pairResp.json()) as any;
-  assert.equal(pairData.token, primaryHub.getBridgeToken());
+  // Security check 3: the extension may read the status, and nobody is given a key
+  const asExtension = { headers: { Origin: 'chrome-extension://abcdefghijklmnop' } };
+  const statusResp = await fetch(`http://127.0.0.1:${TEST_PORT}/api/status`, asExtension);
+  assert.equal(statusResp.status, 200);
+  const pairResp = await fetch(`http://127.0.0.1:${TEST_PORT}/api/pair-info`, asExtension);
+  assert.equal(pairResp.status, 403);
 
   // Connect simulated Extension WS
   const sessionGroups = new Map<string, { groupId: number; tabIds: number[] }>();
@@ -185,9 +184,9 @@ async function testHubSecurityAndFailover() {
 
   let extWs = await connectMockExtension();
 
-  const ctxA = await primaryHub.callExtensionTool('session_A', 'tabs_context_mcp', { displayName: 'Alpha' });
+  const ctxA = (await primaryHub.callExtensionTool('session_A', 'tabs_context_mcp', { displayName: 'Alpha' })) as any;
   const tabA = ctxA.tabs[0].tabId;
-  const ctxB = await secondaryClient.callExtensionTool('session_B', 'tabs_context_mcp', { displayName: 'Beta' });
+  const ctxB = (await secondaryClient.callExtensionTool('session_B', 'tabs_context_mcp', { displayName: 'Beta' })) as any;
   const tabB = ctxB.tabs[0].tabId;
   assert.notEqual(ctxA.groupId, ctxB.groupId);
 
@@ -205,10 +204,10 @@ async function testHubSecurityAndFailover() {
   assert.equal(secondaryClient.isPrimaryHub, true, 'Secondary client should promote to Primary Hub after primary dies');
 
   extWs = await connectMockExtension();
-  const navB = await secondaryClient.callExtensionTool('session_B', 'navigate', {
+  const navB = (await secondaryClient.callExtensionTool('session_B', 'navigate', {
     tabId: tabB,
     url: 'https://example.org',
-  });
+  })) as any;
   assert.equal(navB.status, 'navigated');
   console.log('✔ [5/8] Automatic Hub Leader-Election Failover verified');
 
@@ -218,7 +217,7 @@ async function testHubSecurityAndFailover() {
 
 async function testSecurityManagerClassifier() {
   const modUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'security-manager.js')
+    path.join(EXT_SRC, 'background', 'security-manager.ts')
   ).href;
   const { SecurityManager } = await import(modUrl);
   const mgr = new SecurityManager();
@@ -335,7 +334,7 @@ async function testTabGroupManagerLifecycles() {
 
   try {
     const modUrl = pathToFileURL(
-      path.join(EXT_SRC, 'background', 'tab-group-manager.js')
+      path.join(EXT_SRC, 'background', 'tab-group-manager.ts')
     ).href;
     const { TabGroupManager } = await import(modUrl);
     const mgr = new TabGroupManager();
@@ -357,10 +356,13 @@ async function testTabGroupManagerLifecycles() {
     await mgr.sweepIdleGroups(1000);
     assert.ok(tabsState.has(keepTabId), 'Keep (pinned 📌) session must survive idle sweep');
 
-    // Auto session gets swept after idle timeout
+    // Auto session gets swept after idle timeout, once its agent has left
     const autoCtx = await mgr.getOrCreateSessionTabContext('s_auto', { displayName: 'AutoTask', lifecycle: 'auto' });
     const autoTabId = autoCtx.tabs[0].tabId;
     mgr.sessions.get('s_auto').lastActivityAt = Date.now() - 99999999;
+    await mgr.sweepIdleGroups(1000);
+    assert.ok(tabsState.has(autoTabId), 'An agent that is only silent keeps its tab');
+    await mgr.handleSessionDisconnected('s_auto');
     await mgr.sweepIdleGroups(1000);
     assert.equal(tabsState.has(autoTabId), false, 'Expired auto session must close on idle sweep');
 
@@ -445,7 +447,7 @@ async function testInteractiveTabUiAndI18n() {
   assert.notEqual((await runI18nOnPage('chrome-extension://nsmid/popup.html')).text, 'Warenkorb', 'Extension pages still get translated');
 
   // 2. Verify SecurityManager opt-in & domain policy for tab_ui_overlay
-  const secUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'security-manager.js')).href;
+  const secUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'security-manager.ts')).href;
   const { SecurityManager } = await import(secUrl);
   const secMgr = new SecurityManager();
   secMgr.loaded = true;
@@ -514,7 +516,7 @@ async function testInteractiveTabUiAndI18n() {
   };
 
   try {
-    const uiUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tab-ui-manager.js')).href;
+    const uiUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tab-ui-manager.ts')).href;
     const { TabUiOverlayManager } = await import(uiUrl);
     const uiMgr = new TabUiOverlayManager({ cdpManager: mockCdp });
     tabMgrRef = uiMgr;
@@ -562,43 +564,42 @@ async function testInteractiveTabUiAndI18n() {
 }
 
 async function testSavePathAndJavaScriptToolLimits() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-savepath-'));
+  const tmpDir = fs.mkdtempSync(path.join(TEMP, 'nsm-savepath-'));
   try {
     const outPng = path.join(tmpDir, 'shots', 'crop.png');
     const sampleBytes = Buffer.from('not-simple-mcp-png-payload');
-    const stripped = preprocessToolArguments('computer', {
-      tabId: 7,
-      action: 'zoom',
-      region: [0, 0, 100, 100],
-      savePath: outPng,
-    });
+    const stripped = prepareCall(
+      'computer',
+      { tabId: 7, action: 'zoom', region: [0, 0, 100, 100], savePath: outPng },
+      { legacy: true }
+    );
     assert.equal('savePath' in stripped, false, 'savePath should stay local to Node coordinator');
 
-    const gifPre = preprocessToolArguments('gif_creator', {
+    const gifPre = prepareCall('gif_creator', {
       tabId: 7,
       action: 'export',
       savePath: path.join(tmpDir, 'rec.gif'),
     });
     assert.equal(gifPre.includeBase64, true, 'gif_creator with savePath must request base64 from extension');
 
-    const post = postprocessToolResult(
+    const post = finishCall(
       'computer',
       { tabId: 7, action: 'zoom', savePath: outPng },
       { ok: true, mimeType: 'image/png', width: 200, height: 200, base64: sampleBytes.toString('base64') }
-    );
+    ) as any;
     assert.equal('base64' in post, false, 'base64 must be omitted from MCP context by default when savePath is set');
     assert.equal(post.savedTo, path.resolve(outPng));
     assert.equal(post.byteLength, sampleBytes.length);
     assert.deepEqual(fs.readFileSync(outPng), sampleBytes);
 
-    const postKeep = postprocessToolResult(
+    const postKeep = finishCall(
       'capture_page',
-      { tabId: 7, savePath: outPng, includeBase64: true },
+      { tabId: 7, savePath: outPng, includeBase64: true, overwrite: true },
       { ok: true, mimeType: 'image/png', base64: sampleBytes.toString('base64') }
-    );
+    ) as any;
     assert.equal(typeof postKeep.base64, 'string', 'includeBase64: true preserves base64 alongside savedTo');
 
-    const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
+    const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
     const { BrowserToolExecutor, sanitizeJsValue } = await import(toolsUrl);
     const arr600 = Array.from({ length: 600 }, (_, i) => i);
     assert.equal(sanitizeJsValue(arr600).length, 600, 'default array limit raised above 200 (1000)');
@@ -610,6 +611,7 @@ async function testSavePathAndJavaScriptToolLimits() {
           seenCdpCalls.push({ method, params });
           return { result: { type: 'object', value: Array.from({ length: 1200 }, (_, i) => i) } };
         },
+        undo: async () => {},
       },
     });
     const jsRes = await exec.handleJavaScriptTool(11, {
@@ -682,18 +684,11 @@ async function testV22GuardFallbackAndTracing() {
   const docCapture: Record<string, Function[]> = {};
   const docBubble: Record<string, Function[]> = {};
   const winBubble: Record<string, Function[]> = {};
-  const dispatchedEvents: string[] = [];
+  const reports: string[] = [];
   const domGuardCtx: any = {
     location: { href: 'https://app.example.com/login', origin: 'https://app.example.com' },
     URL,
-    CustomEvent: class {
-      type: string;
-      detail: any;
-      constructor(type: string, init?: any) {
-        this.type = type;
-        this.detail = init?.detail;
-      }
-    },
+    chrome: { runtime: { sendMessage: async (message: any) => { reports.push(message.type); } } },
     FormData: class {
       private entriesList: [string, string][];
       constructor(form: any) {
@@ -707,10 +702,8 @@ async function testV22GuardFallbackAndTracing() {
     addEventListener: (type: string, fn: Function, capture?: boolean) => {
       if (!capture) (winBubble[type] ||= []).push(fn);
     },
-    dispatchEvent: (ev: any) => {
-      dispatchedEvents.push(ev.type);
-    },
     document: {
+      querySelectorAll: () => [],
       addEventListener: (type: string, fn: Function, capture?: boolean) => {
         const map = capture ? docCapture : docBubble;
         (map[type] ||= []).push(fn);
@@ -721,7 +714,7 @@ async function testV22GuardFallbackAndTracing() {
   vm.createContext(domGuardCtx);
   vm.runInContext(guardCode, domGuardCtx);
 
-  // Register React 16-style document bubble submit listener AFTER form-send-guard (document_start)
+  // Register React 16-style document bubble submit listener
   let reactSubmitCount = 0;
   domGuardCtx.document.addEventListener(
     'submit',
@@ -783,11 +776,11 @@ async function testV22GuardFallbackAndTracing() {
   const rawEv = fireSubmit(makeMockForm());
   assert.equal(rawEv.defaultPrevented, true, 'Guard MUST prevent native GET form submission leaking password');
   assert.equal(domGuardCtx.__nsmSendGuard.stops, 1, 'Guard must record 1 blocked native GET exfiltration');
-  assert.deepEqual(dispatchedEvents, ['nsm-exfiltration-blocked']);
+  assert.deepEqual(reports, ['EXFILTRATION_BLOCKED_AUDIT']);
 
   // 2. Verify Non-Scriptable HTML Parser & Chrome Web Store URL detection
   const resUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'research-engine.js')
+    path.join(EXT_SRC, 'background', 'research-engine.ts')
   ).href;
   const { isNonScriptableUrl, parseHtmlToStructured } = await import(resUrl);
   assert.equal(
@@ -808,7 +801,7 @@ async function testV22GuardFallbackAndTracing() {
 
   // 3. Verify SessionTraceManager JSONL waterfall + savePath disk export, WorkflowManager & browser_batch failure screenshot
   const wfUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'workflow-manager.js')
+    path.join(EXT_SRC, 'background', 'workflow-manager.ts')
   ).href;
   const { SessionTraceManager, WorkflowManager, DownloadTracker } = await import(wfUrl);
   const tracer = new SessionTraceManager();
@@ -825,9 +818,9 @@ async function testV22GuardFallbackAndTracing() {
   const exported = tracer.exportJsonl({ sessionId: 'trace_s1' });
   assert.equal(exported.spanCount, 1);
   assert.equal(exported.totalToolTimeMs, 240);
-  const tmpTraceFile = path.join(os.tmpdir(), `nsm-trace-test-${Date.now()}.jsonl`);
+  const tmpTraceFile = path.join(TEMP, `nsm-trace-test-${Date.now()}.jsonl`);
   try {
-    const savedTrace = postprocessToolResult('session_trace', { savePath: tmpTraceFile }, exported);
+    const savedTrace = finishCall('session_trace', { savePath: tmpTraceFile }, exported) as any;
     assert.equal(savedTrace.savedTo, path.resolve(tmpTraceFile));
     assert.ok(fs.readFileSync(tmpTraceFile, 'utf-8').includes('"tool":"navigate"'));
   } finally {
@@ -894,21 +887,27 @@ async function testV22GuardFallbackAndTracing() {
     };
     return el;
   }
-  class MockElement {}
+  class MockElement {
+    matches() {
+      return false;
+    }
+  }
   const shadowBtn = makeMockEl('button', { 'aria-label': 'Shadow Save' }, 'Shadow Save');
-  const customWidget: any = Object.assign(new MockElement(), makeMockEl('my-widget', { id: 'widget-1' }));
+  const customWidget: any = Object.assign(new MockElement(), makeMockEl('my-widget', { id: 'widget-1' }), {
+    localName: 'my-widget',
+    matches: (selector: string) => selector === ':defined',
+  });
   const mockDoc: any = {
     body: makeMockEl('body'),
     documentElement: makeMockEl('html'),
     title: 'Shadow Test',
     querySelector: () => null,
+    querySelectorAll: () => [],
   };
   mockDoc.body.children = [customWidget];
-  (MockElement.prototype as any).attachShadow = function (_init: any) {
-    const root = { children: [shadowBtn], querySelector: () => null };
-    return root;
-  };
+  const closedRoot = { children: [shadowBtn], querySelector: () => null };
   const a11yCtx: any = {
+    chrome: { dom: { openOrClosedShadowRoot: (el: any) => (el === customWidget ? closedRoot : null) } },
     window: null,
     document: mockDoc,
     location: { href: 'https://example.com/shadow' },
@@ -930,13 +929,11 @@ async function testV22GuardFallbackAndTracing() {
   a11yCtx.window.getComputedStyle = () => ({ display: 'block', visibility: 'visible', opacity: '1' });
   vm.createContext(a11yCtx);
   vm.runInContext(a11yCode, a11yCtx);
-  // Trigger closed attachShadow AFTER hook installed at document_start
-  (customWidget as any).attachShadow({ mode: 'closed' });
   const treeOut = a11yCtx.window.__generateAccessibilityTree('interactive', 10, 50000, null, {});
-  assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_1\]/, 'Must discover button inside closed Shadow DOM');
+  assert.match(treeOut.pageContent, /button "Shadow Save" \[ref_\d+\]/, 'Must discover button inside closed Shadow DOM');
 
   // 5. Verify browser_batch auto-attaches diagnostic failure screenshot
-  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
+  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
   const { BrowserToolExecutor } = await import(toolsUrl);
   const batchExec = new BrowserToolExecutor({
     tabGroupManager: {
@@ -945,12 +942,16 @@ async function testV22GuardFallbackAndTracing() {
         session: { sessionId: 'b1', agentName: 'BatchAgent', baseTitle: 'BatchAgent' },
       }),
       markRunning: async () => {},
-      scheduleMarkCompleted: () => {},
+      scheduleIdle: () => {},
     },
     permissionManager: {
+      loadSettings: async () => {},
       checkToolPermission: async () => ({ allowed: true, tier: 'interact', decision: 'auto' }),
-      checkUnexpectedDomainTransition: async () => ({ ok: true }),
+      checkSiteInTab: async () => ({ ok: true }),
+      settleSite: () => {},
+      closedFor: () => null,
       extractDomain: () => 'example.com',
+      isUrlBlocked: () => false,
       recordAudit: () => {},
     },
     cdpManager: {
@@ -962,6 +963,8 @@ async function testV22GuardFallbackAndTracing() {
       }),
     },
   });
+  // The size of the fake picture above, which has no real pixels.
+  (globalThis as any).createImageBitmap = async () => ({ width: 1280, height: 800 });
   const batchOut = await batchExec.handleBrowserBatch('b1', 55, {
     steps: [{ tool: 'non_existent_tool', arguments: {} }],
   });
@@ -973,7 +976,7 @@ async function testV22GuardFallbackAndTracing() {
 }
 
 async function testMultiBrowserHubRouting() {
-  const MULTI_PORT = TEST_PORT + 1;
+  const MULTI_PORT = await freePort();
   const hub = new NotSimpleMcpCoordinator(MULTI_PORT);
   await hub.start();
 
@@ -1011,19 +1014,19 @@ async function testMultiBrowserHubRouting() {
   await new Promise((r) => setTimeout(r, 80));
 
   try {
-    const listRes = await hub.callExtensionTool('s_multi', 'browser_targets', { action: 'list' });
+    const listRes = (await hub.callExtensionTool('s_multi', 'browser_targets', { action: 'list' })) as any;
     assert.equal(listRes.connectedCount, 2);
 
-    await hub.callExtensionTool('s_multi', 'browser_targets', {
+    void (await hub.callExtensionTool('s_multi', 'browser_targets', {
       action: 'select',
       label: 'Personal Brave',
-    });
-    const routed = await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {});
+    })) as any;
+    const routed = (await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {})) as any;
     assert.equal(routed.handledBy, 'brw_personal');
 
-    const oneShotOverride = await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {
+    const oneShotOverride = (await hub.callExtensionTool('s_multi', 'tabs_context_mcp', {
       browserId: 'brw_work',
-    });
+    })) as any;
     assert.equal(oneShotOverride.handledBy, 'brw_work');
   } finally {
     wsWork.close();
@@ -1038,7 +1041,7 @@ async function testCwsManifestAndBrandScrubGate() {
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf-8'));
 
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.4.0');
+  assert.equal(manifest.version, '3.0.0');
   assert.ok(
     manifest.description.length > 20 && manifest.description.length <= 132,
     `CWS manifest description must be <= 132 chars (got ${manifest.description.length})`
@@ -1181,7 +1184,7 @@ async function testCwsManifestAndBrandScrubGate() {
       'Deleted dead file must not exist in CWS ZIP'
     );
     const zipManifest = JSON.parse(cwsEntries.get('manifest.json')!.toString('utf-8'));
-    assert.equal(zipManifest.version, '2.4.0');
+    assert.equal(zipManifest.version, '3.0.0');
     assert.ok(zipManifest.description.length <= 132);
     for (const [entryName, content] of cwsEntries.entries()) {
       if (!/\.(js|json|html|css|md)$/i.test(entryName)) continue;
@@ -1207,7 +1210,7 @@ async function testCwsManifestAndBrandScrubGate() {
 
 async function testUserscriptManagerMv3Engine() {
   const usUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'userscript-manager.js')
+    path.join(EXT_SRC, 'background', 'userscript-manager.ts')
   ).href;
   const {
     UserscriptManager,
@@ -1282,7 +1285,7 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
     },
   };
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-userscript-'));
+  const tmpDir = fs.mkdtempSync(path.join(TEMP, 'nsm-userscript-'));
   try {
     const mgr = new UserscriptManager();
     await mgr.init();
@@ -1319,17 +1322,17 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
     assert.match(tmOut, /==UserScript==/);
     assert.match(tmOut, /@match\s+\*:\/\/\*\.example\.com\/app\/\*/);
     const exportPath = path.join(tmpDir, 'dark-header.user.js');
-    const savedExport = postprocessToolResult(
+    const savedExport = finishCall(
       'userscript_manager',
       { savePath: exportPath },
       { scriptId: created.script.id, textContent: tmOut }
-    );
+    ) as any;
     assert.equal(savedExport.savedTo, path.resolve(exportPath));
     assert.ok(fs.readFileSync(exportPath, 'utf-8').includes('Dark Header Tweaker'));
 
     // SecurityManager must block creating userscripts targeting blocklisted banking domains
     const secUrl = pathToFileURL(
-      path.join(EXT_SRC, 'background', 'security-manager.js')
+      path.join(EXT_SRC, 'background', 'security-manager.ts')
     ).href;
     const { SecurityManager } = await import(secUrl);
     const sec = new SecurityManager();
@@ -1350,7 +1353,7 @@ GM_addStyle('.promo-banner { display: none !important; }');`;
 
 async function testV23FeaturesDomDiffHeapReactPlaywright() {
   // 1. Incremental DOM Snapshot Diffing
-  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.js')).href;
+  const toolsUrl = pathToFileURL(path.join(EXT_SRC, 'background', 'tools.ts')).href;
   const { computeSnapshotDiff } = await import(toolsUrl);
   const diff = computeSnapshotDiff(
     {
@@ -1374,7 +1377,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 
   // 2. V8 Heap Snapshot Parser & countLiveInstances identifier guard
   const cdpUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'cdp-manager.js')
+    path.join(EXT_SRC, 'background', 'cdp-manager.ts')
   ).href;
   const { CDPDebuggerManager, parseV8HeapSnapshot } = await import(cdpUrl);
   const cdpInst = new CDPDebuggerManager();
@@ -1419,7 +1422,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 
   // 3. Playwright .spec.ts Codegen + savePath disk write
   const wfUrl = pathToFileURL(
-    path.join(EXT_SRC, 'background', 'workflow-manager.js')
+    path.join(EXT_SRC, 'background', 'workflow-manager.ts')
   ).href;
   const { WorkflowManager } = await import(wfUrl);
   const wfMgr = new WorkflowManager();
@@ -1437,13 +1440,13 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
   );
   assert.match(specTs, /import \{ test, expect \} from '@playwright\/test';/);
   assert.match(specTs, /await page\.goto\("https:\/\/portal\.example\.com\/login"\);/);
-  const tmpSpec = path.join(os.tmpdir(), `nsm-pw-${Date.now()}.spec.ts`);
+  const tmpSpec = path.join(TEMP, `nsm-pw-${Date.now()}.spec.ts`);
   try {
-    const savedSpec = postprocessToolResult(
+    const savedSpec = finishCall(
       'workflow_recorder',
       { savePath: tmpSpec },
       { textContent: specTs }
-    );
+    ) as any;
     assert.equal(savedSpec.savedTo, path.resolve(tmpSpec));
     assert.ok(fs.readFileSync(tmpSpec, 'utf-8').includes('Portal Login E2E'));
   } finally {
@@ -1495,6 +1498,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
       body: { children: [btnEl] },
       documentElement: {},
       elementFromPoint: () => modalOverlayEl,
+      querySelectorAll: () => [],
     },
     location: { href: 'https://shop.example.com/checkout' },
     Element: class {},
@@ -1503,6 +1507,9 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
     HTMLSelectElement: class {},
     Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
     CSS: { escape: (s: string) => s },
+    // Nothing changes on this page.
+    MutationObserver: class { observe() {} takeRecords() { return []; } disconnect() {} },
+    queueMicrotask,
     WeakMap,
     WeakRef,
     Set,
@@ -1514,7 +1521,10 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
   vm.createContext(ctx);
   vm.runInContext(a11yCode, ctx);
 
-  const fw = ctx.window.__nsmInspectFramework(btnEl);
+  const { inspectFramework } = await import(pathToFileURL(path.join(EXT_SRC, 'page', 'framework.ts')).href);
+  const { hideMembers } = await import(pathToFileURL(path.join(EXT_SRC, 'shared', 'sensitive.ts')).href);
+  Object.assign(globalThis, { Element: class {} });
+  const fw = hideMembers(inspectFramework(btnEl, { isField: false, texts: [] }));
   assert.equal(fw.framework, 'react');
   assert.equal(fw.componentName, 'CheckoutSubmitButton');
   assert.equal(fw.sourceDetail.fileName, 'src/checkout/CheckoutSubmitButton.tsx');
@@ -1531,7 +1541,7 @@ async function testV23FeaturesDomDiffHeapReactPlaywright() {
 }
 
 async function testStreamableHttpMcpEndpoint() {
-  const HTTP_MCP_PORT = TEST_PORT + 2;
+  const HTTP_MCP_PORT = await freePort();
   const hub = new NotSimpleMcpCoordinator(HTTP_MCP_PORT);
   await hub.start();
 
@@ -1557,19 +1567,19 @@ async function testStreamableHttpMcpEndpoint() {
     // 1. Reject evil web Origin AND chrome-extension:// Origin on /mcp and /api/tool
     const badOrigin = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.attacker.example' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, Origin: 'https://evil.attacker.example' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
     });
     assert.equal(badOrigin.status, 403);
     const extOriginOnMcp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'chrome-extension://abcdefghijklmnop' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, Origin: 'chrome-extension://abcdefghijklmnop' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
     });
     assert.equal(extOriginOnMcp.status, 403, '/mcp must reject chrome-extension:// Origin');
     const extOriginOnApiTool = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/api/tool`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: 'chrome-extension://abcdefghijklmnop' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, Origin: 'chrome-extension://abcdefghijklmnop' },
       body: JSON.stringify({ tool: 'tabs_context_mcp' }),
     });
     assert.equal(extOriginOnApiTool.status, 403, '/api/tool must reject chrome-extension:// Origin');
@@ -1577,7 +1587,7 @@ async function testStreamableHttpMcpEndpoint() {
     // 2. Initialize Streamable HTTP MCP session
     const initResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}` },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -1589,29 +1599,29 @@ async function testStreamableHttpMcpEndpoint() {
     const mcpSid = initResp.headers.get('mcp-session-id') || '';
     assert.ok(mcpSid.startsWith('mcp_http_'), `Expected Mcp-Session-Id header, got "${mcpSid}"`);
     const initBody = (await initResp.json()) as any;
-    assert.equal(initBody.result.serverInfo.version, '2.4.0');
+    assert.equal(initBody.result.serverInfo.version, '3.0.0');
 
     // 3. Notification returns 202 Accepted
     const notifResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': mcpSid },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
     });
     assert.equal(notifResp.status, 202);
 
-    // 4. tools/list returns 47 tools
+    // 4. tools/list returns 48 tools
     const listResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': mcpSid },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     });
     const listBody = (await listResp.json()) as any;
-    assert.equal(listBody.result.tools.length, 47);
+    assert.equal(listBody.result.tools.length, 48);
 
     // 5. tools/call executes through Hub to Extension and preserves sessionId
     const callResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': mcpSid },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 3,
@@ -1628,7 +1638,7 @@ async function testStreamableHttpMcpEndpoint() {
     // 6. DELETE /mcp terminates session cleanly
     const delResp = await fetch(`http://127.0.0.1:${HTTP_MCP_PORT}/mcp`, {
       method: 'DELETE',
-      headers: { 'Mcp-Session-Id': mcpSid },
+      headers: { Authorization: `Bearer ${loadHubKey()}`, 'Mcp-Session-Id': mcpSid },
     });
     assert.equal(delResp.status, 200);
   } finally {
@@ -1636,11 +1646,17 @@ async function testStreamableHttpMcpEndpoint() {
     await hub.close();
   }
 
-  console.log('✔ [15/15] Streamable HTTP /mcp JSON-RPC Transport (Initialize, Session-Id, 47 Tools, Call & Origin Guard) verified');
+  console.log('✔ [15/15] Streamable HTTP /mcp JSON-RPC Transport (Initialize, Session-Id, 48 Tools, Call & Origin Guard) verified');
 }
 
 async function runAll() {
-  console.log('=== Running Not Simple MCP v2.4 Self-Test Suite (15 Suites) ===');
+  // Keys and tokens of the hub go to a home folder of their own; its old token lets the mock extensions in.
+  const home = fs.mkdtempSync(path.join(TEMP, 'nsm-selftest-'));
+  process.once('exit', () => fs.rmSync(home, { recursive: true, force: true }));
+  process.env.HOME = process.env.USERPROFILE = home;
+  fs.mkdirSync(path.join(home, '.not-simple-mcp'));
+  fs.writeFileSync(path.join(home, '.not-simple-mcp', 'bridge-token'), 'a'.repeat(32));
+  console.log('=== Running Not Simple MCP v3.0 Self-Test Suite (15 Suites) ===');
   await testCursorMotionScript();
   await testToolSchemas();
   await testFileUploadPreprocessing();

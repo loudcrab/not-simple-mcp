@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,10 +70,29 @@ writeZip(
   extension.map((rel) => [rel.slice('extension/'.length), rel])
 );
 
-const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
-  .split('\0')
-  .filter((rel) => rel && !rel.startsWith('extension-src/'));
-const bundle = [...new Set([...tracked, ...extension, ...filesUnder('mcp-server/dist')])].sort();
+const BUNDLE_FILES = [
+  'AGENT_PROMPT.md',
+  'CHROME_WEB_STORE.md',
+  'INSTALL.md',
+  'LICENSE',
+  'PRIVACY.md',
+  'README.md',
+  'install.cmd',
+  'install.ps1',
+  'mcp-server/LICENSE',
+  'mcp-server/README.md',
+  'mcp-server/package.json',
+  'mcp-server/package-lock.json',
+].filter((rel) => fs.existsSync(path.join(root, rel)));
+
+const bundle = [
+  ...new Set([
+    ...BUNDLE_FILES,
+    ...extension,
+    ...filesUnder('mcp-server/dist'),
+    ...filesUnder('skill'),
+  ]),
+].sort();
 writeZip(
   'not-simple-mcp-bundle.zip',
   bundle.map((rel) => [rel, rel])

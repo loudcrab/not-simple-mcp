@@ -35,7 +35,7 @@
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
       }
       .error {
-        color: #fca5a5;
+        color: var(--danger-ink);
         background: var(--danger-tint);
         padding: 12px 18px;
         border-radius: 8px;
@@ -46,7 +46,7 @@
   <body>
     <div class="header">
       <h2 data-i18n="gif_title">GIF Recording Export</h2>
-      <p data-i18n="gif_hint">Click the preview image below to download the animated GIF</p>
+      <p id="hint" data-i18n="gif_hint">Click the preview image below to download the animated GIF</p>
     </div>
     <div id="content"></div>
     <script src="shared/i18n.js"></script>

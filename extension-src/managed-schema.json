@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "properties": {
+    "minimumPreset": {
+      "title": "Least strict mode",
+      "description": "The least strict mode a person may choose, from loose to strict: autopilot, smart_guard, strict_ask.",
+      "type": "string",
+      "enum": ["autopilot", "smart_guard", "strict_ask"]
+    },
+    "blockedDomains": {
+      "title": "Blocked sites",
+      "description": "Sites and paths no tool may touch, added to the person's own list, for example mail.example.com, *.example.com or example.com/admin. They stay blocked also when the person allowed the site.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "protectSensitiveSites": {
+      "title": "Protect banks, mail and password managers",
+      "description": "true keeps this protection on. A site the person allowed by name stays open, a star in their list opens none of them; blockedDomains closes it for good.",
+      "type": "boolean"
+    },
+    "confirmDangerousClicks": { "title": "Ask before dangerous clicks", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmJsExecution": { "title": "Ask before JavaScript of an agent, logpoints, running and changing userscripts, and tools of a page", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmFileUpload": { "title": "Ask before files are uploaded", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmNetworkBody": { "title": "Ask before network bodies are read", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmNetworkMock": { "title": "Ask before network requests are changed", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmStorageAccess": { "title": "Ask before cookies and storage are read", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmWorkspaceRead": { "title": "Ask before other tabs, history, bookmarks and downloads are read", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmAdoptTab": { "title": "Ask before an agent takes a tab", "description": "true keeps the question on.", "type": "boolean" },
+    "confirmNewDomains": { "title": "Ask before a new site", "description": "true keeps the question on, also when the person has a star among the allowed sites.", "type": "boolean" },
+    "confirmDomainTransition": { "title": "Ask when an action leads to another site", "description": "true keeps the question on, also when the person has a star among the allowed sites.", "type": "boolean" },
+    "allowFileUrls": { "title": "Local files", "description": "false keeps local files closed.", "type": "boolean" },
+    "enableInteractiveTabUi": { "title": "Forms and panels of agents on pages", "description": "false keeps them off.", "type": "boolean" }
+  }
+}

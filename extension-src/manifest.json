@@ -2,7 +2,6 @@
   "manifest_version": 3,
   "name": "Not Simple MCP — Browser Agent & Orchestrator",
   "short_name": "Not Simple MCP",
-  "version": "2.4.0",
   "minimum_chrome_version": "120",
   "description": "Local MCP DevTools & browser automation: Tab Groups, CDP inspector, QA userscripts, pickers, network mocks & safety guards.",
   "icons": {
@@ -25,6 +24,9 @@
   "devtools_page": "devtools.html",
   "side_panel": {
     "default_path": "sidepanel.html"
+  },
+  "storage": {
+    "managed_schema": "managed-schema.json"
   },
   "background": {
     "service_worker": "background/service-worker.js",
@@ -51,12 +53,20 @@
     "declarativeNetRequestWithHostAccess"
   ],
   "optional_permissions": [
-    "management"
+    "management",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "commands": {
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Open the Not Simple MCP side panel"
+    },
     "emergency-stop-all": {
       "suggested_key": {
         "default": "Ctrl+Shift+X",
@@ -68,14 +78,8 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content/accessibility-tree.js", "content/form-send-guard.js"],
-      "run_at": "document_start",
-      "world": "MAIN",
-      "all_frames": true
-    },
-    {
-      "matches": ["<all_urls>"],
       "js": [
+        "content/accessibility-tree.js",
         "shared/i18n.js",
         "content/cursor-motion.js",
         "content/agent-visual-indicator.js"

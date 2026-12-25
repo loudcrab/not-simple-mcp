@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Not Simple MCP</title>
+    <link rel="stylesheet" href="shared/design-system.css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      #approvals {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+      }
+      #approvals > .nsm-approval-card:only-child {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+      #approvals > .nsm-approval-card:only-child .nsm-approval-preview {
+        flex: 1 1 0;
+        max-height: none;
+        min-height: 56px;
+      }
+      #approvals > .nsm-approval-card:only-child .nsm-approval-foot {
+        margin-top: auto;
+      }
+      @media (max-height: 400px), (max-width: 320px) {
+        #approvals > .nsm-approval-card:only-child {
+          height: auto;
+          min-height: 100%;
+        }
+        #approvals > .nsm-approval-card:only-child .nsm-approval-preview {
+          flex: 0 0 auto;
+          max-height: 120px;
+        }
+        #approvals > .nsm-approval-card:only-child .nsm-approval-foot {
+          margin-top: 8px;
+        }
+      }
+      .nsm-window-note {
+        flex-shrink: 0;
+        padding: 8px 16px;
+        border-top: 1px solid var(--line);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nsm-header">
+      <h1 class="nsm-header-title nsm-window-title">
+        <img class="nsm-brand-icon" src="icons/brand-logo.png" alt="" width="28" height="28" />
+        <span data-i18n="approval_queue_title">Waiting for approval</span>
+      </h1>
+    </header>
+    <main id="approvals" aria-live="assertive"></main>
+    <p class="nsm-window-note" data-i18n="approval_window_note">Closing this window refuses the request.</p>
+
+    <script src="shared/i18n.js"></script>
+    <script src="shared/ui-parts.js"></script>
+    <script src="approval.js"></script>
+  </body>
+</html>
