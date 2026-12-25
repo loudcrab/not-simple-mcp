@@ -11,7 +11,7 @@ This bundle includes everything needed to control your real Google Chrome browse
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
-   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist` and `extension/` and runs the test suite), writes the rule to use your real Chrome where a folder `~/.gemini` exists, runs `setup` (see below) and copies the `extension/` folder path to your clipboard.
+   The installer installs the server's dependencies (from a source checkout it also builds `mcp-server/dist`, `extension/`, and the release archives, then runs the test suite), writes the rule to use your real Chrome where a folder `~/.gemini` exists, runs `setup` (see below) and copies the `extension/` folder path to your clipboard.
 3. Open `chrome://extensions/` in Google Chrome, enable **Developer mode**, click **Load unpacked**, and paste the extension path (`Ctrl+V`).
 4. Open **Details** on the **Not Simple MCP** card in `chrome://extensions/` and enable **"Allow User Scripts"** (required by Chrome Manifest V3 for persistent `.user.js` automation scripts).
 5. Pair the browser: click the **Not Simple MCP** toolbar icon, copy the setup prompt and send it to your agent. Tell the agent to run `node C:\projects\not-simple-mcp\mcp-server\dist\index.js setup --pair <code>` with your folder instead of the `npx` command: agents use the program that ran `setup` last.

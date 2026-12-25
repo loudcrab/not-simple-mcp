@@ -46,9 +46,39 @@ test('the licences of the code of others go along, and no script names a map tha
   assert.deepEqual(files.filter((f) => f.endsWith('.js') && read(f).includes('sourceMappingURL=')), []);
 });
 
-test('the bundle has the built program and the built extension, and no sources of the extension or live-test files', () => {
+test('the bundle has the built program and the built extension, and no sources, tests or dev files', () => {
   const names = namesIn('not-simple-mcp-bundle.zip');
-  for (const file of ['extension/manifest.json', 'mcp-server/dist/index.js', 'install.cmd', 'install.ps1']) assert.ok(names.includes(file), file);
-  assert.deepEqual(names.filter((n) => n.startsWith('extension-src/') || n.startsWith('live-test/')), []);
+  for (const file of [
+    'extension/manifest.json',
+    'mcp-server/dist/index.js',
+    'mcp-server/package.json',
+    'install.cmd',
+    'install.ps1',
+    'skill/not-simple-mcp/SKILL.md',
+    'skill/not-simple-mcp/scripts/nsm-cli.mjs',
+  ]) {
+    assert.ok(names.includes(file), file);
+  }
+  const forbiddenPrefixes = [
+    'extension-src/',
+    'live-test/',
+    'test/',
+    'protocol/',
+    'scripts/',
+    'mcp-server/src/',
+    'mcp-server/test/',
+    '.github/',
+  ];
+  const forbiddenFiles = new Set([
+    '.gitignore',
+    'package.json',
+    'package-lock.json',
+    'tsconfig.base.json',
+    'mcp-server/tsconfig.json',
+  ]);
+  assert.deepEqual(
+    names.filter((n) => forbiddenFiles.has(n) || forbiddenPrefixes.some((p) => n.startsWith(p))),
+    []
+  );
   assert.deepEqual(namesIn('not-simple-mcp-cws-extension.zip').filter((n) => n.startsWith('live-test/')), []);
 });

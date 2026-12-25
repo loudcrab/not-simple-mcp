@@ -1,8 +1,11 @@
 {
   "name": "not-simple-mcp",
   "version": "3.0.0",
-  "description": "Hardened Multi-Session MCP Server & Auto-Failover WebSocket Hub for Not Simple MCP Chrome Extension",
+  "description": "Local MCP server (Stdio & Streamable HTTP, 48 tools) and paired WebSocket hub for the Not Simple MCP Chrome extension",
   "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/loudcrab/not-simple-mcp.git",

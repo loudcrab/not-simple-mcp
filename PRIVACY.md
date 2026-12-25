@@ -1,6 +1,6 @@
 # Privacy Policy — Not Simple MCP
 
-**Effective Date:** 2026-12-23
+**Effective Date:** 2026-12-25
 
 **Not Simple MCP** is a local-first Chrome browser automation, DevTools debugging, and user-script orchestration extension designed to connect your own browser session exclusively to local Model Context Protocol (MCP) tools running on your machine (`127.0.0.1`).
 

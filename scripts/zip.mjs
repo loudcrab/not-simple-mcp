@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,32 +70,29 @@ writeZip(
   extension.map((rel) => [rel.slice('extension/'.length), rel])
 );
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'extension-src', 'extension', 'live-test', '.stitch']);
-const isSkippedFile = (name) => name.endsWith('.zip') || name.endsWith('.log') || name.startsWith('.env') || name === '.DS_Store' || name === 'Thumbs.db';
+const BUNDLE_FILES = [
+  'AGENT_PROMPT.md',
+  'CHROME_WEB_STORE.md',
+  'INSTALL.md',
+  'LICENSE',
+  'PRIVACY.md',
+  'README.md',
+  'install.cmd',
+  'install.ps1',
+  'mcp-server/LICENSE',
+  'mcp-server/README.md',
+  'mcp-server/package.json',
+  'mcp-server/package-lock.json',
+].filter((rel) => fs.existsSync(path.join(root, rel)));
 
-function workspaceFiles(dir = root, prefix = '') {
-  const out = [];
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
-    if (ent.isDirectory()) {
-      if (SKIP_DIRS.has(ent.name) || rel === 'mcp-server/dist') continue;
-      out.push(...workspaceFiles(path.join(dir, ent.name), rel));
-    } else if (ent.isFile() && !isSkippedFile(ent.name)) {
-      out.push(rel);
-    }
-  }
-  return out;
-}
-
-let tracked;
-try {
-  tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-    .split('\0')
-    .filter((rel) => rel && !rel.startsWith('extension-src/') && !rel.startsWith('live-test/'));
-} catch {
-  tracked = workspaceFiles();
-}
-const bundle = [...new Set([...tracked, ...extension, ...filesUnder('mcp-server/dist')])].sort();
+const bundle = [
+  ...new Set([
+    ...BUNDLE_FILES,
+    ...extension,
+    ...filesUnder('mcp-server/dist'),
+    ...filesUnder('skill'),
+  ]),
+].sort();
 writeZip(
   'not-simple-mcp-bundle.zip',
   bundle.map((rel) => [rel, rel])
