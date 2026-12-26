@@ -444,6 +444,7 @@ interface WorkerDonePayload {
 type WorkerMsg =
   | { type: 'ready' }
   | { type: 'sleeping'; active: boolean }
+  | { type: 'idle'; waiting: boolean; resultSeq: number }
   | { type: 'call'; id: number; tool: string; argsJson: string }
   | { type: 'done'; outcome: WorkerDonePayload };
 
@@ -529,6 +530,13 @@ export async function runSandboxedScript(
   let settled = false;
   let workerReady = false;
   let workerSleeping = false;
+  let workerIdleForTools = false;
+  let resultSeq = 0;
+
+  const syncSlot = () => {
+    if (settled) return;
+    slot.setWaiting(workerIdleForTools && inFlight.size > 0);
+  };
 
   // Dual script timers on the main thread (neither counts browser/human approval waits while inFlight.size > 0):
   // 1) Active JS watchdog: counts time when worker is neither awaiting tools nor sleeping.
@@ -722,6 +730,11 @@ export async function runSandboxedScript(
 
     const postResult = (id: number, payload: unknown) => {
       if (settled || Atomics.load(control, 0) !== CTRL_RUNNING) return;
+      const seq = ++resultSeq;
+      // Reclaim the active hub slot immediately before posting the tool result so the script
+      // already holds its active slot before it wakes up and resumes JS execution.
+      workerIdleForTools = false;
+      syncSlot();
       let payloadJson: string;
       try {
         payloadJson = JSON.stringify(payload);
@@ -729,7 +742,7 @@ export async function runSandboxedScript(
         payloadJson = JSON.stringify({ __nsmErr: true, name: 'Error', message: 'Failed to serialize tool response' });
       }
       try {
-        worker.postMessage({ type: 'call_result', id, payloadJson });
+        worker.postMessage({ type: 'call_result', id, payloadJson, resultSeq: seq });
       } catch {
         // Worker already terminated.
       }
@@ -751,6 +764,20 @@ export async function runSandboxedScript(
       if (msg.type === 'sleeping') {
         workerSleeping = msg.active;
         syncTimers();
+        return;
+      }
+
+      if (msg.type === 'idle') {
+        if (msg.waiting) {
+          // Ignore stale idle notices sent before the latest call_result dispatched to the worker.
+          if (msg.resultSeq === resultSeq && inFlight.size > 0) {
+            workerIdleForTools = true;
+            syncSlot();
+          }
+        } else {
+          workerIdleForTools = false;
+          syncSlot();
+        }
         return;
       }
 
@@ -798,13 +825,12 @@ export async function runSandboxedScript(
         const argsSummary = summarizeArgs(tool, parsedArgs);
         const startedAt = Date.now();
         inFlight.set(step, { step, tool, args: argsSummary });
-        slot.setWaiting(true);
         syncTimers();
 
         callTool(sessionId, tool, parsedArgs, { signal: scriptController.signal }).then(
           (res) => {
             inFlight.delete(step);
-            slot.setWaiting(inFlight.size > 0);
+            syncSlot();
             const durationMs = Date.now() - startedAt;
             if (settled) return;
 
@@ -861,7 +887,7 @@ export async function runSandboxedScript(
           },
           (err: unknown) => {
             inFlight.delete(step);
-            slot.setWaiting(inFlight.size > 0);
+            syncSlot();
             const durationMs = Date.now() - startedAt;
             if (settled) return;
 

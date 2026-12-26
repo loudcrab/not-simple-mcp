@@ -20,7 +20,7 @@ interface WorkerConfig {
   controlBuf: SharedArrayBuffer;
 }
 
-type ParentMsg = { type: 'call_result'; id: number; payloadJson: string };
+type ParentMsg = { type: 'call_result'; id: number; payloadJson: string; resultSeq?: number };
 
 const CTRL_RUNNING = 0;
 const CTRL_CANCELLED = 1;
@@ -249,9 +249,13 @@ async function run(): Promise<void> {
     return false;
   });
 
+  let lastResultSeq = 0;
   const queuedResults: ParentMsg[] = [];
   port.on('message', (msg: ParentMsg) => {
     if (msg?.type === 'call_result') {
+      if (typeof msg.resultSeq === 'number' && msg.resultSeq > lastResultSeq) {
+        lastResultSeq = msg.resultSeq;
+      }
       queuedResults.push(msg);
       wake();
     }
@@ -570,7 +574,18 @@ async function run(): Promise<void> {
       );
     }
 
+    if (queuedResults.length > 0) continue;
+
+    // Only notify the main thread that this worker is idle when it truly blocks in waitForWake()
+    // with pending browser/human tool calls (never during pure sleep() or CPU loops).
+    const waitingForTools = pendingCalls.size > 0;
+    if (waitingForTools) {
+      port.postMessage({ type: 'idle', waiting: true, resultSeq: lastResultSeq });
+    }
     await waitForWake();
+    if (waitingForTools) {
+      port.postMessage({ type: 'idle', waiting: false, resultSeq: lastResultSeq });
+    }
   }
 }
 

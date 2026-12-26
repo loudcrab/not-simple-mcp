@@ -1060,6 +1060,7 @@ describe('worker isolation, adversarial sandbox regressions, and hub stability',
 
     // Truncated batch responses before denial can be seen must fail closed (stop script, not succeed)
     const truncatedPayloads: Record<string, unknown>[] = [
+      { tabId: 1, executedSteps: 1, totalSteps: 1, truncated: true, results: [{ step: 1, tool: 'navigate', status: 'ok' }] },
       { tabId: 1, executedSteps: 5, totalSteps: 5, truncated: true, results: [{ step: 1, tool: 'get_page_text', status: 'ok', result: { text: 'ok' } }] },
       { tabId: 1, executedSteps: 5, totalSteps: 5, results: [{ step: 1, tool: 'get_page_text', status: 'ok', result: { text: 'ok' } }] },
       { tabId: 1, executedSteps: 2, totalSteps: 2, results: [{ step: 1, tool: 'get_page_text', status: 'ok', result: { text: 'ok' } }, '...(truncated)'] },
@@ -1180,6 +1181,7 @@ describe('worker isolation, adversarial sandbox regressions, and hub stability',
       );
       pending.push(p2);
       await g2.inTool;
+      await sleep(30);
 
       const s3Out = await runSandboxedScript('sess_c', 'return 42;', async () => ({}), { limits });
       assert.equal(s3Out.ok, true, `Other agent should not be blocked by scripts waiting on humans: ${JSON.stringify(s3Out)}`);
@@ -1238,6 +1240,170 @@ describe('worker isolation, adversarial sandbox regressions, and hub stability',
       assert.equal(afterAll.ok, true);
     } finally {
       for (const r of releases) r();
+      await Promise.allSettled(pending);
+    }
+  });
+
+  test('active hub slots are yielded only when worker is truly idle awaiting tools, not during unawaited CPU loops or sleep', async () => {
+    const pending: Promise<unknown>[] = [];
+    const cleanups: Array<() => void> = [];
+    try {
+      // 1. Six scripts firing a tool without await + spinning CPU must hold all 6 active slots; 7th gets LimitError.
+      const cpuCtrl = new AbortController();
+      cleanups.push(() => cpuCtrl.abort('test-cleanup'));
+      let startedCpuTools = 0;
+      let allSixToolsStarted!: () => void;
+      const sixToolsReady = new Promise<void>((r) => (allSixToolsStarted = r));
+
+      const cpuWave = Array.from({ length: 6 }, (_, i) =>
+        runSandboxedScript(
+          `s_unawaited_${i}`,
+          `nsm.wait_for({ tabId: 1, text: "never" }); while (true) {}`,
+          (_s, _t, _a, { signal }) =>
+            new Promise((_res, rej) => {
+              if (++startedCpuTools === 6) allSixToolsStarted();
+              signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true });
+            }),
+          { signal: cpuCtrl.signal, timeoutMs: 2500 }
+        )
+      );
+      pending.push(...cpuWave);
+      await sixToolsReady;
+      await sleep(30);
+
+      const seventhOnCpu = await runSandboxedScript('s_unawaited_7', 'return 7;', async () => ({}));
+      assert.equal(seventhOnCpu.ok, false, '7th script must be rejected when 6 scripts spin CPU after unawaited tool calls');
+      if (!seventhOnCpu.ok) assert.equal(seventhOnCpu.errorName, 'LimitError');
+
+      cpuCtrl.abort('done-wave-1');
+      await Promise.allSettled(cpuWave);
+
+      // 2. Six scripts honestly awaiting a tool yield active slots -> 7th succeeds; wake burst with 6 active keeps cap 12 and zero counter drift.
+      const waitReleases: Array<() => void> = [];
+      let waitingStarted = 0;
+      let allSixWaiting!: () => void;
+      const sixWaitingReady = new Promise<void>((r) => (allSixWaiting = r));
+
+      const waitWave = Array.from({ length: 6 }, (_, i) =>
+        runSandboxedScript(
+          `s_honest_${i}`,
+          `const r = await nsm.wait_for({ tabId: ${i + 1}, text: "ready" }); return r.matched;`,
+          (_s, _t, _a, { signal }) =>
+            new Promise((res, rej) => {
+              const release = () => res({ matched: true, elapsedMs: 10 });
+              waitReleases.push(release);
+              cleanups.push(release);
+              if (++waitingStarted === 6) allSixWaiting();
+              signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true });
+            })
+        )
+      );
+      pending.push(...waitWave);
+      await sixWaitingReady;
+      await sleep(40);
+
+      const seventhOnWait = await runSandboxedScript('s_honest_7', 'return 77;', async () => ({}));
+      assert.equal(seventhOnWait.ok, true, `7th script must succeed when 6 scripts are honestly waiting: ${JSON.stringify(seventhOnWait)}`);
+      if (seventhOnWait.ok) assert.equal(seventhOnWait.result, 77);
+
+      // Fill all 6 active slots while the 6 waiting scripts are still waiting (total = 12 == maxTotalWorkers).
+      const burstCtrl = new AbortController();
+      cleanups.push(() => burstCtrl.abort('burst-cleanup'));
+      const activeWave = Array.from({ length: 6 }, (_, i) =>
+        runSandboxedScript(`s_burst_${i}`, 'while (true) {}', async () => ({}), {
+          signal: burstCtrl.signal,
+          timeoutMs: 2500,
+        })
+      );
+      pending.push(...activeWave);
+      await sleep(60);
+
+      // 13th script rejected before wake burst (cap 12).
+      const thirteenthBefore = await runSandboxedScript('s_thirteenth_a', 'return 13;', async () => ({}));
+      assert.equal(thirteenthBefore.ok, false);
+      if (!thirteenthBefore.ok) assert.equal(thirteenthBefore.errorName, 'LimitError');
+
+      // Wake all 6 waiting scripts simultaneously while all 6 active slots are occupied.
+      for (const r of waitReleases) r();
+
+      // 13th script still rejected during wake burst (cap 12 holds).
+      const thirteenthDuring = await runSandboxedScript('s_thirteenth_b', 'return 13;', async () => ({}));
+      assert.equal(thirteenthDuring.ok, false);
+      if (!thirteenthDuring.ok) assert.equal(thirteenthDuring.errorName, 'LimitError');
+
+      const waitResults = await Promise.all(waitWave);
+      assert.ok(waitResults.every((r) => r.ok && r.result === true));
+
+      burstCtrl.abort('done-burst');
+      await Promise.allSettled(activeWave);
+
+      // Verify counters returned cleanly to 0 (not negative, not leaked): 6 active scripts fit, 7th fails.
+      const checkCtrl = new AbortController();
+      cleanups.push(() => checkCtrl.abort('check-cleanup'));
+      const checkWave = Array.from({ length: 6 }, (_, i) =>
+        runSandboxedScript(`s_check_${i}`, 'while (true) {}', async () => ({}), {
+          signal: checkCtrl.signal,
+          timeoutMs: 2500,
+        })
+      );
+      pending.push(...checkWave);
+      await sleep(60);
+      const checkSeventh = await runSandboxedScript('s_check_7', 'return 1;', async () => ({}));
+      assert.equal(checkSeventh.ok, false);
+      if (!checkSeventh.ok) assert.equal(checkSeventh.errorName, 'LimitError');
+      checkCtrl.abort('done-check');
+      await Promise.allSettled(checkWave);
+
+      // 3. sleep() without pending tool calls must NOT yield active hub slots.
+      const sleepLimits = { maxConcurrentScripts: 2, maxConcurrentScriptsPerSession: 1, maxTotalWorkers: 4 };
+      const s1 = runSandboxedScript('s_sleep_1', 'await sleep(300); return 1;', async () => ({}), { limits: sleepLimits });
+      const s2 = runSandboxedScript('s_sleep_2', 'await sleep(300); return 2;', async () => ({}), { limits: sleepLimits });
+      pending.push(s1, s2);
+      await sleep(80);
+      const s3 = await runSandboxedScript('s_sleep_3', 'return 3;', async () => ({}), { limits: sleepLimits });
+      assert.equal(s3.ok, false, 'sleep() without tool calls must not yield active hub slot');
+      if (!s3.ok) assert.equal(s3.errorName, 'LimitError');
+      await Promise.all([s1, s2]);
+
+      // 4. Stale idle race: script awaits tool A while tool B stays in flight, then spins CPU right after A returns.
+      //    Active slot must be reclaimed immediately when A's result is posted (before JS resumes).
+      const raceLimits = { maxConcurrentScripts: 1, maxConcurrentScriptsPerSession: 1, maxTotalWorkers: 3 };
+      const raceCtrl = new AbortController();
+      cleanups.push(() => raceCtrl.abort('race-cleanup'));
+      let resolveFast!: () => void;
+      let fastStarted!: () => void;
+      const fastReady = new Promise<void>((r) => (fastStarted = r));
+      const raceScript = runSandboxedScript(
+        's_race_1',
+        `nsm.wait_for({ tabId: 1, text: "never" }); await nsm.get_page_text({ tabId: 1 }); while (true) {}`,
+        (_s, tool, _a, { signal }) => {
+          if (tool === 'get_page_text') {
+            fastStarted();
+            return new Promise((res, rej) => {
+              resolveFast = () => res({ text: 'ok' });
+              cleanups.push(resolveFast);
+              signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true });
+            });
+          }
+          return new Promise((_res, rej) => {
+            signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true });
+          });
+        },
+        { signal: raceCtrl.signal, timeoutMs: 2500, limits: raceLimits }
+      );
+      pending.push(raceScript);
+      await fastReady;
+      await sleep(40);
+      // Resolve fast tool -> script wakes up and enters CPU loop while wait_for stays in flight.
+      resolveFast();
+      await sleep(20);
+      const raceContender = await runSandboxedScript('s_race_2', 'return 2;', async () => ({}), { limits: raceLimits });
+      assert.equal(raceContender.ok, false, 'Woken script spinning CPU with another in-flight tool must hold its active slot');
+      if (!raceContender.ok) assert.equal(raceContender.errorName, 'LimitError');
+      raceCtrl.abort('done-race');
+      await Promise.allSettled([raceScript]);
+    } finally {
+      for (const fn of cleanups) fn();
       await Promise.allSettled(pending);
     }
   });
