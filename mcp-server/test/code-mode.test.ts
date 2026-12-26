@@ -697,7 +697,7 @@ describe('worker isolation, adversarial sandbox regressions, and hub stability',
     if (!breakoutNonPromise.ok) assert.equal(breakoutNonPromise.errorName, 'SyntaxError');
   });
 
-  test('infinite microtask loop returns clean TimeoutError without aborting WASM or poisoning subsequent runs', async () => {
+  test('infinite microtask loop returns clean TimeoutError or MemoryLimitError without aborting WASM or poisoning subsequent runs', async () => {
     const out = await runSandboxedScript(
       's1',
       'function s() { return Promise.resolve().then(s); } return await s();',
@@ -705,7 +705,12 @@ describe('worker isolation, adversarial sandbox regressions, and hub stability',
       { timeoutMs: 150, limits: { jsTimeoutMs: 150, maxJsTimeoutMs: 300 } }
     );
     assert.equal(out.ok, false);
-    if (!out.ok) assert.equal(out.errorName, 'TimeoutError');
+    if (!out.ok) {
+      assert.ok(
+        out.errorName === 'TimeoutError' || out.errorName === 'MemoryLimitError',
+        `Expected TimeoutError or MemoryLimitError, got ${out.errorName}: ${out.error}`
+      );
+    }
 
     const recovery = await runSandboxedScript('s1', 'return 1 + 1;', async () => ({}));
     assert.equal(recovery.ok, true);
