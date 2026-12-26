@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { WebSocket } from '../mcp-server/test/hub-helpers.ts';
+import { redactSecrets } from '../extension-src/background/cdp/secrets.ts';
 import { holdSecret, pageIn, releaseSecret } from '../extension-src/background/page-marks.ts';
 import { stopCalls, stoppedByUser } from '../extension-src/background/running-call.ts';
+import { hideMembers } from '../extension-src/shared/sensitive.ts';
 import {
   CORE_SIGNATURE_SPECS,
   CORE_TS_SIGNATURES,
@@ -480,8 +482,8 @@ describe('code mode security invariants and screenshot session fallback through 
     assert.equal(postStopCalled, false);
   });
 
-  test('human denial inside browser_batch and nested browser_batch hard-stops run_script', async () => {
-    for (const nested of [false, true]) {
+  test('human denial inside browser_batch and nested browser_batch (including depth 6) hard-stops run_script', async () => {
+    for (const depth of [0, 1, 6]) {
       let afterDeniedCalled = false;
       const env = openBrowser({
         sites: () => '<title>App</title><p>Secret</p>',
@@ -489,13 +491,15 @@ describe('code mode security invariants and screenshot session fallback through 
         answer: () => 'deny',
       });
       await env.permissions.saveSettings({ preset: 'smart_guard', allowedDomains: ['app.example'] });
-      const tabId = await env.openTab('https://app.example/', nested ? 'sess_bn' : 'sess_bd');
-      const steps = nested
-        ? [{ tool: 'browser_batch', arguments: { tabId, steps: [{ tool: 'javascript_tool', arguments: { text: 'return 1;' } }] } }]
-        : [{ tool: 'javascript_tool', arguments: { text: 'return 1;' } }];
+      const sess = `sess_bd_${depth}`;
+      const tabId = await env.openTab('https://app.example/', sess);
+      let steps: unknown[] = [{ tool: 'javascript_tool', arguments: { text: 'return 1;' } }];
+      for (let i = 0; i < depth; i++) {
+        steps = [{ tool: 'browser_batch', arguments: { tabId, steps } }];
+      }
 
       const out = await runSandboxedScript(
-        nested ? 'sess_bn' : 'sess_bd',
+        sess,
         `
           try {
             await nsm.browser_batch({ tabId: ${tabId}, steps: ${JSON.stringify(steps)} });
@@ -509,10 +513,31 @@ describe('code mode security invariants and screenshot session fallback through 
           return env.executor.executeTool(s, tool, args);
         }
       );
-      assert.equal(out.ok, false, `nested=${nested}: script must hard-stop on batch denial`);
+      assert.equal(out.ok, false, `depth=${depth}: script must hard-stop on batch denial`);
       if (!out.ok) assert.equal(out.errorName, 'PermissionDeniedError');
-      assert.equal(afterDeniedCalled, false, `nested=${nested}: subsequent tool call ran after batch denial`);
+      assert.equal(afterDeniedCalled, false, `depth=${depth}: subsequent tool call ran after batch denial`);
     }
+  });
+
+  test('normal-mode extension secret redaction preserves main behavior for labels, queries, and tuple arrays', () => {
+    assert.equal(
+      redactSecrets('{"label":"Token","value":"USDC","decimals":6}'),
+      '{"label":"Token","value":"USDC","decimals":6}'
+    );
+    assert.equal(
+      redactSecrets('{"query":"session","value":"my-search"}'),
+      '{"query":"session","value":"my-search"}'
+    );
+    assert.deepEqual(
+      hideMembers({ pairs: [['token', 'BTC'], ['password', 'Enter your password'], ['session', 'Q4 planning']] }),
+      { pairs: [['token', 'BTC'], ['password', 'Enter your password'], ['session', 'Q4 planning']] }
+    );
+    // Direct name/key/field/id siblings and secret keys remain redacted as in main.
+    assert.equal(
+      redactSecrets('{"name":"password","value":"MySecret123"}'),
+      '{"name":"password","value":"[REDACTED]"}'
+    );
+    assert.deepEqual(hideMembers({ name: 'api_key', value: 'sk-123' }), { name: 'api_key', value: '[REDACTED]' });
   });
 
   test('screenshot without tabId resolves the active session tab through the real dispatcher', async () => {

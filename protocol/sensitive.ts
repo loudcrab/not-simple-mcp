@@ -119,7 +119,7 @@ function isSecretInCode(name: string, ...secrets: RegExp[]): boolean {
 export function nameOfMember(name: string, members: Iterable<[name: string, value: unknown]>): string {
   if (!/^value$/i.test(name)) return name;
   for (const [key, beside] of members) {
-    if (/^(?:name|key|field|id|selector|query|label)$/i.test(key) && typeof beside === 'string' && isSecretName(beside)) return beside;
+    if (/^(?:name|key|field|id)$/i.test(key) && typeof beside === 'string' && isSecretName(beside)) return beside;
   }
   return name;
 }
@@ -131,14 +131,9 @@ export function isSecretMember(member: string, value: unknown, members: [name: s
   return !(typeof value === 'number' && name.endsWith('s')) && isSecretName(name);
 }
 
-/** A copy of data without what its members with secret names hold. Also redacts [secretKey, value] storage entry tuples. */
+/** A copy of data without what its members with secret names hold. */
 export function hideMembers<T>(data: T): T {
-  if (Array.isArray(data)) {
-    if (data.length === 2 && typeof data[0] === 'string' && isSecretName(data[0]) && data[1] != null && typeof data[1] !== 'boolean') {
-      return [data[0], REDACTED] as T;
-    }
-    return data.map(hideMembers) as T;
-  }
+  if (Array.isArray(data)) return data.map(hideMembers) as T;
   if (!data || typeof data !== 'object') return data;
   const members = Object.entries(data);
   return Object.fromEntries(members.map(([name, value]) => [name, isSecretMember(name, value, members) ? REDACTED : hideMembers(value)])) as T;

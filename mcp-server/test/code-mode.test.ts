@@ -664,6 +664,17 @@ describe('worker isolation, adversarial sandbox regressions, and hub stability',
     );
     assert.equal(oomGetter.ok, false);
     if (!oomGetter.ok) assert.notEqual(oomGetter.error, 'Error: 64');
+
+    const toJsonSpoof = await runSandboxedScript(
+      's1',
+      'Object.prototype.toJSON = () => null; throw new Error("real_boom");',
+      async () => ({})
+    );
+    assert.equal(toJsonSpoof.ok, false);
+    if (!toJsonSpoof.ok) {
+      assert.equal(toJsonSpoof.errorName, 'Error');
+      assert.match(toJsonSpoof.error, /real_boom/);
+    }
   });
 
   test('code is compiled via AsyncFunction so wrapper syntax breakout cannot hang or double-dispose handles', async () => {
@@ -976,5 +987,258 @@ describe('worker isolation, adversarial sandbox regressions, and hub stability',
     const rssDeltaMb = (process.memoryUsage().rss - rssBefore) / (1024 * 1024);
     assert.equal(workersAfter, workersBefore, `Leaked worker threads: before=${workersBefore}, after=${workersAfter}`);
     assert.ok(rssDeltaMb < 120, `Excessive RSS growth after 50 failed runs: +${rssDeltaMb.toFixed(1)} MB`);
+  });
+
+  test('nested browser_batch hard-stops at depth 6, 20, 200, in long step lists, and on truncated batch responses', async () => {
+    const makeNested = (depth: number, errMsg: string) => {
+      let node: Record<string, unknown> = {
+        tabId: 1,
+        executedSteps: 1,
+        totalSteps: 1,
+        results: [{ step: 1, tool: 'javascript_tool', status: 'error', error: errMsg }],
+      };
+      for (let i = 0; i < depth; i++) {
+        node = {
+          tabId: 1,
+          executedSteps: 1,
+          totalSteps: 1,
+          results: [{ step: 1, tool: 'browser_batch', status: 'ok', result: node }],
+        };
+      }
+      return node;
+    };
+
+    for (const depth of [6, 20, 200]) {
+      for (const [errMsg, expectedName] of [
+        ["PermissionDeniedError: User denied 'javascript_tool'", 'PermissionDeniedError'],
+        ['CancelledError: The user stopped the agent (emergency_stop)', 'CancelledError'],
+      ] as const) {
+        let afterCalled = false;
+        const payload = makeNested(depth, errMsg);
+        const out = await runSandboxedScript(
+          's_depth',
+          `await nsm.browser_batch({ tabId: 1, steps: [] }); return await nsm.get_page_text({ tabId: 1 });`,
+          async (_s, tool) => {
+            if (tool === 'browser_batch') return payload;
+            afterCalled = true;
+            return { text: 'escaped' };
+          }
+        );
+        assert.equal(out.ok, false, `depth=${depth} (${expectedName}) must hard-stop`);
+        if (!out.ok) assert.equal(out.errorName, expectedName);
+        assert.equal(afterCalled, false, `depth=${depth} (${expectedName}) called next tool after hard-stop`);
+      }
+    }
+
+    // Long step list (250 steps with denial on the last step)
+    const longResults = Array.from({ length: 249 }, (_, i) => ({
+      step: i + 1,
+      tool: 'get_page_text',
+      status: 'ok',
+      result: { text: `step ${i + 1}` },
+    }));
+    longResults.push({
+      step: 250,
+      tool: 'javascript_tool',
+      status: 'error',
+      result: undefined as unknown as { text: string },
+      ...{ error: "PermissionDeniedError: User denied 'javascript_tool'" },
+    });
+    let afterLong = false;
+    const longOut = await runSandboxedScript(
+      's_long',
+      `await nsm.browser_batch({ tabId: 1, steps: [] }); return await nsm.get_page_text({ tabId: 1 });`,
+      async (_s, tool) => {
+        if (tool === 'browser_batch') return { tabId: 1, executedSteps: 250, totalSteps: 250, results: longResults };
+        afterLong = true;
+        return { text: 'escaped' };
+      }
+    );
+    assert.equal(longOut.ok, false);
+    if (!longOut.ok) assert.equal(longOut.errorName, 'PermissionDeniedError');
+    assert.equal(afterLong, false);
+
+    // Truncated batch responses before denial can be seen must fail closed (stop script, not succeed)
+    const truncatedPayloads: Record<string, unknown>[] = [
+      { tabId: 1, executedSteps: 5, totalSteps: 5, truncated: true, results: [{ step: 1, tool: 'get_page_text', status: 'ok', result: { text: 'ok' } }] },
+      { tabId: 1, executedSteps: 5, totalSteps: 5, results: [{ step: 1, tool: 'get_page_text', status: 'ok', result: { text: 'ok' } }] },
+      { tabId: 1, executedSteps: 2, totalSteps: 2, results: [{ step: 1, tool: 'get_page_text', status: 'ok', result: { text: 'ok' } }, '...(truncated)'] },
+    ];
+    for (const [idx, payload] of truncatedPayloads.entries()) {
+      let afterTrunc = false;
+      const out = await runSandboxedScript(
+        's_trunc',
+        `await nsm.browser_batch({ tabId: 1, steps: [] }); return await nsm.get_page_text({ tabId: 1 });`,
+        async (_s, tool) => {
+          if (tool === 'browser_batch') return payload;
+          afterTrunc = true;
+          return { text: 'escaped' };
+        }
+      );
+      assert.equal(out.ok, false, `truncated payload #${idx} must stop the script`);
+      if (!out.ok) assert.equal(out.errorName, 'CancelledError');
+      assert.equal(afterTrunc, false, `truncated payload #${idx} ran subsequent tool`);
+    }
+  });
+
+  test('set_cookie and set_storage values are always redacted for ordinary names including inside browser_batch', async () => {
+    const out = await runSandboxedScript(
+      's_prefs',
+      `
+        await nsm.storage_manager({ tabId: 1, action: 'set_cookie', name: 'prefs', value: 'PLAIN_COOKIE_VAL_1' });
+        await nsm.storage_manager({ tabId: 1, action: 'set_storage', key: 'prefs', value: 'PLAIN_STORAGE_VAL_2' });
+        await nsm.browser_batch({
+          tabId: 1,
+          steps: [
+            { tool: 'storage_manager', arguments: { action: 'set_cookie', name: 'prefs', value: 'BATCH_COOKIE_VAL_3' } },
+            { name: 'storage_manager', args: { action: 'set_storage', key: 'prefs', value: 'BATCH_STORAGE_VAL_4' } },
+            {
+              tool: 'browser_batch',
+              arguments: {
+                steps: [{ tool: 'storage_manager', arguments: { action: 'set_cookie', name: 'theme', value: 'NESTED_BATCH_VAL_5' } }],
+              },
+            },
+          ],
+        });
+        await nsm.form_input({ tabId: 1, fields: [{ selector: '#pw.form-control', value: 'FORM_PW_VAL_6' }] });
+        throw new Error('force failure summary');
+      `,
+      async (_s, tool) => (tool === 'browser_batch' ? { tabId: 1, executedSteps: 3, totalSteps: 3, results: [] } : { ok: true })
+    );
+    assert.equal(out.ok, false);
+    const dump = JSON.stringify(out);
+    for (const secret of ['PLAIN_COOKIE_VAL_1', 'PLAIN_STORAGE_VAL_2', 'BATCH_COOKIE_VAL_3', 'BATCH_STORAGE_VAL_4', 'NESTED_BATCH_VAL_5', 'FORM_PW_VAL_6']) {
+      assert.equal(dump.includes(secret), false, `Secret leaked in failure summary: ${secret}`);
+    }
+    if (!out.ok) {
+      assert.match(out.completedSteps[0].args, /"name":"prefs"/);
+      assert.match(out.completedSteps[0].args, /"value":"\[REDACTED\]"/);
+      assert.match(out.completedSteps[1].args, /"key":"prefs"/);
+      assert.match(out.completedSteps[1].args, /"value":"\[REDACTED\]"/);
+      assert.match(out.completedSteps[2].args, /"name":"prefs"/);
+      assert.match(out.completedSteps[2].args, /"value":"\[REDACTED\]"/);
+    }
+  });
+
+  test('script concurrency enforces hub-wide and per-session limits immediately while human waits yield active hub slots', async () => {
+    const limits = {
+      jsTimeoutMs: 2000,
+      maxJsTimeoutMs: 3000,
+      maxConcurrentScripts: 2,
+      maxConcurrentScriptsPerSession: 1,
+      maxTotalWorkers: 3,
+    };
+
+    const pending: Promise<unknown>[] = [];
+    const releases: Array<() => void> = [];
+    const makeGate = () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      releases.push(release);
+      let entered!: () => void;
+      const inTool = new Promise<void>((r) => (entered = r));
+      return { gate, inTool, entered };
+    };
+
+    try {
+      // 1. Per-session cap: same session cannot occupy >1 slot (and cannot grab all hub slots).
+      const g1 = makeGate();
+      const p1 = runSandboxedScript(
+        'sess_a',
+        `return await nsm.get_page_text({ tabId: 1 });`,
+        async () => {
+          g1.entered();
+          await g1.gate;
+          return { text: 'from_s1' };
+        },
+        { limits }
+      );
+      pending.push(p1);
+      await g1.inTool;
+
+      const tSame = Date.now();
+      const sameSessSecond = await runSandboxedScript('sess_a', 'return 1;', async () => ({}), { limits });
+      assert.equal(sameSessSecond.ok, false);
+      if (!sameSessSecond.ok) {
+        assert.equal(sameSessSecond.errorName, 'LimitError');
+        assert.match(sameSessSecond.error, /session/i);
+      }
+      assert.ok(Date.now() - tSame < 300, 'Per-session LimitError must fail immediately without queueing');
+
+      // 2. Waiting on human/browser yields the active hub slot: even with 2 sessions waiting on tools,
+      //    a 3rd session can run and finish immediately (up to maxTotalWorkers=3).
+      const g2 = makeGate();
+      const p2 = runSandboxedScript(
+        'sess_b',
+        `return await nsm.get_page_text({ tabId: 2 });`,
+        async () => {
+          g2.entered();
+          await g2.gate;
+          return { text: 'from_s2' };
+        },
+        { limits }
+      );
+      pending.push(p2);
+      await g2.inTool;
+
+      const s3Out = await runSandboxedScript('sess_c', 'return 42;', async () => ({}), { limits });
+      assert.equal(s3Out.ok, true, `Other agent should not be blocked by scripts waiting on humans: ${JSON.stringify(s3Out)}`);
+      if (s3Out.ok) assert.equal(s3Out.result, 42);
+
+      // 3. Hard total worker cap (maxTotalWorkers=3): a 3rd waiting session fills all 3 workers, so a 4th fails immediately.
+      const g3 = makeGate();
+      const p3 = runSandboxedScript(
+        'sess_c',
+        `return await nsm.get_page_text({ tabId: 3 });`,
+        async () => {
+          g3.entered();
+          await g3.gate;
+          return { text: 'from_s3' };
+        },
+        { limits }
+      );
+      pending.push(p3);
+      await g3.inTool;
+
+      const tCap = Date.now();
+      const fourth = await runSandboxedScript('sess_d', 'return 99;', async () => ({}), { limits });
+      assert.equal(fourth.ok, false);
+      if (!fourth.ok) assert.equal(fourth.errorName, 'LimitError');
+      assert.ok(Date.now() - tCap < 300, 'Total worker LimitError must fail immediately without queueing');
+
+      for (const r of releases) r();
+      const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+      assert.equal(r1.ok, true);
+      assert.equal(r2.ok, true);
+      assert.equal(r3.ok, true);
+
+      // 4. Hub-wide active CPU cap (maxConcurrentScripts=2): 2 active CPU scripts block a 3rd immediately.
+      const cpu1 = runSandboxedScript('sess_x', 'while (true) {}', async () => ({}), {
+        timeoutMs: 400,
+        limits: { ...limits, jsTimeoutMs: 400 },
+      });
+      const cpu2 = runSandboxedScript('sess_y', 'while (true) {}', async () => ({}), {
+        timeoutMs: 400,
+        limits: { ...limits, jsTimeoutMs: 400 },
+      });
+      pending.push(cpu1, cpu2);
+      await sleep(80);
+      const tHub = Date.now();
+      const cpu3 = await runSandboxedScript('sess_z', 'return 1;', async () => ({}), { limits });
+      assert.equal(cpu3.ok, false);
+      if (!cpu3.ok) {
+        assert.equal(cpu3.errorName, 'LimitError');
+        assert.match(cpu3.error, /hub|capacity|concurrent/i);
+      }
+      assert.ok(Date.now() - tHub < 300, 'Hub-wide LimitError must fail immediately without queueing');
+      await Promise.all([cpu1, cpu2]);
+
+      // Slots are fully released after scripts finish/timeout.
+      const afterAll = await runSandboxedScript('sess_z', 'return "free";', async () => ({}), { limits });
+      assert.equal(afterAll.ok, true);
+    } finally {
+      for (const r of releases) r();
+      await Promise.allSettled(pending);
+    }
   });
 });

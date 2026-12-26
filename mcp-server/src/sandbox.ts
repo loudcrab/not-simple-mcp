@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { hideMembers, isSecretName, REDACTED } from '../../protocol/sensitive.ts';
+import { isSecretMember, isSecretName, REDACTED } from '../../protocol/sensitive.ts';
 import { isToolName, TOOLS } from '../../protocol/tools/index.ts';
 import { isObject, resultError, type Args } from './files.ts';
 
@@ -46,6 +46,12 @@ export interface ScriptLimits {
   maxTotalSleepMs: number;
   /** Max number of sleep() calls in one script. */
   maxSleepCalls: number;
+  /** Max concurrent active (non-waiting) run_script executions across the hub. */
+  maxConcurrentScripts: number;
+  /** Max concurrent run_script executions per session (active + waiting), so one agent cannot monopolize hub slots. */
+  maxConcurrentScriptsPerSession: number;
+  /** Hard ceiling on total live script workers across the hub (active + waiting on browser/human). */
+  maxTotalWorkers: number;
 }
 
 export const DEFAULT_SCRIPT_LIMITS: ScriptLimits = {
@@ -63,6 +69,9 @@ export const DEFAULT_SCRIPT_LIMITS: ScriptLimits = {
   maxSleepMs: 10_000,
   maxTotalSleepMs: 30_000,
   maxSleepCalls: 200,
+  maxConcurrentScripts: 6,
+  maxConcurrentScriptsPerSession: 2,
+  maxTotalWorkers: 12,
 };
 
 export interface ScriptStepLog {
@@ -147,17 +156,129 @@ function resolveWorkerPath(): string {
   throw new Error(`Missing built sandbox worker at ${built}. Run "npm run build" first.`);
 }
 
-/** Single recursive secret redactor reusing protocol/sensitive.ts (hideMembers + isSecretName). */
-export function redactForSummary<T>(value: T, tool?: string): T {
-  const masked = hideMembers(value);
-  if (!masked || typeof masked !== 'object') return masked;
-  if (tool === 'storage_manager' && !Array.isArray(masked)) {
-    const rec = masked as Record<string, unknown>;
-    if ((rec.action === 'set_cookie' || rec.action === 'set_storage') && rec.value !== undefined) {
-      return { ...rec, value: REDACTED } as T;
+interface ScriptSlot {
+  setWaiting(waiting: boolean): void;
+  release(): void;
+}
+
+/**
+ * Enforces hub-wide active script concurrency, per-session fairness, and a hard worker cap.
+ * Scripts waiting on browser/human prompts yield their active hub slot (so other agents are not
+ * blocked) while keeping their per-session slot and staying bounded by maxTotalWorkers.
+ */
+class ScriptConcurrencyLimiter {
+  private activeCount = 0;
+  private totalCount = 0;
+  private readonly bySession = new Map<string, number>();
+
+  tryAcquire(
+    sessionId: string,
+    caps: { maxActive: number; maxPerSession: number; maxTotal: number }
+  ): { ok: true; slot: ScriptSlot } | { ok: false; error: string } {
+    const sessCount = this.bySession.get(sessionId) ?? 0;
+    if (sessCount >= caps.maxPerSession) {
+      return {
+        ok: false,
+        error: `LimitError: Session already has ${sessCount} concurrent script(s) running (limit ${caps.maxPerSession} per session). Wait for an active script to finish before starting another.`,
+      };
+    }
+    if (this.activeCount >= caps.maxActive) {
+      return {
+        ok: false,
+        error: `LimitError: Hub is at capacity with ${this.activeCount} active scripts running (limit ${caps.maxActive} across all sessions). Retry shortly.`,
+      };
+    }
+    if (this.totalCount >= caps.maxTotal) {
+      return {
+        ok: false,
+        error: `LimitError: Hub reached its maximum of ${caps.maxTotal} concurrent script workers (including scripts waiting on browser/human prompts). Retry shortly.`,
+      };
+    }
+
+    this.activeCount++;
+    this.totalCount++;
+    this.bySession.set(sessionId, sessCount + 1);
+    let waiting = false;
+    let released = false;
+
+    const slot: ScriptSlot = {
+      setWaiting: (nextWaiting: boolean) => {
+        if (released || waiting === nextWaiting) return;
+        waiting = nextWaiting;
+        if (waiting) this.activeCount = Math.max(0, this.activeCount - 1);
+        else this.activeCount++;
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        if (!waiting) this.activeCount = Math.max(0, this.activeCount - 1);
+        this.totalCount = Math.max(0, this.totalCount - 1);
+        const cur = (this.bySession.get(sessionId) ?? 1) - 1;
+        if (cur <= 0) this.bySession.delete(sessionId);
+        else this.bySession.set(sessionId, cur);
+      },
+    };
+    return { ok: true, slot };
+  }
+}
+
+const defaultScriptLimiter = new ScriptConcurrencyLimiter();
+
+function isSecretSelectorOrLabel(key: string, text: string): boolean {
+  if (isSecretName(text)) return true;
+  if (/^selector$/i.test(key)) {
+    for (const token of text.split(/[.#[\]=:"'(),\s>+~]+/)) {
+      if (token && isSecretName(token)) return true;
     }
   }
-  return masked;
+  return false;
+}
+
+/**
+ * Single recursive secret redactor for Code Mode summaries (completedSteps, failedStep, lastResponse).
+ * Reuses protocol/sensitive.ts rules and adds Code Mode-only protections without altering normal-mode
+ * extension redaction: selector/query/label siblings, [secretKey, value] tuples, and unconditional
+ * value redaction for storage_manager set_cookie / set_storage (including inside browser_batch).
+ */
+export function redactForSummary<T>(value: T, _tool?: string): T {
+  const seen = new Set<object>();
+  const walk = (node: unknown): unknown => {
+    if (!node || typeof node !== 'object') return node;
+    if (seen.has(node)) return '[Circular]';
+    seen.add(node);
+    try {
+      if (Array.isArray(node)) {
+        if (
+          node.length === 2 &&
+          typeof node[0] === 'string' &&
+          isSecretName(node[0]) &&
+          node[1] != null &&
+          typeof node[1] !== 'boolean'
+        ) {
+          return [node[0], REDACTED];
+        }
+        return node.map(walk);
+      }
+      const rec = node as Record<string, unknown>;
+      const entries = Object.entries(rec);
+      const isStorageWrite = rec.action === 'set_cookie' || rec.action === 'set_storage';
+      const hasSecretSiblingLabel = entries.some(
+        ([k, v]) => /^(?:selector|query|label)$/i.test(k) && typeof v === 'string' && isSecretSelectorOrLabel(k, v)
+      );
+      return Object.fromEntries(
+        entries.map(([name, val]) => {
+          if (val !== undefined && /^value$/i.test(name) && (isStorageWrite || (val !== null && typeof val !== 'boolean' && hasSecretSiblingLabel))) {
+            return [name, REDACTED];
+          }
+          if (isSecretMember(name, val, entries)) return [name, REDACTED];
+          return [name, walk(val)];
+        })
+      );
+    } finally {
+      seen.delete(node);
+    }
+  };
+  return walk(value) as T;
 }
 
 function describeShape(value: unknown, depth = 0): string {
@@ -239,23 +360,65 @@ function hardStopErrorName(errorName: string, message: string): 'PermissionDenie
   return null;
 }
 
-/** Inspect a resolved tool result (including nested browser_batch results[]) for human denial or Emergency Stop. */
-function findHardStopInResult(tool: string, result: unknown, depth = 0): { errorName: 'PermissionDeniedError' | 'CancelledError'; message: string } | null {
-  if (depth > 5 || !isObject(result)) return null;
-  const err = resultError(result);
-  if (err !== null) {
-    const kind = hardStopErrorName('', err);
-    if (kind) return { errorName: kind, message: err };
-  }
-  if (tool === 'browser_batch' && Array.isArray(result.results)) {
-    for (const entry of result.results) {
-      if (!isObject(entry)) continue;
-      if (entry.status === 'error' && typeof entry.error === 'string') {
-        const kind = hardStopErrorName('', entry.error);
-        if (kind) return { errorName: kind, message: entry.error };
+/**
+ * Iteratively inspect a resolved tool result (including arbitrarily deep nested browser_batch results[])
+ * for human denial or Emergency Stop without recursion or depth caps. Fails closed if a browser_batch
+ * response is truncated before all executed steps can be inspected.
+ */
+function findHardStopInResult(tool: string, result: unknown): { errorName: 'PermissionDeniedError' | 'CancelledError'; message: string } | null {
+  const stack: Array<{ tool: string; value: unknown }> = [{ tool, value: result }];
+  const visited = new Set<object>();
+
+  while (stack.length > 0) {
+    const { tool: curTool, value } = stack.pop()!;
+    if (!isObject(value)) continue;
+    if (visited.has(value)) continue;
+    visited.add(value);
+
+    const err = resultError(value);
+    if (err !== null) {
+      const kind = hardStopErrorName('', err);
+      if (kind) return { errorName: kind, message: err };
+    }
+
+    if (curTool === 'browser_batch') {
+      if (value.truncated === true) {
+        return {
+          errorName: 'CancelledError',
+          message: 'browser_batch response was truncated before all steps could be verified.',
+        };
       }
-      const nested = findHardStopInResult(String(entry.tool ?? ''), entry.result, depth + 1);
-      if (nested) return nested;
+      if (!Array.isArray(value.results)) {
+        if (err === null) {
+          return {
+            errorName: 'CancelledError',
+            message: 'browser_batch response omitted step results and could not be verified.',
+          };
+        }
+        continue;
+      }
+      if (typeof value.executedSteps === 'number' && value.results.length < value.executedSteps) {
+        return {
+          errorName: 'CancelledError',
+          message: 'browser_batch results were truncated before all executed steps could be verified.',
+        };
+      }
+      for (let i = value.results.length - 1; i >= 0; i--) {
+        const entry = value.results[i];
+        if (!isObject(entry)) {
+          return {
+            errorName: 'CancelledError',
+            message: 'browser_batch results contained a truncated or non-object step entry.',
+          };
+        }
+        if (entry.status === 'error' && typeof entry.error === 'string') {
+          const kind = hardStopErrorName('', entry.error);
+          if (kind) return { errorName: kind, message: entry.error };
+        }
+        if (isObject(entry.result)) {
+          stack.push({ tool: String(entry.tool ?? entry.name ?? ''), value: entry.result });
+        }
+      }
     }
   }
   return null;
@@ -330,10 +493,30 @@ export async function runSandboxedScript(
     };
   }
 
-  // Silence unused import warning when only hideMembers/REDACTED are needed directly; keep isSecretName used in tests if needed.
-  void isSecretName;
+  const maxActive = Math.max(1, Math.floor(limits.maxConcurrentScripts));
+  const maxPerSession = Math.max(1, Math.floor(limits.maxConcurrentScriptsPerSession));
+  const maxTotal = Math.max(maxActive, Math.floor(limits.maxTotalWorkers));
+  const acquired = defaultScriptLimiter.tryAcquire(sessionId, { maxActive, maxPerSession, maxTotal });
+  if (!acquired.ok) {
+    return {
+      ok: false,
+      error: acquired.error,
+      errorName: 'LimitError',
+      completedSteps: [],
+      calls: 0,
+      jsMs: 0,
+      wallMs: Date.now() - wallStart,
+    };
+  }
+  const slot = acquired.slot;
 
-  const workerPath = resolveWorkerPath();
+  let workerPath: string;
+  try {
+    workerPath = resolveWorkerPath();
+  } catch (err) {
+    slot.release();
+    throw err;
+  }
   const controlBuf = new SharedArrayBuffer(4);
   const control = new Int32Array(controlBuf);
   const scriptController = new AbortController();
@@ -397,6 +580,7 @@ export async function runSandboxedScript(
       },
     });
   } catch (err) {
+    slot.release();
     return {
       ok: false,
       error: `SandboxError: Failed to start script worker: ${err instanceof Error ? err.message : String(err)}`,
@@ -451,8 +635,14 @@ export async function runSandboxedScript(
       scriptController.abort(ctrlCode === CTRL_HARD_STOP ? 'hard-stop' : 'script-ended');
       // Always await worker.terminate() so zero worker threads leak after runSandboxedScript resolves.
       worker.terminate().then(
-        () => resolve(outcome),
-        () => resolve(outcome)
+        () => {
+          slot.release();
+          resolve(outcome);
+        },
+        () => {
+          slot.release();
+          resolve(outcome);
+        }
       );
     };
 
@@ -608,11 +798,13 @@ export async function runSandboxedScript(
         const argsSummary = summarizeArgs(tool, parsedArgs);
         const startedAt = Date.now();
         inFlight.set(step, { step, tool, args: argsSummary });
+        slot.setWaiting(true);
         syncTimers();
 
         callTool(sessionId, tool, parsedArgs, { signal: scriptController.signal }).then(
           (res) => {
             inFlight.delete(step);
+            slot.setWaiting(inFlight.size > 0);
             const durationMs = Date.now() - startedAt;
             if (settled) return;
 
@@ -669,6 +861,7 @@ export async function runSandboxedScript(
           },
           (err: unknown) => {
             inFlight.delete(step);
+            slot.setWaiting(inFlight.size > 0);
             const durationMs = Date.now() - startedAt;
             if (settled) return;
 

@@ -145,11 +145,20 @@ function buildBootstrap(toolNames: string[]): string {
     } catch {}
     return undefined;
   };
+  const makeJson = (name, message, step, tool) => {
+    // Use a null-prototype object so guest Object.prototype.toJSON cannot spoof or nullify serialization.
+    const out = Object.create(null);
+    out.name = name;
+    out.message = message;
+    if (step !== undefined) out.step = step;
+    if (tool !== undefined) out.tool = tool;
+    return _stringify(out);
+  };
   const safeReadErr = (err) => {
     // QuickJS JS_ThrowOutOfMemory sets the exception value to null when malloc_limit prevents creating an InternalError.
-    if (err === null) return _stringify({ name: 'MemoryLimitError', message: 'out of memory' });
-    if (err === undefined) return _stringify({ name: 'Error', message: 'undefined' });
-    if (typeof err !== 'object') return _stringify({ name: 'Error', message: String(err) });
+    if (err === null) return makeJson('MemoryLimitError', 'out of memory');
+    if (err === undefined) return makeJson('Error', 'undefined');
+    if (typeof err !== 'object') return makeJson('Error', String(err));
     const rawName = readDataProp(err, 'name');
     const protoName = rawName === undefined ? readDataProp(Object.getPrototypeOf(err) || {}, 'name') : undefined;
     const rawMsg = readDataProp(err, 'message');
@@ -157,12 +166,12 @@ function buildBootstrap(toolNames: string[]): string {
     const rawTool = readDataProp(err, 'tool');
     const name = typeof rawName === 'string' && rawName ? rawName : (typeof protoName === 'string' && protoName ? protoName : 'Error');
     const message = typeof rawMsg === 'string' && rawMsg ? rawMsg : (rawMsg !== undefined ? String(rawMsg) : 'Thrown object');
-    return _stringify({
-      name: name.slice(0, 120),
-      message: message.slice(0, 1000),
-      step: typeof rawStep === 'number' ? rawStep : undefined,
-      tool: typeof rawTool === 'string' ? rawTool : undefined,
-    });
+    return makeJson(
+      name.slice(0, 120),
+      message.slice(0, 1000),
+      typeof rawStep === 'number' ? rawStep : undefined,
+      typeof rawTool === 'string' ? rawTool : undefined
+    );
   };
 
   const runCode = (codeStr) => {
@@ -189,7 +198,7 @@ async function run(): Promise<void> {
   const vm = rt.newContext();
 
   const pendingCalls = new Map<number, QuickJSDeferredPromise>();
-  const activeTimers = new Map<number, { timer: ReturnType<typeof setTimeout>; deferred: QuickJSDeferredPromise }>();
+  const activeTimers = new Map<number, ReturnType<typeof setTimeout>>();
   const unsettledDeferreds = new Set<QuickJSDeferredPromise>();
   const trackDeferred = (d: QuickJSDeferredPromise) => {
     unsettledDeferreds.add(d);
@@ -248,8 +257,11 @@ async function run(): Promise<void> {
     }
   });
 
+  let finished = false;
   const finish = (outcome: Record<string, unknown>, disposeCleanly: boolean) => {
-    for (const { timer } of activeTimers.values()) clearTimeout(timer);
+    if (finished) return;
+    finished = true;
+    for (const timer of activeTimers.values()) clearTimeout(timer);
     activeTimers.clear();
     pendingCalls.clear();
     port.postMessage({ type: 'done', outcome });
@@ -264,12 +276,12 @@ async function run(): Promise<void> {
         vm.dispose();
         rt.dispose();
       } catch {
-        // Ignore teardown errors; worker exits right after.
+        // Ignore teardown errors; main thread terminates the worker right after receiving done.
       }
     }
-    // Exit without calling rt.dispose() on interrupted/aborted runtimes so QuickJS cannot trip
-    // JS_FreeRuntime assertions; worker termination releases the entire WASM memory cleanly.
-    process.exit(0);
+    // Let the main thread receive the posted 'done' message and call worker.terminate() (avoiding a
+    // race where process.exit arrives before message); fallback timer guarantees exit without rt.dispose().
+    setTimeout(() => process.exit(0), 250).unref();
   };
 
   let runCodeFn: QuickJSHandle | null = null;
@@ -289,7 +301,12 @@ async function run(): Promise<void> {
       }
       try {
         const json = runJsSlice(() => (vm.typeof(res.value) === 'string' ? vm.getString(res.value) : ''));
-        if (json) return JSON.parse(json) as { name: string; message: string; step?: number; tool?: string };
+        if (json) {
+          const parsed = JSON.parse(json) as unknown;
+          if (parsed && typeof parsed === 'object') {
+            return parsed as { name: string; message: string; step?: number; tool?: string };
+          }
+        }
       } finally {
         res.value.dispose();
       }
@@ -361,7 +378,7 @@ async function run(): Promise<void> {
       }
       wake();
     }, ms);
-    activeTimers.set(id, { timer, deferred });
+    activeTimers.set(id, timer);
     return deferred.handle;
   });
 
@@ -572,5 +589,5 @@ run().catch((err) => {
       },
     });
   } catch {}
-  process.exit(0);
+  setTimeout(() => process.exit(0), 250).unref();
 });
