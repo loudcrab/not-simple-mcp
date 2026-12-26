@@ -1,13 +1,13 @@
 // Opt-in compact Code Mode (--code-mode / NSM_CODE_MODE=1):
 // exposes three MCP tools (search_tools, run_script, screenshot) with compact TypeScript signatures,
-// verified return shapes, a runnable loop example, and QuickJS WASM execution over all 48 browser tools.
+// verified return shapes, a runnable loop example, and isolated QuickJS WASM execution over all 48 browser tools.
 import { MCP_TOOLS, type McpToolSchema } from '../../protocol/json-schema.ts';
 import type { ToolName } from '../../protocol/tools/index.ts';
-import { formatToolContent, markUntrusted, UNTRUSTED_NOTE } from './content.ts';
-import { resultError, type Args } from './files.ts';
+import { formatToolContent, formatToolError, markUntrusted, UNTRUSTED_NOTE } from './content.ts';
+import { isObject, resultError, type Args } from './files.ts';
 import { runSandboxedScript, type ScriptCallTool, type ScriptLimits } from './sandbox.ts';
 
-/** Verified return shapes matching extension tool handlers. Checked by drift tests in code-mode.test.ts. */
+/** Verified return shapes matching extension/hub tool handlers. All 24 entries are verified live in code-mode-contract.test.ts. */
 export const TOOL_RETURN_TYPES: Partial<Record<ToolName, string>> = {
   tabs_context_mcp: '{sessionId:string, groupId:number, windowId:number, tabCount:number, tabs:{tabId:number, title:string, url:string, active:boolean}[]}',
   tabs_create_mcp: '{createdTabId:number, tab:{tabId:number, title:string, url:string}, tabs:{tabId:number, title:string, url:string}[]}',
@@ -21,14 +21,14 @@ export const TOOL_RETURN_TYPES: Partial<Record<ToolName, string>> = {
   computer: '{action:string, ref?:string, x?:number, y?:number, imageId?:string, cssPerPixel?:number, snapshot?:{pageContent?:string, diffText?:string}, occlusionWarning?:string}',
   get_page_text: '{title:string, url:string, text:string, length:number, notShown?:string}',
   extract_markdown: '{title:string, url:string, markdown?:string, text?:string, links?:object[], tables?:object[], metadata?:object}',
-  parallel_extract: '{totalRequested:number, succeeded:number, failed:number, results:{url:string, ok:boolean, title?:string, markdown?:string, error?:string}[]}',
-  web_search: '{query:string, engine:string, results:{title:string, url:string, snippet?:string}[], extracted?:object[]}',
+  parallel_extract: '{totalRequested:number, succeeded:number, failed:number, durationMs:number, pages:{url:string, status:"ok"|"error"|"blocked", title?:string, markdown?:string, error?:string}[]}',
+  web_search: '{engine:string, query:string, searchUrl:string, resultCount:number, results:{title:string, url:string, snippet?:string}[], extractedPages?:object[]}',
   handle_dialog: '{tabId:number, handled?:boolean, dialog?:{type:string, message:string, defaultPrompt?:string}|null}',
-  capture_page: '{mode:string, mimeType?:string, savedTo?:string, byteLength?:number, width?:number, height?:number, truncated?:boolean}',
+  capture_page: '{mode:string, imageId?:string, mimeType?:string, savedTo?:string, byteLength?:number, width?:number, height?:number, viewportWidth?:number, viewportHeight?:number, cssPerPixel?:number, truncated?:boolean}',
   javascript_tool: '{result:unknown, totalLength?:number, truncatedItems?:number}',
   read_console_messages: '{tabId:number, messages:{level:string, text:string, url?:string, ts?:number}[]}',
   read_network_requests: '{tabId:number, requests:{requestId:string, method:string, url:string, status?:number, type?:string}[]}',
-  read_network_body: '{requestId:string, url:string, body:string, truncated?:boolean, totalLength?:number}',
+  read_network_body: '{requestId:string, url:string, method:string, status:number|null, mimeType:string, requestHeaders:object, responseHeaders:object, truncated:boolean, body:string, postData?:string, bodyNote?:string}',
   a11y_seo_audit: '{url:string, a11yScore:number, summary:object, seo:object, issues:object[]}',
   inspect_element: '{tagName:string, ref?:string, framework?:object, cssCascade?:object, attributes?:object}',
   browser_batch: '{tabId:number, results:{step:number, tool:string, status:"ok"|"error", result?:unknown, error?:string}[]}',
@@ -51,7 +51,7 @@ export const CORE_SIGNATURE_SPECS: readonly { name: ToolName; params: readonly s
 export const EXAMPLE_SCRIPT = [
   'const {tabs} = await nsm.tabs_context_mcp({createIfEmpty:true, isolatedWindow:true, lifecycle:"ephemeral"});',
   'const tabId = tabs[0].tabId;',
-  'await nsm.navigate({tabId, url:"http://127.0.0.1:19401/"});',
+  'await nsm.navigate({tabId, url:"https://example.com/"});',
   'const btn = (await nsm.find({tabId, query:"Click Me"})).matches[0];',
   'let text = "";',
   'for (let i = 0; i < 5 && !text.includes("Clicks: 3"); i++) {',
@@ -128,7 +128,7 @@ export const COMPACT_MCP_TOOLS: McpToolSchema[] = [
   {
     name: 'run_script',
     description: [
-      'Run async JavaScript in a sandboxed QuickJS WASM runtime with `nsm.<tool>(args)` bound to all 48 browser tools, plus `sleep(ms)` and `console.log()`. Every `nsm.<tool>()` returns a parsed JS object (not a string) and goes through normal extension security checks, tab confinement, and permission prompts for this session. Use `return ...` to return ONLY the compact final data needed; call `search_tools` for any tool not listed below.',
+      'Run async JavaScript in a sandboxed QuickJS WASM worker with `nsm.<tool>(args)` bound to all 48 browser tools, plus `sleep(ms)` and `console.log()`. Every `nsm.<tool>()` returns a parsed JS object (not a string) and goes through normal extension security checks, tab confinement, and permission prompts for this session. Use `return ...` to return ONLY the compact final data needed; call `search_tools` for any tool not listed below.',
       'CORE SIGNATURES:\n' + CORE_TS_SIGNATURES,
       'EXAMPLE:\n' + EXAMPLE_SCRIPT,
     ].join('\n'),
@@ -235,6 +235,20 @@ export interface CompactCallResult {
   isError: boolean;
 }
 
+async function resolveSessionTabId(
+  sessionId: string,
+  callTool: ScriptCallTool,
+  signal: AbortSignal
+): Promise<number> {
+  const ctx = await callTool(sessionId, 'tabs_context_mcp', { createIfEmpty: false }, { signal });
+  if (isObject(ctx) && Array.isArray(ctx.tabs)) {
+    const tabs = ctx.tabs.filter((t): t is { tabId: number; active?: boolean } => isObject(t) && typeof t.tabId === 'number');
+    const picked = tabs.find((t) => t.active) ?? tabs[0];
+    if (picked) return picked.tabId;
+  }
+  throw new Error('No open tab in this session. Pass tabId or open a tab first.');
+}
+
 export async function handleCompactTool(
   tool: string,
   sessionId: string,
@@ -251,28 +265,60 @@ export async function handleCompactTool(
   }
 
   if (tool === 'run_script') {
-    const outcome = await runSandboxedScript(sessionId, String(args.code ?? ''), callTool, {
-      signal: options.signal,
-      timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined,
-      maxCalls: typeof args.maxCalls === 'number' ? args.maxCalls : undefined,
-      limits: options.scriptLimits,
-    });
-    if (outcome.ok) {
-      const marked = markUntrusted('run_script', outcome as unknown as Record<string, unknown>);
+    if (typeof args.code !== 'string') {
       return {
         handled: true,
-        content: formatToolContent('run_script', marked),
-        isError: false,
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: false,
+              errorName: 'InvalidArgsError',
+              error: 'InvalidArgsError: run_script requires a non-empty JavaScript string in "code".',
+              completedSteps: [],
+              calls: 0,
+              jsMs: 0,
+              wallMs: 0,
+            }),
+          },
+          { type: 'text', text: `Page text in the error above: ${UNTRUSTED_NOTE}` },
+        ],
+        isError: true,
       };
     }
-    return {
-      handled: true,
-      content: [
-        { type: 'text', text: JSON.stringify(outcome) },
-        { type: 'text', text: `Page text in the error above: ${UNTRUSTED_NOTE}` },
-      ],
-      isError: true,
-    };
+    try {
+      const outcome = await runSandboxedScript(sessionId, args.code, callTool, {
+        signal: options.signal,
+        timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined,
+        maxCalls: typeof args.maxCalls === 'number' ? args.maxCalls : undefined,
+        limits: options.scriptLimits,
+      });
+      if (outcome.ok) {
+        const marked = markUntrusted('run_script', outcome as unknown as Record<string, unknown>);
+        return {
+          handled: true,
+          content: formatToolContent('run_script', marked),
+          isError: false,
+        };
+      }
+      return {
+        handled: true,
+        content: [
+          { type: 'text', text: JSON.stringify(outcome) },
+          { type: 'text', text: `Page text in the error above: ${UNTRUSTED_NOTE}` },
+        ],
+        isError: true,
+      };
+    } catch (err) {
+      return {
+        handled: true,
+        content: [
+          { type: 'text', text: `Error executing run_script: ${err instanceof Error ? err.message : String(err)}` },
+          { type: 'text', text: `Page text in the error above: ${UNTRUSTED_NOTE}` },
+        ],
+        isError: true,
+      };
+    }
   }
 
   if (tool === 'screenshot') {
@@ -280,24 +326,36 @@ export async function handleCompactTool(
     const isFull = args.fullPage === true;
     const isZoom = !isFull && Array.isArray(args.region);
     const targetTool = isFull ? 'capture_page' : 'computer';
-    const mappedArgs = isFull
-      ? clean({ mode: 'fullpage_screenshot', tabId: args.tabId, savePath: args.savePath, overwrite: args.overwrite })
-      : isZoom
-        ? clean({
-            action: 'zoom',
-            tabId: args.tabId,
-            region: args.region,
-            cssPerPixel: args.cssPerPixel,
-            savePath: args.savePath,
-            overwrite: args.overwrite,
-          })
-        : clean({ action: 'screenshot', tabId: args.tabId, savePath: args.savePath, overwrite: args.overwrite });
-    const res = await callTool(sessionId, targetTool, mappedArgs, { signal: options.signal });
-    return {
-      handled: true,
-      content: formatToolContent(targetTool, res),
-      isError: resultError(res) !== null,
-    };
+    try {
+      const tabId =
+        args.tabId !== undefined && args.tabId !== null
+          ? args.tabId
+          : await resolveSessionTabId(sessionId, callTool, options.signal);
+      const mappedArgs = isFull
+        ? clean({ mode: 'fullpage_screenshot', tabId, savePath: args.savePath, overwrite: args.overwrite })
+        : isZoom
+          ? clean({
+              action: 'zoom',
+              tabId,
+              region: args.region,
+              cssPerPixel: args.cssPerPixel,
+              savePath: args.savePath,
+              overwrite: args.overwrite,
+            })
+          : clean({ action: 'screenshot', tabId, savePath: args.savePath, overwrite: args.overwrite });
+      const res = await callTool(sessionId, targetTool, mappedArgs, { signal: options.signal });
+      return {
+        handled: true,
+        content: formatToolContent(targetTool, res),
+        isError: resultError(res) !== null,
+      };
+    } catch (err) {
+      return {
+        handled: true,
+        content: formatToolError(targetTool, err instanceof Error ? err.message : String(err)),
+        isError: true,
+      };
+    }
   }
 
   return { handled: false };

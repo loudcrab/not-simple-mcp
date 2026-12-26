@@ -32,7 +32,9 @@ class UsageError extends Error {}
 
 async function serve(hubOnly: boolean, codeMode: boolean) {
   const sessionId = process.env.NSM_SESSION_ID || `nsm_${process.pid}_${Math.random().toString(36).slice(2, 6)}`;
-  const coordinator = new NotSimpleMcpCoordinator(hubPort(), { codeMode });
+  // Shared HTTP /mcp enters Code Mode only when started explicitly via --hub-only --code-mode,
+  // never because a --code-mode stdio agent happened to start first or win primary failover.
+  const coordinator = new NotSimpleMcpCoordinator(hubPort(), { codeMode: hubOnly && codeMode });
   if (!hubOnly) coordinator.setClientIdentity(sessionId, process.env.NSM_AGENT_NAME || '');
   if (hubOnly) {
     const info = await coordinator.start();

@@ -1,5 +1,12 @@
-// Sandboxed JavaScript execution in QuickJS (WASM) for run_script.
-import type { QuickJSContext, QuickJSDeferredPromise, QuickJSHandle, QuickJSWASMModule } from 'quickjs-emscripten-core';
+// Main-thread coordinator for sandboxed run_script execution.
+// Launches an isolated worker_threads Worker running QuickJS WASM (with capped WebAssembly.Memory)
+// so guest scripts never block the hub event loop, never leak WASM memory across runs, and are
+// hard-terminated on active-JS timeout, non-browser wall timeout, user denial, or cancellation.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { hideMembers, isSecretName, REDACTED } from '../../protocol/sensitive.ts';
 import { isToolName, TOOLS } from '../../protocol/tools/index.ts';
 import { isObject, resultError, type Args } from './files.ts';
 
@@ -15,7 +22,7 @@ export interface ScriptLimits {
   jsTimeoutMs: number;
   /** Upper bound for caller-supplied timeoutMs. */
   maxJsTimeoutMs: number;
-  /** QuickJS WASM runtime heap cap in bytes. */
+  /** QuickJS WASM linear memory & runtime heap cap in bytes (min 16 MiB WASM linear ceiling). */
   memoryLimitBytes: number;
   /** QuickJS C/JS call stack cap in bytes. */
   maxStackBytes: number;
@@ -35,8 +42,10 @@ export interface ScriptLimits {
   maxLogBytes: number;
   /** Max ms per sleep() call. */
   maxSleepMs: number;
-  /** Max cumulative ms across all sleep() calls in one script. */
+  /** Max cumulative ms across all sleep() calls (also bounds non-tool wall time). */
   maxTotalSleepMs: number;
+  /** Max number of sleep() calls in one script. */
+  maxSleepCalls: number;
 }
 
 export const DEFAULT_SCRIPT_LIMITS: ScriptLimits = {
@@ -53,6 +62,7 @@ export const DEFAULT_SCRIPT_LIMITS: ScriptLimits = {
   maxLogBytes: 8 * 1024,
   maxSleepMs: 10_000,
   maxTotalSleepMs: 30_000,
+  maxSleepCalls: 200,
 };
 
 export interface ScriptStepLog {
@@ -119,20 +129,36 @@ export interface RunScriptOptions {
   limits?: Partial<ScriptLimits>;
 }
 
-let cachedModule: Promise<QuickJSWASMModule> | null = null;
+const CTRL_RUNNING = 0;
+const CTRL_CANCELLED = 1;
+const CTRL_TIMEOUT = 2;
+const CTRL_HARD_STOP = 3;
 
-async function loadQuickJs(): Promise<QuickJSWASMModule> {
-  if (!cachedModule) {
-    cachedModule = Promise.all([
-      import('quickjs-emscripten-core'),
-      import('@jitl/quickjs-wasmfile-release-sync'),
-    ]).then(([core, variant]) => core.newQuickJSWASMModuleFromVariant(variant.default));
-  }
-  return cachedModule;
+const WORKER_STARTUP_TIMEOUT_MS = 15_000;
+const IMAGE_BASE64_OMIT_THRESHOLD = 32_768;
+const TOOL_NAMES = Object.keys(TOOLS);
+const HERE_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+function resolveWorkerPath(): string {
+  const sibling = path.join(HERE_DIR, 'sandbox-worker.js');
+  if (fs.existsSync(sibling)) return sibling;
+  const built = path.resolve(HERE_DIR, '../dist/sandbox-worker.js');
+  if (fs.existsSync(built)) return built;
+  throw new Error(`Missing built sandbox worker at ${built}. Run "npm run build" first.`);
 }
 
-const SENSITIVE_KEY = /pass|secret|token|cookie|auth|key|pin|cvv/i;
-const IMAGE_BASE64_OMIT_THRESHOLD = 32_768;
+/** Single recursive secret redactor reusing protocol/sensitive.ts (hideMembers + isSecretName). */
+export function redactForSummary<T>(value: T, tool?: string): T {
+  const masked = hideMembers(value);
+  if (!masked || typeof masked !== 'object') return masked;
+  if (tool === 'storage_manager' && !Array.isArray(masked)) {
+    const rec = masked as Record<string, unknown>;
+    if ((rec.action === 'set_cookie' || rec.action === 'set_storage') && rec.value !== undefined) {
+      return { ...rec, value: REDACTED } as T;
+    }
+  }
+  return masked;
+}
 
 function describeShape(value: unknown, depth = 0): string {
   if (value === null) return 'null';
@@ -150,37 +176,36 @@ function describeShape(value: unknown, depth = 0): string {
   return `{${parts.join(', ')}}`;
 }
 
-function summarizeResponsePreview(value: unknown): string {
-  if (!value || typeof value !== 'object') return JSON.stringify(value ?? null).slice(0, 260);
-  if (Array.isArray(value)) return JSON.stringify(value.slice(0, 3)).slice(0, 260);
+function clipStrings(value: unknown, maxStr: number, depth = 0): unknown {
+  if (depth > 5) return value;
+  if (typeof value === 'string') return value.length > maxStr ? `${value.slice(0, maxStr)}...` : value;
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const items = value.slice(0, 3).map((item) => clipStrings(item, maxStr, depth + 1));
+    if (value.length > 3) items.push(`...(${value.length} items)`);
+    return items;
+  }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (k === 'untrustedPageContent') continue;
-    if (SENSITIVE_KEY.test(k)) out[k] = '[REDACTED]';
-    else if (typeof v === 'string' && v.length > 120) out[k] = `${v.slice(0, 120)}...`;
-    else if (Array.isArray(v) && v.length > 3) out[k] = [...v.slice(0, 2), `...(${v.length} items)`];
-    else out[k] = v;
+    out[k] = clipStrings(v, maxStr, depth + 1);
   }
-  const raw = JSON.stringify(out);
+  return out;
+}
+
+function summarizeResponsePreview(tool: string, value: unknown): string {
+  const safe = clipStrings(redactForSummary(value, tool), 120);
+  const raw = JSON.stringify(safe ?? null);
   return raw.length > 320 ? `${raw.slice(0, 320)}...` : raw;
 }
 
-function summarizeArgs(args: Args): string {
-  const safe: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(args)) {
-    if (SENSITIVE_KEY.test(k)) {
-      safe[k] = '[REDACTED]';
-    } else if (typeof v === 'string' && v.length > 80) {
-      safe[k] = `${v.slice(0, 80)}...(${v.length} chars)`;
-    } else {
-      safe[k] = v;
-    }
-  }
-  const raw = JSON.stringify(safe);
+function summarizeArgs(tool: string, args: Args): string {
+  const safe = clipStrings(redactForSummary(args, tool), 80);
+  const raw = JSON.stringify(safe ?? {});
   return raw.length > 220 ? `${raw.slice(0, 220)}...` : raw;
 }
 
-/** Avoid blowing up the 32 MB WASM heap when a script calls a screenshot tool without savePath. */
+/** Avoid blowing up the WASM heap when a script calls a screenshot tool without savePath. */
 function stripLargeImages(value: unknown, depth = 0): unknown {
   if (depth > 6 || !value || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((item) => stripLargeImages(item, depth + 1));
@@ -202,142 +227,38 @@ function stripLargeImages(value: unknown, depth = 0): unknown {
   return out;
 }
 
-/** Errors that must stop the whole script immediately and cannot be swallowed by try/catch. */
-function isHardStopError(errorName: string, message: string): boolean {
-  if (errorName === 'CancelledError' || errorName === 'PermissionDeniedError') return true;
-  return /\b(?:CancelledError|PermissionDeniedError)\b|\(emergency_stop\)|The user stopped the agent/i.test(message);
+/** Errors that must stop the whole script immediately and cannot be swallowed by try/catch or browser_batch. */
+function hardStopErrorName(errorName: string, message: string): 'PermissionDeniedError' | 'CancelledError' | null {
+  if (errorName === 'PermissionDeniedError' || /\bPermissionDeniedError\b/.test(message)) return 'PermissionDeniedError';
+  if (
+    errorName === 'CancelledError' ||
+    /\bCancelledError\b|\(emergency_stop\)|The user stopped the agent/i.test(message)
+  ) {
+    return 'CancelledError';
+  }
+  return null;
 }
 
-const TOOL_NAMES = Object.keys(TOOLS);
-
-/** Bootstrap runs inside QuickJS before user code and hides raw host bridge symbols. */
-function buildBootstrap(memoryLimitBytes: number): string {
-  const maxBinaryBytes = Math.max(256 * 1024, Math.floor(memoryLimitBytes / 2));
-  return `
-(() => {
-  const _call = globalThis.__nsmCall;
-  const _sleep = globalThis.__nsmSleep;
-  const _log = globalThis.__nsmLog;
-  const _stringify = JSON.stringify;
-  const _parse = JSON.parse;
-  delete globalThis.__nsmCall;
-  delete globalThis.__nsmSleep;
-  delete globalThis.__nsmLog;
-
-  // QuickJS malloc_limit tracks JS objects/strings, while ArrayBuffer backing allocations can bypass it.
-  // Enforce a hard byte budget on ArrayBuffer and TypedArrays before allocation.
-  const MAX_BIN = ${maxBinaryBytes};
-  let binUsed = 0;
-  const chargeBin = (bytes) => {
-    const n = Number(bytes);
-    if (!Number.isFinite(n) || n < 0) return;
-    if (n > MAX_BIN || binUsed + n > MAX_BIN) {
-      const err = new RangeError('out of memory: binary allocation exceeds sandbox memory limit');
-      err.name = 'MemoryLimitError';
-      throw err;
+/** Inspect a resolved tool result (including nested browser_batch results[]) for human denial or Emergency Stop. */
+function findHardStopInResult(tool: string, result: unknown, depth = 0): { errorName: 'PermissionDeniedError' | 'CancelledError'; message: string } | null {
+  if (depth > 5 || !isObject(result)) return null;
+  const err = resultError(result);
+  if (err !== null) {
+    const kind = hardStopErrorName('', err);
+    if (kind) return { errorName: kind, message: err };
+  }
+  if (tool === 'browser_batch' && Array.isArray(result.results)) {
+    for (const entry of result.results) {
+      if (!isObject(entry)) continue;
+      if (entry.status === 'error' && typeof entry.error === 'string') {
+        const kind = hardStopErrorName('', entry.error);
+        if (kind) return { errorName: kind, message: entry.error };
+      }
+      const nested = findHardStopInResult(String(entry.tool ?? ''), entry.result, depth + 1);
+      if (nested) return nested;
     }
-    binUsed += n;
-  };
-  const OrigAB = globalThis.ArrayBuffer;
-  if (typeof OrigAB === 'function') {
-    const GuardedAB = new Proxy(OrigAB, {
-      construct(target, args, newTarget) {
-        chargeBin(args[0] ?? 0);
-        return Reflect.construct(target, args, newTarget);
-      },
-    });
-    Object.defineProperty(globalThis, 'ArrayBuffer', { value: GuardedAB, writable: false, configurable: false });
   }
-  const typedNames = [
-    'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array',
-    'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array',
-  ];
-  for (let i = 0; i < typedNames.length; i++) {
-    const name = typedNames[i];
-    const Orig = globalThis[name];
-    if (typeof Orig !== 'function') continue;
-    const bpe = Orig.BYTES_PER_ELEMENT || 1;
-    const Guarded = new Proxy(Orig, {
-      construct(target, args, newTarget) {
-        const first = args[0];
-        if (typeof first === 'number') chargeBin(first * bpe);
-        else if (first && typeof first === 'object' && !(first instanceof OrigAB) && typeof first.length === 'number') {
-          chargeBin(first.length * bpe);
-        }
-        return Reflect.construct(target, args, newTarget);
-      },
-    });
-    Object.defineProperty(globalThis, name, { value: Guarded, writable: false, configurable: false });
-  }
-  if ('SharedArrayBuffer' in globalThis) {
-    try { delete globalThis.SharedArrayBuffer; } catch {}
-  }
-
-  const toolNames = ${JSON.stringify(TOOL_NAMES)};
-  const api = Object.create(null);
-  for (let i = 0; i < toolNames.length; i++) {
-    const name = toolNames[i];
-    api[name] = async function(args) {
-      if (args !== undefined && (typeof args !== 'object' || args === null || Array.isArray(args))) {
-        const err = new TypeError('nsm.' + name + ' expects a plain object of arguments');
-        err.name = 'InvalidArgsError';
-        throw err;
-      }
-      const raw = await _call(name, _stringify(args === undefined ? {} : args));
-      const parsed = _parse(raw);
-      if (parsed && typeof parsed === 'object' && parsed.__nsmErr === true) {
-        const err = new Error(parsed.message || 'Tool call failed');
-        err.name = parsed.name || 'ToolError';
-        err.tool = parsed.tool;
-        err.step = parsed.step;
-        throw err;
-      }
-      return parsed.value;
-    };
-  }
-  Object.freeze(api);
-
-  const fmt = (args) => {
-    const parts = [];
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
-      if (typeof a === 'string') parts.push(a);
-      else {
-        try { parts.push(_stringify(a)); } catch { parts.push(String(a)); }
-      }
-    }
-    return parts.join(' ');
-  };
-
-  const con = Object.freeze({
-    log: (...a) => _log('log', fmt(a)),
-    info: (...a) => _log('info', fmt(a)),
-    warn: (...a) => _log('warn', fmt(a)),
-    error: (...a) => _log('error', fmt(a)),
-  });
-
-  const sleepFn = (ms) => _sleep(Number(ms));
-
-  Object.defineProperty(globalThis, 'nsm', { value: api, writable: false, enumerable: true, configurable: false });
-  Object.defineProperty(globalThis, 'sleep', { value: sleepFn, writable: false, enumerable: true, configurable: false });
-  Object.defineProperty(globalThis, 'console', { value: con, writable: false, enumerable: true, configurable: false });
-
-  Object.defineProperty(globalThis, '__nsmRun', {
-    value: (fn) => {
-      delete globalThis.__nsmRun;
-      return (async () => {
-        const out = await fn();
-        if (out === undefined) return 'null';
-        const serialized = _stringify(out);
-        return serialized === undefined ? 'null' : serialized;
-      })();
-    },
-    writable: false,
-    enumerable: false,
-    configurable: true,
-  });
-})();
-`;
+  return null;
 }
 
 function clampPositiveInt(value: unknown, fallback: number, max: number): number {
@@ -345,21 +266,23 @@ function clampPositiveInt(value: unknown, fallback: number, max: number): number
   return Math.min(max, Math.floor(value));
 }
 
-function formatThrown(vm: QuickJSContext, errHandle: QuickJSHandle): { name: string; message: string; step?: number; tool?: string } {
-  // Temporarily lift memory limit while inspecting a thrown error (e.g. after OOM).
-  vm.runtime.setMemoryLimit(-1);
-  const dumped: unknown = vm.dump(errHandle);
-  if (dumped && typeof dumped === 'object') {
-    const obj = dumped as Record<string, unknown>;
-    return {
-      name: typeof obj.name === 'string' && obj.name ? obj.name : 'Error',
-      message: typeof obj.message === 'string' && obj.message ? obj.message : String(dumped),
-      step: typeof obj.step === 'number' ? obj.step : undefined,
-      tool: typeof obj.tool === 'string' ? obj.tool : undefined,
-    };
-  }
-  return { name: 'Error', message: String(dumped) };
+interface WorkerDonePayload {
+  ok: boolean;
+  resultJson?: string;
+  errorName?: string;
+  error?: string;
+  failedStep?: number;
+  failedTool?: string;
+  rawMessage?: string;
+  jsMs?: number;
+  logs?: string[];
 }
+
+type WorkerMsg =
+  | { type: 'ready' }
+  | { type: 'sleeping'; active: boolean }
+  | { type: 'call'; id: number; tool: string; argsJson: string }
+  | { type: 'done'; outcome: WorkerDonePayload };
 
 export async function runSandboxedScript(
   sessionId: string,
@@ -407,89 +330,91 @@ export async function runSandboxedScript(
     };
   }
 
-  const mod = await loadQuickJs();
-  const rt = mod.newRuntime();
-  rt.setMemoryLimit(limits.memoryLimitBytes);
-  rt.setMaxStackSize(limits.maxStackBytes);
-  const vm = rt.newContext();
+  // Silence unused import warning when only hideMembers/REDACTED are needed directly; keep isSecretName used in tests if needed.
+  void isSecretName;
 
+  const workerPath = resolveWorkerPath();
+  const controlBuf = new SharedArrayBuffer(4);
+  const control = new Int32Array(controlBuf);
   const scriptController = new AbortController();
+
   const completedSteps: ScriptStepLog[] = [];
-  const inFlight = new Map<
-    number,
-    { step: number; tool: string; args: string; startedAt: number; deferred: QuickJSDeferredPromise }
-  >();
-  const activeTimers = new Map<
-    number,
-    { timer: ReturnType<typeof setTimeout>; deferred: QuickJSDeferredPromise }
-  >();
-  const unsettledDeferreds = new Set<QuickJSDeferredPromise>();
-  const trackDeferred = (deferred: QuickJSDeferredPromise) => {
-    unsettledDeferreds.add(deferred);
-    return deferred;
-  };
-  const logs: string[] = [];
-  let logBytes = 0;
+  const inFlight = new Map<number, { step: number; tool: string; args: string }>();
   let callCount = 0;
-  let timerSeq = 0;
-  let totalSleepMs = 0;
-  let activeJsMs = 0;
-  let sliceStart = 0;
-  let inJs = false;
-  let timedOut = false;
-  let disposed = false;
-  const state: {
-    hardStop: FailedStep | null;
-    lastToolError: FailedStep | null;
-    lastResponse: LastResponseSummary | null;
-  } = {
-    hardStop: null,
-    lastToolError: null,
-    lastResponse: null,
+  let lastToolError: FailedStep | null = null;
+  let lastResponse: LastResponseSummary | null = null;
+  let settled = false;
+  let workerReady = false;
+  let workerSleeping = false;
+
+  // Dual script timers on the main thread (neither counts browser/human approval waits while inFlight.size > 0):
+  // 1) Active JS watchdog: counts time when worker is neither awaiting tools nor sleeping.
+  // 2) Non-tool wall timer: counts ALL time when no browser tool call is in flight (catches sleep(0) / IPC loops).
+  const activeJsBudgetMs = jsTimeoutMs + 250;
+  let activeJsRemainingMs = activeJsBudgetMs;
+  let activeJsStartedAt = 0;
+  let activeJsTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const nonToolBudgetMs = jsTimeoutMs + limits.maxTotalSleepMs;
+  let nonToolRemainingMs = nonToolBudgetMs;
+  let nonToolStartedAt = 0;
+  let nonToolTimer: ReturnType<typeof setTimeout> | null = null;
+  let startupTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const pauseActiveJsTimer = () => {
+    if (activeJsTimer !== null) {
+      clearTimeout(activeJsTimer);
+      activeJsTimer = null;
+      activeJsRemainingMs = Math.max(0, activeJsRemainingMs - (Date.now() - activeJsStartedAt));
+    }
   };
 
-  let wakeResolve: (() => void) | null = null;
-  const wake = () => {
-    const fn = wakeResolve;
-    wakeResolve = null;
-    fn?.();
+  const pauseNonToolTimer = () => {
+    if (nonToolTimer !== null) {
+      clearTimeout(nonToolTimer);
+      nonToolTimer = null;
+      nonToolRemainingMs = Math.max(0, nonToolRemainingMs - (Date.now() - nonToolStartedAt));
+    }
   };
-  const waitForWake = () =>
-    new Promise<void>((resolve) => {
-      wakeResolve = resolve;
+
+  let worker: Worker;
+  try {
+    worker = new Worker(workerPath, {
+      execArgv: [],
+      workerData: {
+        code,
+        toolNames: TOOL_NAMES,
+        jsTimeoutMs,
+        memoryLimitBytes: limits.memoryLimitBytes,
+        maxStackBytes: limits.maxStackBytes,
+        maxResultBytes: limits.maxResultBytes,
+        maxLogLines: limits.maxLogLines,
+        maxLogBytes: limits.maxLogBytes,
+        maxSleepMs: limits.maxSleepMs,
+        maxTotalSleepMs: limits.maxTotalSleepMs,
+        maxSleepCalls: limits.maxSleepCalls,
+        controlBuf,
+      },
     });
+  } catch (err) {
+    return {
+      ok: false,
+      error: `SandboxError: Failed to start script worker: ${err instanceof Error ? err.message : String(err)}`,
+      errorName: 'SandboxError',
+      completedSteps: [],
+      calls: 0,
+      jsMs: 0,
+      wallMs: Date.now() - wallStart,
+    };
+  }
 
-  const onOuterAbort = () => {
-    scriptController.abort(options.signal?.reason ?? 'client-cancelled');
-    wake();
-  };
-  options.signal?.addEventListener('abort', onOuterAbort, { once: true });
-
-  rt.setInterruptHandler(() => {
-    if (scriptController.signal.aborted || state.hardStop) return true;
-    if (inJs && activeJsMs + (Date.now() - sliceStart) > jsTimeoutMs) {
-      timedOut = true;
-      return true;
-    }
-    return false;
-  });
-
-  const runJsSlice = <T>(act: () => T): T => {
-    sliceStart = Date.now();
-    inJs = true;
-    try {
-      return act();
-    } finally {
-      inJs = false;
-      activeJsMs += Date.now() - sliceStart;
-    }
-  };
-
-  const fail = (
+  const buildFailure = (
     errorName: string,
     error: string,
     failedStep?: FailedStep,
-    includeInFlight = false
+    includeInFlight = false,
+    jsMs = 0,
+    logs?: string[]
   ): ScriptFailure => {
     const inFlightSteps: InFlightStep[] = includeInFlight
       ? [...inFlight.values()].map(({ step, tool, args }) => ({
@@ -506,350 +431,357 @@ export async function runSandboxedScript(
       ...(failedStep ? { failedStep } : {}),
       completedSteps,
       ...(inFlightSteps.length > 0 ? { inFlightSteps } : {}),
-      ...(state.lastResponse ? { lastResponse: state.lastResponse } : {}),
+      ...(lastResponse ? { lastResponse } : {}),
       calls: callCount,
-      jsMs: activeJsMs,
+      jsMs,
       wallMs: Date.now() - wallStart,
-      ...(logs.length > 0 ? { logs } : {}),
+      ...(logs && logs.length > 0 ? { logs } : {}),
     };
   };
 
-  const resolveDeferredJson = (deferred: QuickJSDeferredPromise, payload: unknown) => {
-    if (disposed || !unsettledDeferreds.delete(deferred)) return;
-    let json: string;
-    try {
-      json = JSON.stringify(payload);
-    } catch {
-      json = JSON.stringify({ __nsmErr: true, name: 'Error', message: 'Failed to serialize tool response' });
-    }
-    const handle = vm.newString(json);
-    try {
-      deferred.resolve(handle);
-    } finally {
-      handle.dispose();
-    }
-  };
-
-  let scriptPromise: QuickJSHandle | null = null;
-  try {
-    const callFn = vm.newFunction('__nsmCall', (toolHandle, argsJsonHandle) => {
-      const tool = vm.getString(toolHandle);
-      const argsJson = vm.getString(argsJsonHandle);
-      const deferred = trackDeferred(vm.newPromise());
-
-      const rejectImmediate = (name: string, message: string, step?: number) => {
-        resolveDeferredJson(deferred, { __nsmErr: true, name, message, tool, step });
-        return deferred.handle;
-      };
-
-      if (scriptController.signal.aborted || state.hardStop) {
-        return rejectImmediate('CancelledError', 'Script execution was cancelled');
-      }
-      if (!isToolName(tool)) {
-        return rejectImmediate('UnknownToolError', `Unknown tool: ${tool}`);
-      }
-      if (callCount >= maxCalls) {
-        return rejectImmediate(
-          'LimitError',
-          `Script exceeded the maximum of ${maxCalls} tool calls`
-        );
-      }
-      if (inFlight.size >= limits.maxConcurrentCalls) {
-        return rejectImmediate(
-          'LimitError',
-          `Script exceeded the maximum of ${limits.maxConcurrentCalls} concurrent tool calls`
-        );
-      }
-
-      let parsedArgs: Args;
-      try {
-        const raw: unknown = JSON.parse(argsJson || '{}');
-        if (!isObject(raw)) return rejectImmediate('InvalidArgsError', `nsm.${tool} arguments must be a JSON object`);
-        const { sessionId: _claimed, ...clean } = raw;
-        parsedArgs = clean;
-      } catch (err) {
-        return rejectImmediate('InvalidArgsError', `Invalid JSON arguments for ${tool}: ${(err as Error).message}`);
-      }
-
-      const step = ++callCount;
-      const argsSummary = summarizeArgs(parsedArgs);
-      const startedAt = Date.now();
-      inFlight.set(step, { step, tool, args: argsSummary, startedAt, deferred });
-
-      callTool(sessionId, tool, parsedArgs, { signal: scriptController.signal }).then(
-        (res) => {
-          inFlight.delete(step);
-          const durationMs = Date.now() - startedAt;
-          const handlerErr = resultError(res);
-          if (handlerErr !== null) {
-            const errorName = 'ToolError';
-            completedSteps.push({ step, tool, args: argsSummary, status: 'error', durationMs, error: handlerErr, errorName });
-            const info: FailedStep = { step, tool, args: argsSummary, error: handlerErr, errorName };
-            state.lastToolError = info;
-            resolveDeferredJson(deferred, { __nsmErr: true, name: errorName, message: handlerErr, tool, step });
-            wake();
-            return;
-          }
-          completedSteps.push({ step, tool, args: argsSummary, status: 'ok', durationMs });
-          if (disposed || state.hardStop) {
-            wake();
-            return;
-          }
-          const sanitized = stripLargeImages(res);
-          state.lastResponse = {
-            step,
-            tool,
-            shape: describeShape(sanitized),
-            preview: summarizeResponsePreview(sanitized),
-          };
-          resolveDeferredJson(deferred, { value: sanitized });
-          wake();
-        },
-        (err: unknown) => {
-          inFlight.delete(step);
-          const durationMs = Date.now() - startedAt;
-          const errorName = err instanceof Error && err.name ? err.name : 'Error';
-          const message = err instanceof Error ? err.message : String(err);
-          const cancelled = errorName === 'CancelledError' || scriptController.signal.aborted;
-          completedSteps.push({
-            step,
-            tool,
-            args: argsSummary,
-            status: cancelled ? 'cancelled' : 'error',
-            durationMs,
-            error: message,
-            errorName,
-          });
-          const info: FailedStep = { step, tool, args: argsSummary, error: message, errorName };
-          state.lastToolError = info;
-          if (isHardStopError(errorName, message)) {
-            if (!state.hardStop) state.hardStop = info;
-            scriptController.abort(errorName);
-            wake();
-            return;
-          }
-          resolveDeferredJson(deferred, { __nsmErr: true, name: errorName, message, tool, step });
-          wake();
-        }
+  return await new Promise<ScriptOutcome>((resolve) => {
+    const finish = (outcome: ScriptOutcome, ctrlCode?: number) => {
+      if (settled) return;
+      settled = true;
+      if (ctrlCode !== undefined) Atomics.store(control, 0, ctrlCode);
+      if (startupTimer !== null) clearTimeout(startupTimer);
+      pauseActiveJsTimer();
+      pauseNonToolTimer();
+      options.signal?.removeEventListener('abort', onOuterAbort);
+      scriptController.abort(ctrlCode === CTRL_HARD_STOP ? 'hard-stop' : 'script-ended');
+      // Always await worker.terminate() so zero worker threads leak after runSandboxedScript resolves.
+      worker.terminate().then(
+        () => resolve(outcome),
+        () => resolve(outcome)
       );
+    };
 
-      return deferred.handle;
-    });
-
-    const sleepFn = vm.newFunction('__nsmSleep', (msHandle) => {
-      const ms = vm.getNumber(msHandle);
-      const deferred = trackDeferred(vm.newPromise());
-      if (!Number.isFinite(ms) || ms < 0) {
-        unsettledDeferreds.delete(deferred);
-        const err = vm.newError('sleep(ms) expects a non-negative number');
-        deferred.reject(err);
-        err.dispose();
-        return deferred.handle;
-      }
-      if (ms > limits.maxSleepMs || totalSleepMs + ms > limits.maxTotalSleepMs) {
-        unsettledDeferreds.delete(deferred);
-        const err = vm.newError(
-          `sleep(${ms}) exceeds limit (max ${limits.maxSleepMs}ms per call, ${limits.maxTotalSleepMs}ms total)`
-        );
-        deferred.reject(err);
-        err.dispose();
-        return deferred.handle;
-      }
-      totalSleepMs += ms;
-      const id = ++timerSeq;
-      const timer = setTimeout(() => {
-        activeTimers.delete(id);
-        if (!disposed && unsettledDeferreds.delete(deferred)) deferred.resolve(vm.undefined);
-        wake();
-      }, ms);
-      activeTimers.set(id, { timer, deferred });
-      return deferred.handle;
-    });
-
-    const logFn = vm.newFunction('__nsmLog', (levelHandle, textHandle) => {
-      if (logs.length >= limits.maxLogLines || logBytes >= limits.maxLogBytes) return;
-      const level = vm.getString(levelHandle);
-      const text = vm.getString(textHandle);
-      const line = level === 'log' ? text : `[${level}] ${text}`;
-      const bytes = Buffer.byteLength(line, 'utf8');
-      if (logBytes + bytes > limits.maxLogBytes) {
-        const room = Math.max(0, limits.maxLogBytes - logBytes);
-        if (room > 16) logs.push(`${line.slice(0, room - 3)}...`);
-        logBytes = limits.maxLogBytes;
+    const syncTimers = () => {
+      if (settled || !workerReady) return;
+      if (inFlight.size > 0) {
+        pauseActiveJsTimer();
+        pauseNonToolTimer();
         return;
       }
-      logs.push(line);
-      logBytes += bytes;
-    });
-
-    vm.setProp(vm.global, '__nsmCall', callFn);
-    vm.setProp(vm.global, '__nsmSleep', sleepFn);
-    vm.setProp(vm.global, '__nsmLog', logFn);
-    callFn.dispose();
-    sleepFn.dispose();
-    logFn.dispose();
-
-    const boot = runJsSlice(() => vm.evalCode(buildBootstrap(limits.memoryLimitBytes), 'nsm-bootstrap.js'));
-    if (boot.error) {
-      const info = formatThrown(vm, boot.error);
-      boot.error.dispose();
-      return fail(info.name, `Sandbox bootstrap failed: ${info.message}`);
-    }
-    boot.value.dispose();
-
-    const wrapped = `__nsmRun(async () => {\n${code}\n})`;
-    const evalRes = runJsSlice(() => vm.evalCode(wrapped, 'run_script.js'));
-    if (evalRes.error) {
-      const info = formatThrown(vm, evalRes.error);
-      evalRes.error.dispose();
-      if (timedOut) {
-        return fail('TimeoutError', `Script JS execution exceeded ${jsTimeoutMs}ms CPU limit.`);
-      }
-      return fail(info.name, `${info.name}: ${info.message}`);
-    }
-    scriptPromise = evalRes.value;
-
-    // Event-driven pump loop: drains QuickJS microtasks and awaits host tool promises without burning JS CPU budget.
-    for (;;) {
-      const pendingRes = runJsSlice(() => rt.executePendingJobs(-1));
-      if (pendingRes.error) {
-        const info = formatThrown(vm, pendingRes.error);
-        pendingRes.error.dispose();
-        if (state.hardStop) {
-          return fail(
-            state.hardStop.errorName,
-            `Step ${state.hardStop.step} (${state.hardStop.tool}) stopped script: ${state.hardStop.error}`,
-            state.hardStop,
-            true
+      if (workerSleeping) {
+        pauseActiveJsTimer();
+      } else if (activeJsTimer === null) {
+        if (activeJsRemainingMs <= 0) {
+          finish(
+            buildFailure('TimeoutError', `TimeoutError: Script JS execution exceeded ${jsTimeoutMs}ms CPU limit.`, undefined, false, jsTimeoutMs),
+            CTRL_TIMEOUT
           );
+          return;
         }
-        if (options.signal?.aborted) {
-          return fail('CancelledError', 'CancelledError: Script execution was cancelled.', undefined, true);
+        activeJsStartedAt = Date.now();
+        activeJsTimer = setTimeout(() => {
+          activeJsTimer = null;
+          activeJsRemainingMs = 0;
+          finish(
+            buildFailure('TimeoutError', `TimeoutError: Script JS execution exceeded ${jsTimeoutMs}ms CPU limit.`, undefined, false, jsTimeoutMs),
+            CTRL_TIMEOUT
+          );
+        }, activeJsRemainingMs);
+      }
+      if (nonToolTimer === null) {
+        if (nonToolRemainingMs <= 0) {
+          finish(
+            buildFailure(
+              'TimeoutError',
+              `TimeoutError: Script exceeded ${nonToolBudgetMs}ms non-browser execution limit.`,
+              undefined,
+              false,
+              jsTimeoutMs
+            ),
+            CTRL_TIMEOUT
+          );
+          return;
         }
-        if (timedOut) {
-          return fail('TimeoutError', `TimeoutError: Script JS execution exceeded ${jsTimeoutMs}ms CPU limit.`, undefined, true);
+        nonToolStartedAt = Date.now();
+        nonToolTimer = setTimeout(() => {
+          nonToolTimer = null;
+          nonToolRemainingMs = 0;
+          finish(
+            buildFailure(
+              'TimeoutError',
+              `TimeoutError: Script exceeded ${nonToolBudgetMs}ms non-browser execution limit.`,
+              undefined,
+              false,
+              jsTimeoutMs
+            ),
+            CTRL_TIMEOUT
+          );
+        }, nonToolRemainingMs);
+      }
+    };
+
+    const onOuterAbort = () => {
+      finish(
+        buildFailure('CancelledError', 'CancelledError: Script execution was cancelled.', undefined, inFlight.size > 0),
+        CTRL_CANCELLED
+      );
+    };
+    options.signal?.addEventListener('abort', onOuterAbort, { once: true });
+
+    startupTimer = setTimeout(() => {
+      finish(
+        buildFailure('TimeoutError', 'TimeoutError: Sandbox worker timed out during startup.', undefined, false),
+        CTRL_TIMEOUT
+      );
+    }, WORKER_STARTUP_TIMEOUT_MS);
+
+    const postResult = (id: number, payload: unknown) => {
+      if (settled || Atomics.load(control, 0) !== CTRL_RUNNING) return;
+      let payloadJson: string;
+      try {
+        payloadJson = JSON.stringify(payload);
+      } catch {
+        payloadJson = JSON.stringify({ __nsmErr: true, name: 'Error', message: 'Failed to serialize tool response' });
+      }
+      try {
+        worker.postMessage({ type: 'call_result', id, payloadJson });
+      } catch {
+        // Worker already terminated.
+      }
+    };
+
+    worker.on('message', (msg: WorkerMsg) => {
+      if (settled) return;
+
+      if (msg.type === 'ready') {
+        if (startupTimer !== null) {
+          clearTimeout(startupTimer);
+          startupTimer = null;
         }
-        const isOom = /out of memory/i.test(info.message);
-        return fail(
-          isOom ? 'MemoryLimitError' : info.name,
-          isOom
-            ? `MemoryLimitError: Script exceeded the ${Math.round(limits.memoryLimitBytes / (1024 * 1024))} MB memory limit.`
-            : `${info.name}: ${info.message}`,
-          undefined,
-          true
-        );
+        workerReady = true;
+        syncTimers();
+        return;
       }
 
-      if (state.hardStop) {
-        return fail(
-          state.hardStop.errorName,
-          `Step ${state.hardStop.step} (${state.hardStop.tool}) stopped script: ${state.hardStop.error}`,
-          state.hardStop,
-          true
-        );
-      }
-      if (options.signal?.aborted) {
-        return fail('CancelledError', 'CancelledError: Script execution was cancelled.', undefined, true);
-      }
-      if (timedOut) {
-        return fail('TimeoutError', `TimeoutError: Script JS execution exceeded ${jsTimeoutMs}ms CPU limit.`, undefined, true);
+      if (msg.type === 'sleeping') {
+        workerSleeping = msg.active;
+        syncTimers();
+        return;
       }
 
-      const promiseState = vm.getPromiseState(scriptPromise);
-      if (promiseState.type === 'fulfilled') {
-        let jsonStr: string;
+      if (msg.type === 'call') {
+        const { id, tool, argsJson } = msg;
+        if (Atomics.load(control, 0) !== CTRL_RUNNING) return;
+        if (!isToolName(tool)) {
+          postResult(id, { __nsmErr: true, name: 'UnknownToolError', message: `Unknown tool: ${tool}`, tool });
+          return;
+        }
+        if (callCount >= maxCalls) {
+          postResult(id, { __nsmErr: true, name: 'LimitError', message: `Script exceeded the maximum of ${maxCalls} tool calls`, tool });
+          return;
+        }
+        if (inFlight.size >= limits.maxConcurrentCalls) {
+          postResult(id, {
+            __nsmErr: true,
+            name: 'LimitError',
+            message: `Script exceeded the maximum of ${limits.maxConcurrentCalls} concurrent tool calls`,
+            tool,
+          });
+          return;
+        }
+
+        let parsedArgs: Args;
         try {
-          jsonStr = vm.getString(promiseState.value);
-        } finally {
-          promiseState.value.dispose();
+          const raw: unknown = JSON.parse(argsJson || '{}');
+          if (!isObject(raw)) {
+            postResult(id, { __nsmErr: true, name: 'InvalidArgsError', message: `nsm.${tool} arguments must be a JSON object`, tool });
+            return;
+          }
+          const { sessionId: _claimed, ...clean } = raw;
+          parsedArgs = clean;
+        } catch (err) {
+          postResult(id, {
+            __nsmErr: true,
+            name: 'InvalidArgsError',
+            message: `Invalid JSON arguments for ${tool}: ${(err as Error).message}`,
+            tool,
+          });
+          return;
         }
-        const resultBytes = Buffer.byteLength(jsonStr, 'utf8');
-        if (resultBytes > limits.maxResultBytes) {
-          return fail(
-            'TooLargeError',
-            `TooLargeError: Script return value is ${resultBytes} bytes, limit is ${limits.maxResultBytes} bytes. Filter or summarize the data inside the script before returning.`
-          );
-        }
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(jsonStr);
-        } catch {
-          parsed = jsonStr;
-        }
-        return {
-          ok: true,
-          result: parsed,
-          calls: callCount,
-          jsMs: activeJsMs,
-          wallMs: Date.now() - wallStart,
-          ...(logs.length > 0 ? { logs } : {}),
-        };
+
+        const step = ++callCount;
+        const argsSummary = summarizeArgs(tool, parsedArgs);
+        const startedAt = Date.now();
+        inFlight.set(step, { step, tool, args: argsSummary });
+        syncTimers();
+
+        callTool(sessionId, tool, parsedArgs, { signal: scriptController.signal }).then(
+          (res) => {
+            inFlight.delete(step);
+            const durationMs = Date.now() - startedAt;
+            if (settled) return;
+
+            const nestedHardStop = findHardStopInResult(tool, res);
+            if (nestedHardStop) {
+              const info: FailedStep = {
+                step,
+                tool,
+                args: argsSummary,
+                error: nestedHardStop.message,
+                errorName: nestedHardStop.errorName,
+              };
+              completedSteps.push({
+                step,
+                tool,
+                args: argsSummary,
+                status: nestedHardStop.errorName === 'CancelledError' ? 'cancelled' : 'error',
+                durationMs,
+                error: nestedHardStop.message,
+                errorName: nestedHardStop.errorName,
+              });
+              finish(
+                buildFailure(
+                  nestedHardStop.errorName,
+                  `Step ${step} (${tool}) stopped script: ${nestedHardStop.message}`,
+                  info,
+                  inFlight.size > 0
+                ),
+                CTRL_HARD_STOP
+              );
+              return;
+            }
+
+            const handlerErr = resultError(res);
+            if (handlerErr !== null) {
+              const errorName = 'ToolError';
+              completedSteps.push({ step, tool, args: argsSummary, status: 'error', durationMs, error: handlerErr, errorName });
+              lastToolError = { step, tool, args: argsSummary, error: handlerErr, errorName };
+              postResult(id, { __nsmErr: true, name: errorName, message: handlerErr, tool, step });
+              syncTimers();
+              return;
+            }
+
+            completedSteps.push({ step, tool, args: argsSummary, status: 'ok', durationMs });
+            const sanitized = stripLargeImages(res);
+            lastResponse = {
+              step,
+              tool,
+              shape: describeShape(sanitized),
+              preview: summarizeResponsePreview(tool, sanitized),
+            };
+            postResult(id, { value: sanitized });
+            syncTimers();
+          },
+          (err: unknown) => {
+            inFlight.delete(step);
+            const durationMs = Date.now() - startedAt;
+            if (settled) return;
+
+            const errorName = err instanceof Error && err.name ? err.name : 'Error';
+            const message = err instanceof Error ? err.message : String(err);
+            const hardStopKind = hardStopErrorName(errorName, message);
+            const cancelled = hardStopKind === 'CancelledError' || scriptController.signal.aborted;
+            completedSteps.push({
+              step,
+              tool,
+              args: argsSummary,
+              status: cancelled ? 'cancelled' : 'error',
+              durationMs,
+              error: message,
+              errorName: hardStopKind ?? errorName,
+            });
+            const info: FailedStep = { step, tool, args: argsSummary, error: message, errorName: hardStopKind ?? errorName };
+            lastToolError = info;
+
+            if (hardStopKind) {
+              finish(
+                buildFailure(
+                  hardStopKind,
+                  `Step ${step} (${tool}) stopped script: ${message}`,
+                  info,
+                  inFlight.size > 0
+                ),
+                CTRL_HARD_STOP
+              );
+              return;
+            }
+            postResult(id, { __nsmErr: true, name: errorName, message, tool, step });
+            syncTimers();
+          }
+        );
+        return;
       }
 
-      if (promiseState.type === 'rejected') {
-        const info = formatThrown(vm, promiseState.error);
-        promiseState.error.dispose();
-        const isOom = /out of memory/i.test(info.message);
-        const isInterrupted = /interrupted/i.test(info.message);
-        if (timedOut || (isInterrupted && activeJsMs >= jsTimeoutMs)) {
-          return fail('TimeoutError', `TimeoutError: Script JS execution exceeded ${jsTimeoutMs}ms CPU limit.`, undefined, true);
+      if (msg.type === 'done') {
+        const w = msg.outcome;
+        if (w.ok) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(w.resultJson ?? 'null');
+          } catch {
+            parsed = w.resultJson ?? null;
+          }
+          finish({
+            ok: true,
+            result: parsed,
+            calls: callCount,
+            jsMs: w.jsMs ?? 0,
+            wallMs: Date.now() - wallStart,
+            ...(w.logs && w.logs.length > 0 ? { logs: w.logs } : {}),
+          });
+          return;
         }
-        if (isOom) {
-          return fail(
-            'MemoryLimitError',
-            `MemoryLimitError: Script exceeded the ${Math.round(limits.memoryLimitBytes / (1024 * 1024))} MB memory limit.`,
-            undefined,
-            true
-          );
-        }
+
         const matchedStep =
-          info.step !== undefined
-            ? completedSteps.find((s) => s.step === info.step)
-            : state.lastToolError && state.lastToolError.error === info.message
-              ? state.lastToolError
+          w.failedStep !== undefined
+            ? completedSteps.find((s) => s.step === w.failedStep)
+            : lastToolError && (lastToolError.error === w.rawMessage || lastToolError.error === w.error)
+              ? lastToolError
               : undefined;
         const failedStep: FailedStep | undefined = matchedStep
           ? {
               step: matchedStep.step,
               tool: matchedStep.tool,
               args: matchedStep.args,
-              error: matchedStep.error ?? info.message,
-              errorName: matchedStep.errorName ?? info.name,
+              error: matchedStep.error ?? w.rawMessage ?? w.error ?? 'Tool failed',
+              errorName: matchedStep.errorName ?? w.errorName ?? 'Error',
             }
           : undefined;
         const summary = failedStep
           ? `Step ${failedStep.step} (${failedStep.tool}) failed: ${failedStep.error}`
-          : `${info.name}: ${info.message}`;
-        return fail(failedStep?.errorName ?? info.name, summary, failedStep, inFlight.size > 0);
-      }
-
-      // Still pending: if nothing on the host can wake us, the script deadlocked on an unresolved Promise.
-      if (inFlight.size === 0 && activeTimers.size === 0) {
-        return fail(
-          'ScriptError',
-          'ScriptError: Script finished without settling its result promise (unresolved Promise with no pending tool calls or timers).'
+          : (w.error ?? 'Script failed');
+        finish(
+          buildFailure(
+            failedStep?.errorName ?? w.errorName ?? 'Error',
+            summary,
+            failedStep,
+            inFlight.size > 0,
+            w.jsMs ?? 0,
+            w.logs
+          )
         );
       }
+    });
 
-      await waitForWake();
-    }
-  } finally {
-    disposed = true;
-    options.signal?.removeEventListener('abort', onOuterAbort);
-    scriptController.abort('script-ended');
-    for (const { timer } of activeTimers.values()) {
-      clearTimeout(timer);
-    }
-    activeTimers.clear();
-    inFlight.clear();
-    for (const deferred of unsettledDeferreds) {
-      deferred.dispose();
-    }
-    unsettledDeferreds.clear();
-    scriptPromise?.dispose();
-    rt.setMemoryLimit(-1);
-    rt.removeInterruptHandler();
-    vm.dispose();
-    rt.dispose();
-  }
+    worker.on('error', (err) => {
+      if (settled) return;
+      const message = err instanceof Error ? err.message : String(err);
+      const isOom = /out of memory|memory/i.test(message);
+      finish(
+        buildFailure(
+          isOom ? 'MemoryLimitError' : 'SandboxError',
+          isOom ? `MemoryLimitError: ${message}` : `SandboxError: ${message}`,
+          undefined,
+          inFlight.size > 0
+        )
+      );
+    });
+
+    worker.on('exit', (exitCode) => {
+      if (settled) return;
+      finish(
+        buildFailure(
+          'SandboxError',
+          `SandboxError: Script worker exited unexpectedly (code ${exitCode}).`,
+          undefined,
+          inFlight.size > 0
+        )
+      );
+    });
+  });
 }

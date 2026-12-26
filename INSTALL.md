@@ -93,7 +93,7 @@ Enable it by adding `--code-mode` to the server arguments or setting `NSM_CODE_M
 }
 ```
 
-When enabled, the server exposes three tools (`search_tools`, `run_script`, `screenshot`). Scripts run in a QuickJS WASM sandbox with no filesystem, network, `process`, or environment access, and every `nsm.<tool>(args)` call routes through the same hub guards, tab-group confinement, blocked-site rules, approval prompts, and Emergency Stop as ordinary tool calls.
+When enabled, the server exposes three tools (`search_tools`, `run_script`, `screenshot`). Passing `--code-mode` to a stdio client affects only that client's session (shared HTTP `/mcp` stays in standard 48-tool mode unless started explicitly with `not-simple-mcp --hub-only --code-mode`). Scripts run in an isolated QuickJS WASM worker thread with capped WASM linear memory and no filesystem, network, `process`, or environment access, and every `nsm.<tool>(args)` call routes through the same hub guards, tab-group confinement, blocked-site rules, approval prompts, and Emergency Stop as ordinary tool calls.
 
 - **When it helps:** MCP clients that eagerly send all 48 tool schemas on every turn, and multi-step chains, conditional loops, or filtering large pages inside one script.
 - **When it helps less:** MCP clients that defer/lazy-load tool schemas on demand (where standard mode already sends only selected schemas).

@@ -634,3 +634,347 @@ describe('limits and cancellation', () => {
     assert.equal(cancel.reason, 'client-cancelled');
   });
 });
+
+describe('worker isolation, adversarial sandbox regressions, and hub stability', () => {
+  test('thrown objects with infinite or OOM getters respect CPU and WASM memory limits without hanging', async () => {
+    const t0 = Date.now();
+    const hangOut = await runSandboxedScript(
+      's1',
+      'throw { get message() { while (true) {} } };',
+      async () => ({}),
+      { timeoutMs: 150, limits: { jsTimeoutMs: 150, maxJsTimeoutMs: 300 } }
+    );
+    assert.equal(hangOut.ok, false);
+    assert.ok(Date.now() - t0 < 2000, `getter throw took too long: ${Date.now() - t0}ms`);
+
+    const proxyHang = await runSandboxedScript(
+      's1',
+      'throw new Proxy({}, { getOwnPropertyDescriptor() { while (true) {} } });',
+      async () => ({}),
+      { timeoutMs: 150, limits: { jsTimeoutMs: 150, maxJsTimeoutMs: 300 } }
+    );
+    assert.equal(proxyHang.ok, false);
+    if (!proxyHang.ok) assert.equal(proxyHang.errorName, 'TimeoutError');
+
+    const oomGetter = await runSandboxedScript(
+      's1',
+      'throw { get message() { const a = []; for (let i = 0; i < 64; i++) a.push("x".repeat(1024 * 1024)); return String(a.length); } };',
+      async () => ({}),
+      { timeoutMs: 1500, limits: { memoryLimitBytes: 8 * 1024 * 1024 } }
+    );
+    assert.equal(oomGetter.ok, false);
+    if (!oomGetter.ok) assert.notEqual(oomGetter.error, 'Error: 64');
+  });
+
+  test('code is compiled via AsyncFunction so wrapper syntax breakout cannot hang or double-dispose handles', async () => {
+    const breakoutHang = await runSandboxedScript(
+      's1',
+      '}); ((_) => Promise.resolve({ toString() { while (true) {} } }))(function() {',
+      async () => ({}),
+      { timeoutMs: 150, limits: { jsTimeoutMs: 150, maxJsTimeoutMs: 300 } }
+    );
+    assert.equal(breakoutHang.ok, false);
+    if (!breakoutHang.ok) assert.equal(breakoutHang.errorName, 'SyntaxError');
+
+    const breakoutNonPromise = await runSandboxedScript(
+      's1',
+      '}); ((_) => 42)(function() {',
+      async () => ({}),
+      { timeoutMs: 300 }
+    );
+    assert.equal(breakoutNonPromise.ok, false);
+    if (!breakoutNonPromise.ok) assert.equal(breakoutNonPromise.errorName, 'SyntaxError');
+  });
+
+  test('infinite microtask loop returns clean TimeoutError without aborting WASM or poisoning subsequent runs', async () => {
+    const out = await runSandboxedScript(
+      's1',
+      'function s() { return Promise.resolve().then(s); } return await s();',
+      async () => ({}),
+      { timeoutMs: 150, limits: { jsTimeoutMs: 150, maxJsTimeoutMs: 300 } }
+    );
+    assert.equal(out.ok, false);
+    if (!out.ok) assert.equal(out.errorName, 'TimeoutError');
+
+    const recovery = await runSandboxedScript('s1', 'return 1 + 1;', async () => ({}));
+    assert.equal(recovery.ok, true);
+    if (recovery.ok) assert.equal(recovery.result, 2);
+  });
+
+  test('WASM linear memory maximum blocks ArrayBuffer.prototype.constructor and ArrayBuffer.prototype.slice bypasses', async () => {
+    const rawAb = await runSandboxedScript(
+      's1',
+      'const RawAB = ArrayBuffer.prototype.constructor; const a = []; for (let i = 0; i < 32; i++) a.push(new RawAB(1024 * 1024)); return a.length;',
+      async () => ({}),
+      { limits: { memoryLimitBytes: 8 * 1024 * 1024 } }
+    );
+    assert.equal(rawAb.ok, false);
+    if (!rawAb.ok) assert.equal(rawAb.errorName, 'MemoryLimitError');
+
+    const sliceBypass = await runSandboxedScript(
+      's1',
+      'const b = new ArrayBuffer(2 * 1024 * 1024); const a = []; for (let i = 0; i < 10; i++) a.push(b.slice(0)); return a.length;',
+      async () => ({}),
+      { limits: { memoryLimitBytes: 8 * 1024 * 1024 } }
+    );
+    assert.equal(sliceBypass.ok, false);
+    if (!sliceBypass.ok) assert.equal(sliceBypass.errorName, 'MemoryLimitError');
+  });
+
+  test('infinite sleep(0) loop hits script limits instead of running indefinitely', async () => {
+    const t0 = Date.now();
+    const out = await runSandboxedScript('s1', 'while (true) { await sleep(0); }', async () => ({}), {
+      timeoutMs: 100,
+      limits: { jsTimeoutMs: 100, maxJsTimeoutMs: 200, maxSleepMs: 200, maxTotalSleepMs: 300 },
+    });
+    assert.equal(out.ok, false);
+    assert.ok(Date.now() - t0 < 2000, `sleep(0) loop took too long: ${Date.now() - t0}ms`);
+  });
+
+  test('multi-byte UTF-8 console.log strictly obeys maxLogBytes', async () => {
+    for (const sample of ['🚀', 'Я']) {
+      const out = await runSandboxedScript('s1', `console.log(${JSON.stringify(sample)}.repeat(6000)); return "ok";`, async () => ({}), {
+        limits: { maxLogBytes: 8192 },
+      });
+      assert.equal(out.ok, true);
+      const totalBytes = Buffer.byteLength((out.logs ?? []).join(''), 'utf8');
+      assert.ok(totalBytes <= 8192, `Log exceeded 8192 UTF-8 bytes for ${sample}: got ${totalBytes}`);
+    }
+  });
+
+  test('Promise.all sibling continuation does not run after hardStop is set', async () => {
+    const out = await runSandboxedScript(
+      's1',
+      `
+        const p1 = nsm.get_page_text({ tabId: 1 }).then(() => { console.log('RAN_AFTER_DENY'); });
+        const p2 = nsm.computer({ tabId: 1, action: 'left_click', ref: 'ref_1' });
+        await Promise.all([p1, p2]);
+        return 'ok';
+      `,
+      async (_s, tool) => {
+        await sleep(20);
+        if (tool === 'get_page_text') return { text: 'ok' };
+        throw new NsmError('PERMISSION_DENIED', "PermissionDeniedError: User denied 'computer'");
+      }
+    );
+    assert.equal(out.ok, false);
+    if (!out.ok) assert.equal(out.errorName, 'PermissionDeniedError');
+    assert.equal(Boolean(out.logs?.includes('RAN_AFTER_DENY')), false);
+  });
+
+  test('screenshot and run_script errors always include UNTRUSTED_NOTE and reject non-string code', async () => {
+    const rpc = new RpcServer(async () => {
+      throw new Error('Error on page "INJECTED_TEXT"');
+    }, { codeMode: true });
+
+    const shotErr = await callMcp(rpc, 'screenshot', { tabId: 1 });
+    assert.equal(shotErr.isError, true);
+    assert.match(shotErr.content.map((c) => c.text ?? '').join('\n'), /Data from web pages/);
+
+    const scriptErr = await callMcp(rpc, 'run_script', { code: 'throw new Error("page text");' });
+    assert.equal(scriptErr.isError, true);
+    assert.match(scriptErr.content.map((c) => c.text ?? '').join('\n'), /Data from web pages/);
+
+    const nonString = await callMcp(rpc, 'run_script', { code: 123 as unknown as string });
+    assert.equal(nonString.isError, true);
+    assert.equal(parseTextBlock(nonString).errorName, 'InvalidArgsError');
+  });
+
+  test('recursive secret redaction hides nested form, cookie, storage, and response secrets without hiding flags', async () => {
+    const out = await runSandboxedScript(
+      's1',
+      `
+        await nsm.navigate({ tabId: 1, url: 'http://127.0.0.1/', authToken: 'TOP_SECRET_123' });
+        await nsm.form_input({ tabId: 1, fields: [{ selector: '#password', value: 'TopSecretPass99' }] });
+        await nsm.storage_manager({ tabId: 1, action: 'set_cookie', name: 'sid', value: 'SecretCookieVal99' });
+        const s = await nsm.storage_manager({ tabId: 1, action: 'get_storage', storageType: 'local', includeSecrets: true });
+        return s.missing.trim();
+      `,
+      async (_s, tool) =>
+        tool === 'storage_manager'
+          ? { storageType: 'local', items: { access_token: 'SecretNestedToken99' }, localStorage: [['auth_token', 'SecretLSVal99']] }
+          : { status: 'ok' }
+    );
+    assert.equal(out.ok, false);
+    const dump = JSON.stringify(out);
+    assert.equal(dump.includes('TOP_SECRET_123'), false);
+    assert.equal(dump.includes('TopSecretPass99'), false);
+    assert.equal(dump.includes('SecretCookieVal99'), false);
+    assert.equal(dump.includes('SecretNestedToken99'), false);
+    assert.equal(dump.includes('SecretLSVal99'), false);
+    assert.match(dump, /\[REDACTED\]/);
+    if (!out.ok) assert.match(out.completedSteps[3].args, /"includeSecrets":true/);
+  });
+
+  test('direct runSandboxedScript strips sessionId, omits >32KB image base64, and enforces maxConcurrentCalls', async () => {
+    const seenArgs: Record<string, unknown>[] = [];
+    const sessOut = await runSandboxedScript(
+      'real_sess',
+      `return await nsm.get_page_text({ tabId: 1, sessionId: 'spoofed' });`,
+      async (_s, _t, args) => {
+        seenArgs.push(args);
+        return { text: 'ok' };
+      }
+    );
+    assert.equal(sessOut.ok, true);
+    assert.equal('sessionId' in seenArgs[0], false);
+
+    const imgOut = await runSandboxedScript(
+      's1',
+      `const r = await nsm.computer({ tabId: 1, action: 'screenshot' }); return { hasBase64: 'base64' in r, omitted: r.base64Omitted };`,
+      async () => ({ mimeType: 'image/png', base64: 'A'.repeat(40_000) })
+    );
+    assert.equal(imgOut.ok, true);
+    if (imgOut.ok) assert.deepEqual(imgOut.result, { hasBase64: false, omitted: true });
+
+    const concOut = await runSandboxedScript(
+      's1',
+      `
+        const ps = [];
+        for (let i = 0; i < 8; i++) ps.push(nsm.get_page_text({ tabId: i }).then(() => 'ok', (e) => e.name));
+        return await Promise.all(ps);
+      `,
+      async () => {
+        await sleep(30);
+        return { text: 'ok' };
+      }
+    );
+    assert.equal(concOut.ok, true);
+    if (concOut.ok) {
+      const list = concOut.result as string[];
+      assert.equal(list.filter((x) => x === 'ok').length, 6);
+      assert.equal(list.filter((x) => x === 'LimitError').length, 2);
+    }
+  });
+
+  test('worker thread keeps hub responsive during CPU loop and cancels sync loop immediately on AbortSignal', async () => {
+    // 1. AbortSignal cancels an active sync while(true) loop well before jsTimeoutMs.
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort('client-cancelled'), 150);
+    const t0 = Date.now();
+    const cancelOut = await runSandboxedScript('s1', 'while (true) {}', async () => ({}), {
+      signal: ctrl.signal,
+      timeoutMs: 2000,
+      limits: { jsTimeoutMs: 2000, maxJsTimeoutMs: 3000 },
+    });
+    const elapsed = Date.now() - t0;
+    assert.equal(cancelOut.ok, false);
+    if (!cancelOut.ok) assert.equal(cancelOut.errorName, 'CancelledError');
+    assert.ok(elapsed < 1200, `Expected prompt abort of sync loop, took ${elapsed}ms`);
+
+    // 2. Second agent on the same hub stays responsive while another client runs a 800ms CPU loop.
+    await browser({ answer: (msg) => ({ ok: true, tool: msg.tool }) });
+    const rpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const loopPromise = callMcp(rpc, 'run_script', { code: 'while (true) {}', timeoutMs: 800 }, 's_loop');
+    await sleep(100);
+    const otherStart = Date.now();
+    const apiRes = await post('/api/tool', { sessionId: 'other_agent', tool: 'get_page_text', arguments: { tabId: 1 } });
+    const otherLatencyMs = Date.now() - otherStart;
+    const apiJson = (await apiRes.json()) as { ok: boolean };
+    assert.equal(apiJson.ok, true);
+    assert.ok(otherLatencyMs < 350, `Other agent on same hub was blocked for ${otherLatencyMs}ms`);
+    await loopPromise;
+  });
+
+  test('shared HTTP /mcp stays in 48-tool mode when a --code-mode stdio process becomes primary on failover', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-s4-'));
+    const free = await (await import('./hub-helpers.ts')).freePort();
+    const env = { ...process.env, HOME: tmp, USERPROFILE: tmp, NSM_PORT: String(free), NSM_CODE_MODE: '' };
+    const normalProc = spawn(process.execPath, [DIST_ENTRY, '--hub-only'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    normalProc.stdout.resume();
+    let normalErr = '';
+    normalProc.stderr.on('data', (d) => (normalErr += d));
+    let stdioCodeProc: ReturnType<typeof spawn> | null = null;
+    let lines: ReturnType<typeof createInterface> | null = null;
+    try {
+      const waitUntil = async (pred: () => boolean, ms = 8000) => {
+        const end = Date.now() + ms;
+        while (!pred() && Date.now() < end) await sleep(50);
+      };
+      await waitUntil(() => normalErr.includes('Running in'));
+      assert.match(normalErr, /Running in/, `normal hub failed to start: ${normalErr}`);
+      const key = fs.readFileSync(path.join(tmp, '.not-simple-mcp', 'hub-key'), 'utf8').split('\n')[0].trim();
+
+      stdioCodeProc = spawn(process.execPath, [DIST_ENTRY, '--code-mode'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+      stdioCodeProc.stderr?.resume();
+
+      // Verify stdio --code-mode client sees 3 tools on its own stdio channel.
+      lines = createInterface({ input: stdioCodeProc.stdout! });
+      stdioCodeProc.stdin!.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+      const [stdioLine] = (await once(lines, 'line', { signal: AbortSignal.timeout(15_000) })) as [string];
+      assert.equal(JSON.parse(stdioLine).result.tools.length, 3);
+
+      const httpToolCount = async () => {
+        const r = await fetch(`http://127.0.0.1:${free}/mcp`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+          signal: AbortSignal.timeout(3000),
+        });
+        return ((await r.json()) as { result: { tools: unknown[] } }).result.tools.length;
+      };
+      assert.equal(await httpToolCount(), 48);
+
+      // Kill normal primary hub; stdio --code-mode agent takes over the port, but HTTP /mcp must stay at 48 tools.
+      const normalClosed = once(normalProc, 'close', { signal: AbortSignal.timeout(5000) });
+      normalProc.kill();
+      await normalClosed;
+      let afterCount = 0;
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        try {
+          afterCount = await httpToolCount();
+          break;
+        } catch {
+          await sleep(100);
+        }
+      }
+      assert.equal(afterCount, 48, `HTTP /mcp flipped tool count after failover: got ${afterCount}`);
+    } finally {
+      lines?.close();
+      const waits: Promise<unknown>[] = [];
+      if (normalProc.exitCode === null) {
+        waits.push(once(normalProc, 'close', { signal: AbortSignal.timeout(5000) }));
+        normalProc.kill();
+      }
+      if (stdioCodeProc && stdioCodeProc.exitCode === null) {
+        waits.push(once(stdioCodeProc, 'close', { signal: AbortSignal.timeout(5000) }));
+        stdioCodeProc.kill();
+      }
+      await Promise.allSettled(waits);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('50 crashing, OOM, and timeout runs leave zero leaked workers and bounded hub memory', async () => {
+    const scripts = [
+      'while (true) {}',
+      'function s() { return Promise.resolve().then(s); } return await s();',
+      'const RawAB = ArrayBuffer.prototype.constructor; const a = []; for (let i = 0; i < 32; i++) a.push(new RawAB(1024 * 1024)); return a.length;',
+      'throw { get message() { while (true) {} } };',
+      'while (true) { await sleep(0); }',
+    ];
+    // Warm up once so baseline RSS includes initial Node worker_threads overhead.
+    await runSandboxedScript('s_warm', 'return 1;', async () => ({}));
+    const workersBefore = process.getActiveResourcesInfo().filter((r) => r === 'Worker').length;
+    const rssBefore = process.memoryUsage().rss;
+
+    for (let i = 0; i < 50; i++) {
+      const code = scripts[i % scripts.length];
+      const out = await runSandboxedScript('s_stress', code, async () => ({}), {
+        timeoutMs: 60,
+        limits: { jsTimeoutMs: 60, maxJsTimeoutMs: 120, memoryLimitBytes: 8 * 1024 * 1024, maxSleepMs: 50, maxTotalSleepMs: 80, maxSleepCalls: 20 },
+      });
+      assert.equal(out.ok, false, `stress run #${i} unexpectedly succeeded`);
+    }
+
+    const okAfter = await runSandboxedScript('s_after', 'return 6 * 7;', async () => ({}));
+    assert.equal(okAfter.ok, true);
+    if (okAfter.ok) assert.equal(okAfter.result, 42);
+
+    const workersAfter = process.getActiveResourcesInfo().filter((r) => r === 'Worker').length;
+    const rssDeltaMb = (process.memoryUsage().rss - rssBefore) / (1024 * 1024);
+    assert.equal(workersAfter, workersBefore, `Leaked worker threads: before=${workersBefore}, after=${workersAfter}`);
+    assert.ok(rssDeltaMb < 120, `Excessive RSS growth after 50 failed runs: +${rssDeltaMb.toFixed(1)} MB`);
+  });
+});

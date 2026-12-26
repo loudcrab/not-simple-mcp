@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, test } from 'node:test';
+import { WebSocket } from '../mcp-server/test/hub-helpers.ts';
 import { holdSecret, pageIn, releaseSecret } from '../extension-src/background/page-marks.ts';
 import { stopCalls, stoppedByUser } from '../extension-src/background/running-call.ts';
 import {
@@ -9,10 +14,18 @@ import {
   formatToolSignature,
   TOOL_RETURN_TYPES,
 } from '../mcp-server/src/code-mode.ts';
+import { NotSimpleMcpCoordinator } from '../mcp-server/src/hub.ts';
+import { RpcServer } from '../mcp-server/src/rpc.ts';
 import { runSandboxedScript } from '../mcp-server/src/sandbox.ts';
 import { MCP_TOOLS } from '../protocol/json-schema.ts';
 import { TOOLS, type ToolName } from '../protocol/tools/index.ts';
+import { installCanvas, Screen } from './screen.ts';
 import { openBrowser } from './sites.ts';
+
+installCanvas();
+const screen = new Screen();
+const SERP_DDG = fs.readFileSync(path.join(import.meta.dirname, 'serp', 'duckduckgo.html'), 'utf8');
+const TINY_PNG = Buffer.from(screen.capture({})).toString('base64');
 
 /** Split a top-level comma-separated TypeScript object body `{a:string, b?:{x:number}}`. */
 function splitTopLevel(body: string): string[] {
@@ -34,21 +47,21 @@ function splitTopLevel(body: string): string[] {
 }
 
 /** Verify a runtime tool response matches every required field and nested type in a TS return-type string. */
-function assertMatchesReturnType(tool: string, typeExpr: string, value: unknown, path = tool) {
+function assertMatchesReturnType(tool: string, typeExpr: string, value: unknown, pathAt = tool) {
   const expr = typeExpr.trim();
   if (expr === 'unknown') return;
   if (expr === 'object') {
-    assert.ok(value && typeof value === 'object', `${path}: expected object, got ${typeof value}`);
+    assert.ok(value && typeof value === 'object', `${pathAt}: expected object, got ${typeof value}`);
     return;
   }
   if (expr.endsWith('[]')) {
-    assert.ok(Array.isArray(value), `${path}: expected array, got ${typeof value}`);
+    assert.ok(Array.isArray(value), `${pathAt}: expected array, got ${typeof value}`);
     const elemType = expr.slice(0, -2);
-    if (value.length > 0) assertMatchesReturnType(tool, elemType, value[0], `${path}[0]`);
+    if (value.length > 0) assertMatchesReturnType(tool, elemType, value[0], `${pathAt}[0]`);
     return;
   }
   if (expr.startsWith('{') && expr.endsWith('}')) {
-    assert.ok(value && typeof value === 'object' && !Array.isArray(value), `${path}: expected plain object`);
+    assert.ok(value && typeof value === 'object' && !Array.isArray(value), `${pathAt}: expected plain object`);
     const record = value as Record<string, unknown>;
     for (const entry of splitTopLevel(expr.slice(1, -1))) {
       const colon = entry.indexOf(':');
@@ -58,10 +71,13 @@ function assertMatchesReturnType(tool: string, typeExpr: string, value: unknown,
       const optional = rawKey.endsWith('?');
       const key = optional ? rawKey.slice(0, -1) : rawKey;
       if (!(key in record) || record[key] === undefined) {
-        assert.ok(optional, `${path}.${key} is documented as required in TOOL_RETURN_TYPES.${tool}, but missing from live response: ${JSON.stringify(Object.keys(record))}`);
+        assert.ok(
+          optional,
+          `${pathAt}.${key} is documented as required in TOOL_RETURN_TYPES.${tool}, but missing from live response: ${JSON.stringify(Object.keys(record))}`
+        );
         continue;
       }
-      assertMatchesReturnType(tool, fieldType, record[key], `${path}.${key}`);
+      assertMatchesReturnType(tool, fieldType, record[key], `${pathAt}.${key}`);
     }
     return;
   }
@@ -73,10 +89,20 @@ function assertMatchesReturnType(tool: string, typeExpr: string, value: unknown,
       if (alt === 'string' || alt === 'number' || alt === 'boolean') return typeof value === alt;
       return false;
     });
-    assert.ok(matches, `${path}: value ${JSON.stringify(value)} does not match ${expr}`);
+    assert.ok(matches, `${pathAt}: value ${JSON.stringify(value)} does not match ${expr}`);
     return;
   }
-  assert.equal(typeof value, expr, `${path}: expected ${expr}, got ${typeof value} (${JSON.stringify(value)})`);
+  assert.equal(typeof value, expr, `${pathAt}: expected ${expr}, got ${typeof value} (${JSON.stringify(value)})`);
+}
+
+async function freeLocalPort(): Promise<number> {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const p = (srv.address() as { port: number }).port;
+      srv.close(() => resolve(p));
+    });
+  });
 }
 
 describe('code mode signature and return-shape drift checks', () => {
@@ -105,31 +131,36 @@ describe('code mode signature and return-shape drift checks', () => {
     assert.equal(CORE_TS_SIGNATURES.split('\n').length, CORE_SIGNATURE_SPECS.length);
   });
 
-  test('documented return types match live extension handler outputs and EXAMPLE_SCRIPT runs end-to-end', async () => {
+  test('all 24 documented return types match live handler outputs and EXAMPLE_SCRIPT runs end-to-end', async () => {
     const html = `<!doctype html><html><head><title>Live Main Test</title></head><body>
       <main>
         <h1>Demo App</h1>
         <p id="status">Clicks: 0</p>
-        <button id="btn" type="button" onclick="window.__c=(window.__c||0)+1;document.getElementById('status').textContent='Clicks: '+window.__c;">Click Me</button>
+        <button id="btn" type="button">Click Me</button>
         <form id="f"><label for="name">Name</label><input id="name" name="name" type="text"></form>
       </main>
     </body></html>`;
 
     const env = openBrowser({
-      sites: (url) => (url.startsWith('http://127.0.0.1:19401') ? html : undefined),
+      sites: (url) => {
+        if (/duckduckgo|search/.test(url)) return SERP_DDG;
+        if (url === 'about:blank') return undefined;
+        return html;
+      },
       debug: async (method, params, tabId) => {
         if (method === 'Page.navigate' && typeof params.url === 'string') {
           await env.fake.tabs.update(tabId, { url: params.url });
           return {};
         }
-        if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { zoom: 1 } };
+        if (method === 'Page.getLayoutMetrics') return screen.layoutMetrics();
+        if (method === 'Page.captureScreenshot') return { data: TINY_PNG };
+        if (method === 'Network.getResponseBody') return { body: '{"ok":true}', base64Encoded: false };
         if (method === 'Runtime.evaluate') {
           const expr = String(params.expression ?? '');
           if (expr.includes('document.title')) return { result: { type: 'string', value: 'Live Main Test' } };
           return { result: { type: 'number', value: 42 } };
         }
         if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased') {
-          // Trigger click on #btn in the jsdom page so EXAMPLE_SCRIPT exercises the real click loop.
           const btn = env.pageOf(tabId)?.document.getElementById('btn') as HTMLButtonElement | null;
           btn?.click();
         }
@@ -137,9 +168,8 @@ describe('code mode signature and return-shape drift checks', () => {
       },
       answer: () => 'allow_once',
     });
-    await env.permissions.saveSettings({ preset: 'autopilot', allowedDomains: ['127.0.0.1'] });
+    await env.permissions.saveSettings({ preset: 'autopilot', allowedDomains: ['example.com', 'duckduckgo.com'] });
 
-    // Give elements a non-zero bounding box so find/computer/read_page see them as visible.
     const origPageOf = env.pageOf.bind(env);
     const ensureRects = (tabId: number) => {
       const page = origPageOf(tabId);
@@ -171,7 +201,7 @@ describe('code mode signature and return-shape drift checks', () => {
     assert.equal(exampleOut.ok, true, exampleOut.ok ? '' : exampleOut.error);
     if (exampleOut.ok) assert.deepEqual(exampleOut.result, { reached: true });
 
-    // 2. Verify live return shapes of all core tools + key documented tools against TOOL_RETURN_TYPES.
+    // 2. Verify live return shapes of ALL 24 entries in TOOL_RETURN_TYPES.
     const checked: [ToolName, unknown][] = [];
     const ctx = (await callTool('s_shapes', 'tabs_context_mcp', { createIfEmpty: true, lifecycle: 'ephemeral' })) as {
       tabs: { tabId: number }[];
@@ -179,74 +209,102 @@ describe('code mode signature and return-shape drift checks', () => {
     checked.push(['tabs_context_mcp', ctx]);
     const tabId = ctx.tabs[0].tabId;
 
-    const created = await callTool('s_shapes', 'tabs_create_mcp', { url: 'http://127.0.0.1:19401/' });
+    const created = await callTool('s_shapes', 'tabs_create_mcp', { url: 'https://example.com/' });
     ensureRects((created as { createdTabId: number }).createdTabId);
     checked.push(['tabs_create_mcp', created]);
 
-    const nav = await callTool('s_shapes', 'navigate', { tabId, url: 'http://127.0.0.1:19401/' });
+    const nav = await callTool('s_shapes', 'navigate', { tabId, url: 'https://example.com/' });
     checked.push(['navigate', nav]);
 
-    const read = await callTool('s_shapes', 'read_page', { tabId });
-    checked.push(['read_page', read]);
+    checked.push(['read_page', await callTool('s_shapes', 'read_page', { tabId })]);
 
     const found = (await callTool('s_shapes', 'find', { tabId, query: 'Click Me' })) as {
       matches: { ref: string }[];
     };
     checked.push(['find', found]);
 
-    const text = await callTool('s_shapes', 'get_page_text', { tabId });
-    checked.push(['get_page_text', text]);
+    checked.push(['smart_act', await callTool('s_shapes', 'smart_act', { tabId, instruction: 'click Click Me' })]);
+    checked.push(['get_page_text', await callTool('s_shapes', 'get_page_text', { tabId })]);
+    checked.push(['wait_for', await callTool('s_shapes', 'wait_for', { tabId, text: 'Demo App', timeoutMs: 1000 })]);
+    checked.push(['form_input', await callTool('s_shapes', 'form_input', { tabId, fields: [{ selector: '#name', value: 'Alice' }] })]);
+    checked.push(['computer', await callTool('s_shapes', 'computer', { tabId, action: 'left_click', ref: found.matches[0].ref })]);
+    checked.push(['extract_markdown', await callTool('s_shapes', 'extract_markdown', { tabId })]);
+    checked.push(['parallel_extract', await callTool('s_shapes', 'parallel_extract', { urls: ['https://example.com/a'] })]);
+    checked.push(['web_search', await callTool('s_shapes', 'web_search', { query: 'browser automation', openTopN: 1 })]);
+    checked.push(['handle_dialog', await callTool('s_shapes', 'handle_dialog', { tabId, action: 'get_last' })]);
+    checked.push(['capture_page', await callTool('s_shapes', 'capture_page', { tabId, mode: 'fullpage_screenshot' })]);
+    checked.push(['a11y_seo_audit', await callTool('s_shapes', 'a11y_seo_audit', { tabId })]);
+    checked.push(['inspect_element', await callTool('s_shapes', 'inspect_element', { tabId, selector: '#btn' })]);
+    checked.push(['javascript_tool', await callTool('s_shapes', 'javascript_tool', { tabId, text: 'return 42;' })]);
+    checked.push(['read_console_messages', await callTool('s_shapes', 'read_console_messages', { tabId })]);
 
-    const waited = await callTool('s_shapes', 'wait_for', { tabId, text: 'Demo App', timeoutMs: 1000 });
-    checked.push(['wait_for', waited]);
-
-    const filled = await callTool('s_shapes', 'form_input', { tabId, fields: [{ selector: '#name', value: 'Alice' }] });
-    checked.push(['form_input', filled]);
-
-    const clicked = await callTool('s_shapes', 'computer', { tabId, action: 'left_click', ref: found.matches[0].ref });
-    checked.push(['computer', clicked]);
-
-    const md = await callTool('s_shapes', 'extract_markdown', { tabId });
-    checked.push(['extract_markdown', md]);
-
-    const audit = await callTool('s_shapes', 'a11y_seo_audit', { tabId });
-    checked.push(['a11y_seo_audit', audit]);
-
-    const inspected = await callTool('s_shapes', 'inspect_element', { tabId, selector: '#btn' });
-    checked.push(['inspect_element', inspected]);
-
-    const jsRes = await callTool('s_shapes', 'javascript_tool', { tabId, text: 'return 42;' });
-    checked.push(['javascript_tool', jsRes]);
-
-    const cons = await callTool('s_shapes', 'read_console_messages', { tabId });
-    checked.push(['read_console_messages', cons]);
-
-    const net = await callTool('s_shapes', 'read_network_requests', { tabId });
-    checked.push(['read_network_requests', net]);
-
-    const batch = await callTool('s_shapes', 'browser_batch', {
-      tabId,
-      steps: [{ tool: 'get_page_text', arguments: {} }],
+    // Seed one network request on tabId so read_network_body exercises real CDP metadata + body retrieval.
+    await env.emit(tabId, 'Network.requestWillBeSent', {
+      requestId: 'req_1',
+      request: { url: 'https://example.com/api', method: 'GET', headers: {} },
+      type: 'Fetch',
+      timestamp: 1,
     });
-    checked.push(['browser_batch', batch]);
+    await env.emit(tabId, 'Network.responseReceived', {
+      requestId: 'req_1',
+      response: { url: 'https://example.com/api', status: 200, mimeType: 'application/json', headers: {} },
+    });
+    checked.push(['read_network_requests', await callTool('s_shapes', 'read_network_requests', { tabId })]);
+    checked.push(['read_network_body', await callTool('s_shapes', 'read_network_body', { tabId, requestId: 'req_1' })]);
 
-    const closed = await callTool('s_shapes', 'tabs_manage_mcp', { action: 'close_group' });
-    checked.push(['tabs_manage_mcp', closed]);
+    checked.push([
+      'browser_batch',
+      await callTool('s_shapes', 'browser_batch', { tabId, steps: [{ tool: 'get_page_text', arguments: {} }] }),
+    ]);
+    checked.push(['tabs_manage_mcp', await callTool('s_shapes', 'tabs_manage_mcp', { action: 'close_group' })]);
+
+    // Verify hub-scoped browser_targets against a real coordinator + mock browser connection.
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-targets-'));
+    fs.mkdirSync(path.join(tmpHome, '.not-simple-mcp'), { recursive: true });
+    fs.writeFileSync(path.join(tmpHome, '.not-simple-mcp', 'bridge-token'), 'a'.repeat(32));
+    const origHome = process.env.HOME;
+    const origUp = process.env.USERPROFILE;
+    process.env.HOME = tmpHome;
+    process.env.USERPROFILE = tmpHome;
+    const hubPort = await freeLocalPort();
+    const coord = new NotSimpleMcpCoordinator(hubPort);
+    let ws: WebSocket | null = null;
+    try {
+      await coord.start();
+      ws = new WebSocket(`ws://127.0.0.1:${hubPort}/extension`, {
+        origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
+      });
+      await new Promise<void>((res, rej) => {
+        ws!.once('open', () => res());
+        ws!.once('error', rej);
+      });
+      ws.send(JSON.stringify({ type: 'HELLO_EXTENSION', name: 'not-simple-mcp', version: '2.4.0', browserId: 'brw_live', browserLabel: 'Test Chrome' }));
+      await new Promise((r) => setTimeout(r, 80));
+      checked.push(['browser_targets', await coord.callExtensionTool('s_shapes', 'browser_targets', { action: 'list' })]);
+    } finally {
+      ws?.close();
+      await coord.close();
+      process.env.HOME = origHome;
+      process.env.USERPROFILE = origUp;
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
 
     for (const [name, live] of checked) {
       const spec = TOOL_RETURN_TYPES[name];
       assert.ok(spec, `Missing TOOL_RETURN_TYPES entry for ${name}`);
       assertMatchesReturnType(name, spec, live);
     }
-    // Guarantee every tool in CORE_SIGNATURE_SPECS was checked live.
+
+    // Guarantee EVERY SINGLE entry in TOOL_RETURN_TYPES (all 24) and CORE_SIGNATURE_SPECS was checked live.
     const checkedNames = new Set(checked.map(([n]) => n));
+    assert.deepEqual([...checkedNames].sort(), Object.keys(TOOL_RETURN_TYPES).sort());
     for (const { name } of CORE_SIGNATURE_SPECS) {
       assert.ok(checkedNames.has(name), `Core tool '${name}' was not checked against a live handler`);
     }
   });
 });
 
-describe('code mode security invariants through the real extension dispatcher', () => {
+describe('code mode security invariants and screenshot session fallback through the real extension dispatcher', () => {
   test('blocked sites and tab-group confinement cannot be bypassed from run_script', async () => {
     const env = openBrowser({
       sites: (url) => `<title>${url}</title><p>ok</p>`,
@@ -261,7 +319,6 @@ describe('code mode security invariants through the real extension dispatcher', 
     const tabB = await env.openTab('https://app.example/', 'sess_b');
     const callTool = (s: string, tool: string, args: Record<string, unknown>) => env.executor.executeTool(s, tool, args);
 
-    // 1. Blocked browser scheme, default bank blocklist, and user blockedDomains all fail.
     for (const badUrl of ['chrome://settings', 'https://online.sberbank.ru/', 'https://secret.internal/admin']) {
       const out = await runSandboxedScript(
         'sess_a',
@@ -275,7 +332,6 @@ describe('code mode security invariants through the real extension dispatcher', 
       }
     }
 
-    // 2. Session A cannot read or act on Session B's tab.
     const crossTab = await runSandboxedScript(
       'sess_a',
       `return await nsm.get_page_text({ tabId: ${tabB} });`,
@@ -327,7 +383,6 @@ describe('code mode security invariants through the real extension dispatcher', 
       releaseSecret(mark);
     }
 
-    // Reverse invariant: after run_script executes javascript_tool on a document, protected_input refuses that document.
     await env.showPage(tabId, 'https://bank.example/login', 'doc-tainted-2');
     const tainted = await runSandboxedScript(
       'sess_sec',
@@ -360,7 +415,6 @@ describe('code mode security invariants through the real extension dispatcher', 
       return env.executor.executeTool(s, tool, args);
     };
 
-    // 1. User denies javascript_tool -> hard stop even with try/catch.
     const denied = await runSandboxedScript(
       'sess_perm',
       `
@@ -381,7 +435,6 @@ describe('code mode security invariants through the real extension dispatcher', 
     assert.ok(env.questions.some((q) => q.toolName === 'javascript_tool'));
     assert.equal(afterDeniedCalled, false);
 
-    // 2. User allows javascript_tool -> succeeds through normal prompt.
     decision = 'allow_once';
     const allowed = await runSandboxedScript(
       'sess_perm',
@@ -390,21 +443,20 @@ describe('code mode security invariants through the real extension dispatcher', 
     );
     assert.equal(allowed.ok, true, allowed.ok ? '' : allowed.error);
 
-    // 3. Emergency Stop while a tool is running hard-stops the script even inside try/catch.
     let postStopCalled = false;
     const stopEnv = openBrowser({
       sites: () => '<title>Slow</title><p>Body</p>',
       debug: (method) => {
         if (method === 'Runtime.evaluate') {
+          setTimeout(() => stopCalls(stoppedByUser(), 'sess_stop'), 20);
           return new Promise((resolve) => setTimeout(() => resolve({ result: { type: 'string', value: 'late' } }), 400));
         }
-        return { cssVisualViewport: { zoom: 1 } };
+        return screen.layoutMetrics();
       },
       answer: () => 'allow_once',
     });
     await stopEnv.permissions.saveSettings({ preset: 'autopilot', allowedDomains: ['app.example'] });
     const stopTab = await stopEnv.openTab('https://app.example/', 'sess_stop');
-    setTimeout(() => stopCalls(stoppedByUser(), 'sess_stop'), 40);
     const stopped = await runSandboxedScript(
       'sess_stop',
       `
@@ -426,5 +478,57 @@ describe('code mode security invariants through the real extension dispatcher', 
       assert.equal(stopped.failedStep?.tool, 'javascript_tool');
     }
     assert.equal(postStopCalled, false);
+  });
+
+  test('human denial inside browser_batch and nested browser_batch hard-stops run_script', async () => {
+    for (const nested of [false, true]) {
+      let afterDeniedCalled = false;
+      const env = openBrowser({
+        sites: () => '<title>App</title><p>Secret</p>',
+        debug: (m) => (m === 'Runtime.evaluate' ? { result: { type: 'string', value: 'ok' } } : { cssVisualViewport: { zoom: 1 } }),
+        answer: () => 'deny',
+      });
+      await env.permissions.saveSettings({ preset: 'smart_guard', allowedDomains: ['app.example'] });
+      const tabId = await env.openTab('https://app.example/', nested ? 'sess_bn' : 'sess_bd');
+      const steps = nested
+        ? [{ tool: 'browser_batch', arguments: { tabId, steps: [{ tool: 'javascript_tool', arguments: { text: 'return 1;' } }] } }]
+        : [{ tool: 'javascript_tool', arguments: { text: 'return 1;' } }];
+
+      const out = await runSandboxedScript(
+        nested ? 'sess_bn' : 'sess_bd',
+        `
+          try {
+            await nsm.browser_batch({ tabId: ${tabId}, steps: ${JSON.stringify(steps)} });
+          } catch (e) {
+            return await nsm.get_page_text({ tabId: ${tabId} });
+          }
+          return await nsm.get_page_text({ tabId: ${tabId} });
+        `,
+        (s, tool, args) => {
+          if (tool === 'get_page_text') afterDeniedCalled = true;
+          return env.executor.executeTool(s, tool, args);
+        }
+      );
+      assert.equal(out.ok, false, `nested=${nested}: script must hard-stop on batch denial`);
+      if (!out.ok) assert.equal(out.errorName, 'PermissionDeniedError');
+      assert.equal(afterDeniedCalled, false, `nested=${nested}: subsequent tool call ran after batch denial`);
+    }
+  });
+
+  test('screenshot without tabId resolves the active session tab through the real dispatcher', async () => {
+    const env = openBrowser({
+      sites: () => '<title>Demo</title><p>Hi</p>',
+      debug: (m) => (m === 'Page.captureScreenshot' ? { data: TINY_PNG } : screen.layoutMetrics()),
+      answer: () => 'allow_once',
+    });
+    await env.permissions.saveSettings({ preset: 'autopilot', allowedDomains: ['app.example'] });
+    await env.openTab('https://app.example/', 'sess_shot');
+    const rpc = new RpcServer((s, tool, args) => env.executor.executeTool(s, tool, args), { codeMode: true });
+    const res = (await rpc.handle(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'screenshot', arguments: {} } },
+      'sess_shot'
+    )) as { result: { isError: boolean; content: { type: string; text?: string; data?: string }[] } };
+    assert.equal(res.result.isError, false, `screenshot({}) failed: ${res.result.content[0]?.text}`);
+    assert.equal(res.result.content[0].type, 'image');
   });
 });
