@@ -4,7 +4,6 @@ import http from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { NsmError } from '../../protocol/errors.ts';
 import { isPairingCode } from '../../protocol/handshake.ts';
-import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 import { ClientToPrimary, EXTENSION_PATH, MAX_MESSAGE_BYTES, MCP_CLIENT_PATH, parseMessage } from '../../protocol/messages.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { AGENT_LEFT, BrowserLinks, type CallOptions, type PairedBrowser } from './browsers.ts';
@@ -12,7 +11,8 @@ import { markUntrusted } from './content.ts';
 import { absolutePaths, resultError, type Args } from './files.ts';
 import { isAllowedHttpOrigin, isValidLocalHost, readBody, sendJson } from './http.ts';
 import { PrimaryLink, openHub } from './primary-link.ts';
-import { MCP_VERSIONS, RpcServer, rpcError, type RpcResponse } from './rpc.ts';
+import { MCP_VERSIONS, RpcServer, rpcError, type RpcResponse, type RpcServerOptions } from './rpc.ts';
+import { toolsForMode } from './code-mode.ts';
 import { isBearer, legacyToken, loadHubKey, loadPairings, secureDir, stateDir, statusProof, type Pairings } from './state.ts';
 
 // Node 18 has WebCrypto but not the global.
@@ -47,7 +47,8 @@ export class NotSimpleMcpCoordinator {
   private readonly clients = new Map<WebSocket, string>();
   /** Session id → when it was last used. */
   private readonly httpSessions = new Map<string, number>();
-  private readonly rpc = new RpcServer((sessionId, tool, args, options) => this.dispatch(sessionId, tool, args, options));
+  private readonly rpc: RpcServer;
+  private readonly codeMode: boolean;
   private idleTimer: ReturnType<typeof setInterval> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private retries = 0;
@@ -56,8 +57,10 @@ export class NotSimpleMcpCoordinator {
   private closed = false;
   private running = 0;
 
-  constructor(private readonly port = hubPort()) {
+  constructor(private readonly port = hubPort(), options: RpcServerOptions = {}) {
     this.link = new PrimaryLink(port, this.identity);
+    this.codeMode = Boolean(options.codeMode);
+    this.rpc = new RpcServer((sessionId, tool, args, callOptions) => this.dispatch(sessionId, tool, args, callOptions), options);
   }
 
   setClientIdentity(sessionId: string, agentName = '') {
@@ -248,7 +251,7 @@ export class NotSimpleMcpCoordinator {
       hubPid: process.pid,
       port: this.port,
       mcpHttpEndpoint: `http://${HOST}:${this.port}/mcp`,
-      toolCount: MCP_TOOLS.length,
+      toolCount: toolsForMode(this.codeMode).length,
       extensionConnected: browsers.length > 0,
       connectedBrowsersCount: browsers.length,
       ...(typeof nonce === 'string' && listenId ? { listenId, proof: statusProof(loadHubKey(), this.port, listenId, nonce) } : {}),
@@ -337,7 +340,7 @@ export class NotSimpleMcpCoordinator {
           transport: 'streamable-http',
           protocolVersion: MCP_VERSIONS[0],
           endpoint: `http://${HOST}:${this.port}/mcp`,
-          toolCount: MCP_TOOLS.length,
+          toolCount: toolsForMode(this.codeMode).length,
         });
       }
       const sessionId = sent || newId();

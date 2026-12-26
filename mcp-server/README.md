@@ -21,8 +21,12 @@ npx -y not-simple-mcp@latest setup [--pair <code>] [--native-host]
 npx -y not-simple-mcp@latest doctor [--json]
 npx -y not-simple-mcp@latest status
 npx -y not-simple-mcp@latest call <toolName> '<jsonArgs>' [--session <id>]
-npx -y not-simple-mcp@latest --hub-only
+npx -y not-simple-mcp@latest --hub-only [--code-mode]
 ```
+
+## Code Mode (optional)
+
+Pass `--code-mode` or set `NSM_CODE_MODE=1` to expose three tools (`search_tools`, `run_script`, `screenshot`) backed by a QuickJS WASM sandbox instead of the default 48 tools. Off by default (WASM is not loaded unless `run_script` is called). Most useful for MCP clients that eagerly load all 48 tool schemas into every prompt; lazy-loading clients see smaller gains. Current benchmarks were run on Gemini only.
 
 ## Upgrading from 2.4
 

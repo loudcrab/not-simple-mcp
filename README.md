@@ -31,6 +31,8 @@ A local Model Context Protocol (MCP) DevTools & browser automation orchestrator 
     - Headless passkey registration/sign-in testing via CDP `WebAuthn.*`, plus `chrome_context` `reload_extension` / `list_extensions`.
 12. **Playwright `.spec.ts` Codegen (`workflow_recorder`), Streamable HTTP `/mcp` & `doctor`**
     - Export recorded human workflows straight to `@playwright/test` TypeScript specs (`export_playwright`), connect HTTP MCP clients to `http://127.0.0.1:18991/mcp` with the hub key, and check every part with `not-simple-mcp doctor`. A client set up by hand for version 2.4 has to [add this key](./INSTALL.md#streamable-http-and-the-local-api).
+13. **Opt-in Code Mode (`--code-mode` / `NSM_CODE_MODE=1`)**
+    - Off by default (standard startup keeps all 48 tools unchanged and does not load WASM). When enabled, exposes three tools (`search_tools`, `run_script`, `screenshot`) backed by a QuickJS WASM sandbox where `nsm.<tool>(args)` calls go through the same extension security checks, tab confinement, and approval prompts. Best for MCP clients that eagerly load all 48 tool schemas into the prompt; clients that lazy-load tool schemas on demand see smaller gains. Current benchmarks were measured on Gemini only. See [INSTALL.md](./INSTALL.md#code-mode-optional).
 
 ---
 

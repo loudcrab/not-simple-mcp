@@ -35,7 +35,7 @@ await esbuild.build({
   format: 'esm',
   platform: 'node',
   target: 'node18',
-  external: ['ws'],
+  external: ['ws', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-sync'],
 });
 // `setup` installs the skill from here when the program came from npm.
 fs.cpSync(path.join(root, 'skill/not-simple-mcp'), path.join(hub, 'dist/skill'), { recursive: true });

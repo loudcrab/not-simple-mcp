@@ -68,12 +68,36 @@ Another stdio client takes this entry. Gemini CLI is one of them: it reads `~/.g
 not-simple-mcp doctor [--json]
 not-simple-mcp status
 not-simple-mcp call web_search '{"query":"chrome devtools protocol","openTopN":2}' --session research
-not-simple-mcp --hub-only
+not-simple-mcp --hub-only [--code-mode]
 ```
 
 A command uses the hub that is running. If there is none, the command is the hub until it ends, and then it waits a few seconds for the browser. For many calls without an agent, keep `not-simple-mcp --hub-only` open in a terminal.
 
 Commands without `--session` are all one agent, `nsm-default`, and HTTP calls without `sessionId` are all `http-session`. A permission you give one of them for the session holds for the next program too, so give each program a name of its own.
+
+## Code Mode (optional)
+
+Code Mode is **off by default**. Without it, `tools/list` exposes all 48 tools as usual and the QuickJS WASM runtime is never loaded.
+
+Enable it by adding `--code-mode` to the server arguments or setting `NSM_CODE_MODE=1` in the server `env`:
+
+```json
+{
+  "mcpServers": {
+    "not-simple-mcp": {
+      "command": "node",
+      "args": ["/ABS/PATH/TO/not-simple-mcp/mcp-server/dist/index.js", "--code-mode"],
+      "env": { "NSM_PORT": "18991" }
+    }
+  }
+}
+```
+
+When enabled, the server exposes three tools (`search_tools`, `run_script`, `screenshot`). Scripts run in a QuickJS WASM sandbox with no filesystem, network, `process`, or environment access, and every `nsm.<tool>(args)` call routes through the same hub guards, tab-group confinement, blocked-site rules, approval prompts, and Emergency Stop as ordinary tool calls.
+
+- **When it helps:** MCP clients that eagerly send all 48 tool schemas on every turn, and multi-step chains, conditional loops, or filtering large pages inside one script.
+- **When it helps less:** MCP clients that defer/lazy-load tool schemas on demand (where standard mode already sends only selected schemas).
+- **Benchmark note:** Current token and cost measurements were run on Gemini only; behavior on other model families has not been measured yet.
 
 ## Streamable HTTP and the local API
 

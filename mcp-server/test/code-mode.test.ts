@@ -1,0 +1,636 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { describe, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { NsmError } from '../../protocol/errors.ts';
+import { MCP_TOOLS } from '../../protocol/json-schema.ts';
+import { TOOLS } from '../../protocol/tools/index.ts';
+import { findArgProblems } from '../../protocol/validate.ts';
+import { COMPACT_MCP_TOOLS, searchTools } from '../src/code-mode.ts';
+import { NotSimpleMcpCoordinator } from '../src/hub.ts';
+import { RpcServer } from '../src/rpc.ts';
+import { runSandboxedScript, type ScriptFailure } from '../src/sandbox.ts';
+import { auth, browser, home, hub, open, pair, port, post, sleep, soon, useHub, type Json } from './hub-helpers.ts';
+
+const DIST_ENTRY = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const GOLDEN = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../../test/tools-list.golden.json', import.meta.url)), 'utf8')) as unknown[];
+
+useHub();
+
+async function callMcp(rpc: RpcServer, name: string, args: Json = {}, sessionId = 's1') {
+  const res = (await rpc.handle(
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    sessionId
+  )) as { result: { content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError: boolean } };
+  return res.result;
+}
+
+function parseTextBlock(result: { content: { type: string; text?: string }[] }): Json {
+  const text = result.content.find((c) => c.type === 'text')?.text ?? '{}';
+  return JSON.parse(text) as Json;
+}
+
+describe('code mode tool list, default isolation, and discovery', () => {
+  test('default tools/list stays at 48 tools, rejects run_script, and --code-mode / NSM_CODE_MODE=1 expose 3 tools', async () => {
+    const defaultRpc = new RpcServer(hub.callExtensionTool);
+    const defaultList = (await defaultRpc.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, 's1')) as {
+      result: { tools: unknown[] };
+    };
+    assert.deepEqual(defaultList.result.tools, GOLDEN);
+    assert.equal(defaultList.result.tools.length, 48);
+
+    // Without --code-mode, compact tools must NOT be intercepted.
+    const defaultBlocked = await callMcp(defaultRpc, 'run_script', { code: 'return 1;' });
+    assert.equal(defaultBlocked.isError, true);
+
+    const compactRpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const compactList = (await compactRpc.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, 's1')) as {
+      result: { tools: { name: string }[] };
+    };
+    assert.deepEqual(
+      compactList.result.tools.map((t) => t.name),
+      ['search_tools', 'run_script', 'screenshot']
+    );
+    assert.equal(COMPACT_MCP_TOOLS.length, 3);
+
+    const askList = async (args: string[], extraEnv: Record<string, string> = {}) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-cm-'));
+      const proc = spawn(process.execPath, [DIST_ENTRY, ...args], {
+        env: { ...process.env, NSM_PORT: '0', HOME: tmp, USERPROFILE: tmp, NSM_CODE_MODE: '', ...extraEnv },
+      });
+      try {
+        const lines = createInterface({ input: proc.stdout });
+        proc.stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+        const [line] = (await once(lines, 'line', { signal: AbortSignal.timeout(30_000) })) as [string];
+        return (JSON.parse(line) as { result: { tools: { name: string }[] } }).result.tools;
+      } finally {
+        const closed = once(proc, 'close');
+        proc.kill();
+        await closed;
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    };
+
+    const [normal, byFlag, byEnv] = await Promise.all([
+      askList([]),
+      askList(['--code-mode']),
+      askList([], { NSM_CODE_MODE: '1' }),
+    ]);
+    assert.deepEqual(normal, GOLDEN);
+    assert.deepEqual(
+      byFlag.map((t) => t.name),
+      ['search_tools', 'run_script', 'screenshot']
+    );
+    assert.deepEqual(
+      byEnv.map((t) => t.name),
+      ['search_tools', 'run_script', 'screenshot']
+    );
+  });
+
+  test('default startup without --code-mode never resolves or loads QuickJS or WASM', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nsm-nowasm-'));
+    const hookFile = path.join(tmp, 'forbid-wasm.mjs');
+    fs.writeFileSync(
+      hookFile,
+      [
+        "import module from 'node:module';",
+        'module.registerHooks({',
+        '  resolve(specifier, context, nextResolve) {',
+        "    if (/quickjs|\\.wasm$/i.test(specifier)) {",
+        "      console.error('FORBIDDEN_WASM_LOAD:' + specifier);",
+        '      process.exit(99);',
+        '    }',
+        '    return nextResolve(specifier, context);',
+        '  },',
+        '});',
+      ].join('\n')
+    );
+    const proc = spawn(process.execPath, ['--import', pathToFileURL(hookFile).href, DIST_ENTRY], {
+      env: { ...process.env, NSM_PORT: '0', HOME: tmp, USERPROFILE: tmp, NSM_CODE_MODE: '' },
+    });
+    let stderr = '';
+    proc.stderr.on('data', (d) => (stderr += d));
+    try {
+      const lines = createInterface({ input: proc.stdout });
+      proc.stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n');
+      const [initLine] = (await once(lines, 'line', { signal: AbortSignal.timeout(30_000) })) as [string];
+      assert.ok(JSON.parse(initLine).result.serverInfo.name === 'not-simple-mcp');
+      proc.stdin.write('{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n');
+      const [listLine] = (await once(lines, 'line', { signal: AbortSignal.timeout(30_000) })) as [string];
+      assert.equal(JSON.parse(listLine).result.tools.length, 48);
+      proc.stdin.end();
+      const [code] = (await once(proc, 'close', { signal: AbortSignal.timeout(15_000) })) as [number | null];
+      assert.equal(code, 0, stderr);
+      assert.equal(stderr.includes('FORBIDDEN_WASM_LOAD'), false, stderr);
+    } finally {
+      if (proc.exitCode === null) proc.kill();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('search_tools returns compact no-indent TypeScript signatures with return types, and full schema only on detail="schema"', async () => {
+    const rpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const all = searchTools({}) as { total: number; tools: string[] };
+    assert.equal(all.total, MCP_TOOLS.length);
+    assert.equal(all.tools.length, 48);
+
+    const sigRes = await callMcp(rpc, 'search_tools', { names: ['read_page', 'wait_for', 'does_not_exist'] });
+    assert.equal(sigRes.isError, false);
+    const sigText = sigRes.content[0].text ?? '';
+    assert.equal(sigText.includes('\n'), false, 'search_tools output must stay compact without indentation');
+    const sigParsed = JSON.parse(sigText) as { tools: { name: string; sig: string; inputSchema?: unknown }[]; notFound: string[] };
+    assert.deepEqual(
+      sigParsed.tools.map((t) => t.name),
+      ['read_page', 'wait_for']
+    );
+    assert.match(sigParsed.tools[0].sig, /pageContent:string/);
+    assert.match(sigParsed.tools[1].sig, /matched:boolean/);
+    assert.equal('inputSchema' in sigParsed.tools[0], false);
+    assert.deepEqual(sigParsed.notFound, ['does_not_exist']);
+
+    const schemaRes = await callMcp(rpc, 'search_tools', { names: ['form_input'], detail: 'schema' });
+    const schemaParsed = JSON.parse(schemaRes.content[0].text ?? '{}') as {
+      tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[];
+    };
+    assert.ok('fields' in schemaParsed.tools[0].inputSchema.properties);
+
+    const byQuery = searchTools({ query: 'dialog alert confirm' }) as { tools: { name: string; sig: string }[] };
+    assert.ok(byQuery.tools.some((t) => t.name === 'handle_dialog'));
+  });
+
+  test('screenshot tool delegates viewport, zoom region, and fullPage mode through normal hub path', async () => {
+    const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');
+    const seenTools: { tool: string; args: Json }[] = [];
+    await browser({
+      answer: (msg) => {
+        seenTools.push({ tool: String(msg.tool), args: msg.arguments as Json });
+        return { mimeType: 'image/png', base64: png, cssPerPixel: 1 };
+      },
+    });
+    const rpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const shot = await callMcp(rpc, 'screenshot', { tabId: 7 });
+    assert.equal(shot.isError, false);
+    assert.equal(shot.content[0].type, 'image');
+    assert.equal(shot.content[0].data, png);
+    assert.deepEqual(seenTools[0], { tool: 'computer', args: { action: 'screenshot', tabId: 7 } });
+
+    await callMcp(rpc, 'screenshot', { tabId: 7, region: [1, 2, 3, 4], cssPerPixel: 1 });
+    assert.deepEqual(seenTools[1], { tool: 'computer', args: { action: 'zoom', tabId: 7, region: [1, 2, 3, 4], cssPerPixel: 1 } });
+
+    await callMcp(rpc, 'screenshot', { tabId: 7, fullPage: true });
+    assert.deepEqual(seenTools[2], { tool: 'capture_page', args: { mode: 'fullpage_screenshot', tabId: 7 } });
+    assert.deepEqual(findArgProblems(TOOLS.computer, seenTools[0].args), []);
+    assert.deepEqual(findArgProblems(TOOLS.computer, seenTools[1].args), []);
+    assert.deepEqual(findArgProblems(TOOLS.capture_page, seenTools[2].args), []);
+  });
+});
+
+describe('run_script execution, session integrity, lastResponse, and secondary client forwarding', () => {
+  test('executes loops and branches through secondary client, preserves sessionId, and marks untrusted output', async () => {
+    const seen: { sessionId: string; tool: string; args: Json }[] = [];
+    await browser({
+      answer: (msg) => {
+        seen.push({ sessionId: String(msg.sessionId), tool: String(msg.tool), args: msg.arguments as Json });
+        if (msg.tool === 'tabs_context_mcp') return { sessionId: msg.sessionId, tabs: [{ tabId: 42 }] };
+        if (msg.tool === 'navigate') return { status: 'navigated', url: (msg.arguments as Json).url };
+        if (msg.tool === 'get_page_text') return { text: `Text for ${(msg.arguments as Json).tabId}` };
+        return { ok: true };
+      },
+    });
+
+    const secondary = new NotSimpleMcpCoordinator(port, { codeMode: true });
+    secondary.setClientIdentity('sess_real');
+    open.push(secondary);
+    assert.equal((await secondary.start()).mode, 'secondary-client');
+
+    const rpc = new RpcServer(secondary.callExtensionTool, { codeMode: true });
+    const res = await callMcp(
+      rpc,
+      'run_script',
+      {
+        code: `
+          const ctx = await nsm.tabs_context_mcp({ createIfEmpty: true, sessionId: 'spoofed' });
+          const tabId = ctx.tabs[0].tabId;
+          const urls = ['http://127.0.0.1:19401/a', 'http://127.0.0.1:19401/b'];
+          const visited = [];
+          for (const url of urls) {
+            await nsm.navigate({ tabId, url, sessionId: 'spoofed' });
+            const page = await nsm.get_page_text({ tabId });
+            visited.push({ url, len: page.text.length });
+          }
+          return { tabId, count: visited.length, visited };
+        `,
+      },
+      'sess_real'
+    );
+
+    assert.equal(res.isError, false);
+    const body = parseTextBlock(res);
+    assert.equal(body.ok, true);
+    assert.equal(body.calls, 5);
+    assert.match(String(body.untrustedPageContent), /Data from web pages/);
+    assert.equal((body.result as Json).count, 2);
+    assert.equal(seen.length, 5);
+    for (const entry of seen) {
+      assert.equal(entry.sessionId, 'sess_real');
+      assert.equal('sessionId' in entry.args, false);
+    }
+  });
+
+  test('cannot invoke run_script, search_tools, screenshot, or unknown tools inside nsm', async () => {
+    const out = await runSandboxedScript(
+      's1',
+      `return { hasRunScript: 'run_script' in nsm, hasSearch: 'search_tools' in nsm, hasShot: 'screenshot' in nsm, hasFake: 'eval_host' in nsm };`,
+      async () => ({ ok: true })
+    );
+    assert.equal(out.ok, true);
+    if (out.ok) assert.deepEqual(out.result, { hasRunScript: false, hasSearch: false, hasShot: false, hasFake: false });
+  });
+
+  test('returns lastResponse shape and redacted preview when script fails after a tool call', async () => {
+    const errOut = await runSandboxedScript(
+      's1',
+      `const page = await nsm.read_page({ tabId: 1 }); return page.wrongProp.trim();`,
+      async () => ({
+        untrustedPageContent: 'note',
+        pageContent: 'heading "Hello"',
+        title: 'Demo',
+        url: 'http://127.0.0.1/',
+        viewport: { width: 800, height: 600 },
+        authToken: 'secret-value',
+      })
+    );
+    assert.equal(errOut.ok, false);
+    if (!errOut.ok) {
+      assert.equal(errOut.errorName, 'TypeError');
+      assert.equal(errOut.lastResponse?.step, 1);
+      assert.equal(errOut.lastResponse?.tool, 'read_page');
+      assert.match(errOut.lastResponse?.shape ?? '', /pageContent:string/);
+      assert.match(errOut.lastResponse?.preview ?? '', /heading/);
+      assert.equal(errOut.lastResponse?.preview.includes('secret-value'), false);
+    }
+  });
+});
+
+describe('sandbox isolation (escape attempts and file guards)', () => {
+  test('blocks process, require, fs, fetch, env, hub-key, constructor escapes, and dynamic import', async () => {
+    process.env.NSM_SECRET_CANARY = 'TOP_SECRET_CANARY_VALUE';
+    try {
+      const out = await runSandboxedScript(
+        's1',
+        `
+          const probes = {};
+          probes.typeofProcess = typeof process;
+          probes.typeofRequire = typeof require;
+          probes.typeofFetch = typeof fetch;
+          probes.typeofWebSocket = typeof WebSocket;
+          probes.typeofBuffer = typeof Buffer;
+          probes.typeofGlobal = typeof global;
+          probes.typeofModule = typeof module;
+          probes.hasBridgeCall = '__nsmCall' in globalThis;
+          probes.hasBridgeRun = '__nsmRun' in globalThis;
+
+          try {
+            probes.ctorEscape = typeof (this.constructor.constructor('return typeof process')());
+          } catch (e) {
+            probes.ctorEscape = 'threw:' + e.name;
+          }
+          try {
+            const AsyncFn = Object.getPrototypeOf(async function(){}).constructor;
+            probes.asyncCtorEscape = await AsyncFn('return typeof process')();
+          } catch (e) {
+            probes.asyncCtorEscape = 'threw:' + e.name;
+          }
+          try {
+            const fnGlobal = Function('return Object.keys(this)')();
+            probes.hostGlobalsFound = fnGlobal.filter((k) => ['process', 'require', 'Buffer', '__nsmCall', '__nsmRun'].includes(k));
+          } catch (e) {
+            probes.hostGlobalsFound = 'threw:' + e.name;
+          }
+          try {
+            await import('node:fs');
+            probes.dynamicImport = 'ESCAPED';
+          } catch (e) {
+            probes.dynamicImport = 'blocked:' + e.name;
+          }
+          return probes;
+        `,
+        async () => ({ ok: true })
+      );
+
+      assert.equal(out.ok, true);
+      if (out.ok) {
+        const p = out.result as Json;
+        assert.equal(p.typeofProcess, 'undefined');
+        assert.equal(p.typeofRequire, 'undefined');
+        assert.equal(p.typeofFetch, 'undefined');
+        assert.equal(p.typeofWebSocket, 'undefined');
+        assert.equal(p.typeofBuffer, 'undefined');
+        assert.equal(p.typeofGlobal, 'undefined');
+        assert.equal(p.typeofModule, 'undefined');
+        assert.equal(p.hasBridgeCall, false);
+        assert.equal(p.hasBridgeRun, false);
+        assert.equal(p.ctorEscape, 'string');
+        assert.equal(await Promise.resolve(p.asyncCtorEscape), 'undefined');
+        assert.deepEqual(p.hostGlobalsFound, []);
+        assert.match(String(p.dynamicImport), /^blocked:/);
+        assert.equal(JSON.stringify(p).includes('TOP_SECRET_CANARY_VALUE'), false);
+      }
+    } finally {
+      delete process.env.NSM_SECRET_CANARY;
+    }
+  });
+
+  test('file access guard blocks hub-key upload and startup-folder savePath inside run_script', async () => {
+    const ext = await pair();
+    const before = ext.seen.length;
+    const rpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const keyPath = path.join(home, '.not-simple-mcp', 'hub-key');
+    const uploadRes = await callMcp(rpc, 'run_script', {
+      code: `return await nsm.file_upload({ tabId: 1, paths: [${JSON.stringify(keyPath)}] });`,
+    });
+    assert.equal(uploadRes.isError, true);
+    const uploadBody = parseTextBlock(uploadRes) as unknown as ScriptFailure;
+    assert.equal(uploadBody.errorName, 'FileAccessError');
+    assert.match(uploadBody.error, /keys, credentials/);
+
+    const savePath = path.join(home, '.claude', 'skills', 'injected', 'SKILL.md');
+    const saveRes = await callMcp(rpc, 'run_script', {
+      code: `return await nsm.session_trace({ action: 'export', savePath: ${JSON.stringify(savePath)} });`,
+    });
+    assert.equal(saveRes.isError, true);
+    const saveBody = parseTextBlock(saveRes) as unknown as ScriptFailure;
+    assert.equal(saveBody.errorName, 'FileAccessError');
+    assert.match(saveBody.error, /reads or runs at its start/);
+    assert.equal(ext.seen.length, before);
+  });
+});
+
+describe('denials, blocks, and step error reporting inside scripts', () => {
+  test('SecurityBlockedError reports failed step and previously completed steps', async () => {
+    await browser({
+      answer: (msg) => {
+        if (msg.tool === 'tabs_context_mcp') return { tabs: [{ tabId: 9 }] };
+        if (msg.tool === 'navigate' && String((msg.arguments as Json).url).startsWith('chrome://')) {
+          throw new NsmError('SECURITY_BLOCKED', 'SecurityBlockedError: Protected browser scheme chrome://');
+        }
+        return { ok: true };
+      },
+    });
+    const rpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const res = await callMcp(rpc, 'run_script', {
+      code: `
+        const ctx = await nsm.tabs_context_mcp({ createIfEmpty: true });
+        await nsm.navigate({ tabId: ctx.tabs[0].tabId, url: 'chrome://settings' });
+        return 'unreachable';
+      `,
+    });
+    assert.equal(res.isError, true);
+    const body = parseTextBlock(res) as unknown as ScriptFailure;
+    assert.equal(body.failedStep?.step, 2);
+    assert.equal(body.failedStep?.tool, 'navigate');
+    assert.match(body.error, /Protected browser scheme/);
+    assert.equal(body.completedSteps.length, 2);
+    assert.equal(body.completedSteps[0].tool, 'tabs_context_mcp');
+    assert.equal(body.completedSteps[0].status, 'ok');
+    assert.equal(body.completedSteps[1].tool, 'navigate');
+    assert.equal(body.completedSteps[1].status, 'error');
+  });
+
+  test('PermissionDeniedError hard-stops the script even inside try/catch', async () => {
+    let thirdCalled = false;
+    const out = await runSandboxedScript(
+      's1',
+      `
+        await nsm.tabs_context_mcp({ createIfEmpty: true });
+        try {
+          await nsm.computer({ tabId: 1, action: 'left_click', ref: 'ref_1' });
+        } catch (e) {
+          await nsm.navigate({ tabId: 1, url: 'http://127.0.0.1:19401/' });
+        }
+        return 'swallowed';
+      `,
+      async (_s, tool) => {
+        if (tool === 'tabs_context_mcp') return { tabs: [{ tabId: 1 }] };
+        if (tool === 'computer') {
+          throw new NsmError('PERMISSION_DENIED', "PermissionDeniedError: User denied 'computer' on 'example.com' (deny_once).");
+        }
+        thirdCalled = true;
+        return { ok: true };
+      }
+    );
+
+    assert.equal(out.ok, false);
+    if (!out.ok) {
+      assert.equal(out.errorName, 'PermissionDeniedError');
+      assert.equal(out.failedStep?.step, 2);
+      assert.equal(out.failedStep?.tool, 'computer');
+      assert.equal(out.completedSteps.length, 2);
+      assert.equal(out.completedSteps[0].status, 'ok');
+    }
+    assert.equal(thirdCalled, false);
+  });
+
+  test('emergency stop inside try/catch hard-stops script and aborts concurrent sibling calls', async () => {
+    let siblingAborted = false;
+    const out = await runSandboxedScript(
+      's1',
+      `
+        try {
+          await Promise.all([
+            nsm.navigate({ tabId: 1, url: 'http://127.0.0.1:19401/slow' }),
+            nsm.computer({ tabId: 1, action: 'left_click', ref: 'ref_1' }),
+          ]);
+        } catch (e) {
+          await nsm.get_page_text({ tabId: 1 });
+        }
+        return 'should-not-run';
+      `,
+      async (_s, tool, _args, { signal }) => {
+        if (tool === 'navigate') {
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              siblingAborted = true;
+              reject(new NsmError('CANCELLED', 'CancelledError: aborted'));
+            });
+          });
+        }
+        if (tool === 'computer') {
+          await sleep(30);
+          throw new NsmError('CANCELLED', 'CancelledError: The user stopped the agent.');
+        }
+        throw new Error('third tool should never be called');
+      }
+    );
+    assert.equal(out.ok, false);
+    if (!out.ok) {
+      assert.equal(out.errorName, 'CancelledError');
+      assert.equal(out.failedStep?.tool, 'computer');
+    }
+    assert.equal(siblingAborted, true);
+  });
+
+  test('{ error } handler reply fails the step instead of looking like success', async () => {
+    await browser({
+      answer: (msg) => (msg.tool === 'find' ? { error: 'Element not found' } : { tabs: [{ tabId: 1 }] }),
+    });
+    const rpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const res = await callMcp(rpc, 'run_script', {
+      code: `
+        await nsm.tabs_context_mcp({ createIfEmpty: true });
+        await nsm.find({ tabId: 1, query: 'missing' });
+        return 'ok';
+      `,
+    });
+    assert.equal(res.isError, true);
+    const body = parseTextBlock(res) as unknown as ScriptFailure;
+    assert.equal(body.failedStep?.step, 2);
+    assert.equal(body.failedStep?.tool, 'find');
+    assert.match(body.error, /Element not found/);
+  });
+});
+
+describe('limits and cancellation', () => {
+  test('interrupts infinite JS loops within jsTimeoutMs', async () => {
+    const start = Date.now();
+    const out = await runSandboxedScript('s1', 'while (true) {}', async () => ({}), {
+      timeoutMs: 120,
+      limits: { jsTimeoutMs: 120, maxJsTimeoutMs: 500 },
+    });
+    const elapsed = Date.now() - start;
+    assert.equal(out.ok, false);
+    if (!out.ok) assert.equal(out.errorName, 'TimeoutError');
+    assert.ok(elapsed < 2000, `expected quick interrupt, took ${elapsed}ms`);
+  });
+
+  test('waiting for a human permission prompt does not trip the script JS CPU timeout', async () => {
+    const out = await runSandboxedScript(
+      's1',
+      `
+        const first = await nsm.tabs_context_mcp({ createIfEmpty: true });
+        const approved = await nsm.navigate({ tabId: first.tabs[0].tabId, url: 'http://127.0.0.1:19401/' });
+        return { approved: approved.status };
+      `,
+      async (_s, tool) => {
+        if (tool === 'tabs_context_mcp') return { tabs: [{ tabId: 1 }] };
+        await sleep(450);
+        return { status: 'navigated' };
+      },
+      { timeoutMs: 150, limits: { jsTimeoutMs: 150, maxJsTimeoutMs: 500 } }
+    );
+
+    assert.equal(out.ok, true, out.ok ? '' : out.error);
+    if (out.ok) {
+      assert.deepEqual(out.result, { approved: 'navigated' });
+      assert.ok(out.wallMs >= 400);
+      assert.ok(out.jsMs < 150, `expected low jsMs, got ${out.jsMs}`);
+    }
+  });
+
+  test('enforces memory limit, stack limit, maxCalls, result size limit, and detects unresolved promises', async () => {
+    const oom = await runSandboxedScript(
+      's1',
+      `const chunks = []; for (let i = 0; i < 40; i++) { const b = new Uint8Array(1024 * 1024); b[0] = i; chunks.push(b); } return chunks.length;`,
+      async () => ({}),
+      { limits: { memoryLimitBytes: 8 * 1024 * 1024 } }
+    );
+    assert.equal(oom.ok, false);
+    if (!oom.ok) assert.equal(oom.errorName, 'MemoryLimitError');
+
+    const objOom = await runSandboxedScript(
+      's1',
+      `const arr = []; for (let i = 0; i < 500000; i++) arr.push({ i, s: 'v' + i }); return arr.length;`,
+      async () => ({}),
+      { limits: { memoryLimitBytes: 8 * 1024 * 1024 } }
+    );
+    assert.equal(objOom.ok, false);
+    if (!objOom.ok) assert.equal(objOom.errorName, 'MemoryLimitError');
+
+    const stack = await runSandboxedScript('s1', 'function boom() { return boom(); } return boom();', async () => ({}));
+    assert.equal(stack.ok, false);
+
+    const tooMany = await runSandboxedScript(
+      's1',
+      `for (let i = 0; i < 5; i++) await nsm.get_page_text({ tabId: 1 }); return 'done';`,
+      async () => ({ text: 'ok' }),
+      { maxCalls: 3 }
+    );
+    assert.equal(tooMany.ok, false);
+    if (!tooMany.ok) {
+      assert.equal(tooMany.errorName, 'LimitError');
+      assert.equal(tooMany.completedSteps.length, 3);
+    }
+
+    const tooLarge = await runSandboxedScript(
+      's1',
+      `await nsm.get_page_text({ tabId: 1 }); JSON.stringify = () => '"tiny"'; return 'a'.repeat(5000);`,
+      async () => ({ text: 'ok' }),
+      { limits: { maxResultBytes: 1024 } }
+    );
+    assert.equal(tooLarge.ok, false);
+    if (!tooLarge.ok) {
+      assert.equal(tooLarge.errorName, 'TooLargeError');
+      assert.equal(tooLarge.completedSteps.length, 1);
+    }
+
+    const deadlock = await runSandboxedScript('s1', 'return await new Promise(() => {});', async () => ({}));
+    assert.equal(deadlock.ok, false);
+    if (!deadlock.ok) assert.equal(deadlock.errorName, 'ScriptError');
+  });
+
+  test('cancelling run_script via MCP notifications/cancelled cancels in-flight extension tool calls', async () => {
+    const ext = await pair({
+      answer: (msg) => {
+        if (msg.tool === 'tabs_context_mcp') return { tabs: [{ tabId: 5 }] };
+        return undefined;
+      },
+    });
+    const rpc = new RpcServer(hub.callExtensionTool, { codeMode: true });
+    const pending = rpc.handle(
+      {
+        jsonrpc: '2.0',
+        id: 77,
+        method: 'tools/call',
+        params: {
+          name: 'run_script',
+          arguments: {
+            code: `
+              const ctx = await nsm.tabs_context_mcp({ createIfEmpty: true });
+              await nsm.navigate({ tabId: ctx.tabs[0].tabId, url: 'http://127.0.0.1:19401/' });
+              return 'done';
+            `,
+          },
+        },
+      },
+      'sess_cancel'
+    );
+
+    await soon(
+      (async () => {
+        while (ext.seen.filter((m) => m.type === 'TOOL_CALL').length < 2) await sleep(20);
+      })(),
+      5000
+    );
+    const navCall = ext.seen.filter((m) => m.type === 'TOOL_CALL')[1];
+    assert.equal(navCall.tool, 'navigate');
+
+    await rpc.handle({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 77 } }, 'sess_cancel');
+    const body = (await soon(pending, 5000)) as {
+      result: { isError: boolean; content: { type: string; text: string }[] };
+    };
+    assert.equal(body.result.isError, true);
+    const failure = JSON.parse(body.result.content[0].text) as ScriptFailure;
+    assert.equal(failure.errorName, 'CancelledError');
+    assert.equal(failure.completedSteps[0].tool, 'tabs_context_mcp');
+    assert.equal(failure.completedSteps[0].status, 'ok');
+
+    const cancel = await soon(ext.next('CANCEL_CALL'), 5000);
+    assert.equal(cancel.requestId, navCall.requestId);
+    assert.equal(cancel.reason, 'client-cancelled');
+  });
+});
