@@ -6,9 +6,10 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { isPairingCode } from '../../protocol/handshake.ts';
+import { resolveCodeMode } from './code-mode.ts';
 import { absolutePaths, type Args } from './files.ts';
 import { api, browserStatus, withHub } from './hub-client.ts';
-import { HUB_VERSION, NotSimpleMcpCoordinator } from './hub.ts';
+import { HUB_VERSION, NotSimpleMcpCoordinator, hubPort } from './hub.ts';
 import { removeNativeHost, runNativeHost } from './native-host.ts';
 import { RpcServer } from './rpc.ts';
 import { doctor } from './setup/doctor.ts';
@@ -18,8 +19,8 @@ const ENTRY = fileURLToPath(import.meta.url);
 
 const USAGE = `Usage: not-simple-mcp [command]
 
-  (no command)               the MCP server over stdio, this is what an agent runs
-  --hub-only                 only the hub, for clients of http://127.0.0.1:18991/mcp, until you stop it
+  (no command)               the MCP server over stdio, this is what an agent runs [--code-mode]
+  --hub-only                 only the hub, for clients of http://127.0.0.1:18991/mcp, until you stop it [--code-mode]
   setup [--pair <code>]      add the server and the skill to the agents here and pair the browser
   doctor [--json]            check every part and say what to fix
   status                     what the hub knows, as JSON
@@ -29,14 +30,16 @@ const USAGE = `Usage: not-simple-mcp [command]
 
 class UsageError extends Error {}
 
-async function serve(hubOnly: boolean) {
+async function serve(hubOnly: boolean, codeMode: boolean) {
   const sessionId = process.env.NSM_SESSION_ID || `nsm_${process.pid}_${Math.random().toString(36).slice(2, 6)}`;
-  const coordinator = new NotSimpleMcpCoordinator();
+  // Shared HTTP /mcp enters Code Mode only when started explicitly via --hub-only --code-mode,
+  // never because a --code-mode stdio agent happened to start first or win primary failover.
+  const coordinator = new NotSimpleMcpCoordinator(hubPort(), { codeMode: hubOnly && codeMode });
   if (!hubOnly) coordinator.setClientIdentity(sessionId, process.env.NSM_AGENT_NAME || '');
   if (hubOnly) {
     const info = await coordinator.start();
     console.error(
-      `[Not Simple MCP Hub v${HUB_VERSION}] Running in ${info.mode} mode on http://127.0.0.1:${info.port} (MCP HTTP: http://127.0.0.1:${info.port}/mcp)`
+      `[Not Simple MCP Hub v${HUB_VERSION}] Running in ${info.mode} mode on http://127.0.0.1:${info.port} (MCP HTTP: http://127.0.0.1:${info.port}/mcp${codeMode ? ', code-mode' : ''})`
     );
     return;
   }
@@ -47,7 +50,7 @@ async function serve(hubOnly: boolean) {
     (err: Error) => Object.assign(err, { message: `${err.message}\nWhen this is solved, restart the agent.` })
   );
   if (refusal) console.error(`[Not Simple MCP] ${refusal.message}`);
-  const rpc = new RpcServer(refusal ? () => Promise.reject(refusal) : coordinator.callExtensionTool);
+  const rpc = new RpcServer(refusal ? () => Promise.reject(refusal) : coordinator.callExtensionTool, { codeMode });
   const lines = readline.createInterface({ input: process.stdin, terminal: false });
   lines.on('line', async (line) => {
     if (!line.trim()) return;
@@ -61,6 +64,7 @@ async function serve(hubOnly: boolean) {
     if (response) process.stdout.write(JSON.stringify(response) + '\n');
   });
   lines.on('close', () => {
+    rpc.endSession(sessionId);
     void coordinator.end(sessionId).finally(() => process.exit(0));
   });
 }
@@ -94,7 +98,10 @@ interface Command {
 }
 
 const COMMANDS: Record<string, Command> = {
-  '': { options: { 'hub-only': flag }, run: (values) => serve(Boolean(values['hub-only'])) },
+  '': {
+    options: { 'hub-only': flag, 'code-mode': flag },
+    run: (values) => serve(Boolean(values['hub-only']), resolveCodeMode(values['code-mode'])),
+  },
   setup: {
     options: { pair: text, 'native-host': flag },
     async run({ pair, 'native-host': nativeHost }) {

@@ -13,7 +13,7 @@ description: >-
 
 ## 1. Connection, Streamable HTTP `/mcp`, Multi-Browser Routing & CLI Doctor
 
-1. **Via the `not-simple-mcp` MCP server** (stdio). This is the usual way: if its tools are in your list, use them.
+1. **Via the `not-simple-mcp` MCP server** (stdio). This is the usual way: if its tools are in your list, use them. When started with `--code-mode` (or `NSM_CODE_MODE=1`), the server exposes `search_tools`, `run_script`, and `screenshot` instead of the full 48-tool list (useful when a client eagerly loads all schemas; benchmarks were measured on Gemini only).
 2. **Via the command line** [`nsm-cli.mjs`](./scripts/nsm-cli.mjs), in the `scripts` folder next to this file:
    ```powershell
    node <this folder>/scripts/nsm-cli.mjs doctor

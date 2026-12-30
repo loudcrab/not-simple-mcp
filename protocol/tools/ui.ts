@@ -4,6 +4,17 @@ import { defineTool, freeObject, overwrite } from '../define.ts';
 /** Published as required; the handler has a default. */
 const overlayAction = z.enum(['ask', 'handoff', 'mock_switcher', 'progress', 'get_state', 'dismiss']);
 
+const overlayField = (option: z.ZodType) =>
+  z.looseObject({
+    id: z.string(),
+    type: z.enum(['buttons', 'radio', 'checkbox', 'select', 'text', 'textarea', 'number']),
+    label: z.string().optional(),
+    placeholder: z.string().optional(),
+    defaultValue: z.unknown().optional(),
+    required: z.boolean().optional(),
+    options: z.array(option).optional(),
+  });
+
 export const tab_ui_overlay = defineTool({
   name: 'tab_ui_overlay',
   description:
@@ -17,15 +28,7 @@ export const tab_ui_overlay = defineTool({
     title: z.string().optional(),
     description: z.string().optional(),
     instructions: z.string().optional(),
-    fields: z.array(z.looseObject({
-      id: z.string(),
-      type: z.enum(['buttons', 'radio', 'checkbox', 'select', 'text', 'textarea', 'number']),
-      label: z.string().optional(),
-      placeholder: z.string().optional(),
-      defaultValue: z.unknown().optional(),
-      required: z.boolean().optional(),
-      options: z.array(z.unknown()).optional(),
-    })).optional(),
+    fields: z.array(overlayField(z.union([z.string(), z.number(), freeObject()]))).optional(),
     submitLabel: z.string().optional(),
     cancelLabel: z.string().optional(),
     continueLabel: z.string().optional(),
@@ -48,6 +51,7 @@ export const tab_ui_overlay = defineTool({
   },
   hidden: {
     action: overlayAction.optional(),
+    fields: z.array(overlayField(z.unknown())).optional(),
   },
 });
 

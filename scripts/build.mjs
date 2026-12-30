@@ -30,12 +30,12 @@ const zodNotice = { js: '/*! Includes zod, MIT License, Copyright (c) Colin McDo
 await esbuild.build({
   ...common,
   banner: zodNotice,
-  entryPoints: [path.join(hub, 'src/index.ts')],
+  entryPoints: [path.join(hub, 'src/index.ts'), path.join(hub, 'src/sandbox-worker.ts')],
   outdir: path.join(hub, 'dist'),
   format: 'esm',
   platform: 'node',
   target: 'node18',
-  external: ['ws'],
+  external: ['ws', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-sync'],
 });
 // `setup` installs the skill from here when the program came from npm.
 fs.cpSync(path.join(root, 'skill/not-simple-mcp'), path.join(hub, 'dist/skill'), { recursive: true });

@@ -27,9 +27,10 @@ export const storage_manager = defineTool({
     value: z.string().optional(),
     includeSecrets: z.boolean().optional(),
     cookies: z.array(freeObject()).optional(),
-    localStorage: z.array(z.array(z.unknown())).optional(),
+    localStorage: z.array(z.array(z.string())).optional(),
   },
   hidden: {
+    localStorage: z.array(z.array(z.unknown())).optional(),
     value: z.union([z.string(), z.number(), z.boolean()]).optional(),
     domain: z.string().optional(),
     path: z.string().optional(),

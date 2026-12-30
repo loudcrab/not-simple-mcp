@@ -20,6 +20,26 @@ test('tools/list changes only together with its golden file', () => {
   assert.equal(JSON.stringify(MCP_TOOLS), JSON.stringify(golden));
 });
 
+test('every array schema in tools/list defines a non-empty items schema', () => {
+  const missing: string[] = [];
+  const visit = (node: unknown, at: string) => {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    const obj = node as Record<string, unknown>;
+    if (obj.type === 'array') {
+      const items = obj.items;
+      if (!items || typeof items !== 'object' || Array.isArray(items) || Object.keys(items).length === 0) {
+        missing.push(at);
+      }
+    }
+    if (obj.properties && typeof obj.properties === 'object') {
+      for (const [key, val] of Object.entries(obj.properties as Record<string, unknown>)) visit(val, `${at}.${key}`);
+    }
+    if (obj.items) visit(obj.items, `${at}[]`);
+  };
+  for (const tool of MCP_TOOLS) visit(tool.inputSchema, tool.name);
+  assert.deepEqual(missing, []);
+});
+
 test('every tool is handled by the extension or lives in the hub', () => {
   const { session, tab } = new BrowserToolExecutor({ cdpManager: {} } as never).buildHandlers();
   // Two tab tools have a part without a tab, and a userscript that is run by hand runs in one.

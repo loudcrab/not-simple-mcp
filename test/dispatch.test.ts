@@ -17,6 +17,8 @@ test('validation lets through what the handlers accept', () => {
     ['network_intercept', { tabId: 1, action: 'mock', urlPattern: '*', body: [{ id: 1 }] }],
     ['network_intercept', { tabId: 1, action: 'mock', urlPattern: '*' }],
     ['storage_manager', { tabId: 1, action: 'set_storage', key: 'k', value: 5 }],
+    ['storage_manager', { tabId: 1, action: 'import_state', localStorage: [['theme', 'dark'], ['count', 42], ['empty', null], ['flag', true]] }],
+    ['tab_ui_overlay', { tabId: 1, action: 'ask', fields: [{ id: 'pick', type: 'select', options: ['a', 2, { value: 'c', label: 'C' }, true, null] }] }],
     ['form_input', { tabId: 1, fields: [{ label: 'Name', value: 'x' }, { ref: 'ref_1', value: true }] }],
     ['browser_batch', { tabId: 1, steps: [{ name: 'navigate', args: { url: 'a.com' } }] }],
     ['userscript_manager', {}],
@@ -32,6 +34,10 @@ test('a value gets the type the contract names, also inside a list, and everythi
   assert.deepEqual(converted(TOOLS.find, { tabId: 1, query: 900 }), { tabId: 1, query: '900' });
   const wrong = { tabId: 'first', query: { a: 1 } };
   assert.equal(converted(TOOLS.find, wrong), wrong);
+  const imported = { tabId: 1, action: 'import_state', localStorage: [['k', 42], ['n', null]] };
+  assert.deepEqual(converted(TOOLS.storage_manager, imported), imported);
+  const overlay = { tabId: 1, action: 'ask', fields: [{ id: 'pick', type: 'select', options: [1, null, true, { value: 'x' }] }] };
+  assert.deepEqual(converted(TOOLS.tab_ui_overlay, overlay), overlay);
 });
 
 test('validation names what is missing or of the wrong type', () => {

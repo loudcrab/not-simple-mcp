@@ -2,8 +2,10 @@
 import { MCP_TOOLS } from '../../protocol/json-schema.ts';
 import { VERSION } from '../../protocol/version.ts';
 import { AGENT_LEFT } from './browsers.ts';
+import { handleCompactTool, toolsForMode } from './code-mode.ts';
 import { formatToolContent, formatToolError } from './content.ts';
 import { resultError, type Args } from './files.ts';
+import type { ScriptLimits } from './sandbox.ts';
 
 /** Newest first. A client of 2026-07-28, which has no `initialize`, falls back to these when it knows them. */
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -16,13 +18,23 @@ export type RpcResponse = { jsonrpc: '2.0'; id: Id | null } & (
 
 export type CallTool = (sessionId: string, tool: string, args: Args, options: { signal: AbortSignal }) => Promise<unknown>;
 
+export interface RpcServerOptions {
+  codeMode?: boolean;
+  scriptLimits?: Partial<ScriptLimits>;
+}
+
 export const rpcError = (id: Id | null, code: number, message: string): RpcResponse => ({ jsonrpc: '2.0', id, error: { code, message } });
 
 export class RpcServer {
   /** By session and by the id of the request. */
   private readonly running = new Map<string, Map<Id, AbortController>>();
+  private readonly codeMode: boolean;
+  private readonly scriptLimits?: Partial<ScriptLimits>;
 
-  constructor(private readonly callTool: CallTool) {}
+  constructor(private readonly callTool: CallTool, options: RpcServerOptions = {}) {
+    this.codeMode = Boolean(options.codeMode);
+    this.scriptLimits = options.scriptLimits;
+  }
 
   /** null for a notification. The session comes from the connection and never from the arguments. */
   async handle(msg: unknown, sessionId: string): Promise<RpcResponse | null> {
@@ -43,7 +55,7 @@ export class RpcServer {
       case 'ping':
         return ok({});
       case 'tools/list':
-        return ok({ tools: MCP_TOOLS });
+        return ok({ tools: this.codeMode ? toolsForMode(true) : MCP_TOOLS });
       case 'resources/list':
         return ok({ resources: [] });
       case 'prompts/list':
@@ -64,6 +76,13 @@ export class RpcServer {
     const own = this.running.get(sessionId) ?? new Map<Id, AbortController>();
     this.running.set(sessionId, own.set(id, controller));
     try {
+      if (this.codeMode) {
+        const compact = await handleCompactTool(tool, sessionId, args, this.callTool, {
+          signal: controller.signal,
+          scriptLimits: this.scriptLimits,
+        });
+        if (compact.handled) return { content: compact.content, isError: compact.isError };
+      }
       const result = await this.callTool(sessionId, tool, args, { signal: controller.signal });
       return { content: formatToolContent(tool, result), isError: resultError(result) !== null };
     } catch (err) {
